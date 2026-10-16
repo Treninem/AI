@@ -46,5 +46,16 @@ func _initialize() -> void:
 				push_error("Wrong multi-topic factual answer accepted: " + str(case["id"]))
 				quit(1)
 				return
+	var first := BENCHMARK.EphemeralMemoryStore.new()
+	root.add_child(first)
+	first.remember("assistant_answer", "Synthetic answer from a previous question.", "benchmark")
+	var second := BENCHMARK.EphemeralMemoryStore.new()
+	root.add_child(second)
+	if first.memory.size() != 1 or not second.memory.is_empty() or not second.knowledge.is_empty():
+		push_error("Factual benchmark conversations share memory")
+		quit(1)
+		return
+	first.queue_free()
+	second.queue_free()
 	print("CORE_FACTUAL_VALIDATOR_SMOKE_PASS")
 	quit(0)
