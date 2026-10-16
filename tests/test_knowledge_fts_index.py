@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from unittest import mock
 
@@ -71,6 +72,26 @@ class KnowledgeFtsIndexTest(unittest.TestCase):
             result = INDEX.search(self.source, self.index, "broad", limit=2)
         self.assertEqual([row["id"] for row in result], ["199", "0"])
         self.assertLessEqual(loads.call_count, 3)
+
+    def test_broad_text_query_keeps_only_bounded_ranked_rows(self) -> None:
+        rows = [
+            {"id": str(number), "text": f"Вода встречается в записи {number}.",
+             "source": "synthetic://general", "kind": "fact"}
+            for number in range(5000)
+        ]
+        rows[-1]["source"] = "synthetic://вода"
+        self.source.write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8"
+        )
+        INDEX.build(self.source, self.index)
+        tracemalloc.start()
+        try:
+            result = INDEX.search(self.source, self.index, "вода", limit=2)
+            peak_bytes = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual([row["id"] for row in result], ["4999", "0"])
+        self.assertLess(peak_bytes, 2 * 1024 * 1024)
 
     def test_mixed_text_source_kind_parity(self) -> None:
         rows = [

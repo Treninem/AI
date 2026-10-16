@@ -134,56 +134,73 @@ def search(source: Path, index: Path, query: str, limit: int = 2) -> list[dict]:
             if state != (str(source), *before):
                 raise IndexUnavailable("STALE_INDEX")
             match = " OR ".join(_fts_term(term) for term in terms)
-            text_candidates = dict(db.execute(
-                "SELECT chunks.rowid,locations.byte_offset FROM chunks JOIN locations ON locations.rowid=chunks.rowid WHERE chunks MATCH ?",
+            ranked: dict[int, tuple[int, int, dict | None]] = {}
+
+            def offer(rowid: int, score: int, offset: int, item: dict | None) -> None:
+                if score <= 0:
+                    return
+                previous = ranked.get(rowid)
+                if previous is not None:
+                    # A text hit supersedes its metadata-only score.
+                    if score >= previous[0]:
+                        ranked[rowid] = (score, offset, item)
+                    return
+                if len(ranked) < limit:
+                    ranked[rowid] = (score, offset, item)
+                    return
+                worst = min(ranked, key=lambda candidate: (ranked[candidate][0], -candidate))
+                if (score, -rowid) > (ranked[worst][0], -worst):
+                    del ranked[worst]
+                    ranked[rowid] = (score, offset, item)
+
+            # Iterate the FTS cursors. A common word can match most of a full
+            # pack; materializing its rows and parsed documents scales memory
+            # with the corpus even when the caller asks for only two results.
+            for rowid, offset, source_name, kind in db.execute(
+                "SELECT metadata_terms.rowid,locations.byte_offset,locations.source_lower,locations.kind_lower "
+                "FROM metadata_terms JOIN locations ON locations.rowid=metadata_terms.rowid "
+                "WHERE metadata_terms MATCH ?",
                 (match,),
-            ).fetchall())
-            metadata_candidates = db.execute(
-                "SELECT metadata_terms.rowid,locations.byte_offset,locations.source_lower,locations.kind_lower FROM metadata_terms JOIN locations ON locations.rowid=metadata_terms.rowid WHERE metadata_terms MATCH ?",
-                (match,),
-            ).fetchall()
+            ):
+                score = sum((1 if term in source_name else 0) + (1 if term in kind else 0) for term in terms)
+                offer(rowid, score, offset, None)
+
+            with source.open("rb") as handle:
+                for rowid, offset in db.execute(
+                    "SELECT chunks.rowid,locations.byte_offset FROM chunks "
+                    "JOIN locations ON locations.rowid=chunks.rowid WHERE chunks MATCH ?",
+                    (match,),
+                ):
+                    handle.seek(offset)
+                    try:
+                        item = json.loads(handle.readline())
+                    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                        raise IndexUnavailable("SOURCE_CHANGED") from error
+                    if not isinstance(item, dict):
+                        raise IndexUnavailable("SOURCE_CHANGED")
+                    text = str(item.get("text", "")).lower()
+                    source_name = str(item.get("source", "")).lower()
+                    kind = str(item.get("kind", "")).lower()
+                    score = (5 if normalized in text else 0) + sum(
+                        (2 if term in text else 0) + (1 if term in source_name else 0) + (1 if term in kind else 0)
+                        for term in terms
+                    )
+                    offer(rowid, score, offset, item)
+
+                results: list[dict] = []
+                for rowid in sorted(ranked, key=lambda candidate: (-ranked[candidate][0], candidate)):
+                    _, offset, item = ranked[rowid]
+                    if item is None:
+                        handle.seek(offset)
+                        try:
+                            item = json.loads(handle.readline())
+                        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                            raise IndexUnavailable("SOURCE_CHANGED") from error
+                        if not isinstance(item, dict):
+                            raise IndexUnavailable("SOURCE_CHANGED")
+                    results.append(item)
     except sqlite3.Error as error:
         raise IndexUnavailable("INDEX_UNAVAILABLE") from error
-    ranked: list[tuple[int, int, int, dict | None]] = []
-    # FTS can yield extra trigram candidates, so the final score still checks
-    # exact substrings. A row found only through metadata cannot contain any
-    # query term in text; rank it from indexed metadata without rereading JSONL.
-    for rowid, offset, source_name, kind in metadata_candidates:
-        if rowid in text_candidates:
-            continue
-        score = sum((1 if term in source_name else 0) + (1 if term in kind else 0) for term in terms)
-        if score > 0:
-            ranked.append((score, rowid, offset, None))
-    with source.open("rb") as handle:
-        for rowid, offset in text_candidates.items():
-            handle.seek(offset)
-            try:
-                item = json.loads(handle.readline())
-            except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                raise IndexUnavailable("SOURCE_CHANGED") from error
-            if not isinstance(item, dict):
-                raise IndexUnavailable("SOURCE_CHANGED")
-            text = str(item.get("text", "")).lower()
-            source_name = str(item.get("source", "")).lower()
-            kind = str(item.get("kind", "")).lower()
-            score = (5 if normalized in text else 0) + sum(
-                (2 if term in text else 0) + (1 if term in source_name else 0) + (1 if term in kind else 0)
-                for term in terms
-            )
-            if score > 0:
-                ranked.append((score, rowid, offset, item))
-        ranked.sort(key=lambda entry: (-entry[0], entry[1]))
-        results: list[dict] = []
-        for _, _, offset, item in ranked[:limit]:
-            if item is None:
-                handle.seek(offset)
-                try:
-                    item = json.loads(handle.readline())
-                except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                    raise IndexUnavailable("SOURCE_CHANGED") from error
-                if not isinstance(item, dict):
-                    raise IndexUnavailable("SOURCE_CHANGED")
-            results.append(item)
     if _source_state(source) != before:
         raise IndexUnavailable("SOURCE_CHANGED")
     return results
