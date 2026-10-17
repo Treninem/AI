@@ -18,7 +18,7 @@ except ImportError:  # Fail closed when the optional build dependency is absent.
 _MEDIA_NAMESPACES = {"file", "image", "category", "файл", "изображение", "категория"}
 _MEDIA_FIELDS = {"image", "file", "photo", "logo", "изображение", "файл", "фото", "логотип"}
 _NON_CONTENT_TAGS = {"references", "gallery"}
-_REF_TAG = re.compile(r"<ref\b[^>]*>.*?</ref\s*>|<ref\b[^>]*/\s*>", re.I | re.S)
+_REF_TAG = re.compile(r"<ref\b[^>]*?/\s*>|<ref\b[^>]*>.*?</ref\s*>", re.I | re.S)
 
 
 def _parser() -> Any:

@@ -22,7 +22,8 @@ class RenderArticlePassagesTests(unittest.TestCase):
             "attribution": "Synthetic contributors", "verification_status": "source",
             "provenance": {"fixture": True},
             "content": (
-                "{{Вещество|изображение=ice.jpg|хим. формула=H2O|плотность=0,9167|температура плавления=0}}\n"
+                "{{Вещество|изображение=ice.jpg|хим. формула=H2O|плотность=0,9167"
+                "|температура плавления=0<ref name='measurement'/>}}\n"
                 "'''Лёд''' — [[вода]] в твёрдом состоянии."
                 "<ref>служебная ссылка {{Wayback|url=http://example.invalid}} </ref> "
                 "[[Файл:ice.jpg|thumb|служебная подпись]] "
