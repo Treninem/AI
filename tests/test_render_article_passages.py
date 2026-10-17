@@ -28,7 +28,8 @@ class RenderArticlePassagesTests(unittest.TestCase):
                 "<ref>служебная ссылка {{Wayback|url=http://example.invalid}} </ref> "
                 "[[Файл:ice.jpg|thumb|служебная подпись]] "
                 "Его плотность меньше плотности жидкой воды.\n\n"
-                "[[Категория:Вода]] Второй абзац."
+                "[[Категория:Вода]] Второй абзац. "
+                "{{книга|название=Справочник|год=2001|страницы=12|номер=4|издательство=Тест}}"
             ),
         }
         rendered = MODULE.render_record(record, max_chars=100)
@@ -42,6 +43,7 @@ class RenderArticlePassagesTests(unittest.TestCase):
         self.assertNotIn("служебная подпись", body)
         self.assertNotIn("Категория", body)
         self.assertTrue(any(f["field"] == "плотность" and f["value"] == "0,9167" for f in rendered["infobox_facts"]))
+        self.assertTrue(all(f["template"] == "Вещество" for f in rendered["infobox_facts"]))
         self.assertTrue(all(len(p) <= 100 for p in rendered["passages"]))
 
     def test_rejects_invalid_records_and_limits(self) -> None:

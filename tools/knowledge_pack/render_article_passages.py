@@ -18,6 +18,7 @@ except ImportError:  # Fail closed when the optional build dependency is absent.
 _MEDIA_NAMESPACES = {"file", "image", "category", "файл", "изображение", "категория"}
 _MEDIA_FIELDS = {"image", "file", "photo", "logo", "изображение", "файл", "фото", "логотип"}
 _NON_CONTENT_TAGS = {"references", "gallery"}
+_CITATION_TEMPLATES = {"книга", "статья", "cite web", "cite book", "citation", "sfn", "harv"}
 _REF_TAG = re.compile(r"<ref\b[^>]*?/\s*>|<ref\b[^>]*>.*?</ref\s*>", re.I | re.S)
 
 
@@ -33,11 +34,22 @@ def _plain(value: str) -> str:
 
 def _infobox_facts(code: Any, max_facts: int = 64) -> list[dict[str, str]]:
     facts: list[dict[str, str]] = []
-    for template in code.filter_templates(recursive=False):
+    # Infoboxes precede the article lead. Later top-level templates often
+    # contain bibliography years/pages and must not become article facts.
+    for node in list(code.nodes)[:32]:
+        if not isinstance(node, _parser().nodes.Template):
+            if "'''" in str(node) or (
+                isinstance(node, _parser().nodes.Text) and len(str(node).strip()) >= 40
+            ):
+                break
+            continue
+        template = node
         # A short citation/formatting template is not an article infobox.
         if len(template.params) < 4:
             continue
         template_name = _plain(str(template.name))[:120]
+        if template_name.casefold() in _CITATION_TEMPLATES:
+            continue
         for param in template.params:
             if not param.showkey:
                 continue
