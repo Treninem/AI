@@ -1,0 +1,118 @@
+"""Conservative, offline evidence selection from rendered MediaWiki articles.
+
+This build-only experiment does not answer a question.  It returns one bounded
+source excerpt, or None when the supplied articles do not support the query.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Iterable
+
+
+_WORD = re.compile(r"[а-яёa-z0-9]+", re.I)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])")
+_STOP = {"почему", "какие", "какой", "какая", "какое", "есть", "ли", "это", "чем",
+         "при", "для", "или", "что", "как", "где", "когда", "сколько", "его", "она",
+         "оно", "они", "был", "была", "были", "будет", "можно", "также"}
+_NAV = ("примечания", "ссылки", "литература", "см. также", "библиография")
+
+
+def _words(value: str) -> list[str]:
+    return [w.replace("ё", "е") for w in _WORD.findall(value.casefold())]
+
+
+def _related(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    # Common final case vowels allow Марс/Марса and вода/воды while an exact
+    # stem comparison keeps вода distinct from водород.
+    endings = ("ами", "ями", "ого", "ему", "а", "ы", "е", "у", "и", "я")
+    def stem(word: str) -> str:
+        for ending in endings:
+            if len(word) - len(ending) >= 3 and word.endswith(ending):
+                return word[:-len(ending)]
+        return word
+    if stem(left) == stem(right):
+        return True
+    # A five-letter shared prefix handles common inflections without matching
+    # short false friends such as вода and водород.
+    return len(left) >= 5 and len(right) >= 5 and left[:5] == right[:5]
+
+
+def _matches(term: str, words: Iterable[str]) -> bool:
+    return any(_related(term, word) for word in words)
+
+
+def _title_in_query(title: str, query_words: list[str]) -> bool:
+    title_words = [w for w in _words(title) if len(w) >= 3]
+    return bool(title_words) and all(_matches(word, query_words) for word in title_words)
+
+
+def _anchors(query_words: list[str], title: str) -> list[str]:
+    title_words = _words(title)
+    return list(dict.fromkeys(w for w in query_words if w not in _STOP
+                              and len(w) >= 3 and not _matches(w, title_words)))
+
+
+def _score(text: str, anchors: list[str]) -> tuple[int, int]:
+    words = _words(text)
+    matched = sum(_matches(anchor, words) for anchor in anchors)
+    numeric = sum(anchor.isdecimal() and anchor in words for anchor in anchors)
+    return matched, numeric
+
+
+def select_evidence(query: str, articles: Iterable[dict[str, Any]],
+                    max_chars: int = 700) -> dict[str, Any] | None:
+    """Select one short source excerpt only when explicit query terms support it.
+
+    The caller supplies article candidates; this does not replace a full-pack
+    index. No generated answer or claim of entailment is implied by a match.
+    """
+    if max_chars < 120 or max_chars > 1800:
+        raise ValueError("max_chars must be between 120 and 1800")
+    query_words = _words(query)
+    if not query_words:
+        return None
+    best: tuple[tuple[int, int, int], dict[str, Any]] | None = None
+    for article in articles:
+        title = article.get("title")
+        if not isinstance(title, str) or not _title_in_query(title, query_words):
+            continue
+        anchors = _anchors(query_words, title)
+        if len(anchors) < 2:
+            continue
+        required = max(2, min(3, len(anchors)))
+        numeric_anchors = {w for w in anchors if w.isdecimal()}
+        negated_query = "не" in query_words
+        candidates: list[tuple[str, str]] = []
+        for passage in article.get("passages", []):
+            if not isinstance(passage, str):
+                continue
+            for sentence in _SENTENCE.split(passage):
+                candidates.append((sentence.strip(), "passage"))
+        for fact in article.get("infobox_facts", []):
+            if isinstance(fact, dict):
+                candidates.append((f"{fact.get('field', '')}: {fact.get('value', '')}", "infobox"))
+        for snippet, kind in candidates:
+            if not snippet or len(snippet) > max_chars or any(snippet.casefold().startswith(n) for n in _NAV):
+                continue
+            if negated_query and "не" not in _words(snippet):
+                continue
+            matched, numeric = _score(snippet, anchors)
+            if matched < required or (numeric_anchors and numeric != len(numeric_anchors)):
+                continue
+            # Prefer answer-dense, short excerpts; a title match alone never
+            # scores as evidence. Ties retain input order for reproducibility.
+            ranking = (matched, numeric, -len(snippet))
+            if best is None or ranking > best[0]:
+                best = (ranking, {
+                    "id": article.get("id"), "title": title,
+                    "source_url": article.get("source_url"),
+                    "license": article.get("license"),
+                    "attribution": article.get("attribution"),
+                    "provenance": article.get("provenance"),
+                    "kind": kind, "excerpt": snippet,
+                    "matched_terms": matched,
+                })
+    return best[1] if best else None

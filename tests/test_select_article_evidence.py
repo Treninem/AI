@@ -1,0 +1,66 @@
+"""Conservative offline evidence selector contracts."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import unittest
+
+
+PATH = Path(__file__).resolve().parents[1] / "tools" / "knowledge_pack" / "select_article_evidence.py"
+SPEC = importlib.util.spec_from_file_location("select_article_evidence", PATH)
+assert SPEC and SPEC.loader
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_selects_supported_ice_density_with_provenance(self) -> None:
+        articles = [{"id": "ice", "title": "Лёд", "source_url": "https://example.invalid/ice",
+                     "license": "CC BY-SA", "attribution": "Synthetic authors",
+                     "provenance": {"shard": 10},
+                     "passages": ["Примечания. Ссылки на другие статьи.",
+                                  "Лёд менее плотный, чем жидкая вода: плотность льда 916,7 кг/м³, воды 999,8 кг/м³."]}]
+        result = MODULE.select_evidence("Почему лёд менее плотный, чем жидкая вода?", articles)
+        self.assertIsNotNone(result)
+        self.assertIn("916,7", result["excerpt"])
+        self.assertEqual({"shard": 10}, result["provenance"])
+
+    def test_mars_moons_and_photosynthesis(self) -> None:
+        articles = [
+            {"id": "mars", "title": "Марс", "passages": [
+                "Марс — четвёртая планета.",
+                "Естественные спутники Марса — Фобос и Деймос; они обращаются вокруг планеты."]},
+            {"id": "photo", "title": "Фотосинтез", "passages": [
+                "Фотосинтез изучают давно.",
+                "При фотосинтезе поглощается углекислый газ и выделяется кислород."]},
+        ]
+        mars = MODULE.select_evidence("Какие естественные спутники Марса?", articles)
+        photo = MODULE.select_evidence("При фотосинтезе поглощается углекислый газ?", articles)
+        self.assertIsNotNone(mars)
+        self.assertIn("Фобос", mars["excerpt"])
+        self.assertIsNotNone(photo)
+        self.assertIn("кислород", photo["excerpt"])
+
+    def test_numeric_infobox_and_fabricated_claim(self) -> None:
+        articles = [{"title": "Вода", "passages": ["Вода — химическое вещество."],
+                     "infobox_facts": [{"field": "Температура кипения", "value": "99,974 °C"}]}]
+        fact = MODULE.select_evidence("Какая температура кипения воды?", articles)
+        self.assertIsNotNone(fact)
+        self.assertEqual("infobox", fact["kind"])
+        self.assertIsNone(MODULE.select_evidence("Вода кипела на Нептуне в 2099 году?", articles))
+        self.assertIsNone(MODULE.select_evidence("Были ли люди на Нептуне в 2099 году?", articles))
+        self.assertIsNone(MODULE.select_evidence("Вода содержит водород в 2099 году?", articles))
+
+    def test_requires_multiple_anchors_and_bounded_excerpt(self) -> None:
+        article = {"title": "Лёд", "passages": ["Лёд имеет плотность. " * 100]}
+        self.assertIsNone(MODULE.select_evidence("Что такое лёд?", [article]))
+        self.assertIsNone(MODULE.select_evidence("Какая плотность и температура льда?", [article]))
+        self.assertIsNone(MODULE.select_evidence("Лёд не имеет плотности и температуры?", [article]))
+        self.assertFalse(MODULE._related("вода", "водород"))
+        with self.assertRaises(ValueError):
+            MODULE.select_evidence("test", [], max_chars=80)
+
+
+if __name__ == "__main__":
+    unittest.main()
