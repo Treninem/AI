@@ -2,6 +2,7 @@ extends Control
 
 const InstalledKnowledgePackSmokeScript = preload("res://scripts/installed_knowledge_pack_smoke.gd")
 const InstalledProductionKnowledgePackSmokeScript = preload("res://scripts/installed_production_knowledge_pack_smoke.gd")
+const CoreMemoryAdmissionScript = preload("res://scripts/core_memory_admission.gd")
 const INSTALLED_SMOKE_ENV := "AURORAFOX_INSTALLED_SMOKE_MODE"
 const INSTALLED_KNOWLEDGE_SMOKE_MODE := "knowledge-pack-v1"
 const INSTALLED_PRODUCTION_KNOWLEDGE_SMOKE_MODE := "knowledge-pack-production-v1"
@@ -1063,19 +1064,25 @@ func _submit_current() -> void:
 	var answer := _fast_local_reply(shown, attachment_copy)
 	var response_origin := "deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core"
 	var core_failed := false
+	var core_resource_failed := false
 	if answer.is_empty():
 		answer = await agent.run_task(task)
 	if answer.begins_with("Ошибка модели:"):
 		core_failed = true
-		response_origin = "core_startup_status"
-		# Never make the same user request wait through a second multi-minute
-		# startup attempt. Recovery continues independently and text chat remains
-		# responsive; the user can retry when the honest status becomes ready.
-		ai.retry_core_now()
-		if not core_recovery_busy:
-			core_recovery_busy = true
-			call_deferred("_recover_core_background")
-		answer = "Встроенный AI ещё запускается в фоне. Сообщение сохранено; повторите его через несколько секунд — устанавливать или настраивать ничего не нужно."
+		core_resource_failed = CoreMemoryAdmissionScript.is_resource_failure(answer)
+		if core_resource_failed:
+			response_origin = "core_resource_status"
+			answer = answer.trim_prefix("Ошибка модели:").strip_edges()
+		else:
+			response_origin = "core_startup_status"
+			# Never make the same user request wait through a second multi-minute
+			# startup attempt. Recovery continues independently and text chat remains
+			# responsive; the user can retry when the honest status becomes ready.
+			ai.retry_core_now()
+			if not core_recovery_busy:
+				core_recovery_busy = true
+				call_deferred("_recover_core_background")
+			answer = "Встроенный AI ещё запускается в фоне. Сообщение сохранено; повторите его через несколько секунд — устанавливать или настраивать ничего не нужно."
 	AuroraVoice.set_ai_working(false)
 	ai_working_finished.emit()
 	var runtime := ai.runtime_info()
@@ -1089,11 +1096,15 @@ func _submit_current() -> void:
 	_render_active_chat()
 	_refresh_chat_list()
 	if core_failed:
-		_set_status("Текстовый интерфейс готов • Core запускается в фоне • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()])
+		if core_resource_failed:
+			_set_status("Текстовый интерфейс готов • Core ждёт свободную память")
+		else:
+			_set_status("Текстовый интерфейс готов • Core запускается в фоне • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()])
 	else:
 		_set_status("Готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
 	assistant_response_ready.emit(answer)
-	AuroraVoice.say(answer)
+	if not core_resource_failed:
+		AuroraVoice.say(answer)
 	request_busy = false
 	if not queued_voice_text.is_empty():
 		call_deferred("_submit_queued_voice")

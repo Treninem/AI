@@ -1,6 +1,8 @@
 class_name DesktopLocalRuntime
 extends Node
 
+const CoreMemoryAdmissionScript = preload("res://scripts/core_memory_admission.gd")
+
 const HOST := "127.0.0.1"
 const PORT := 8766
 const BASE_URL := "http://127.0.0.1:8766"
@@ -113,6 +115,25 @@ func ensure_server(model_absolute_path: String) -> Dictionary:
 		stop()
 
 	starting = true
+	# Use physical free RAM, not swap-inclusive available memory. Refuse only a
+	# NEW engine; an already owned, healthy Core was reused above.
+	var model_file := FileAccess.open(model_absolute_path, FileAccess.READ)
+	var model_bytes := model_file.get_length() if model_file != null else -1
+	model_file = null
+	var memory_info := OS.get_memory_info()
+	var free_bytes := int(memory_info.get("free", -1))
+	var admission: Dictionary = CoreMemoryAdmissionScript.assess(free_bytes, model_bytes)
+	if not bool(admission.get("ok", false)):
+		starting = false
+		var reason := str(admission.get("reason", ""))
+		var required_mib := int(ceil(float(admission.get("required_free_bytes", 0)) / 1048576.0))
+		var free_mib := int(floor(float(free_bytes) / 1048576.0)) if free_bytes >= 0 else -1
+		var detail := "Недостаточно свободной физической памяти для запуска AuroraFox Core. Освободите память и повторите сообщение; оно сохранено."
+		if reason == "physical_memory_unknown":
+			detail = "Не удалось проверить свободную физическую память. AuroraFox Core не запущен; повторите сообщение после проверки памяти."
+		elif reason == "model_size_unknown":
+			detail = "Не удалось проверить размер локальной модели. AuroraFox Core не запущен; проверьте установку."
+		return {"ok": false, "runtime": "aurora_core_desktop", "error": detail, "failure_scope": "resource", "model_failure": false, "retryable": true, "required_free_mib": required_mib, "free_mib": free_mib}
 	var exe := engine_path()
 	var args := PackedStringArray([
 		"-m", model_absolute_path,
