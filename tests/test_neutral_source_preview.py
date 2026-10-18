@@ -51,6 +51,20 @@ class SourcePreviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare_source_preview("Марс имеет два спутника?", ({} for _ in range(65)))
 
+    def test_question_specific_term_blocks_unrelated_quote(self) -> None:
+        base = {"title": "Вода", "source_url": "https://example.org/water",
+                "attribution": "Public test source", "license": "Public-domain test"}
+        question = "Есть ли запах у чистой воды при нормальных условиях?"
+        conductivity = dict(base, passages=[
+            "При нормальных условиях очень чистая вода имеет низкую электропроводность."])
+        self.assertIsNone(prepare_source_preview(question, [conductivity]))
+        odor = dict(base, passages=[
+            "При нормальных условиях чистая вода не имеет запаха и вкуса."])
+        preview = prepare_source_preview("Чистая вода при нормальных условиях не имеет запаха?", [odor])
+        self.assertIsNotNone(preview)
+        self.assertEqual("unknown", preview["verification"])
+        self.assertIn("запаха", preview["excerpt_plain_text"])
+
     def test_indexed_quote_is_checked_against_read_only_source_row(self) -> None:
         article = {"id": "mars-public", "title": "Марс", "source_url": "https://example.org/mars",
                    "attribution": "Public source", "license": "Public-domain test",

@@ -16,10 +16,31 @@ from typing import Any, Iterable
 from urllib.parse import urlsplit
 
 from .article_evidence_index import select_indexed_evidence
-from .select_article_evidence import select_evidence
+from .select_article_evidence import (
+    _ASSERTION_FILLER, _anchors, _matches, _words, select_evidence,
+)
 
 
 NOTICE = "Найден фрагмент источника. Он может не подтверждать формулировку вопроса."
+
+
+def _covers_question_terms(query: str, title: str, excerpt: str) -> bool:
+    """Prefer abstention when a quote misses too much of the question.
+
+    This checks relevance only. It cannot establish support, negation, or
+    whether a relation is in the right direction.
+    """
+    anchors = [word for word in _anchors(_words(query), title)
+               if word not in _ASSERTION_FILLER]
+    if len(anchors) < 2:
+        return False
+    words = _words(excerpt)
+    # The leading content term is often the actual subject of a question.
+    # Without it, generic context words can make an unrelated quote look close.
+    if not _matches(anchors[0], words):
+        return False
+    matched = sum(_matches(anchor, words) for anchor in anchors)
+    return matched * 3 >= len(anchors) * 2
 
 
 def _plain_preview(evidence: dict[str, Any], max_chars: int) -> dict[str, Any] | None:
@@ -64,6 +85,8 @@ def prepare_source_preview(query: str, articles: Iterable[dict[str, Any]],
         return None
     excerpt = evidence["excerpt"]
     title, url = evidence["title"], evidence["source_url"]
+    if not _covers_question_terms(query, title, excerpt):
+        return None
     attribution, license_name = evidence["attribution"], evidence["license"]
     # The selector is a locator, not a trusted narrator. Validate the exact
     # quote against the supplied record before allowing a preview.
@@ -92,6 +115,8 @@ def prepare_indexed_source_preview(query: str, path: Path,
         return None
     preview = _plain_preview(evidence, max_chars)
     if preview is None or not isinstance(evidence.get("id"), str):
+        return None
+    if not _covers_question_terms(query, evidence["title"], evidence["excerpt"]):
         return None
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         row = db.execute("SELECT metadata FROM article WHERE id=?", (evidence["id"],)).fetchone()
