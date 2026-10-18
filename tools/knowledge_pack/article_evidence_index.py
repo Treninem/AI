@@ -61,6 +61,7 @@ def build_index(path: Path, articles: Iterable[dict[str, Any]]) -> int:
                 CREATE TABLE title_term (term TEXT NOT NULL, article_id TEXT NOT NULL);
                 CREATE INDEX title_term_lookup ON title_term(term, article_id);
                 CREATE TABLE sentence (article_id TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL);
+                CREATE INDEX sentence_article_kind_lookup ON sentence(article_id, kind);
                 CREATE VIRTUAL TABLE sentence_fts USING fts5(terms, content='');
                 """)
                 for article in articles:

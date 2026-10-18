@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -22,6 +24,14 @@ class ArticleEvidenceIndexTests(unittest.TestCase):
                 {"id": "water", "title": "Вода", "passages": ["Вода — вещество."]},
             ]
             self.assertEqual(2, build_index(path, articles))
+            with closing(sqlite3.connect(path)) as db:
+                plan = db.execute(
+                    "EXPLAIN QUERY PLAN SELECT 1 FROM sentence "
+                    "WHERE article_id=? AND kind='passage' "
+                    "AND instr(content, ?) > 0 LIMIT 1",
+                    ("mars", "Фобос"),
+                ).fetchall()
+                self.assertTrue(any("sentence_article_kind_lookup" in row[-1] for row in plan))
             answer = select_indexed_evidence("Какие естественные спутники Марса?", path)
             self.assertIsNotNone(answer)
             self.assertIn("Фобос", answer["excerpt"])
