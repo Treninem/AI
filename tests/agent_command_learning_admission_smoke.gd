@@ -35,6 +35,22 @@ class FakeAI:
 			return {"ok": true, "content": "Готово"}
 		return {"ok": true, "content": '{"tool":"fixture_action","args":{}}'}
 
+class FakeCognition:
+	extends CognitionLayer
+	var plans := 0
+	func make_plan(task: String, _skills: Array, _failures: Array) -> Dictionary:
+		plans += 1
+		return {"objective": task, "steps": []}
+
+class FakeTeam:
+	extends SpecialistTeam
+	var consultations := 0
+	func consult(_task: String, _context: Dictionary = {}) -> Dictionary:
+		consultations += 1
+		return {}
+	func synthesize(_task: String, _opinions: Dictionary) -> Dictionary:
+		return {"ok": false}
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -50,13 +66,23 @@ func _run() -> void:
 		if not agent._is_direct_conversation(question):
 			_fail("How-to question routed as a PC action: " + question)
 			return
+	for compound in ["Закрой окно и перенеси файл", "Покажи экран, потом закрой окно", "Закрой окно, открой другое", "Закрой окно?"]:
+		if agent._is_single_step_pc_command(compound):
+			_fail("Compound or ambiguous command skipped planning: " + compound)
+			return
 	var memory := FakeMemory.new()
 	var ai := FakeAI.new()
 	var evidence := FakeExperience.new()
+	var planning := FakeCognition.new()
+	var specialists := FakeTeam.new()
 	agent.experience.free()
 	agent.experience = evidence
-	agent.enable_planning = false
-	agent.enable_specialist_team = false
+	agent.cognition.free()
+	agent.cognition = planning
+	agent.team.free()
+	agent.team = specialists
+	agent.enable_planning = true
+	agent.enable_specialist_team = true
 	agent.enable_dream_cycle = false
 	agent.enable_self_check = true
 	agent.enable_skill_learning = true
@@ -65,13 +91,21 @@ func _run() -> void:
 	agent.setup(ai, memory, tools)
 	tools.register_tool("fixture_action", "Synthetic failed action", {}, func(_args): return {"ok": false, "error": "synthetic failure"})
 	var answer := await agent.run_task("Закрой тестовое окно")
-	if not answer.begins_with("Не удалось подтвердить выполнение") or ai.calls != 2 or evidence.admitted != 0:
+	if not answer.begins_with("Не удалось подтвердить выполнение") or ai.calls != 2 or evidence.admitted != 0 or planning.plans != 0:
 		_fail("Failed action was reported as complete or admitted as a skill")
 		return
 	tools.register_tool("fixture_action", "Synthetic successful action", {}, func(_args): return {"ok": true, "verified": true})
 	var success := await agent.run_task("Закрой тестовое окно")
 	if success != "Готово" or evidence.admitted != 0:
 		_fail("Successful action answer regressed or self-confidence admitted a skill")
+		return
+	var screen_answer := await agent.run_task("Покажи экран")
+	if screen_answer != "Готово" or planning.plans != 0 or specialists.consultations != 0:
+		_fail("Single screen command invoked the planner or specialist model")
+		return
+	var compound_answer := await agent.run_task("Закрой окно и покажи экран")
+	if compound_answer != "Готово" or planning.plans != 1 or specialists.consultations != 1:
+		_fail("Compound screen command bypassed planning")
 		return
 	agent.free()
 	memory.free()

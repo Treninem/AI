@@ -89,11 +89,12 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 	# relevant local memory; action-oriented requests continue through all gates.
 	if _is_direct_conversation(task):
 		return await _run_direct_conversation(task, conversation_context, execution_guard)
+	var single_pc_command := _is_single_step_pc_command(task)
 	var useful_skills := experience.relevant_skills(task, OwnerResourcePolicy.count(experience.skills.size(), "agent_skill_items"))
 	var recent_failures := experience.recent_failures(OwnerResourcePolicy.count(experience.failures.size(), "agent_failure_items"))
 	var specialist_context: Dictionary = {}
 	var specialist_plan: Dictionary = {}
-	if enable_specialist_team and _needs_specialists(task):
+	if enable_specialist_team and not single_pc_command and _needs_specialists(task):
 		guard_reason = _execution_guard_reason(execution_guard, "before_specialists", {})
 		if not guard_reason.is_empty():
 			return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -112,7 +113,7 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 	var plan: Dictionary = {"objective": task, "steps": []}
 	if specialist_plan.get("ok", false):
 		plan = specialist_plan
-	elif enable_planning:
+	elif enable_planning and not single_pc_command:
 		guard_reason = _execution_guard_reason(execution_guard, "before_planning", {})
 		if not guard_reason.is_empty():
 			return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -372,6 +373,21 @@ func _is_direct_conversation(task: String) -> bool:
 		if q.contains(marker):
 			return false
 	return true
+
+func _is_single_step_pc_command(task: String) -> bool:
+	var q := task.to_lower().strip_edges()
+	if q.is_empty() or q.length() > 120 or q.contains("\n") or q.contains("?"):
+		return false
+	for separator in [" и ", " затем ", " потом ", " после ", ";", "->"]:
+		if q.contains(separator):
+			return false
+	q = q.trim_prefix("пожалуйста, ").trim_prefix("пожалуйста ")
+	if q.contains(",") or q.contains(". ") or q.contains("\t"):
+		return false
+	for verb in ["закрой", "выключи", "включи", "сверни", "разверни", "переключи", "переключись", "скопируй", "вставь", "введи", "напечатай", "перемести", "перенеси", "переименуй", "сохрани", "проверь", "выдели", "останови"]:
+		if q.begins_with(verb + " "):
+			return true
+	return q.begins_with("покажи экран") or q.begins_with("покажи окно") or q.begins_with("покажи открытые окна")
 
 func _complete_tool_args(task: String, tool_name: String, original_args: Dictionary) -> Dictionary:
 	var args := original_args.duplicate(true)
