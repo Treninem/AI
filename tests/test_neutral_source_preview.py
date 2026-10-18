@@ -65,6 +65,19 @@ class SourcePreviewTests(unittest.TestCase):
         self.assertEqual("unknown", preview["verification"])
         self.assertIn("запаха", preview["excerpt_plain_text"])
 
+    def test_qualifier_stays_with_its_noun_in_source_quote(self) -> None:
+        mars = {"title": "Марс", "source_url": "https://example.org/mars",
+                "attribution": "Public test source", "license": "Public-domain test",
+                "passages": ["Разломы привели к эрозии вследствие высвобождения "
+                             "подземных вод и затоплению жидкой лавой."]}
+        question = "Почему на Марсе есть жидкая вода?"
+        self.assertIsNone(prepare_source_preview(question, [mars]))
+        mars["passages"] = ["Жидкая вода на Марсе может существовать "
+                            "временно вследствие высокого содержания солей."]
+        preview = prepare_source_preview(question, [mars])
+        self.assertIsNotNone(preview)
+        self.assertEqual("unknown", preview["verification"])
+
     def test_indexed_quote_is_checked_against_read_only_source_row(self) -> None:
         article = {"id": "mars-public", "title": "Марс", "source_url": "https://example.org/mars",
                    "attribution": "Public source", "license": "Public-domain test",

@@ -17,11 +17,28 @@ from urllib.parse import urlsplit
 
 from .article_evidence_index import select_indexed_evidence
 from .select_article_evidence import (
-    _ASSERTION_FILLER, _anchors, _matches, _words, select_evidence,
+    _ASSERTION_FILLER, _anchors, _matches, _related, _words, select_evidence,
 )
 
 
 NOTICE = "Найден фрагмент источника. Он может не подтверждать формулировку вопроса."
+
+
+def _keeps_qualified_nouns_together(anchors: list[str], words: list[str]) -> bool:
+    """Avoid binding a question's adjective to a different source noun.
+
+    This is a narrow relevance check, not a grammar parser or truth verifier.
+    A quoted phrase may inflect, but its qualifier and noun must stay adjacent.
+    """
+    adjective_endings = ("ая", "яя", "ое", "ее", "ый", "ий", "ой", "ые", "ие",
+                         "ого", "его", "ому", "ему", "ую", "юю", "ых", "их")
+    for qualifier, noun in zip(anchors, anchors[1:]):
+        if not qualifier.endswith(adjective_endings) or noun.endswith(adjective_endings):
+            continue
+        if not any(_related(qualifier, word) and _related(noun, words[index + 1])
+                   for index, word in enumerate(words[:-1])):
+            return False
+    return True
 
 
 def _covers_question_terms(query: str, title: str, excerpt: str) -> bool:
@@ -40,7 +57,7 @@ def _covers_question_terms(query: str, title: str, excerpt: str) -> bool:
     if not _matches(anchors[0], words):
         return False
     matched = sum(_matches(anchor, words) for anchor in anchors)
-    return matched * 3 >= len(anchors) * 2
+    return matched * 3 >= len(anchors) * 2 and _keeps_qualified_nouns_together(anchors, words)
 
 
 def _plain_preview(evidence: dict[str, Any], max_chars: int) -> dict[str, Any] | None:
