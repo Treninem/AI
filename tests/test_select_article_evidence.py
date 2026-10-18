@@ -44,10 +44,11 @@ class EvidenceTests(unittest.TestCase):
 
     def test_numeric_infobox_and_fabricated_claim(self) -> None:
         articles = [{"title": "Вода", "passages": ["Вода — химическое вещество."],
-                     "infobox_facts": [{"field": "Температура кипения", "value": "99,974 °C"}]}]
+                     "infobox_facts": [{"field": "темп. кипения", "value": "373,1 K; 99,974"}]}]
         fact = MODULE.select_evidence("Какая температура кипения воды?", articles)
         self.assertIsNotNone(fact)
         self.assertEqual("infobox", fact["kind"])
+        self.assertIn("99,974", fact["excerpt"])
         self.assertIsNone(MODULE.select_evidence("Вода кипела на Нептуне в 2099 году?", articles))
         self.assertIsNone(MODULE.select_evidence("Были ли люди на Нептуне в 2099 году?", articles))
         self.assertIsNone(MODULE.select_evidence("Вода содержит водород в 2099 году?", articles))
@@ -58,6 +59,15 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNone(MODULE.select_evidence("Какая плотность и температура льда?", [article]))
         self.assertIsNone(MODULE.select_evidence("Лёд не имеет плотности и температуры?", [article]))
         self.assertFalse(MODULE._related("вода", "водород"))
+
+    def test_comparative_direction_does_not_flip(self) -> None:
+        articles = [{"title": "Лёд", "passages": [
+            "Этот лёд более плотный, чем жидкая вода.",
+            "Обычный лёд меньше по плотности, чем жидкая вода."]}]
+        result = MODULE.select_evidence("Почему лёд менее плотный, чем жидкая вода?", articles)
+        self.assertIsNotNone(result)
+        self.assertIn("меньше", result["excerpt"])
+        self.assertNotIn("более", result["excerpt"])
         with self.assertRaises(ValueError):
             MODULE.select_evidence("test", [], max_chars=80)
 

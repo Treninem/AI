@@ -16,6 +16,9 @@ _STOP = {"почему", "какие", "какой", "какая", "какое",
          "при", "для", "или", "что", "как", "где", "когда", "сколько", "его", "она",
          "оно", "они", "был", "была", "были", "будет", "можно", "также"}
 _NAV = ("примечания", "ссылки", "литература", "см. также", "библиография")
+_LESS = {"менее", "меньше", "меньшей", "меньшую", "ниже", "низкая", "низкой"}
+_MORE = {"более", "больше", "большей", "большую", "выше", "высокая", "высокой"}
+_MEASURE = {"температура", "плотность", "масса", "длина", "высота", "скорость"}
 
 
 def _words(value: str) -> list[str]:
@@ -24,6 +27,8 @@ def _words(value: str) -> list[str]:
 
 def _related(left: str, right: str) -> bool:
     if left == right:
+        return True
+    if (left in _LESS and right in _LESS) or (left in _MORE and right in _MORE):
         return True
     # Common final case vowels allow Марс/Марса and вода/воды while an exact
     # stem comparison keeps вода distinct from водород.
@@ -35,6 +40,10 @@ def _related(left: str, right: str) -> bool:
         return word
     if stem(left) == stem(right):
         return True
+    if len(left) >= 6 and len(right) >= 6 and left[:4] == right[:4]:
+        adjective_endings = ("ая", "ой", "ый", "ий", "ое", "ого", "ому")
+        if left.endswith(adjective_endings) and right.endswith(adjective_endings):
+            return True
     # A five-letter shared prefix handles common inflections without matching
     # short false friends such as вода and водород.
     return len(left) >= 5 and len(right) >= 5 and left[:5] == right[:5]
@@ -74,7 +83,7 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
     query_words = _words(query)
     if not query_words:
         return None
-    best: tuple[tuple[int, int, int], dict[str, Any]] | None = None
+    best: tuple[tuple[int, int, int, int], dict[str, Any]] | None = None
     for article in articles:
         title = article.get("title")
         if not isinstance(title, str) or not _title_in_query(title, query_words):
@@ -85,6 +94,9 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
         required = max(2, min(3, len(anchors)))
         numeric_anchors = {w for w in anchors if w.isdecimal()}
         negated_query = "не" in query_words
+        asks_less = any(w in _LESS for w in query_words)
+        asks_more = any(w in _MORE for w in query_words)
+        asks_measurement = any(_matches(m, query_words) for m in _MEASURE)
         candidates: list[tuple[str, str]] = []
         for passage in article.get("passages", []):
             if not isinstance(passage, str):
@@ -99,12 +111,19 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                 continue
             if negated_query and "не" not in _words(snippet):
                 continue
-            matched, numeric = _score(snippet, anchors)
+            snippet_words = _words(snippet)
+            if (asks_less and any(w in _MORE for w in snippet_words)) or (
+                asks_more and any(w in _LESS for w in snippet_words)
+            ):
+                continue
+            score_text = re.sub(r"^темп\.", "температура", snippet, flags=re.I) if kind == "infobox" else snippet
+            matched, numeric = _score(score_text, anchors)
             if matched < required or (numeric_anchors and numeric != len(numeric_anchors)):
                 continue
             # Prefer answer-dense, short excerpts; a title match alone never
             # scores as evidence. Ties retain input order for reproducibility.
-            ranking = (matched, numeric, -len(snippet))
+            measurement_fact = int(asks_measurement and kind == "infobox" and any(c.isdigit() for c in snippet))
+            ranking = (matched, numeric, measurement_fact, -len(snippet))
             if best is None or ranking > best[0]:
                 best = (ranking, {
                     "id": article.get("id"), "title": title,
