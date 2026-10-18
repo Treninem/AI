@@ -129,6 +129,18 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNotNone(MODULE.select_evidence("Марс четвёртая планета от Солнца?", [mars]))
         self.assertIsNone(MODULE.select_evidence("Марс седьмая планета от Солнца?", [mars]))
 
+    def test_solar_distance_paraphrases_keep_true_rank(self) -> None:
+        jupiter = {"title": "Юпитер", "passages": [
+            "Юпитер — самая большая планета Солнечной системы, пятая по отдалённости от Солнца.",
+        ]}
+        saturn = {"title": "Сатурн", "passages": [
+            "Сатурн — шестая планета по удалённости от Солнца и вторая по размерам планета.",
+        ]}
+        self.assertIsNotNone(MODULE.select_evidence("Юпитер пятая планета от Солнца?", [jupiter]))
+        self.assertIsNone(MODULE.select_evidence("Юпитер четвёртая планета от Солнца?", [jupiter]))
+        self.assertIsNotNone(MODULE.select_evidence("Сатурн шестая планета от Солнца?", [saturn]))
+        self.assertIsNone(MODULE.select_evidence("Сатурн вторая планета от Солнца?", [saturn]))
+
     def test_positive_possession_rejects_explicit_negation(self) -> None:
         venus = {"title": "Венера", "passages": ["Венера не имеет естественных спутников."]}
         self.assertIsNone(MODULE.select_evidence("Венера имеет естественные спутники?", [venus]))
