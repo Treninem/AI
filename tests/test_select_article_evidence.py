@@ -122,6 +122,18 @@ class EvidenceTests(unittest.TestCase):
         ]}
         self.assertIsNone(MODULE.select_evidence("Марс имеет один естественный спутник?", [article]))
 
+    def test_solar_distance_ordinal_does_not_take_size_ordinal(self) -> None:
+        mars = {"title": "Марс", "passages": [
+            "Марс — четвёртая по удалённости от Солнца и седьмая по размеру планета.",
+        ]}
+        self.assertIsNotNone(MODULE.select_evidence("Марс четвёртая планета от Солнца?", [mars]))
+        self.assertIsNone(MODULE.select_evidence("Марс седьмая планета от Солнца?", [mars]))
+
+    def test_positive_possession_rejects_explicit_negation(self) -> None:
+        venus = {"title": "Венера", "passages": ["Венера не имеет естественных спутников."]}
+        self.assertIsNone(MODULE.select_evidence("Венера имеет естественные спутники?", [venus]))
+        self.assertIsNotNone(MODULE.select_evidence("Венера не имеет естественных спутников?", [venus]))
+
     def test_rejects_count_mismatch_and_reversed_relation(self) -> None:
         articles = [
             {"title": "Марс", "passages": ["Марс имеет два естественных спутника: Фобос и Деймос."]},

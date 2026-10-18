@@ -32,6 +32,9 @@ _EXTREME_PRESSURE = re.compile(r"(?:высок|низк)[а-я]*\s+давлен"
 _CAUSE = re.compile(r"(?:из-за|вследствие|благодаря|по причине|обусловлен[а-я]*|"
                     r"привод[а-я]*\s+к|объясня[а-я]*|связан[а-я]*\s+с)", re.I)
 _NEGATED_RELATION = re.compile(r"\b(?:без|не)\s+(?:выдел|поглощ|производ|превращ|увелич|уменьш)[а-я]*", re.I)
+_NEGATED_POSSESSION = re.compile(r"\bне\s+име[а-я]*", re.I)
+_SOLAR_DISTANCE_ORDINAL = re.compile(r"\b([а-я]+)\s+по\s+удаленности\s+от\s+солнц[а-я]*", re.I)
+_ORDINAL_ROOTS = ("перв", "втор", "треть", "четверт", "пят", "шест", "седьм", "восьм", "девят", "десят")
 
 
 def _words(value: str) -> list[str]:
@@ -108,6 +111,18 @@ def _supports_gas_relation(query_words: list[str], snippet_words: list[str]) -> 
     return False
 
 
+def _supports_solar_distance_ordinal(query_words: list[str], snippet: str) -> bool:
+    """Do not confuse a planet's distance rank with its size rank."""
+    if not (_matches("планета", query_words) and _matches("солнце", query_words)):
+        return True
+    requested = next((root for root in _ORDINAL_ROOTS
+                      if any(word.startswith(root) for word in query_words)), "")
+    if not requested:
+        return True
+    match = _SOLAR_DISTANCE_ORDINAL.search(snippet.casefold().replace("ё", "е"))
+    return bool(match and match.group(1).startswith(requested))
+
+
 def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                     max_chars: int = 700) -> dict[str, Any] | None:
     """Select one short source excerpt only when explicit query terms support it.
@@ -166,6 +181,8 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                 continue
             if not negated_query and _NEGATED_RELATION.search(snippet):
                 continue
+            if not negated_query and _NEGATED_POSSESSION.search(snippet):
+                continue
             if _EXTREME_PRESSURE.search(snippet) and not any(w.startswith("давлен") for w in query_words):
                 continue
             if asks_temperature and not (any(char.isdigit() for char in snippet) and
@@ -177,6 +194,8 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                 continue
             snippet_words = _words(snippet)
             if not _supports_gas_relation(query_words, snippet_words):
+                continue
+            if not _supports_solar_distance_ordinal(query_words, snippet):
                 continue
             if query_counts and not query_counts.issubset({_COUNTS[w] for w in snippet_words if w in _COUNTS}):
                 continue
