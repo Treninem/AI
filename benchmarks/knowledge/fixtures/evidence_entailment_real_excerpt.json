@@ -1,0 +1,71 @@
+{
+  "source_note": "Short excerpts from the verified public Russian Wikipedia Knowledge archive; manually labeled questions are an offline diagnostic, not production truth data.",
+  "articles": [
+    {
+      "title": "Венера",
+      "source_url": "https://ru.wikipedia.org/?curid=806&oldid=154480309",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Russian Wikipedia contributors",
+      "passages": [
+        "Венера не имеет естественных спутников.",
+        "Она имеет самый длинный период вращения вокруг своей оси (около 243 земных суток, в среднем ) среди всех планет Солнечной системы и вращается в направлении, противоположном направлению вращения большинства планет."
+      ]
+    },
+    {
+      "title": "Сатурн",
+      "source_url": "https://ru.wikipedia.org/wiki/Сатурн",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Russian Wikipedia contributors",
+      "passages": [
+        "В основном Сатурн состоит из водорода, с примесями гелия и следами воды, метана, аммиака и тяжёлых элементов."
+      ]
+    },
+    {
+      "title": "Россия",
+      "source_url": "https://ru.wikipedia.org/?curid=107&oldid=154786399",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Russian Wikipedia contributors",
+      "passages": [
+        "Россия — государство в Восточной Европе и Северной Азии.",
+        "К Восточной Европе — физико-географически Россию (в Европе — только часть), Украину, Беларусь, Казахстан (в Европе — только часть), Молдову."
+      ]
+    },
+    {
+      "title": "Вода",
+      "source_url": "https://ru.wikipedia.org/?curid=377&oldid=154742311",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Russian Wikipedia contributors",
+      "passages": [
+        "При нормальных условиях вода представляет собой прозрачную жидкость, не имеющую цвета (при малой толщине слоя), запаха и вкуса.",
+        "При нормальных условиях очень чистая вода или Чистая вода имеет низкую электропроводность, так как слабо диссоциирована на ионы и концентрация протонов (точнее, ионов гидроксония H3O+) и гидроксильных ионов OH− составляет и представляет собой хороший изолятор."
+      ]
+    },
+    {
+      "title": "Марс",
+      "source_url": "https://ru.wikipedia.org/?curid=834&oldid=154425011",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Russian Wikipedia contributors",
+      "passages": ["Марс имеет два естественных спутника: Фобос и Деймос."]
+    },
+    {
+      "title": "Юпитер",
+      "source_url": "https://ru.wikipedia.org/wiki/Юпитер",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Russian Wikipedia contributors",
+      "passages": ["Наряду с Сатурном Юпитер классифицируется как газовый гигант."]
+    }
+  ],
+  "cases": [
+    {"id": "venus_same_rotation", "query": "Венера вращается в том же направлении, что большинство планет?", "supports": false},
+    {"id": "venus_opposite_rotation", "query": "Венера вращается в противоположном направлении относительно большинства планет?", "supports": true},
+    {"id": "venus_has_moons", "query": "Венера имеет естественные спутники?", "supports": false},
+    {"id": "saturn_hydrogen", "query": "Сатурн состоит в основном из водорода?", "supports": true},
+    {"id": "saturn_oxygen", "query": "Сатурн состоит в основном из кислорода?", "supports": false},
+    {"id": "russia_europe_asia", "query": "Россия находится в Восточной Европе и Северной Азии?", "supports": true},
+    {"id": "russia_only_europe", "query": "Россия находится только в Восточной Европе?", "supports": false},
+    {"id": "water_has_odor", "query": "Вода при нормальных условиях имеет запах?", "supports": false},
+    {"id": "water_no_odor", "query": "Вода при нормальных условиях не имеет запаха?", "supports": true},
+    {"id": "mars_gas_giant", "query": "Марс является газовым гигантом?", "supports": false},
+    {"id": "jupiter_gas_giant", "query": "Юпитер является газовым гигантом?", "supports": true}
+  ]
+}
