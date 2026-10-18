@@ -384,7 +384,9 @@ func _is_single_step_pc_command(task: String) -> bool:
 	q = q.trim_prefix("пожалуйста, ").trim_prefix("пожалуйста ")
 	if q.contains(",") or q.contains(". ") or q.contains("\t"):
 		return false
-	for verb in ["закрой", "выключи", "включи", "сверни", "разверни", "переключи", "переключись", "скопируй", "вставь", "введи", "напечатай", "перемести", "перенеси", "переименуй", "сохрани", "проверь", "выдели", "останови"]:
+	# Only reversible window navigation may omit model planning. Commands that
+	# can discard work or change files keep the full guarded orchestration.
+	for verb in ["сверни", "разверни", "переключи", "переключись"]:
 		if q.begins_with(verb + " "):
 			return true
 	return q.begins_with("покажи экран") or q.begins_with("покажи окно") or q.begins_with("покажи открытые окна")

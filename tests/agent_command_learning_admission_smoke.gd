@@ -66,7 +66,7 @@ func _run() -> void:
 		if not agent._is_direct_conversation(question):
 			_fail("How-to question routed as a PC action: " + question)
 			return
-	for compound in ["Закрой окно и перенеси файл", "Покажи экран, потом закрой окно", "Закрой окно, открой другое", "Закрой окно?"]:
+	for compound in ["Закрой окно", "Перенеси файл", "Закрой окно и перенеси файл", "Покажи экран, потом закрой окно", "Закрой окно, открой другое", "Закрой окно?"]:
 		if agent._is_single_step_pc_command(compound):
 			_fail("Compound or ambiguous command skipped planning: " + compound)
 			return
@@ -91,7 +91,7 @@ func _run() -> void:
 	agent.setup(ai, memory, tools)
 	tools.register_tool("fixture_action", "Synthetic failed action", {}, func(_args): return {"ok": false, "error": "synthetic failure"})
 	var answer := await agent.run_task("Закрой тестовое окно")
-	if not answer.begins_with("Не удалось подтвердить выполнение") or ai.calls != 2 or evidence.admitted != 0 or planning.plans != 0:
+	if not answer.begins_with("Не удалось подтвердить выполнение") or ai.calls != 2 or evidence.admitted != 0 or planning.plans != 1:
 		_fail("Failed action was reported as complete or admitted as a skill")
 		return
 	tools.register_tool("fixture_action", "Synthetic successful action", {}, func(_args): return {"ok": true, "verified": true})
@@ -99,12 +99,19 @@ func _run() -> void:
 	if success != "Готово" or evidence.admitted != 0:
 		_fail("Successful action answer regressed or self-confidence admitted a skill")
 		return
+	if planning.plans != 2:
+		_fail("Window close skipped safety planning")
+		return
+	var minimize_answer := await agent.run_task("Сверни окно")
+	if minimize_answer != "Готово" or planning.plans != 2:
+		_fail("Reversible window command invoked the planner")
+		return
 	var screen_answer := await agent.run_task("Покажи экран")
-	if screen_answer != "Готово" or planning.plans != 0 or specialists.consultations != 0:
+	if screen_answer != "Готово" or planning.plans != 2 or specialists.consultations != 0:
 		_fail("Single screen command invoked the planner or specialist model")
 		return
 	var compound_answer := await agent.run_task("Закрой окно и покажи экран")
-	if compound_answer != "Готово" or planning.plans != 1 or specialists.consultations != 1:
+	if compound_answer != "Готово" or planning.plans != 3 or specialists.consultations != 1:
 		_fail("Compound screen command bypassed planning")
 		return
 	agent.free()
