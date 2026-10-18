@@ -14,11 +14,21 @@ _WORD = re.compile(r"[а-яёa-z0-9]+", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])")
 _STOP = {"почему", "какие", "какой", "какая", "какое", "есть", "ли", "это", "чем",
          "при", "для", "или", "что", "как", "где", "когда", "сколько", "его", "она",
-         "оно", "они", "был", "была", "были", "будет", "можно", "также"}
+         "оно", "они", "был", "была", "были", "будет", "можно", "также",
+         "назови", "одним", "предложением"}
 _NAV = ("примечания", "ссылки", "литература", "см. также", "библиография")
 _LESS = {"менее", "меньше", "меньшей", "меньшую", "ниже", "низкая", "низкой"}
 _MORE = {"более", "больше", "большей", "большую", "выше", "высокая", "высокой"}
 _MEASURE = {"температура", "плотность", "масса", "длина", "высота", "скорость"}
+_COUNTS = {
+    "один": 1, "одна": 1, "одно": 1, "одного": 1,
+    "два": 2, "две": 2, "двух": 2,
+    "три": 3, "трех": 3, "трёх": 3,
+    "четыре": 4, "четырех": 4, "четырёх": 4,
+    "пять": 5, "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10,
+}
+_RELATION_VERBS = ("поглощ", "выдел", "производ", "превращ", "увелич", "уменьш")
+_EXTREME_PRESSURE = re.compile(r"(?:высок|низк)[а-я]*\s+давлен", re.I)
 
 
 def _words(value: str) -> list[str]:
@@ -83,6 +93,11 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
     query_words = _words(query)
     if not query_words:
         return None
+    # A token-overlap selector cannot prove who absorbs and who emits when a
+    # question asserts two relations. Keep this case for a future verifier.
+    if sum(any(word.startswith(root) for word in query_words) for root in _RELATION_VERBS) >= 2:
+        return None
+    query_counts = {_COUNTS[word] for word in query_words if word in _COUNTS}
     best: tuple[tuple[int, int, int, int], dict[str, Any]] | None = None
     for article in articles:
         title = article.get("title")
@@ -97,6 +112,7 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
         asks_less = any(w in _LESS for w in query_words)
         asks_more = any(w in _MORE for w in query_words)
         asks_measurement = any(_matches(m, query_words) for m in _MEASURE)
+        asks_temperature = _matches("температура", query_words)
         candidates: list[tuple[str, str]] = []
         for passage in article.get("passages", []):
             if not isinstance(passage, str):
@@ -111,7 +127,18 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                 continue
             if negated_query and "не" not in _words(snippet):
                 continue
+            if _EXTREME_PRESSURE.search(snippet) and not any(w.startswith("давлен") for w in query_words):
+                continue
+            if asks_temperature and not (any(char.isdigit() for char in snippet) and
+                                         ("°" in snippet or re.search(r"\bK\b", snippet))):
+                continue
+            if asks_temperature and kind == "passage" and len(re.findall(r"\d+(?:[.,]\d+)?", snippet)) > 2:
+                # A flattened table with many values has lost row/column
+                # alignment, so no single temperature is safely attributable.
+                continue
             snippet_words = _words(snippet)
+            if query_counts and not query_counts.issubset({_COUNTS[w] for w in snippet_words if w in _COUNTS}):
+                continue
             if (asks_less and any(w in _MORE for w in snippet_words)) or (
                 asks_more and any(w in _LESS for w in snippet_words)
             ):

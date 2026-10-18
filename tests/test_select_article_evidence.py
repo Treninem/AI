@@ -68,6 +68,25 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertIn("меньше", result["excerpt"])
         self.assertNotIn("более", result["excerpt"])
+
+    def test_rejects_count_mismatch_and_reversed_relation(self) -> None:
+        articles = [
+            {"title": "Марс", "passages": ["Марс имеет два естественных спутника: Фобос и Деймос."]},
+            {"title": "Фотосинтез", "passages": [
+                "При фотосинтезе растения поглощают углекислый газ и выделяют кислород."]},
+        ]
+        self.assertIsNone(MODULE.select_evidence("Марс имеет три естественных спутника?", articles))
+        self.assertIsNone(MODULE.select_evidence(
+            "При фотосинтезе поглощается кислород и выделяется углекислый газ?", articles))
+
+    def test_rejects_unasked_extreme_pressure_and_answerless_temperature(self) -> None:
+        ice = {"title": "Лёд", "passages": [
+            "Его плотность больше, чем у воды, но он наименее плотный из разновидностей льда в зоне высоких давлений."]}
+        water = {"title": "Вода", "passages": [
+            "При давлении 760 мм рт. ст. температура кипения воды меняется.",
+            "Температура кипения воды, °C: 0,987 атм 99,63; 1 атм 100; 2 атм 120."]}
+        self.assertIsNone(MODULE.select_evidence("Почему лёд более плотный, чем жидкая вода?", [ice]))
+        self.assertIsNone(MODULE.select_evidence("Какая температура кипения воды?", [water]))
         with self.assertRaises(ValueError):
             MODULE.select_evidence("test", [], max_chars=80)
 
