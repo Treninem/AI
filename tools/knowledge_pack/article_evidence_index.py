@@ -14,7 +14,9 @@ import tempfile
 from contextlib import closing
 from typing import Any, Iterable
 
-from tools.knowledge_pack.select_article_evidence import _LESS, _MORE, _SENTENCE, _anchors, _words, select_evidence
+from tools.knowledge_pack.select_article_evidence import (
+    _LESS, _MORE, _SENTENCE, _anchors, _title_in_query, _words, select_evidence,
+)
 
 
 _ENDINGS = ("ами", "ями", "ого", "ему", "а", "ы", "е", "у", "и", "я")
@@ -105,7 +107,8 @@ def select_indexed_evidence(query: str, path: Path, max_candidates: int = 16,
     path = Path(path).resolve()
     if not path.is_file():
         raise FileNotFoundError(path)
-    terms = sorted({_key(w) for w in _words(query) if len(w) >= 3})
+    query_words = _words(query)
+    terms = sorted({_key(w) for w in query_words if len(w) >= 3})
     if not terms:
         return None
     placeholders = ",".join("?" for _ in terms)
@@ -118,18 +121,26 @@ def select_indexed_evidence(query: str, path: Path, max_candidates: int = 16,
         WHERE sentence_fts MATCH ? AND s.article_id=? ORDER BY rank LIMIT ?"""
     candidates = []
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        for article_id, metadata in db.execute(sql, (*terms, max_candidates)):
+        for article_id, metadata in db.execute(sql, (*terms, max_candidates * 4)):
             article = json.loads(metadata)
+            if not _title_in_query(article["title"], query_words):
+                continue
             article["passages"], article["infobox_facts"] = [], []
-            anchors = _anchors(_words(query), article["title"])
+            anchors = _anchors(query_words, article["title"])
             sentence_terms = sorted(_term_keys(" ".join(anchors)))
             if not sentence_terms:
                 continue
             sentence_match = " OR ".join(f'"{term}"' for term in sentence_terms)
+            numeric_anchors = sorted({word for word in anchors if word.isdecimal()})
+            if numeric_anchors:
+                sentence_match = (f"({sentence_match}) AND " +
+                                  " AND ".join(f'"{word}"' for word in numeric_anchors))
             for kind, content in db.execute(sentence_sql, (sentence_match, article_id, max_sentences)):
                 if kind == "infobox":
                     article["infobox_facts"].append(json.loads(content))
                 else:
                     article["passages"].append(content)
             candidates.append(article)
+            if len(candidates) >= max_candidates:
+                break
     return select_evidence(query, candidates, max_chars=max_chars)
