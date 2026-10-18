@@ -32,7 +32,7 @@ def _key(word: str) -> str:
 def _term_keys(text: str) -> set[str]:
     keys: set[str] = set()
     for word in _words(text):
-        if len(word) < 3:
+        if len(word) < 3 and not word.isdecimal():
             continue
         keys.add(_key(word))
         if len(word) >= 5:
@@ -108,7 +108,7 @@ def select_indexed_evidence(query: str, path: Path, max_candidates: int = 16,
     if not path.is_file():
         raise FileNotFoundError(path)
     query_words = _words(query)
-    terms = sorted({_key(w) for w in query_words if len(w) >= 3})
+    terms = sorted({_key(w) for w in query_words if len(w) >= 3 or w.isdecimal()})
     if not terms:
         return None
     placeholders = ",".join("?" for _ in terms)

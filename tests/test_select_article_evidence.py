@@ -87,6 +87,41 @@ class EvidenceTests(unittest.TestCase):
         ]}
         self.assertIsNone(MODULE.select_evidence("Почему лёд менее плотный, чем жидкая вода?", [article]))
 
+    def test_positive_relation_rejects_explicit_absence(self) -> None:
+        absence = "Аноксигенный фотосинтез протекает без выделения кислорода."
+        positive = "При фотосинтезе растения выделяют кислород."
+        question = "При фотосинтезе выделяется кислород?"
+        self.assertIsNone(MODULE.select_evidence(question, [{"title": "Фотосинтез", "passages": [absence]}]))
+        result = MODULE.select_evidence(question, [{"title": "Фотосинтез", "passages": [absence, positive]}])
+        self.assertIsNotNone(result)
+        self.assertEqual(positive, result["excerpt"])
+
+    def test_short_numeric_qualifier_must_not_disappear(self) -> None:
+        water = {"title": "Вода", "passages": [
+            "Температура кипения воды при одной атмосфере составляет 100 °C.",
+        ]}
+        self.assertIsNone(MODULE.select_evidence(
+            "Температура кипения воды при 2 атмосферах равна 100 градусам?", [water]))
+
+    def test_gas_relation_keeps_the_verb_with_its_object(self) -> None:
+        article = {"title": "Фотосинтез", "passages": [
+            "При фотосинтезе растения поглощают углекислый газ и выделяют кислород.",
+        ]}
+        self.assertIsNotNone(MODULE.select_evidence(
+            "При фотосинтезе поглощается углекислый газ?", [article]))
+        self.assertIsNotNone(MODULE.select_evidence(
+            "При фотосинтезе выделяется кислород?", [article]))
+        self.assertIsNone(MODULE.select_evidence(
+            "При фотосинтезе поглощается кислород?", [article]))
+        self.assertIsNone(MODULE.select_evidence(
+            "При фотосинтезе выделяется углекислый газ?", [article]))
+
+    def test_count_is_not_incidental_to_an_unrelated_satellite(self) -> None:
+        article = {"title": "Марс", "passages": [
+            "Судя по снимку аппарата Марсианский разведывательный спутник, один из них имеет диаметр 10 метров.",
+        ]}
+        self.assertIsNone(MODULE.select_evidence("Марс имеет один естественный спутник?", [article]))
+
     def test_rejects_count_mismatch_and_reversed_relation(self) -> None:
         articles = [
             {"title": "Марс", "passages": ["Марс имеет два естественных спутника: Фобос и Деймос."]},

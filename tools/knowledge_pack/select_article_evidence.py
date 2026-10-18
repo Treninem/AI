@@ -31,6 +31,7 @@ _RELATION_VERBS = ("поглощ", "выдел", "производ", "превр
 _EXTREME_PRESSURE = re.compile(r"(?:высок|низк)[а-я]*\s+давлен", re.I)
 _CAUSE = re.compile(r"(?:из-за|вследствие|благодаря|по причине|обусловлен[а-я]*|"
                     r"привод[а-я]*\s+к|объясня[а-я]*|связан[а-я]*\s+с)", re.I)
+_NEGATED_RELATION = re.compile(r"\b(?:без|не)\s+(?:выдел|поглощ|производ|превращ|увелич|уменьш)[а-я]*", re.I)
 
 
 def _words(value: str) -> list[str]:
@@ -73,7 +74,7 @@ def _title_in_query(title: str, query_words: list[str]) -> bool:
 def _anchors(query_words: list[str], title: str) -> list[str]:
     title_words = _words(title)
     return list(dict.fromkeys(w for w in query_words if w not in _STOP
-                              and len(w) >= 3 and not _matches(w, title_words)))
+                              and (len(w) >= 3 or w.isdecimal()) and not _matches(w, title_words)))
 
 
 def _score(text: str, anchors: list[str]) -> tuple[int, int]:
@@ -81,6 +82,30 @@ def _score(text: str, anchors: list[str]) -> tuple[int, int]:
     matched = sum(_matches(anchor, words) for anchor in anchors)
     numeric = sum(anchor.isdecimal() and anchor in words for anchor in anchors)
     return matched, numeric
+
+
+def _supports_gas_relation(query_words: list[str], snippet_words: list[str]) -> bool:
+    """Keep absorb/emit attached to the named gas in one local clause."""
+    relation = next((root for root in ("поглощ", "выдел")
+                     if any(word.startswith(root) for word in query_words)), "")
+    gas = "углекисл" if any(word.startswith("углекисл") for word in query_words) else (
+        "кислород" if any(word.startswith("кислород") for word in query_words) else "")
+    if not relation or not gas:
+        return True
+    for index, word in enumerate(snippet_words):
+        if not word.startswith(relation):
+            continue
+        clause: list[str] = []
+        for next_word in snippet_words[index + 1:index + 8]:
+            if any(next_word.startswith(root) for root in _RELATION_VERBS):
+                break
+            clause.append(next_word)
+        if gas == "углекисл":
+            if any(w.startswith("углекисл") for w in clause) and any(w.startswith("газ") for w in clause):
+                return True
+        elif any(w.startswith("кислород") for w in clause):
+            return True
+    return False
 
 
 def select_evidence(query: str, articles: Iterable[dict[str, Any]],
@@ -139,6 +164,8 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                 continue
             if negated_query and "не" not in _words(snippet):
                 continue
+            if not negated_query and _NEGATED_RELATION.search(snippet):
+                continue
             if _EXTREME_PRESSURE.search(snippet) and not any(w.startswith("давлен") for w in query_words):
                 continue
             if asks_temperature and not (any(char.isdigit() for char in snippet) and
@@ -149,6 +176,8 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                 # alignment, so no single temperature is safely attributable.
                 continue
             snippet_words = _words(snippet)
+            if not _supports_gas_relation(query_words, snippet_words):
+                continue
             if query_counts and not query_counts.issubset({_COUNTS[w] for w in snippet_words if w in _COUNTS}):
                 continue
             if (asks_less and any(w in _MORE for w in snippet_words)) or (
@@ -158,6 +187,10 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
             score_text = re.sub(r"^темп\.", "температура", snippet, flags=re.I) if kind == "infobox" else snippet
             matched, numeric = _score(score_text, anchors)
             if matched < required or (numeric_anchors and numeric != len(numeric_anchors)):
+                continue
+            if query_counts and matched < len(anchors):
+                # A count next to a related noun is not proof that the count
+                # describes the relation asserted by the entire question.
                 continue
             # Prefer answer-dense, short excerpts; a title match alone never
             # scores as evidence. Ties retain input order for reproducibility.
