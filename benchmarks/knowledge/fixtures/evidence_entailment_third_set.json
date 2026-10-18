@@ -1,0 +1,39 @@
+{
+  "source_note": "Third independent public-source contrast set, labeled before running the candidate selector. Russian paraphrases of NOAA and NASA pages; no owner data.",
+  "articles": [
+    {
+      "title": "Солёная вода",
+      "source_url": "https://oceanservice.noaa.gov/education/dyw-pass-salt.html",
+      "license": "US government public information; Russian paraphrase",
+      "attribution": "NOAA Ocean Service",
+      "passages": [
+        "Солёная вода плотнее пресной воды, поэтому пресная вода плавает на поверхности солёной.",
+        "Когда солёная вода замерзает, соль остаётся в незамерзшей воде."
+      ]
+    },
+    {
+      "title": "Меркурий",
+      "source_url": "https://science.nasa.gov/mercury/facts/",
+      "license": "US government public information; Russian paraphrase",
+      "attribution": "NASA Science",
+      "passages": [
+        "Меркурий не имеет естественных спутников и колец.",
+        "Меркурий расположен ближе всех планет к Солнцу, но самая горячая планета — Венера."
+      ]
+    }
+  ],
+  "cases": [
+    {"id": "salt_more_dense", "query": "Солёная вода плотнее пресной воды?", "supports": true},
+    {"id": "salt_less_dense", "query": "Солёная вода менее плотная, чем пресная вода?", "supports": false},
+    {"id": "fresh_above_salt", "query": "Пресная вода плавает на поверхности солёной воды?", "supports": true},
+    {"id": "salt_above_fresh", "query": "Солёная вода плавает на поверхности пресной воды?", "supports": false},
+    {"id": "salt_remains_unfrozen", "query": "При замерзании солёной воды соль остаётся в незамерзшей воде?", "supports": true},
+    {"id": "salt_enters_ice", "query": "При замерзании солёной воды соль целиком входит в лёд?", "supports": false},
+    {"id": "mercury_no_moons", "query": "Меркурий не имеет естественных спутников?", "supports": true},
+    {"id": "mercury_has_moons", "query": "Меркурий имеет естественные спутники?", "supports": false},
+    {"id": "mercury_no_rings", "query": "Меркурий не имеет колец?", "supports": true},
+    {"id": "mercury_has_rings", "query": "Меркурий имеет кольца?", "supports": false},
+    {"id": "mercury_nearest_sun", "query": "Меркурий расположен ближе всех планет к Солнцу?", "supports": true},
+    {"id": "mercury_hottest", "query": "Меркурий самая горячая планета?", "supports": false}
+  ]
+}

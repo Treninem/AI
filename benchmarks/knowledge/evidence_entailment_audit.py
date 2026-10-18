@@ -39,8 +39,10 @@ def audit(fixture_path: Path = FIXTURE) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--enforce", action="store_true", help="fail on any mislabeled support decision")
+    parser.add_argument("--fixture", type=Path, default=FIXTURE,
+                        help="public labeled excerpt fixture; defaults to original diagnostic")
     args = parser.parse_args()
-    result = audit()
+    result = audit(args.fixture)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return int(args.enforce and bool(result["failures"]))
 

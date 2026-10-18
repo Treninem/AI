@@ -146,6 +146,37 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNone(MODULE.select_evidence("Венера имеет естественные спутники?", [venus]))
         self.assertIsNotNone(MODULE.select_evidence("Венера не имеет естественных спутников?", [venus]))
 
+    def test_short_assertion_needs_its_property_and_direction(self) -> None:
+        venus = {"title": "Венера", "passages": [
+            "Венера вращается в направлении, противоположном вращению большинства планет."]}
+        water = {"title": "Вода", "passages": [
+            "При нормальных условиях очень чистая вода имеет низкую электропроводность."]}
+        self.assertIsNone(MODULE.select_evidence(
+            "Венера вращается в том же направлении, что большинство планет?", [venus]))
+        self.assertIsNone(MODULE.select_evidence(
+            "Вода при нормальных условиях имеет запах?", [water]))
+
+    def test_exclusive_claim_abstains_without_semantic_proof(self) -> None:
+        russia = {"title": "Россия", "passages": [
+            "Россия — государство в Восточной Европе и Северной Азии.",
+            "В Европе находится только часть территории России."]}
+        self.assertIsNone(MODULE.select_evidence(
+            "Россия находится только в Восточной Европе?", [russia]))
+
+    def test_explicit_relation_polarity_must_match_source(self) -> None:
+        ice = {"title": "Лёд", "passages": [
+            "Обычный лёд менее плотен, чем жидкая вода, поэтому плавает на её поверхности."]}
+        water = {"title": "Вода", "passages": [
+            "При нормальных условиях очень чистая вода имеет низкую электропроводность."]}
+        self.assertIsNotNone(MODULE.select_evidence(
+            "Обычный лёд плавает на поверхности жидкой воды?", [ice]))
+        self.assertIsNone(MODULE.select_evidence("Обычный лёд тонет в жидкой воде?", [ice]))
+        self.assertIsNone(MODULE.select_evidence("Обычный лёд плотнее жидкой воды?", [ice]))
+        self.assertIsNotNone(MODULE.select_evidence(
+            "Очень чистая вода при нормальных условиях плохо проводит электричество?", [water]))
+        self.assertIsNone(MODULE.select_evidence(
+            "Очень чистая вода при нормальных условиях хорошо проводит электричество?", [water]))
+
     def test_rejects_count_mismatch_and_reversed_relation(self) -> None:
         articles = [
             {"title": "Марс", "passages": ["Марс имеет два естественных спутника: Фобос и Деймос."]},

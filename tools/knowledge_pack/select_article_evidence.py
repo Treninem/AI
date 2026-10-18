@@ -16,6 +16,25 @@ _STOP = {"почему", "какие", "какой", "какая", "какое",
          "при", "для", "или", "что", "как", "где", "когда", "сколько", "его", "она",
          "оно", "они", "был", "была", "были", "будет", "можно", "также",
          "назови", "одним", "предложением"}
+_ASSERTION_FILLER = {"имеет", "является", "находится"}
+_SAME_DIRECTION = re.compile(r"\b(?:том\s+же|одном|одинаковом)\s+направлен", re.I)
+_OPPOSITE_DIRECTION = re.compile(r"\bпротивоположн[а-я]*\s+направлен|"
+                                 r"\bнаправлен[а-я]*,?\s+противоположн", re.I)
+_POLARITY_PATTERNS = {
+    "density": {
+        "low": (r"\bменее\s+плот(?:н|ен)", r"\bменьш[а-я]*(?:\s+по)?\s+плотност"),
+        "high": (r"\bболее\s+плот(?:н|ен)", r"\bплотнее\b",
+                 r"\bбольш[а-я]*(?:\s+по)?\s+плотност"),
+    },
+    "floating": {
+        "up": (r"\bплава[а-я]*\b", r"\bдерж[а-я]*\s+на\s+поверхност"),
+        "down": (r"\bтон[а-я]*\b", r"\bпогружа[а-я]*\b"),
+    },
+    "conductivity": {
+        "low": (r"\bнизк[а-я]*\s+электропроводност", r"\bплохо\s+провод[а-я]*\s+электр"),
+        "high": (r"\bвысок[а-я]*\s+электропроводност", r"\bхорошо\s+провод[а-я]*\s+электр"),
+    },
+}
 _NAV = ("примечания", "ссылки", "литература", "см. также", "библиография")
 _LESS = {"менее", "меньше", "меньшей", "меньшую", "ниже", "низкая", "низкой"}
 _MORE = {"более", "больше", "большей", "большую", "выше", "высокая", "высокой"}
@@ -68,6 +87,21 @@ def _related(left: str, right: str) -> bool:
 
 def _matches(term: str, words: Iterable[str]) -> bool:
     return any(_related(term, word) for word in words)
+
+
+def _explicit_polarities(value: str) -> dict[str, set[str]]:
+    normalized = value.casefold().replace("ё", "е")
+    return {axis: {polarity for polarity, patterns in alternatives.items()
+                   if any(re.search(pattern, normalized) for pattern in patterns)}
+            for axis, alternatives in _POLARITY_PATTERNS.items()}
+
+
+def _contradicts_explicit_relation(query: dict[str, set[str]], snippet: str) -> bool:
+    found = _explicit_polarities(snippet)
+    # An explicit comparative/floating/conductivity assertion needs the same
+    # single polarity in the source. Mixed or absent source polarity abstains.
+    return any(requested and (len(requested) != 1 or found[axis] != requested)
+               for axis, requested in query.items())
 
 
 def _title_in_query(title: str, query_words: list[str]) -> bool:
@@ -137,6 +171,11 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
     if not query_words:
         return None
     asks_why = "почему" in query_words
+    query_polarities = _explicit_polarities(query)
+    # Token overlap cannot establish an exclusive claim. A source saying
+    # "only a part" must never support "only in Eastern Europe".
+    if "только" in query_words:
+        return None
     # A token-overlap selector cannot prove who absorbs and who emits when a
     # question asserts two relations. Keep this case for a future verifier.
     if sum(any(word.startswith(root) for word in query_words) for root in _RELATION_VERBS) >= 2:
@@ -147,7 +186,10 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
         title = article.get("title")
         if not isinstance(title, str) or not _title_in_query(title, query_words):
             continue
-        anchors = _anchors(query_words, title)
+        # Generic copula/possession verbs cannot stand in for the fact being
+        # asked about (for example, "has" must not replace "has an odor").
+        anchors = [word for word in _anchors(query_words, title)
+                   if word not in _ASSERTION_FILLER]
         if len(anchors) < 2:
             continue
         required = max(2, min(3, len(anchors)))
@@ -168,6 +210,10 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                 candidates.append((f"{fact.get('field', '')}: {fact.get('value', '')}", "infobox"))
         for snippet, kind in candidates:
             if not snippet or len(snippet) > max_chars or any(snippet.casefold().startswith(n) for n in _NAV):
+                continue
+            if _SAME_DIRECTION.search(query) and _OPPOSITE_DIRECTION.search(snippet):
+                continue
+            if _contradicts_explicit_relation(query_polarities, snippet):
                 continue
             # A sentence that merely repeats the observation can explain a
             # consequence of it, not its cause. For why-questions require an

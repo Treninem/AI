@@ -1,0 +1,43 @@
+{
+  "source_note": "Independent public paraphrase contrast set, frozen before this selector run; adapted from the NLI candidate holdout without owner data.",
+  "articles": [
+    {
+      "title": "Лёд",
+      "source_url": "https://www.usgs.gov/water-science-school/science/water-density",
+      "license": "US government public information; Russian paraphrase",
+      "attribution": "US Geological Survey",
+      "passages": [
+        "Обычный лёд менее плотен, чем жидкая вода, поэтому плавает на её поверхности.",
+        "При замерзании воды плотность образующегося льда уменьшается примерно на девять процентов."
+      ]
+    },
+    {
+      "title": "Марс",
+      "source_url": "https://ru.wikipedia.org/?curid=834&oldid=154425011",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Russian Wikipedia contributors",
+      "passages": ["Марс имеет два естественных спутника: Фобос и Деймос."]
+    },
+    {
+      "title": "Вода",
+      "source_url": "https://ru.wikipedia.org/?curid=377&oldid=154742311",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Russian Wikipedia contributors",
+      "passages": ["При нормальных условиях очень чистая вода имеет низкую электропроводность."]
+    }
+  ],
+  "cases": [
+    {"id": "ice_lower_density", "query": "Обычный лёд имеет меньшую плотность, чем жидкая вода?", "supports": true},
+    {"id": "ice_higher_density", "query": "Обычный лёд плотнее жидкой воды?", "supports": false},
+    {"id": "ice_floats", "query": "Обычный лёд плавает на поверхности жидкой воды?", "supports": true},
+    {"id": "ice_sinks", "query": "Обычный лёд тонет в жидкой воде?", "supports": false},
+    {"id": "freezing_density_decreases", "query": "При замерзании воды плотность уменьшается примерно на девять процентов?", "supports": true},
+    {"id": "freezing_density_increases", "query": "При замерзании воды плотность увеличивается примерно на девять процентов?", "supports": false},
+    {"id": "mars_two_moons", "query": "У Марса два естественных спутника?", "supports": true},
+    {"id": "mars_three_moons", "query": "У Марса три естественных спутника?", "supports": false},
+    {"id": "mars_phobos", "query": "Фобос является естественным спутником Марса?", "supports": true},
+    {"id": "venus_phobos", "query": "Фобос является естественным спутником Венеры?", "supports": false},
+    {"id": "water_low_conductivity", "query": "Очень чистая вода при нормальных условиях плохо проводит электричество?", "supports": true},
+    {"id": "water_high_conductivity", "query": "Очень чистая вода при нормальных условиях хорошо проводит электричество?", "supports": false}
+  ]
+}
