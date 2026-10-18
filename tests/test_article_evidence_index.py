@@ -25,6 +25,12 @@ class ArticleEvidenceIndexTests(unittest.TestCase):
             ]
             self.assertEqual(2, build_index(path, articles))
             with closing(sqlite3.connect(path)) as db:
+                bounds = db.execute("SELECT first_sentence_rowid, last_sentence_rowid "
+                                    "FROM article WHERE id='mars'").fetchone()
+                self.assertEqual((1, 1), bounds)
+                self.assertEqual((2, 2), db.execute(
+                    "SELECT first_sentence_rowid, last_sentence_rowid FROM article "
+                    "WHERE id='water'").fetchone())
                 plan = db.execute(
                     "EXPLAIN QUERY PLAN SELECT 1 FROM sentence "
                     "WHERE article_id=? AND kind='passage' "
@@ -67,6 +73,23 @@ class ArticleEvidenceIndexTests(unittest.TestCase):
             self.assertIsNone(select_indexed_evidence(
                 "При фотосинтезе поглощается кислород и выделяется углекислый газ?", path))
 
+    def test_article_id_guard_survives_an_overwide_rowid_range(self) -> None:
+        with tempfile.TemporaryDirectory(dir=TEST_TMP_ROOT) as tmp:
+            path = Path(tmp) / "articles.sqlite3"
+            build_index(path, [
+                {"id": "mars", "title": "Марс", "passages": [
+                    "Марс имеет два естественных спутника: Фобос и Деймос."]},
+                {"id": "other", "title": "Другая статья", "passages": [
+                    "Марс имеет три естественных спутника: Фобос, Деймос и третий."]},
+            ])
+            with closing(sqlite3.connect(path)) as db:
+                with db:
+                    db.execute("UPDATE article SET last_sentence_rowid=2 WHERE id='mars'")
+            result = select_indexed_evidence("Какие естественные спутники Марса?", path)
+            self.assertIsNotNone(result)
+            self.assertIn("два", result["excerpt"])
+            self.assertNotIn("три", result["excerpt"])
+
     def test_missing_and_invalid_inputs_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory(dir=TEST_TMP_ROOT) as tmp:
             path = Path(tmp) / "articles.sqlite3"
@@ -76,8 +99,34 @@ class ArticleEvidenceIndexTests(unittest.TestCase):
                 build_index(path, [{"title": "Марс"}])
             self.assertFalse(path.exists())
             build_index(path, [{"id": "mars", "title": "Марс", "passages": []}])
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual((None, None), db.execute(
+                    "SELECT first_sentence_rowid, last_sentence_rowid FROM article").fetchone())
             with self.assertRaises(ValueError):
                 select_indexed_evidence("Марс", path, max_candidates=0)
+
+    def test_legacy_build_only_index_still_selects_without_bounds(self) -> None:
+        with tempfile.TemporaryDirectory(dir=TEST_TMP_ROOT) as tmp:
+            path = Path(tmp) / "legacy.sqlite3"
+            with closing(sqlite3.connect(path)) as db:
+                with db:
+                    db.executescript("""
+                        CREATE TABLE article(id TEXT PRIMARY KEY, title TEXT, metadata TEXT);
+                        CREATE TABLE title_term(term TEXT, article_id TEXT);
+                        CREATE TABLE sentence(article_id TEXT, kind TEXT, content TEXT);
+                        CREATE VIRTUAL TABLE sentence_fts USING fts5(terms, content='');
+                    """)
+                    db.execute("INSERT INTO article VALUES (?, ?, ?)",
+                               ("mars", "Марс", '{"title":"Марс","id":"mars"}'))
+                    db.execute("INSERT INTO title_term VALUES (?, ?)", ("марс", "mars"))
+                    cursor = db.execute("INSERT INTO sentence VALUES (?, ?, ?)",
+                                        ("mars", "passage",
+                                         "Марс имеет два естественных спутника: Фобос и Деймос."))
+                    db.execute("INSERT INTO sentence_fts(rowid, terms) VALUES (?, ?)",
+                               (cursor.lastrowid, "марс естествен спутник фобос деймос"))
+            result = select_indexed_evidence("Какие естественные спутники Марса?", path)
+            self.assertIsNotNone(result)
+            self.assertIn("Фобос", result["excerpt"])
 
 
 if __name__ == "__main__":

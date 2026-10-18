@@ -57,7 +57,8 @@ def build_index(path: Path, articles: Iterable[dict[str, Any]]) -> int:
         with closing(sqlite3.connect(temporary)) as db:
             with db:
                 db.executescript("""
-                CREATE TABLE article (id TEXT PRIMARY KEY, title TEXT NOT NULL, metadata TEXT NOT NULL);
+                CREATE TABLE article (id TEXT PRIMARY KEY, title TEXT NOT NULL, metadata TEXT NOT NULL,
+                    first_sentence_rowid INTEGER, last_sentence_rowid INTEGER);
                 CREATE TABLE title_term (term TEXT NOT NULL, article_id TEXT NOT NULL);
                 CREATE INDEX title_term_lookup ON title_term(term, article_id);
                 CREATE TABLE sentence (article_id TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL);
@@ -69,8 +70,10 @@ def build_index(path: Path, articles: Iterable[dict[str, Any]]) -> int:
                     if not isinstance(article_id, str) or not article_id or not isinstance(title, str) or not title:
                         raise ValueError("rendered article needs a stable id and title")
                     metadata = {k: v for k, v in article.items() if k not in {"passages", "infobox_facts"}}
-                    db.execute("INSERT INTO article VALUES (?, ?, ?)",
+                    db.execute("INSERT INTO article(id, title, metadata) VALUES (?, ?, ?)",
                                (article_id, title, json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))))
+                    first_sentence_rowid = None
+                    last_sentence_rowid = None
                     db.executemany("INSERT INTO title_term VALUES (?, ?)",
                                    ((term, article_id) for term in sorted({_key(w) for w in _words(title)})))
                     for passage in article.get("passages", []):
@@ -80,6 +83,9 @@ def build_index(path: Path, articles: Iterable[dict[str, Any]]) -> int:
                             if sentence.strip():
                                 cursor = db.execute("INSERT INTO sentence VALUES (?, ?, ?)",
                                                     (article_id, "passage", sentence.strip()))
+                                if first_sentence_rowid is None:
+                                    first_sentence_rowid = cursor.lastrowid
+                                last_sentence_rowid = cursor.lastrowid
                                 db.execute("INSERT INTO sentence_fts(rowid, terms) VALUES (?, ?)",
                                            (cursor.lastrowid, " ".join(sorted(_term_keys(sentence)))))
                     for fact in article.get("infobox_facts", []):
@@ -87,9 +93,14 @@ def build_index(path: Path, articles: Iterable[dict[str, Any]]) -> int:
                             continue
                         cursor = db.execute("INSERT INTO sentence VALUES (?, ?, ?)",
                                             (article_id, "infobox", json.dumps(fact, ensure_ascii=False)))
+                        if first_sentence_rowid is None:
+                            first_sentence_rowid = cursor.lastrowid
+                        last_sentence_rowid = cursor.lastrowid
                         fact_text = f"{fact.get('field', '')}: {fact.get('value', '')}"
                         db.execute("INSERT INTO sentence_fts(rowid, terms) VALUES (?, ?)",
                                    (cursor.lastrowid, " ".join(sorted(_term_keys(fact_text)))))
+                    db.execute("UPDATE article SET first_sentence_rowid=?, last_sentence_rowid=? WHERE id=?",
+                               (first_sentence_rowid, last_sentence_rowid, article_id))
                     count += 1
         os.replace(temporary, path)
     finally:
@@ -113,16 +124,27 @@ def select_indexed_evidence(query: str, path: Path, max_candidates: int = 16,
     if not terms:
         return None
     placeholders = ",".join("?" for _ in terms)
-    sql = f"""SELECT a.id, a.metadata FROM title_term t JOIN article a ON a.id=t.article_id
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        has_bounds = {row[1] for row in db.execute("PRAGMA table_info(article)")} >= {
+            "first_sentence_rowid", "last_sentence_rowid"}
+    bound_columns = ", a.first_sentence_rowid, a.last_sentence_rowid" if has_bounds else ""
+    sql = f"""SELECT a.id, a.metadata{bound_columns} FROM title_term t JOIN article a ON a.id=t.article_id
               WHERE t.term IN ({placeholders}) GROUP BY a.id
               ORDER BY COUNT(DISTINCT t.term) DESC, LENGTH(a.title) ASC, a.id ASC
               LIMIT ?"""
     sentence_sql = """SELECT s.kind, s.content FROM sentence_fts
         JOIN sentence s ON s.rowid=sentence_fts.rowid
         WHERE sentence_fts MATCH ? AND s.article_id=? ORDER BY rank LIMIT ?"""
+    bounded_sentence_sql = """SELECT s.kind, s.content FROM sentence_fts
+        JOIN sentence s ON s.rowid=sentence_fts.rowid
+        WHERE sentence_fts MATCH ? AND sentence_fts.rowid BETWEEN ? AND ?
+        AND s.article_id=? ORDER BY rank LIMIT ?"""
     candidates = []
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        for article_id, metadata in db.execute(sql, (*terms, max_candidates * 4)):
+        for record in db.execute(sql, (*terms, max_candidates * 4)):
+            article_id, metadata = record[:2]
+            if has_bounds and (record[2] is None or record[3] is None):
+                continue
             article = json.loads(metadata)
             if not _title_in_query(article["title"], query_words):
                 continue
@@ -136,7 +158,10 @@ def select_indexed_evidence(query: str, path: Path, max_candidates: int = 16,
             if numeric_anchors:
                 sentence_match = (f"({sentence_match}) AND " +
                                   " AND ".join(f'"{word}"' for word in numeric_anchors))
-            for kind, content in db.execute(sentence_sql, (sentence_match, article_id, max_sentences)):
+            sentence_query = bounded_sentence_sql if has_bounds else sentence_sql
+            sentence_args = ((sentence_match, record[2], record[3], article_id, max_sentences)
+                             if has_bounds else (sentence_match, article_id, max_sentences))
+            for kind, content in db.execute(sentence_query, sentence_args):
                 if kind == "infobox":
                     article["infobox_facts"].append(json.loads(content))
                 else:
