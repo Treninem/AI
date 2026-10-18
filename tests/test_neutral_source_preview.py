@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from tools.knowledge_pack.neutral_source_preview import NOTICE, prepare_source_preview
+from tools.knowledge_pack.article_evidence_index import build_index
+from tools.knowledge_pack.neutral_source_preview import (
+    NOTICE, prepare_indexed_source_preview, prepare_source_preview,
+)
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / "benchmarks" / "knowledge" / "fixtures" / "evidence_entailment_third_set.json"
@@ -45,6 +50,24 @@ class SourcePreviewTests(unittest.TestCase):
     def test_rejects_unbounded_candidate_input(self) -> None:
         with self.assertRaises(ValueError):
             prepare_source_preview("Марс имеет два спутника?", ({} for _ in range(65)))
+
+    def test_indexed_quote_is_checked_against_read_only_source_row(self) -> None:
+        article = {"id": "mars-public", "title": "Марс", "source_url": "https://example.org/mars",
+                   "attribution": "Public source", "license": "Public-domain test",
+                   "passages": ["Марс имеет два естественных спутника: Фобос и Деймос."]}
+        with tempfile.TemporaryDirectory(dir=FIXTURE.parents[3] / ".ci") as directory:
+            db_path = Path(directory) / "preview.sqlite3"
+            build_index(db_path, [article])
+            question = "Марс имеет два естественных спутника?"
+            preview = prepare_indexed_source_preview(question, db_path)
+            self.assertIsNotNone(preview)
+            self.assertEqual("unknown", preview["verification"])
+            forged = {"id": article["id"], "title": article["title"],
+                      "source_url": article["source_url"], "attribution": article["attribution"],
+                      "license": article["license"], "excerpt": "Марс имеет три спутника."}
+            with patch("tools.knowledge_pack.neutral_source_preview.select_indexed_evidence",
+                       return_value=forged):
+                self.assertIsNone(prepare_indexed_source_preview(question, db_path))
 
 
 if __name__ == "__main__":

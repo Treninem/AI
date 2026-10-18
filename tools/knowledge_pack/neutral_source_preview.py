@@ -7,14 +7,41 @@ Consumers must render the excerpt as untrusted, selectable plain text.
 
 from __future__ import annotations
 
+import json
+import sqlite3
+from contextlib import closing
 from itertools import islice
+from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urlsplit
 
+from .article_evidence_index import select_indexed_evidence
 from .select_article_evidence import select_evidence
 
 
 NOTICE = "Найден фрагмент источника. Он может не подтверждать формулировку вопроса."
+
+
+def _plain_preview(evidence: dict[str, Any], max_chars: int) -> dict[str, Any] | None:
+    excerpt = evidence["excerpt"]
+    url = evidence.get("source_url")
+    title = evidence.get("title")
+    attribution = evidence.get("attribution")
+    license_name = evidence.get("license")
+    if not all(isinstance(value, str) and value.strip()
+               for value in (excerpt, url, title, attribution, license_name)):
+        return None
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return None
+    if len(excerpt) > max_chars or any(ord(char) < 32 and char not in "\n\t" for char in excerpt):
+        return None
+    return {
+        "kind": "source_preview", "verification": "unknown",
+        "notice": NOTICE, "excerpt_plain_text": excerpt,
+        "source_title": title, "source_url": url,
+        "attribution": attribution, "license": license_name,
+    }
 
 
 def prepare_source_preview(query: str, articles: Iterable[dict[str, Any]],
@@ -32,19 +59,12 @@ def prepare_source_preview(query: str, articles: Iterable[dict[str, Any]],
     evidence = select_evidence(query, candidates, max_chars=max_chars)
     if evidence is None:
         return None
+    preview = _plain_preview(evidence, max_chars)
+    if preview is None:
+        return None
     excerpt = evidence["excerpt"]
-    url = evidence.get("source_url")
-    title = evidence.get("title")
-    attribution = evidence.get("attribution")
-    license_name = evidence.get("license")
-    if not all(isinstance(value, str) and value.strip()
-               for value in (excerpt, url, title, attribution, license_name)):
-        return None
-    parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        return None
-    if len(excerpt) > max_chars or any(ord(char) < 32 and char not in "\n\t" for char in excerpt):
-        return None
+    title, url = evidence["title"], evidence["source_url"]
+    attribution, license_name = evidence["attribution"], evidence["license"]
     # The selector is a locator, not a trusted narrator. Validate the exact
     # quote against the supplied record before allowing a preview.
     for article in candidates:
@@ -57,10 +77,37 @@ def prepare_source_preview(query: str, articles: Iterable[dict[str, Any]],
         facts = [f"{fact.get('field', '')}: {fact.get('value', '')}"
                  for fact in article.get("infobox_facts", []) if isinstance(fact, dict)]
         if any(excerpt in passage for passage in passages + facts):
-            return {
-                "kind": "source_preview", "verification": "unknown",
-                "notice": NOTICE, "excerpt_plain_text": excerpt,
-                "source_title": title, "source_url": url,
-                "attribution": attribution, "license": license_name,
-            }
+            return preview
+    return None
+
+
+def prepare_indexed_source_preview(query: str, path: Path,
+                                   max_chars: int = 500) -> dict[str, Any] | None:
+    """Read a bounded indexed candidate and verify its quote in the same DB."""
+    if not 120 <= max_chars <= 700:
+        raise ValueError("max_chars must be between 120 and 700")
+    path = Path(path).resolve()
+    evidence = select_indexed_evidence(query, path, max_chars=max_chars)
+    if evidence is None:
+        return None
+    preview = _plain_preview(evidence, max_chars)
+    if preview is None or not isinstance(evidence.get("id"), str):
+        return None
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT metadata FROM article WHERE id=?", (evidence["id"],)).fetchone()
+        if row is None:
+            return None
+        metadata = json.loads(row[0])
+        if any(metadata.get(key) != evidence.get(key)
+               for key in ("title", "source_url", "attribution", "license")):
+            return None
+        excerpt = evidence["excerpt"]
+        if db.execute("SELECT 1 FROM sentence WHERE article_id=? AND kind='passage' "
+                      "AND instr(content, ?) > 0 LIMIT 1", (evidence["id"], excerpt)).fetchone():
+            return preview
+        for (content,) in db.execute("SELECT content FROM sentence WHERE article_id=? "
+                                     "AND kind='infobox'", (evidence["id"],)):
+            fact = json.loads(content)
+            if excerpt in f"{fact.get('field', '')}: {fact.get('value', '')}":
+                return preview
     return None
