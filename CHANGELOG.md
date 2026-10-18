@@ -1,5 +1,9 @@
 # AuroraFox Changelog
 
+## V1.5.0.3 - 2026-10-18
+
+- Experimental local V1.5.0.3 owner-PC candidate; release blocked pending Core quality and installed acceptance
+
 ## V1.5.0.2 - 2026-10-12
 
 - Fixed the Windows updater install-directory lock and bounded retry (PR #117).
