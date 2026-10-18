@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from tools.knowledge_pack.article_evidence_index import build_index
 from tools.knowledge_pack.neutral_source_preview import (
-    NOTICE, prepare_indexed_source_preview, prepare_source_preview,
+    NOTICE, _is_unsolicited_historical_speculation,
+    prepare_indexed_source_preview, prepare_source_preview,
 )
 
 
@@ -77,6 +78,15 @@ class SourcePreviewTests(unittest.TestCase):
         preview = prepare_source_preview(question, [mars])
         self.assertIsNotNone(preview)
         self.assertEqual("unknown", preview["verification"])
+
+    def test_old_interpretation_is_not_previewed_as_present_fact(self) -> None:
+        mars = {"title": "Марс", "source_url": "https://example.org/mars",
+                "attribution": "Public test source", "license": "Public-domain test",
+                "passages": ["Тёмные линии на Марсе интерпретировались некоторыми "
+                             "наблюдателями как каналы для жидкой воды."]}
+        self.assertIsNone(prepare_source_preview("Есть ли жидкая вода на Марсе?", [mars]))
+        self.assertFalse(_is_unsolicited_historical_speculation(
+            "Как раньше интерпретировали каналы на Марсе?", mars["passages"][0]))
 
     def test_indexed_quote_is_checked_against_read_only_source_row(self) -> None:
         article = {"id": "mars-public", "title": "Марс", "source_url": "https://example.org/mars",

@@ -8,6 +8,7 @@ Consumers must render the excerpt as untrusted, selectable plain text.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import closing
 from itertools import islice
@@ -22,6 +23,17 @@ from .select_article_evidence import (
 
 
 NOTICE = "Найден фрагмент источника. Он может не подтверждать формулировку вопроса."
+_HISTORICAL_QUERY = re.compile(r"\b(?:раньше|ранее|истор\w*|в прошлом|считали|полагали|интерпретировали)\b", re.I)
+_PAST_SPECULATION = re.compile(r"\b(?:интерпретиров\w*|предполагал\w*|считалось|полагал\w*)\b", re.I)
+
+
+def _is_unsolicited_historical_speculation(query: str, excerpt: str) -> bool:
+    """Do not present an old interpretation as evidence for a current question.
+
+    This is a conservative preview filter, not a statement that the source is
+    false or that any remaining quote verifies the question.
+    """
+    return bool(_PAST_SPECULATION.search(excerpt) and not _HISTORICAL_QUERY.search(query))
 
 
 def _keeps_qualified_nouns_together(anchors: list[str], words: list[str]) -> bool:
@@ -57,7 +69,9 @@ def _covers_question_terms(query: str, title: str, excerpt: str) -> bool:
     if not _matches(anchors[0], words):
         return False
     matched = sum(_matches(anchor, words) for anchor in anchors)
-    return matched * 3 >= len(anchors) * 2 and _keeps_qualified_nouns_together(anchors, words)
+    return (matched * 3 >= len(anchors) * 2
+            and _keeps_qualified_nouns_together(anchors, words)
+            and not _is_unsolicited_historical_speculation(query, excerpt))
 
 
 def _plain_preview(evidence: dict[str, Any], max_chars: int) -> dict[str, Any] | None:
