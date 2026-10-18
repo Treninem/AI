@@ -42,11 +42,11 @@ func _run() -> void:
 	var agent := AgentCore.new()
 	var tools := ToolRegistry.new()
 	agent.tools = tools
-	for command in ["Закрой окно", "Выключи музыку", "Сверни окно", "Переключи вкладку", "Скопируй текст", "Введи текст", "Пожалуйста, перемести окно"]:
+	for command in ["Закрой окно", "Пожалуйста закрой окно", "Выключи музыку", "Включи музыку", "Сверни окно", "Переключи вкладку", "Переключись на блокнот", "Скопируй текст", "Введи текст", "Пожалуйста, перемести окно", "Перенеси файл", "Проверь память", "Покажи открытые окна", "Запомни мой выбор"]:
 		if agent._is_direct_conversation(command):
 			_fail("PC command routed into answer-only chat: " + command)
 			return
-	for question in ["Как закрыть окно?", "Что значит скопировать файл?"]:
+	for question in ["Как закрыть окно?", "Что значит скопировать файл?", "Можешь ли закрыть окно?", "Покажи пример ответа"]:
 		if not agent._is_direct_conversation(question):
 			_fail("How-to question routed as a PC action: " + question)
 			return

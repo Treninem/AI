@@ -343,11 +343,16 @@ func _is_direct_conversation(task: String) -> bool:
 	var q := task.to_lower().strip_edges()
 	if q.ends_with("?") and (q.begins_with("как ") or q.begins_with("что значит ")) and not (q.contains("сегодня") or q.contains("сейчас") or q.contains("актуальн")):
 		return true
-	# Common Windows imperatives must reach the guarded tool path. Questions
-	# about how to perform an action remain ordinary conversation.
-	for command in ["закрой", "выключи", "сверни", "разверни", "переключи", "скопируй", "вставь", "введи", "напечатай", "перемести", "переименуй", "сохрани"]:
-		if q == command or q.begins_with(command + " ") or q.begins_with("пожалуйста, " + command + " "):
+	# Common Windows and explicit learning imperatives must reach the guarded
+	# agent path. Questions about how to perform an action stay in conversation.
+	var command_text := q.trim_prefix("пожалуйста, ").trim_prefix("пожалуйста ")
+	for command in ["закрой", "выключи", "включи", "сверни", "разверни", "переключи", "переключись", "скопируй", "вставь", "введи", "напечатай", "перемести", "перенеси", "переименуй", "сохрани", "проверь", "выдели", "останови", "запомни", "запиши"]:
+		if command_text == command or command_text.begins_with(command + " "):
 			return false
+	if command_text.begins_with("покажи "):
+		for pc_target in ["экран", "окно", "окна", "процесс", "памят", "папк", "файл", "диск", "браузер", "вкладк", "приложени", "программ"]:
+			if command_text.contains(pc_target):
+				return false
 	# An explicitly named registered tool is always an action request, even
 	# when the surrounding command is short or written in English.
 	for tool_name in tools.tools.keys():
