@@ -13,7 +13,9 @@ var team := SpecialistTeam.new()
 var max_steps := 18
 var enable_planning := true
 var enable_self_check := true
-var enable_skill_learning := true
+# Kept for callers that set the legacy flag. Tool trajectories are recorded,
+# but model self-check confidence cannot authorize an active skill.
+var enable_skill_learning := false
 var enable_dream_cycle := true
 var enable_specialist_team := true
 
@@ -134,6 +136,8 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 	messages.append({"role":"user", "content": task})
 	var trajectory: Array = []
 	var draft_answer := ""
+	var last_tool_failed := false
+	var last_tool_error := ""
 
 	# A deliberately empty ToolRegistry is a valid retrieval/chat configuration.
 	# Do not let the model hallucinate a tool loop when there is no executable
@@ -196,6 +200,9 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 			if not guard_reason.is_empty():
 				return EXECUTION_CONTROL_PREFIX + guard_reason
 			var tool_result = await tools.call_tool(tool_name, args, execution_guard)
+			if tool_result is Dictionary and tool_result.has("ok"):
+				last_tool_failed = not bool(tool_result.get("ok", false))
+				last_tool_error = str(tool_result.get("error", "tool_error")).replace("\n", " ").substr(0, 160) if last_tool_failed else ""
 			guard_reason = _execution_guard_reason(execution_guard, "after_tool", {"step": step + 1, "tool": tool_name, "result": _guard_result(tool_result)})
 			if not guard_reason.is_empty():
 				return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -211,6 +218,9 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 	if draft_answer.is_empty():
 		experience.record_failure(task, "Autonomous step limit reached")
 		return "Достигнут лимит автономных шагов. Я сохранил контрольные точки и смогу продолжить с последней проверки."
+	if last_tool_failed:
+		experience.record_failure(task, "Final tool failed: " + last_tool_error)
+		return "Не удалось подтвердить выполнение: последнее действие вернуло ошибку (%s). Проверьте состояние перед повтором." % last_tool_error
 
 	guard_reason = _execution_guard_reason(execution_guard, "before_verification", {})
 	if not guard_reason.is_empty():
@@ -252,14 +262,9 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 		return EXECUTION_CONTROL_PREFIX + guard_reason
 	memory.remember("assistant_answer", final_answer, "assistant", 0.58, confidence)
 	memory.remember("answer_confidence", str(confidence), "self_check", 0.38, confidence)
-	if enable_skill_learning and confidence >= 0.62 and not trajectory.is_empty():
-		var skill := await cognition.extract_skill(task, final_answer, trajectory, confidence)
-		guard_reason = _execution_guard_reason(execution_guard, "after_skill_extraction", {})
-		if not guard_reason.is_empty():
-			return EXECUTION_CONTROL_PREFIX + guard_reason
-		if not skill.is_empty():
-			experience.save_skill(skill)
-			memory.remember("learned_skill", JSON.stringify(skill), "skill", 0.82, confidence)
+	# An answer about a tool result is not independent evidence that the action
+	# succeeded. Explicit owner-confirmed feedback remains the skill admission
+	# path; a future outcome verifier may admit automatic private lessons.
 
 	dream_cycle.note_completed_task()
 	if enable_dream_cycle and dream_cycle.should_reflect():
@@ -335,7 +340,14 @@ func _append_direct_conversation_context(messages: Array, conversation_context: 
 func _is_direct_conversation(task: String) -> bool:
 	if task.length() > 600:
 		return false
-	var q := task.to_lower()
+	var q := task.to_lower().strip_edges()
+	if q.ends_with("?") and (q.begins_with("как ") or q.begins_with("что значит ")) and not (q.contains("сегодня") or q.contains("сейчас") or q.contains("актуальн")):
+		return true
+	# Common Windows imperatives must reach the guarded tool path. Questions
+	# about how to perform an action remain ordinary conversation.
+	for command in ["закрой", "выключи", "сверни", "разверни", "переключи", "скопируй", "вставь", "введи", "напечатай", "перемести", "переименуй", "сохрани"]:
+		if q == command or q.begins_with(command + " ") or q.begins_with("пожалуйста, " + command + " "):
+			return false
 	# An explicitly named registered tool is always an action request, even
 	# when the surrounding command is short or written in English.
 	for tool_name in tools.tools.keys():

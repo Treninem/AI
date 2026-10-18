@@ -1,0 +1,85 @@
+extends SceneTree
+
+class FakeMemory:
+	extends MemoryStore
+	func _ready() -> void:
+		pass
+	func remember(_kind: String, _content: String, _source: String = "", _importance: float = 0.55, _confidence: float = 0.85) -> void:
+		pass
+	func retrieve(_query: String, _limit: int = -1, _include_memory: bool = true, _include_knowledge: bool = true) -> Array:
+		return []
+
+class FakeExperience:
+	extends ExperienceStore
+	var admitted := 0
+	func _ready() -> void:
+		pass
+	func save_skill(_skill: Dictionary) -> void:
+		admitted += 1
+	func checkpoint(_task: String, _step_index: int, _tool_name: String, _args: Dictionary, _result: Variant) -> void:
+		pass
+	func record_failure(_task: String, _note: String, _source_feedback_id: String = "") -> void:
+		pass
+
+class FakeAI:
+	extends AIClient
+	var calls := 0
+	func chat(messages: Array, _temperature: float = 0.2) -> Dictionary:
+		calls += 1
+		var last := str(messages[-1].get("content", ""))
+		if last.contains("Проверь, действительно ли ответ"):
+			return {"ok": true, "content": '{"ok":true,"confidence":0.99,"issues":[],"final_answer":"Готово","should_retry":false}'}
+		if last.contains("Из успешного выполнения выдели"):
+			return {"ok": true, "content": '{"name":"wrong skill","goal_pattern":"закрой окно","summary":"unverified","steps":["close"],"tools":["fixture_action"],"confidence":0.99}'}
+		if last.begins_with("[UNTRUSTED_TOOL_RESULT_DATA]"):
+			return {"ok": true, "content": "Готово"}
+		return {"ok": true, "content": '{"tool":"fixture_action","args":{}}'}
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	var agent := AgentCore.new()
+	var tools := ToolRegistry.new()
+	agent.tools = tools
+	for command in ["Закрой окно", "Выключи музыку", "Сверни окно", "Переключи вкладку", "Скопируй текст", "Введи текст", "Пожалуйста, перемести окно"]:
+		if agent._is_direct_conversation(command):
+			_fail("PC command routed into answer-only chat: " + command)
+			return
+	for question in ["Как закрыть окно?", "Что значит скопировать файл?"]:
+		if not agent._is_direct_conversation(question):
+			_fail("How-to question routed as a PC action: " + question)
+			return
+	var memory := FakeMemory.new()
+	var ai := FakeAI.new()
+	var evidence := FakeExperience.new()
+	agent.experience.free()
+	agent.experience = evidence
+	agent.enable_planning = false
+	agent.enable_specialist_team = false
+	agent.enable_dream_cycle = false
+	agent.enable_self_check = true
+	agent.enable_skill_learning = true
+	root.add_child(memory)
+	root.add_child(agent)
+	agent.setup(ai, memory, tools)
+	tools.register_tool("fixture_action", "Synthetic failed action", {}, func(_args): return {"ok": false, "error": "synthetic failure"})
+	var answer := await agent.run_task("Закрой тестовое окно")
+	if not answer.begins_with("Не удалось подтвердить выполнение") or ai.calls != 2 or evidence.admitted != 0:
+		_fail("Failed action was reported as complete or admitted as a skill")
+		return
+	tools.register_tool("fixture_action", "Synthetic successful action", {}, func(_args): return {"ok": true, "verified": true})
+	var success := await agent.run_task("Закрой тестовое окно")
+	if success != "Готово" or evidence.admitted != 0:
+		_fail("Successful action answer regressed or self-confidence admitted a skill")
+		return
+	agent.free()
+	memory.free()
+	tools.free()
+	ai.free()
+	print("AGENT_COMMAND_LEARNING_ADMISSION_OK")
+	quit(0)
+
+func _fail(message: String) -> void:
+	push_error(message)
+	quit(1)
