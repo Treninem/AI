@@ -26,6 +26,8 @@ class ArticleEvidenceIndexTests(unittest.TestCase):
             self.assertIsNotNone(answer)
             self.assertIn("Фобос", answer["excerpt"])
             self.assertEqual({"revision": 1}, answer["provenance"])
+            relative = path.relative_to(Path.cwd())
+            self.assertEqual(answer, select_indexed_evidence("Какие естественные спутники Марса?", relative))
             self.assertIsNone(select_indexed_evidence("Марс имеет три естественных спутника?", path))
             self.assertIsNone(select_indexed_evidence("Были ли люди на Нептуне в 2099 году?", path))
             with self.assertRaises(ValueError):
@@ -39,7 +41,7 @@ class ArticleEvidenceIndexTests(unittest.TestCase):
             build_index(path, [
                 {"id": "ice", "title": "Лёд", "passages": [
                     "Лёд более плотный, чем вода, в зоне высоких давлений.",
-                    "Ажурная структура делает обычный лёд менее плотным, чем жидкая вода." ]},
+                    "Ажурная структура обычного льда приводит к тому, что он менее плотный, чем жидкая вода." ]},
                 {"id": "photo", "title": "Фотосинтез", "passages": [
                     "При фотосинтезе растения поглощают углекислый газ и выделяют кислород."]},
                 {"id": "water", "title": "Вода", "infobox_facts": [

@@ -29,6 +29,8 @@ _COUNTS = {
 }
 _RELATION_VERBS = ("поглощ", "выдел", "производ", "превращ", "увелич", "уменьш")
 _EXTREME_PRESSURE = re.compile(r"(?:высок|низк)[а-я]*\s+давлен", re.I)
+_CAUSE = re.compile(r"(?:из-за|вследствие|благодаря|по причине|обусловлен[а-я]*|"
+                    r"привод[а-я]*\s+к|объясня[а-я]*|связан[а-я]*\s+с)", re.I)
 
 
 def _words(value: str) -> list[str]:
@@ -93,6 +95,7 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
     query_words = _words(query)
     if not query_words:
         return None
+    asks_why = "почему" in query_words
     # A token-overlap selector cannot prove who absorbs and who emits when a
     # question asserts two relations. Keep this case for a future verifier.
     if sum(any(word.startswith(root) for word in query_words) for root in _RELATION_VERBS) >= 2:
@@ -124,6 +127,15 @@ def select_evidence(query: str, articles: Iterable[dict[str, Any]],
                 candidates.append((f"{fact.get('field', '')}: {fact.get('value', '')}", "infobox"))
         for snippet, kind in candidates:
             if not snippet or len(snippet) > max_chars or any(snippet.casefold().startswith(n) for n in _NAV):
+                continue
+            # A sentence that merely repeats the observation can explain a
+            # consequence of it, not its cause. For why-questions require an
+            # explicit causal construction before offering even an excerpt.
+            if asks_why and not _CAUSE.search(snippet):
+                continue
+            if asks_why and kind == "passage" and len(re.findall(r"\d+(?:[.,]\d+)?", snippet)) >= 8:
+                # A flattened table can absorb a later causal sentence while
+                # losing which numbers belong to which row.
                 continue
             if negated_query and "не" not in _words(snippet):
                 continue

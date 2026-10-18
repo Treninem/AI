@@ -119,7 +119,9 @@ def render_record(record: dict[str, Any], max_chars: int = 1800) -> dict[str, An
     for tag in list(code.filter_tags(recursive=True)):
         if str(tag.tag).strip().casefold() in _NON_CONTENT_TAGS:
             code.remove(tag, recursive=True)
-    for link in list(code.filter_wikilinks(recursive=True)):
+    # The parser enumerates an outer file link before links nested inside its
+    # caption. Remove children first so later nodes do not become detached.
+    for link in reversed(list(code.filter_wikilinks(recursive=True))):
         namespace = str(link.title).split(":", 1)[0].strip().casefold()
         if namespace in _MEDIA_NAMESPACES:
             code.remove(link, recursive=True)

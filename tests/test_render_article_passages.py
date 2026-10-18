@@ -52,6 +52,14 @@ class RenderArticlePassagesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MODULE.render_record({"title": "Тест", "content": "Данные"}, max_chars=79)
 
+    def test_nested_media_links_do_not_abort_or_leak_caption(self) -> None:
+        record = {
+            "id": "synthetic:nested-media", "title": "Тест",
+            "content": "Начало [[Файл:outer.jpg|thumb|[[Файл:Votic people.svg|справа|20px]]]] конец.",
+        }
+        rendered = MODULE.render_record(record)
+        self.assertEqual(["Начало конец."], rendered["passages"])
+
     def test_missing_build_dependency_fails_closed(self) -> None:
         parser = MODULE.mwparserfromhell
         try:

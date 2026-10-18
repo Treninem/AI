@@ -102,7 +102,7 @@ def select_indexed_evidence(query: str, path: Path, max_candidates: int = 16,
         raise ValueError("max_candidates must be between 1 and 64")
     if not 1 <= max_sentences <= 512:
         raise ValueError("max_sentences must be between 1 and 512")
-    path = Path(path)
+    path = Path(path).resolve()
     if not path.is_file():
         raise FileNotFoundError(path)
     terms = sorted({_key(w) for w in _words(query) if len(w) >= 3})

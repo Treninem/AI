@@ -21,7 +21,7 @@ class EvidenceTests(unittest.TestCase):
                      "provenance": {"shard": 10},
                      "passages": ["Примечания. Ссылки на другие статьи.",
                                   "Лёд менее плотный, чем жидкая вода: плотность льда 916,7 кг/м³, воды 999,8 кг/м³."]}]
-        result = MODULE.select_evidence("Почему лёд менее плотный, чем жидкая вода?", articles)
+        result = MODULE.select_evidence("Лёд менее плотный, чем жидкая вода?", articles)
         self.assertIsNotNone(result)
         self.assertIn("916,7", result["excerpt"])
         self.assertEqual({"shard": 10}, result["provenance"])
@@ -64,10 +64,28 @@ class EvidenceTests(unittest.TestCase):
         articles = [{"title": "Лёд", "passages": [
             "Этот лёд более плотный, чем жидкая вода.",
             "Обычный лёд меньше по плотности, чем жидкая вода."]}]
-        result = MODULE.select_evidence("Почему лёд менее плотный, чем жидкая вода?", articles)
+        result = MODULE.select_evidence("Лёд менее плотный, чем жидкая вода?", articles)
         self.assertIsNotNone(result)
         self.assertIn("меньше", result["excerpt"])
         self.assertNotIn("более", result["excerpt"])
+
+    def test_why_requires_a_cause_not_only_a_related_consequence(self) -> None:
+        article = {"title": "Лёд", "passages": [
+            "Поскольку лёд менее плотный, чем жидкая вода, он плавает на поверхности.",
+            "Ажурная кристаллическая структура льда приводит к тому, что он менее плотный, чем жидкая вода.",
+        ]}
+        result = MODULE.select_evidence("Почему лёд менее плотный, чем жидкая вода?", [article])
+        self.assertIsNotNone(result)
+        self.assertIn("структура", result["excerpt"])
+        self.assertIsNone(MODULE.select_evidence(
+            "Почему лёд менее плотный, чем жидкая вода?", [{**article, "passages": article["passages"][:1]}]))
+
+    def test_why_rejects_a_flattened_numeric_table(self) -> None:
+        article = {"title": "Вода", "passages": [
+            "Температура °C: -60 лёд 1,6; -20 лёд 2,0; 0 лёд 2,1; 0 вода 4,2; 20 вода 4,1; "
+            "при замерзании пустоты увеличиваются, что объясняет меньшую плотность льда, чем жидкой воды."
+        ]}
+        self.assertIsNone(MODULE.select_evidence("Почему лёд менее плотный, чем жидкая вода?", [article]))
 
     def test_rejects_count_mismatch_and_reversed_relation(self) -> None:
         articles = [
