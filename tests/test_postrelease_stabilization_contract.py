@@ -88,7 +88,10 @@ def test_android_native_generation_runs_off_main_thread_and_is_single_flight() -
 def test_normal_chat_uses_worker_for_large_local_knowledge() -> None:
     client = read("scripts/ai_client.gd")
     assert "class KnowledgeContextJob extends RefCounted" in client
-    assert "KnowledgeStore.new().context_for(query)" in client
+    assert "AIClient._bounded_knowledge_context(KnowledgeStore.new(), query, explicit_request)" in client
+    assert "store.search(query, 16)" in client
+    assert '"role": "user"' in between(client, "func _with_knowledge_async(", "func _with_knowledge(")
+    assert "MAX_KNOWLEDGE_CONTEXT_CHARS" in client
     normal = between(client, "func chat(messages: Array,", "func chat_with_compatibility(")
     assert "await _with_knowledge_async(messages)" in normal
     assert "_with_knowledge(messages)" not in normal
