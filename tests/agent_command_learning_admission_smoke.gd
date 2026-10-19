@@ -35,6 +35,18 @@ class FakeAI:
 			return {"ok": true, "content": "Готово"}
 		return {"ok": true, "content": '{"tool":"fixture_action","args":{}}'}
 
+class TwoStepAI:
+	extends AIClient
+	func chat(messages: Array, _temperature: float = 0.2) -> Dictionary:
+		var last := str(messages[-1].get("content", ""))
+		if last.contains("Проверь, действительно ли ответ"):
+			return {"ok": true, "content": '{"ok":true,"confidence":0.99,"issues":[],"final_answer":"Готово","should_retry":false}'}
+		if last.contains("TOOL_RESULT fixture_fail"):
+			return {"ok": true, "content": '{"tool":"fixture_success","args":{}}'}
+		if last.contains("TOOL_RESULT fixture_success"):
+			return {"ok": true, "content": "Готово"}
+		return {"ok": true, "content": '{"tool":"fixture_fail","args":{}}'}
+
 class FakeCognition:
 	extends CognitionLayer
 	var plans := 0
@@ -91,7 +103,7 @@ func _run() -> void:
 	agent.setup(ai, memory, tools)
 	tools.register_tool("fixture_action", "Synthetic failed action", {}, func(_args): return {"ok": false, "error": "synthetic failure"})
 	var answer := await agent.run_task("Закрой тестовое окно")
-	if not answer.begins_with("Не удалось подтвердить выполнение") or ai.calls != 2 or evidence.admitted != 0 or planning.plans != 1:
+	if not answer.begins_with("Не удалось подтвердить") or ai.calls != 2 or evidence.admitted != 0 or planning.plans != 1:
 		_fail("Failed action was reported as complete or admitted as a skill")
 		return
 	tools.register_tool("fixture_action", "Synthetic successful action", {}, func(_args): return {"ok": true, "verified": true})
@@ -114,10 +126,21 @@ func _run() -> void:
 	if compound_answer != "Готово" or planning.plans != 3 or specialists.consultations != 1:
 		_fail("Compound screen command bypassed planning")
 		return
+	var two_step_ai := TwoStepAI.new()
+	agent.setup(two_step_ai, memory, tools)
+	agent.enable_planning = false
+	agent.enable_specialist_team = false
+	tools.register_tool("fixture_fail", "Synthetic first action fails", {}, func(_args): return {"ok": false, "error": "first action failed"})
+	tools.register_tool("fixture_success", "Synthetic unrelated second action succeeds", {}, func(_args): return {"ok": true, "verified": true})
+	var partial := await agent.run_task("Закрой тестовое окно и проверь экран")
+	if not partial.begins_with("Не удалось подтвердить") or evidence.admitted != 0:
+		_fail("Earlier failed action was hidden by an unrelated successful tool")
+		return
 	agent.free()
 	memory.free()
 	tools.free()
 	ai.free()
+	two_step_ai.free()
 	print("AGENT_COMMAND_LEARNING_ADMISSION_OK")
 	quit(0)
 

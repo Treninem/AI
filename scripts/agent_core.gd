@@ -137,8 +137,7 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 	messages.append({"role":"user", "content": task})
 	var trajectory: Array = []
 	var draft_answer := ""
-	var last_tool_failed := false
-	var last_tool_error := ""
+	var tool_failure_errors: Array[String] = []
 
 	# A deliberately empty ToolRegistry is a valid retrieval/chat configuration.
 	# Do not let the model hallucinate a tool loop when there is no executable
@@ -201,9 +200,8 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 			if not guard_reason.is_empty():
 				return EXECUTION_CONTROL_PREFIX + guard_reason
 			var tool_result = await tools.call_tool(tool_name, args, execution_guard)
-			if tool_result is Dictionary and tool_result.has("ok"):
-				last_tool_failed = not bool(tool_result.get("ok", false))
-				last_tool_error = str(tool_result.get("error", "tool_error")).replace("\n", " ").substr(0, 160) if last_tool_failed else ""
+			if tool_result is Dictionary and tool_result.has("ok") and not bool(tool_result.get("ok", false)):
+				tool_failure_errors.append(str(tool_result.get("error", "tool_error")).replace("\n", " ").substr(0, 160))
 			guard_reason = _execution_guard_reason(execution_guard, "after_tool", {"step": step + 1, "tool": tool_name, "result": _guard_result(tool_result)})
 			if not guard_reason.is_empty():
 				return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -219,9 +217,10 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 	if draft_answer.is_empty():
 		experience.record_failure(task, "Autonomous step limit reached")
 		return "Достигнут лимит автономных шагов. Я сохранил контрольные точки и смогу продолжить с последней проверки."
-	if last_tool_failed:
-		experience.record_failure(task, "Final tool failed: " + last_tool_error)
-		return "Не удалось подтвердить выполнение: последнее действие вернуло ошибку (%s). Проверьте состояние перед повтором." % last_tool_error
+	if not tool_failure_errors.is_empty():
+		var first_error := tool_failure_errors[0]
+		experience.record_failure(task, "Tool step failed: " + first_error)
+		return "Не удалось подтвердить полное выполнение: один из шагов вернул ошибку (%s). Другие шаги могли выполниться; проверьте состояние перед повтором." % first_error
 
 	guard_reason = _execution_guard_reason(execution_guard, "before_verification", {})
 	if not guard_reason.is_empty():
