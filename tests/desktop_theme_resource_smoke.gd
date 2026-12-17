@@ -1,5 +1,6 @@
 extends SceneTree
 
+const VIOLET_THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const DESKTOP_THEME: Theme = preload("res://ui/themes/AuroraFoxTheme.tres")
 
 func _init() -> void:
@@ -25,7 +26,7 @@ func _run() -> void:
 		return
 
 	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
-		var preset := DESKTOP_THEME.get_stylebox(state, &"Button") as StyleBoxFlat
+		var preset := VIOLET_THEME.get_stylebox(state, &"AccentButton") as StyleBoxFlat
 		passed = _expect(preset != null and chat.get_theme_stylebox(state) == preset,
 			"Production button does not use editable style: %s" % state) and passed
 		if preset != null:

@@ -31,6 +31,15 @@ func _ready() -> void:
 	_build_ui()
 	call_deferred("refresh_status")
 
+# Only relocates the existing launcher. Popup and confirmation handlers remain in this node.
+func move_launcher_to(container: Container) -> Button:
+	if not is_instance_valid(_open_button):
+		return null
+	_open_button.reparent(container, false)
+	_open_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_open_button.custom_minimum_size.y = 36.0
+	return _open_button
+
 func show_center() -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
 	_popup.size = Vector2i(
@@ -220,6 +229,7 @@ func _build_ui() -> void:
 	add_child(_layer)
 
 	_open_button = Button.new()
+	_open_button.name = "EvolutionLauncher"
 	_open_button.text = "Evolution Engine"
 	_open_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_open_button.position = Vector2(-210, -64)

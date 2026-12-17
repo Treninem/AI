@@ -1,7 +1,16 @@
 extends "res://scripts/main.gd"
 
 const OWNER_BACKGROUND_MASTER: Texture2D = preload("res://assets/ui/aurorafox_background_master.png")
+const VIOLET_THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
+const DESKTOP_BACKGROUND: Texture2D = preload("res://assets/ui/trenvoq_desktop_background.png")
+const DESKTOP_SIDEBAR: Texture2D = preload("res://assets/ui/trenvoq_desktop_sidebar.png")
+const VIOLET_SURFACE := &"ChatSurface"
+const DESKTOP_STYLE_STATES := [&"normal", &"hover", &"pressed", &"focus", &"disabled"]
+const DESKTOP_COLOR_STATES := [&"font_color", &"font_hover_color"]
 const PRODUCT_HEADER_ICON: Texture2D = preload("res://assets/ui/trenvoq_app_icon.png")
+
+func _uses_violet_desktop() -> bool:
+	return OS.get_name() != "Android" and not bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false))
 
 func _apply_button(button: Button, accent := false, danger := false, compact := false) -> void:
 	var normal := SURFACE_2 if not accent else Color(0.15, 0.09, 0.25, 0.98)
@@ -26,16 +35,91 @@ func _apply_button(button: Button, accent := false, danger := false, compact := 
 	button.add_theme_font_size_override("font_size", 14 if compact else 15)
 	button.expand_icon = false
 	button.clip_text = true
+	if _uses_violet_desktop():
+		_apply_violet_button(button, accent, danger)
+
+func _apply_violet_button(button: Button, accent: bool, danger: bool) -> void:
+	var kind := &"Button"
+	match button.name:
+		&"SendButton":
+			kind = &"PrimaryButton"
+		&"NewChatButton":
+			kind = &"AccentButton"
+		&"ChatSelectButton":
+			kind = &"AccentButton" if accent else &"QuietButton"
+		&"ChatRenameButton", &"ChatDeleteButton", &"SettingsButton", &"EvolutionLauncher":
+			kind = &"QuietButton"
+		&"AttachButton", &"WorkButton":
+			pass
+		_:
+			return  # Do not restyle popup, Settings categories or destructive actions.
+	for state in DESKTOP_STYLE_STATES:
+		# Keep the original dark/red treatment of destructive actions on hover/focus.
+		if danger and state in [&"hover", &"pressed", &"focus"]:
+			continue
+		button.add_theme_stylebox_override(state, VIOLET_THEME.get_stylebox(state, kind))
+	for state in DESKTOP_COLOR_STATES:
+		button.add_theme_color_override(state, VIOLET_THEME.get_color(state, kind))
 
 func _build_ui() -> void:
 	super._build_ui()
 	_apply_owner_background()
 	_apply_owner_brand_art()
 	_ensure_work_entry()
+	if _uses_violet_desktop():
+		_apply_violet_desktop()
 	var avatar_slot := find_child("AvatarSlot", true, false) as Control
 	if avatar_slot != null:
 		avatar_slot.visible = false
 		avatar_slot.custom_minimum_size = Vector2.ZERO
+
+func _apply_violet_desktop() -> void:
+	var canvas := get_node_or_null("ChatCanvas") as ColorRect
+	if canvas != null:
+		canvas.color = VIOLET_THEME.get_color(&"canvas", VIOLET_SURFACE)
+		_add_violet_texture(canvas, &"TrenvoqDesktopBackground", DESKTOP_BACKGROUND)
+	var veil := get_node_or_null("ChatBackgroundVeil") as ColorRect
+	if veil != null:
+		veil.hide()
+	var sidebar := find_child("Sidebar", true, false) as ColorRect
+	if sidebar != null:
+		sidebar.color = VIOLET_THEME.get_color(&"sidebar", VIOLET_SURFACE)
+		_add_violet_texture(sidebar, &"TrenvoqDesktopSidebar", DESKTOP_SIDEBAR)
+	for panel_name in [&"HeaderPanel", &"ComposerPanel"]:
+		var panel := find_child(panel_name, true, false) as PanelContainer
+		if panel != null:
+			var key := &"header" if panel_name == &"HeaderPanel" else &"composer"
+			panel.add_theme_stylebox_override(&"panel", VIOLET_THEME.get_stylebox(key, VIOLET_SURFACE))
+	for field_name in [&"MessageInput", &"ChatSearch"]:
+		var field := find_child(field_name, true, false) as Control
+		if field != null:
+			field.add_theme_stylebox_override(&"normal", VIOLET_THEME.get_stylebox(&"input", VIOLET_SURFACE))
+			field.add_theme_stylebox_override(&"focus", VIOLET_THEME.get_stylebox(&"input_focus", VIOLET_SURFACE))
+	var settings_button := find_child("SettingsButton", true, false) as Button
+	if settings_button != null:
+		settings_button.text = ""
+		settings_button.tooltip_text = "Настройки"
+		settings_button.accessibility_name = "Настройки"
+		settings_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		settings_button.custom_minimum_size = Vector2(44, 44)
+		var surface := get_node_or_null("EvolutionRuntime/UserControlSurface") as AuroraEvolutionUserControlSurface
+		var sidebar_content := settings_button.get_parent() as VBoxContainer
+		if surface != null and sidebar_content != null:
+			var launcher := surface.move_launcher_to(sidebar_content)
+			if launcher != null:
+				sidebar_content.move_child(launcher, settings_button.get_index())
+				_apply_button(launcher, false, false, true)
+
+func _add_violet_texture(surface: Control, decoration_name: StringName, texture: Texture2D) -> void:
+	var decoration := TextureRect.new()
+	decoration.name = decoration_name
+	decoration.texture = texture
+	decoration.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	decoration.stretch_mode = TextureRect.STRETCH_SCALE
+	decoration.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	surface.add_child(decoration)
+	surface.move_child(decoration, 0)
+	decoration.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 func _ensure_work_entry() -> void:
 	if OS.get_name() == "Android" or bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false)):
@@ -108,6 +192,7 @@ func _apply_owner_background() -> void:
 			rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 			rect.modulate = Color(1, 1, 1, 1)
+			rect.visible = not _uses_violet_desktop()
 
 func _on_viewport_resized() -> void:
 	super._on_viewport_resized()
@@ -190,6 +275,11 @@ func _add_message_card(message: Dictionary) -> void:
 	var row := message_list.get_child(message_list.get_child_count() - 1)
 	if not row is HBoxContainer:
 		return
+	if _uses_violet_desktop():
+		var card := row.get_node_or_null("MessageCard") as PanelContainer
+		if card != null:
+			var key := &"user_message" if str(message.get("role", "assistant")) == "user" else &"assistant_message"
+			card.add_theme_stylebox_override(&"panel", VIOLET_THEME.get_stylebox(key, VIOLET_SURFACE))
 	for child in row.get_children():
 		if child is TextureRect:
 			child.visible = false

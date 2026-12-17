@@ -42,6 +42,14 @@ func _assert_owner_surface(main: Control, requested_size: Vector2i, mobile := fa
 	if _background_master_path(background) != MASTER_BACKGROUND_PATH:
 		_fail("Application background is not using the canonical owner master asset", 12)
 		return false
+	if background.visible != mobile:
+		_fail("Owner background must stay visible on mobile and hidden on desktop", 28)
+		return false
+	for desktop_art_name in ["TrenvoqDesktopBackground", "TrenvoqDesktopSidebar"]:
+		var art := main.find_child(desktop_art_name, true, false) as TextureRect
+		if mobile and art != null or not mobile and (art == null or not art.is_visible_in_tree()):
+			_fail("Desktop art must be confined to the desktop interface", 29)
+			return false
 	if not background.texture is AtlasTexture:
 		_fail("Owner background must use focal AtlasTexture cropping", 13)
 		return false

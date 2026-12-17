@@ -142,11 +142,15 @@ func _preserve_flow_button_label(button: Button) -> void:
 	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 
 func _apply_safe_button_styles(node: Node) -> void:
+	# Production chat owns its desktop palette, including buttons rebuilt for
+	# a newly selected chat. Leave theme normalization for other surfaces.
+	if node.name == &"RootLayout" and OS.get_name() != "Android" and not _mobile_preview():
+		return
 	for child in node.get_children():
 		if child is Button:
 			var button := child as Button
-			if button is CheckButton and _is_inside_settings(button):
-				# Keep Settings' own focus, labels and switch appearance intact.
+			if _is_inside_settings(button) and (button is CheckButton or (OS.get_name() != "Android" and not _mobile_preview())):
+				# Keep Settings' own focus, labels and selected navigation intact.
 				_apply_safe_button_styles(child)
 				continue
 			for state in BUTTON_STYLE_STATES:

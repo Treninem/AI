@@ -209,6 +209,7 @@ func _build_global_theme() -> Theme:
 
 func _build_ui() -> void:
 	var base := ColorRect.new()
+	base.name = "ChatCanvas"
 	base.color = BG
 	base.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -224,6 +225,7 @@ func _build_ui() -> void:
 	add_child(background)
 
 	var veil := ColorRect.new()
+	veil.name = "ChatBackgroundVeil"
 	veil.color = Color(0.01, 0.015, 0.028, 0.34)
 	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -591,6 +593,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		var active := id == chats.active_chat_id
 
 		var select := Button.new()
+		select.name = "ChatSelectButton"
 		select.text = title_text
 		select.tooltip_text = title_text
 		select.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -608,6 +611,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		row.add_child(select)
 
 		var rename := Button.new()
+		rename.name = "ChatRenameButton"
 		rename.icon = ICON_RENAME
 		rename.tooltip_text = "Переименовать чат"
 		rename.custom_minimum_size = Vector2(36, 40)
@@ -616,6 +620,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		row.add_child(rename)
 
 		var del := Button.new()
+		del.name = "ChatDeleteButton"
 		del.icon = ICON_DELETE
 		del.tooltip_text = "Удалить чат"
 		del.custom_minimum_size = Vector2(36, 40)
