@@ -1,0 +1,1172 @@
+extends Control
+
+const InstalledKnowledgePackSmokeScript = preload("res://scripts/installed_knowledge_pack_smoke.gd")
+const InstalledProductionKnowledgePackSmokeScript = preload("res://scripts/installed_production_knowledge_pack_smoke.gd")
+const INSTALLED_SMOKE_ENV := "AURORAFOX_INSTALLED_SMOKE_MODE"
+const INSTALLED_KNOWLEDGE_SMOKE_MODE := "knowledge-pack-v1"
+const INSTALLED_PRODUCTION_KNOWLEDGE_SMOKE_MODE := "knowledge-pack-production-v1"
+
+signal ai_working_started(state: String)
+signal ai_working_finished
+signal assistant_response_ready(text: String)
+signal user_message_submitted(text: String)
+signal security_review_decided(approved: bool)
+
+var ai := AIClient.new()
+var memory := MemoryStore.new()
+var tools := ToolRegistry.new()
+var agent := AgentCore.new()
+var improver := SelfImprover.new()
+var chats := ChatStore.new()
+var attachments := AttachmentManager.new()
+var public_web := PublicWebManager.new()
+
+var chat_list: VBoxContainer
+var message_scroll: ScrollContainer
+var message_list: VBoxContainer
+var input: TextEdit
+var status: Label
+var active_title: Label
+var file_dialog: FileDialog
+var pending_attachments: Array = []
+var attachment_bar: HFlowContainer
+var request_busy := false
+var file_processing_busy := false
+var core_recovery_busy := false
+var queued_voice_text := ""
+var rename_dialog: AcceptDialog
+var rename_input: LineEdit
+var rename_target_id := ""
+var security_review_dialog: ConfirmationDialog
+var security_scope_view: TextEdit
+var feedback_dialog: ConfirmationDialog
+var feedback_review_busy := false
+var pending_feedback_context: Dictionary = {}
+var pending_feedback_analysis: Dictionary = {}
+var pending_feedback_score := 0
+var _rendered_chat_id := ""
+var _rendered_message_count := 0
+
+const BACKGROUND: Texture2D = preload("res://assets/ui/aurora_background.svg")
+const FOX_LOGO: Texture2D = preload("res://assets/ui/fox_logo.svg")
+const ICON_NEW_CHAT: Texture2D = preload("res://assets/ui/icon_new_chat.svg")
+const ICON_SEARCH: Texture2D = preload("res://assets/ui/icon_search.svg")
+const ICON_SETTINGS: Texture2D = preload("res://assets/ui/icon_settings.svg")
+const ICON_ATTACH: Texture2D = preload("res://assets/ui/icon_attach.svg")
+const ICON_SEND: Texture2D = preload("res://assets/ui/icon_send.svg")
+const ICON_RENAME: Texture2D = preload("res://assets/ui/icon_rename.svg")
+const ICON_DELETE: Texture2D = preload("res://assets/ui/icon_delete.svg")
+const ICON_FEEDBACK_POSITIVE: Texture2D = preload("res://assets/ui/icon_feedback_positive.svg")
+const ICON_FEEDBACK_NEGATIVE: Texture2D = preload("res://assets/ui/icon_feedback_negative.svg")
+
+const BG := Color("080b12")
+const SIDEBAR := Color(0.025, 0.032, 0.055, 0.97)
+const SURFACE := Color(0.055, 0.066, 0.10, 0.94)
+const SURFACE_2 := Color(0.075, 0.09, 0.135, 0.96)
+const USER_BUBBLE := Color(0.13, 0.15, 0.19, 1.0)
+const ASSISTANT_BUBBLE := Color(0.075, 0.085, 0.11, 1.0)
+const ACCENT := Color("a98aff")
+const CYAN := Color("45d8ff")
+const GREEN := Color("64ff9d")
+const DANGER := Color("ff6d82")
+const MUTED := Color("8d98ad")
+const WHITE := Color("f3f6ff")
+const BORDER := Color(0.34, 0.39, 0.55, 0.45)
+
+var installed_smoke_mode := false
+
+func _enter_tree() -> void:
+	installed_smoke_mode = OS.get_environment(INSTALLED_SMOKE_ENV) in [
+		INSTALLED_KNOWLEDGE_SMOKE_MODE,
+		INSTALLED_PRODUCTION_KNOWLEDGE_SMOKE_MODE,
+	]
+	if not installed_smoke_mode:
+		return
+	# The exported executable must exercise its real entry scene. Detach normal
+	# application children before they enter the tree so the isolated smoke does
+	# not start network-capable services or consume user state.
+	for child in get_children():
+		remove_child(child)
+		child.free()
+
+func _ready() -> void:
+	if installed_smoke_mode:
+		call_deferred("_run_installed_knowledge_pack_smoke")
+		return
+	theme = _build_global_theme()
+	add_child(ai)
+	add_child(memory)
+	add_child(tools)
+	add_child(agent)
+	add_child(improver)
+	add_child(chats)
+	add_child(attachments)
+	add_child(public_web)
+	agent.setup(ai, memory, tools)
+	tools.security_owner_review = Callable(self, "_review_security_scope")
+	improver.setup(tools, ai)
+	_build_ui()
+	if not get_window().files_dropped.is_connected(_on_files_dropped):
+		get_window().files_dropped.connect(_on_files_dropped)
+	if not get_viewport().size_changed.is_connected(_on_viewport_resized):
+		get_viewport().size_changed.connect(_on_viewport_resized)
+	_refresh_chat_list()
+	_render_active_chat()
+	await get_tree().process_frame
+	var available := await ai.is_available()
+	_set_status(
+		"AuroraFox Core готов • %d инструментов" % tools.tools.size() if available
+		else "AuroraFox Core запускается — локальный чат останется основным режимом",
+		available
+	)
+
+func _run_installed_knowledge_pack_smoke() -> void:
+	var result_path := OS.get_environment("AURORAFOX_KNOWLEDGE_SMOKE_RESULT")
+	var mode := OS.get_environment(INSTALLED_SMOKE_ENV)
+	var result: Dictionary
+	if mode == INSTALLED_PRODUCTION_KNOWLEDGE_SMOKE_MODE:
+		var pack_dir := OS.get_environment("AURORAFOX_PRODUCTION_PACK_DIR")
+		result = InstalledProductionKnowledgePackSmokeScript.new().run(result_path, pack_dir)
+	else:
+		result = InstalledKnowledgePackSmokeScript.new().run(result_path)
+	if not bool(result.get("ok", false)):
+		push_error(str(result.get("error", "installed knowledge smoke failed")))
+	get_tree().quit(int(result.get("exit_code", 1)))
+
+func _style(fill: Color, border: Color = Color.TRANSPARENT, radius := 16, border_width := 1) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.border_color = border
+	style.border_width_left = border_width
+	style.border_width_right = border_width
+	style.border_width_top = border_width
+	style.border_width_bottom = border_width
+	style.corner_radius_top_left = radius
+	style.corner_radius_top_right = radius
+	style.corner_radius_bottom_left = radius
+	style.corner_radius_bottom_right = radius
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 10
+	style.content_margin_bottom = 10
+	return style
+
+func _apply_button(button: Button, accent := false, danger := false, compact := false) -> void:
+	var normal := SURFACE_2 if not accent else Color(0.18, 0.11, 0.30, 0.98)
+	var hover := Color(0.12, 0.14, 0.21, 0.99)
+	var pressed := Color(0.15, 0.11, 0.23, 1.0)
+	var border := BORDER
+	if accent:
+		border = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.8)
+		hover = Color(0.23, 0.15, 0.36, 1.0)
+	if danger:
+		border = Color(DANGER.r, DANGER.g, DANGER.b, 0.55)
+		hover = Color(0.27, 0.09, 0.13, 0.98)
+	button.add_theme_stylebox_override("normal", _style(normal, border, 12, 1))
+	button.add_theme_stylebox_override("hover", _style(hover, border, 12, 1))
+	button.add_theme_stylebox_override("pressed", _style(pressed, border, 12, 1))
+	button.add_theme_stylebox_override("focus", _style(hover, Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.95), 12, 1))
+	button.add_theme_stylebox_override("disabled", _style(Color(0.06, 0.07, 0.09, 0.72), Color(0.18, 0.20, 0.25, 0.55), 12, 1))
+	button.add_theme_color_override("font_color", WHITE)
+	button.add_theme_color_override("font_hover_color", WHITE)
+	button.add_theme_color_override("font_pressed_color", WHITE)
+	button.add_theme_color_override("font_disabled_color", Color(0.45, 0.48, 0.55, 0.75))
+	button.add_theme_font_size_override("font_size", 14 if compact else 15)
+	button.expand_icon = false
+	button.clip_text = true
+
+func _apply_input_style(control: Control) -> void:
+	control.add_theme_stylebox_override("normal", _style(Color(0.035, 0.043, 0.068, 0.98), BORDER, 15, 1))
+	control.add_theme_stylebox_override("focus", _style(Color(0.045, 0.052, 0.08, 1.0), Color(CYAN.r, CYAN.g, CYAN.b, 0.72), 15, 1))
+	control.add_theme_color_override("font_color", WHITE)
+	control.add_theme_color_override("font_placeholder_color", MUTED)
+
+func _build_global_theme() -> Theme:
+	var ui := Theme.new()
+	ui.set_stylebox("normal", "Button", _style(Color(0.06, 0.07, 0.11, 0.98), BORDER, 11, 1))
+	ui.set_stylebox("hover", "Button", _style(Color(0.10, 0.12, 0.18, 1.0), Color(CYAN.r, CYAN.g, CYAN.b, 0.56), 11, 1))
+	ui.set_stylebox("pressed", "Button", _style(Color(0.14, 0.10, 0.22, 1.0), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.78), 11, 1))
+	ui.set_stylebox("focus", "Button", _style(Color(0.10, 0.11, 0.17, 1.0), Color(CYAN.r, CYAN.g, CYAN.b, 0.72), 11, 1))
+	ui.set_stylebox("disabled", "Button", _style(Color(0.04, 0.045, 0.07, 0.78), Color(0.18, 0.20, 0.28, 0.55), 11, 1))
+	ui.set_color("font_color", "Button", WHITE)
+	ui.set_color("font_hover_color", "Button", Color.WHITE)
+	ui.set_color("font_pressed_color", "Button", Color.WHITE)
+	ui.set_color("font_disabled_color", "Button", Color(0.48, 0.52, 0.60, 0.72))
+	ui.set_font_size("font_size", "Button", 15)
+	ui.set_stylebox("normal", "LineEdit", _style(Color(0.035, 0.043, 0.068, 0.98), BORDER, 11, 1))
+	ui.set_stylebox("focus", "LineEdit", _style(Color(0.045, 0.052, 0.08, 1.0), Color(CYAN.r, CYAN.g, CYAN.b, 0.72), 11, 1))
+	ui.set_color("font_color", "LineEdit", WHITE)
+	ui.set_color("font_placeholder_color", "LineEdit", MUTED)
+	ui.set_stylebox("normal", "TextEdit", _style(Color(0.035, 0.043, 0.068, 0.98), BORDER, 12, 1))
+	ui.set_stylebox("focus", "TextEdit", _style(Color(0.045, 0.052, 0.08, 1.0), Color(CYAN.r, CYAN.g, CYAN.b, 0.72), 12, 1))
+	ui.set_color("font_color", "TextEdit", WHITE)
+	ui.set_color("font_placeholder_color", "TextEdit", MUTED)
+	ui.set_color("font_color", "Label", WHITE)
+	ui.set_constant("separation", "HBoxContainer", 8)
+	ui.set_constant("separation", "VBoxContainer", 8)
+	return ui
+
+func _build_ui() -> void:
+	var base := ColorRect.new()
+	base.color = BG
+	base.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(base)
+
+	var background := TextureRect.new()
+	background.texture = BACKGROUND
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	background.modulate = Color.WHITE
+	add_child(background)
+
+	var veil := ColorRect.new()
+	veil.name = "ChatBackgroundVeil"
+	veil.color = Color(0.01, 0.015, 0.028, 0.96)
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(veil)
+
+	var root := HBoxContainer.new()
+	root.name = "RootLayout"
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 0)
+	add_child(root)
+
+	var sidebar_bg := ColorRect.new()
+	sidebar_bg.name = "Sidebar"
+	sidebar_bg.color = SIDEBAR
+	sidebar_bg.custom_minimum_size.x = 252
+	root.add_child(sidebar_bg)
+
+	var sidebar_margin := MarginContainer.new()
+	sidebar_margin.name = "SidebarMargin"
+	sidebar_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sidebar_margin.add_theme_constant_override("margin_left", 16)
+	sidebar_margin.add_theme_constant_override("margin_right", 16)
+	sidebar_margin.add_theme_constant_override("margin_top", 18)
+	sidebar_margin.add_theme_constant_override("margin_bottom", 16)
+	sidebar_bg.add_child(sidebar_margin)
+
+	var sidebar := VBoxContainer.new()
+	sidebar.name = "SidebarContent"
+	sidebar.add_theme_constant_override("separation", 10)
+	sidebar_margin.add_child(sidebar)
+
+	var brand_row := HBoxContainer.new()
+	brand_row.name = "BrandRow"
+	brand_row.add_theme_constant_override("separation", 10)
+	sidebar.add_child(brand_row)
+	var sidebar_mobile_slot := HBoxContainer.new()
+	sidebar_mobile_slot.name = "SidebarMobileNavSlot"
+	sidebar_mobile_slot.visible = false
+	brand_row.add_child(sidebar_mobile_slot)
+	var logo := TextureRect.new()
+	logo.name = "SidebarLogo"
+	logo.texture = FOX_LOGO
+	logo.custom_minimum_size = Vector2(52, 52)
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	brand_row.add_child(logo)
+	var brand_text := VBoxContainer.new()
+	brand_text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	brand_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brand_row.add_child(brand_text)
+	var brand := Label.new()
+	brand.name = "SidebarBrand"
+	brand.text = "AuroraFox"
+	brand.add_theme_font_size_override("font_size", 23)
+	brand.add_theme_color_override("font_color", WHITE)
+	brand_text.add_child(brand)
+	var version := Label.new()
+	version.text = _current_version()
+	version.add_theme_font_size_override("font_size", 12)
+	version.add_theme_color_override("font_color", ACCENT)
+	brand_text.add_child(version)
+
+	var new_chat := Button.new()
+	new_chat.name = "NewChatButton"
+	new_chat.text = "Новый чат"
+	new_chat.icon = ICON_NEW_CHAT
+	new_chat.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	new_chat.custom_minimum_size.y = 40
+	new_chat.pressed.connect(_new_chat)
+	_apply_button(new_chat, true)
+	sidebar.add_child(new_chat)
+
+	var search_row := HBoxContainer.new()
+	search_row.add_theme_constant_override("separation", 8)
+	sidebar.add_child(search_row)
+	var search_icon := TextureRect.new()
+	search_icon.texture = ICON_SEARCH
+	search_icon.custom_minimum_size = Vector2(22, 22)
+	search_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	search_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	search_icon.modulate = Color(1, 1, 1, 0.74)
+	search_row.add_child(search_icon)
+	var search := LineEdit.new()
+	search.name = "ChatSearch"
+	search.placeholder_text = "Поиск по чатам"
+	search.custom_minimum_size.y = 36
+	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	search.text_changed.connect(func(q): _refresh_chat_list(q))
+	_apply_input_style(search)
+	search_row.add_child(search)
+
+	var history_title := Label.new()
+	history_title.text = "ИСТОРИЯ"
+	history_title.add_theme_font_size_override("font_size", 11)
+	history_title.add_theme_color_override("font_color", Color(0.58, 0.62, 0.72, 0.9))
+	sidebar.add_child(history_title)
+
+	var scroll := ScrollContainer.new()
+	scroll.name = "ChatHistoryScroll"
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sidebar.add_child(scroll)
+	chat_list = VBoxContainer.new()
+	chat_list.name = "ChatList"
+	chat_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chat_list.add_theme_constant_override("separation", 2)
+	scroll.add_child(chat_list)
+
+	var settings_button := Button.new()
+	settings_button.name = "SettingsButton"
+	settings_button.text = "Настройки"
+	settings_button.icon = ICON_SETTINGS
+	settings_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	settings_button.custom_minimum_size.y = 38
+	settings_button.pressed.connect(_show_tools_info)
+	_apply_button(settings_button)
+	sidebar.add_child(settings_button)
+
+	var main_panel := VBoxContainer.new()
+	main_panel.name = "MainPanel"
+	main_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	main_panel.add_theme_constant_override("separation", 0)
+	root.add_child(main_panel)
+
+	var header_panel := PanelContainer.new()
+	header_panel.name = "HeaderPanel"
+	header_panel.custom_minimum_size.y = 58
+	header_panel.add_theme_stylebox_override("panel", _style(Color(0.025, 0.03, 0.05, 0.88), Color(0.24, 0.27, 0.38, 0.35), 0, 0))
+	main_panel.add_child(header_panel)
+	var header_margin := MarginContainer.new()
+	header_margin.name = "HeaderMargin"
+	header_margin.add_theme_constant_override("margin_left", 24)
+	header_margin.add_theme_constant_override("margin_right", 20)
+	header_margin.add_theme_constant_override("margin_top", 11)
+	header_margin.add_theme_constant_override("margin_bottom", 10)
+	header_panel.add_child(header_margin)
+	var header := HBoxContainer.new()
+	header.name = "HeaderContent"
+	header.add_theme_constant_override("separation", 12)
+	header_margin.add_child(header)
+	var mobile_nav_slot := HBoxContainer.new()
+	mobile_nav_slot.name = "MobileNavSlot"
+	mobile_nav_slot.visible = false
+	header.add_child(mobile_nav_slot)
+	var title_box := VBoxContainer.new()
+	title_box.name = "TitleBox"
+	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title_box)
+	active_title = Label.new()
+	active_title.name = "ActiveChatTitle"
+	active_title.text = "Новый чат"
+	active_title.clip_text = true
+	active_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	active_title.add_theme_font_size_override("font_size", 17)
+	active_title.add_theme_color_override("font_color", WHITE)
+	title_box.add_child(active_title)
+	status = Label.new()
+	status.name = "MainStatus"
+	status.text = "Инициализация…"
+	status.clip_text = true
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status.add_theme_font_size_override("font_size", 12)
+	status.add_theme_color_override("font_color", MUTED)
+	title_box.add_child(status)
+	var header_actions := HBoxContainer.new()
+	header_actions.name = "MainHeaderActions"
+	header_actions.alignment = BoxContainer.ALIGNMENT_END
+	header_actions.add_theme_constant_override("separation", 8)
+	header.add_child(header_actions)
+	var avatar_slot := Control.new()
+	avatar_slot.name = "AvatarSlot"
+	avatar_slot.custom_minimum_size = Vector2(58, 48)
+	header_actions.add_child(avatar_slot)
+
+	var messages_margin := MarginContainer.new()
+	messages_margin.name = "MessagesMargin"
+	messages_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	messages_margin.add_theme_constant_override("margin_left", 18)
+	messages_margin.add_theme_constant_override("margin_right", 18)
+	messages_margin.add_theme_constant_override("margin_top", 12)
+	messages_margin.add_theme_constant_override("margin_bottom", 8)
+	main_panel.add_child(messages_margin)
+	message_scroll = ScrollContainer.new()
+	message_scroll.name = "MessageScroll"
+	message_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	message_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	message_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	messages_margin.add_child(message_scroll)
+	message_list = VBoxContainer.new()
+	message_list.name = "MessageList"
+	message_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	message_list.add_theme_constant_override("separation", 10)
+	message_scroll.add_child(message_list)
+
+	var composer_margin := MarginContainer.new()
+	composer_margin.name = "ComposerMargin"
+	composer_margin.add_theme_constant_override("margin_left", 18)
+	composer_margin.add_theme_constant_override("margin_right", 18)
+	composer_margin.add_theme_constant_override("margin_top", 8)
+	composer_margin.add_theme_constant_override("margin_bottom", 12)
+	main_panel.add_child(composer_margin)
+	var composer_panel := PanelContainer.new()
+	composer_panel.name = "ComposerPanel"
+	composer_panel.add_theme_stylebox_override("panel", _style(Color(0.045, 0.055, 0.077, 0.98), Color(0.30, 0.38, 0.45, 0.45), 18, 1))
+	composer_margin.add_child(composer_panel)
+	var composer_inner := MarginContainer.new()
+	composer_inner.add_theme_constant_override("margin_left", 10)
+	composer_inner.add_theme_constant_override("margin_right", 10)
+	composer_inner.add_theme_constant_override("margin_top", 8)
+	composer_inner.add_theme_constant_override("margin_bottom", 8)
+	composer_panel.add_child(composer_inner)
+	var composer := VBoxContainer.new()
+	composer.add_theme_constant_override("separation", 7)
+	composer_inner.add_child(composer)
+
+	attachment_bar = HFlowContainer.new()
+	attachment_bar.name = "AttachmentBar"
+	attachment_bar.add_theme_constant_override("h_separation", 6)
+	attachment_bar.add_theme_constant_override("v_separation", 6)
+	composer.add_child(attachment_bar)
+
+	var input_row := HBoxContainer.new()
+	input_row.name = "InputRow"
+	input_row.add_theme_constant_override("separation", 8)
+	composer.add_child(input_row)
+	var attach := Button.new()
+	attach.name = "AttachButton"
+	attach.icon = ICON_ATTACH
+	attach.tooltip_text = "Прикрепить файлы"
+	attach.custom_minimum_size = Vector2(36, 36)
+	attach.pressed.connect(_open_file_dialog)
+	_apply_button(attach, false, false, true)
+	input_row.add_child(attach)
+
+	input = TextEdit.new()
+	input.name = "MessageInput"
+	input.placeholder_text = "Сообщение AuroraFox…"
+	input.custom_minimum_size.y = 48
+	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	input.gui_input.connect(_on_input_gui)
+	input.add_theme_font_size_override("font_size", 16)
+	_apply_input_style(input)
+	input_row.add_child(input)
+
+	var voice_dock := HBoxContainer.new()
+	voice_dock.name = "VoiceDock"
+	voice_dock.add_theme_constant_override("separation", 6)
+	input_row.add_child(voice_dock)
+
+	var send := Button.new()
+	send.name = "SendButton"
+	send.icon = ICON_SEND
+	send.tooltip_text = "Отправить"
+	send.custom_minimum_size = Vector2(38, 36)
+	send.pressed.connect(_submit_current)
+	_apply_button(send, true, false, true)
+	input_row.add_child(send)
+
+	var hint := Label.new()
+	hint.name = "ComposerHint"
+	hint.text = "Enter — отправить   •   Shift+Enter — новая строка   •   файлы можно перетащить в окно"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(0.52, 0.56, 0.66, 0.9))
+	composer.add_child(hint)
+
+	file_dialog = FileDialog.new()
+	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILES
+	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	file_dialog.use_native_dialog = true
+	file_dialog.files_selected.connect(_on_files_selected)
+	add_child(file_dialog)
+
+	rename_dialog = AcceptDialog.new()
+	rename_dialog.name = "RenameChatDialog"
+	rename_dialog.title = "Переименовать чат"
+	rename_dialog.dialog_text = "Введите новое название чата:"
+	rename_dialog.min_size = Vector2i(360, 190)
+	rename_dialog.size = Vector2i(480, 190)
+	rename_dialog.confirmed.connect(_confirm_rename_chat)
+	add_child(rename_dialog)
+	rename_input = LineEdit.new()
+	rename_input.name = "RenameChatInput"
+	rename_input.custom_minimum_size.y = 44
+	rename_input.max_length = OwnerResourcePolicy.value("chat_title_chars")
+	rename_input.placeholder_text = "Название чата"
+	_apply_input_style(rename_input)
+	rename_input.text_submitted.connect(func(_text): rename_dialog.get_ok_button().emit_signal("pressed"))
+	rename_dialog.add_child(rename_input)
+	rename_input.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	rename_input.offset_left = 24
+	rename_input.offset_top = 82
+	rename_input.offset_right = -24
+	rename_input.offset_bottom = 126
+
+	feedback_dialog = ConfirmationDialog.new()
+	feedback_dialog.name = "FeedbackReviewDialog"
+	feedback_dialog.title = "Разбор оценки ответа"
+	feedback_dialog.ok_button_text = "Сохранить как личный опыт"
+	feedback_dialog.cancel_button_text = "Не сохранять"
+	feedback_dialog.min_size = Vector2i(420, 260)
+	feedback_dialog.confirmed.connect(_confirm_feedback_learning)
+	feedback_dialog.canceled.connect(_decline_feedback_learning)
+	add_child(feedback_dialog)
+
+	security_review_dialog = ConfirmationDialog.new()
+	security_review_dialog.name = "SecurityOwnerReviewDialog"
+	security_review_dialog.title = "Разрешить проверку ваших систем?"
+	security_review_dialog.ok_button_text = "Разрешить этот scope один раз"
+	security_review_dialog.cancel_button_text = "Отказать"
+	security_review_dialog.min_size = Vector2i(600, 500)
+	security_review_dialog.confirmed.connect(func(): security_review_decided.emit(true))
+	security_review_dialog.canceled.connect(func(): security_review_decided.emit(false))
+	security_scope_view = TextEdit.new()
+	security_scope_view.editable = false
+	security_scope_view.custom_minimum_size = Vector2(560, 340)
+	security_review_dialog.add_child(security_scope_view)
+	add_child(security_review_dialog)
+
+func _review_security_scope(scope_text: String, baseline_hash: String) -> bool:
+	# Only this local UI event can approve a tool request; imported/model text cannot.
+	security_review_dialog.dialog_text = "Подтвердите право тестировать все URL из scope. Будут выполнены ограниченные GET-запросы. Проверьте адреса, срок, private-lab и лимиты ниже."
+	security_scope_view.text = scope_text + ("\nBaseline SHA-256: " + baseline_hash if not baseline_hash.is_empty() else "")
+	security_review_dialog.popup_centered()
+	return bool(await security_review_decided)
+
+func _current_version() -> String:
+	var value := str(ProjectSettings.get_setting("application/config/version", "1.0.0.0"))
+	if not value.to_upper().begins_with("V"):
+		value = "V" + value
+	return value.to_upper()
+
+func _set_status(text: String, good := false, error := false) -> void:
+	if status == null:
+		return
+	status.text = text
+	status.add_theme_color_override("font_color", DANGER if error else (GREEN if good else MUTED))
+
+func _on_viewport_resized() -> void:
+	call_deferred("_fit_message_widths")
+
+func _new_chat() -> void:
+	if request_busy or file_processing_busy:
+		return
+	AuroraVoice.stop()
+	chats.create_chat()
+	pending_attachments.clear()
+	_refresh_attachment_bar()
+	_refresh_chat_list()
+	_render_active_chat()
+	input.grab_focus()
+
+func _refresh_chat_list(query: String = "") -> void:
+	if chat_list == null:
+		return
+	for child in chat_list.get_children():
+		child.queue_free()
+	var source: Array = chats.search(query)
+	for chat in source:
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation", 4)
+		var id := str(chat.get("id", ""))
+		var title_text := str(chat.get("title", "Новый чат"))
+		var active := id == chats.active_chat_id
+
+		var select := Button.new()
+		select.name = "ChatSelectButton"
+		select.text = title_text
+		select.tooltip_text = title_text
+		select.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		select.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		select.custom_minimum_size.y = 34
+		select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_apply_button(select, active, false, true)
+		select.pressed.connect(func():
+			if request_busy or file_processing_busy:
+				return
+			chats.active_chat_id = id
+			chats.save_all()
+			_refresh_chat_list(query)
+			_render_active_chat()
+		)
+		row.add_child(select)
+
+		var actions := MenuButton.new()
+		actions.name = "ChatActions"
+		actions.text = "..."
+		actions.tooltip_text = "Действия с чатом"
+		actions.custom_minimum_size = Vector2(32, 34)
+		_apply_button(actions, false, false, true)
+		var menu := actions.get_popup()
+		menu.add_item("Переименовать", 0)
+		menu.add_item("Удалить", 1)
+		menu.id_pressed.connect(func(action_id: int):
+			if action_id == 0:
+				_open_rename_chat(id, title_text)
+			elif action_id == 1:
+				if request_busy or file_processing_busy:
+					return
+				chats.delete_chat(id)
+				_refresh_chat_list(query)
+				_render_active_chat()
+		)
+		row.add_child(actions)
+		chat_list.add_child(row)
+
+func _open_rename_chat(id: String, current_title: String) -> void:
+	if request_busy:
+		return
+	rename_target_id = id
+	rename_input.max_length = OwnerResourcePolicy.value("chat_title_chars")
+	rename_input.text = current_title
+	var viewport := get_viewport_rect().size
+	rename_dialog.size = Vector2i(clampi(int(viewport.x - 40.0), 360, 480), 190)
+	rename_dialog.popup_centered()
+	await get_tree().process_frame
+	rename_input.grab_focus()
+	rename_input.select_all()
+
+func _confirm_rename_chat() -> void:
+	if rename_target_id.is_empty():
+		return
+	var title_text := rename_input.text.strip_edges()
+	if title_text.is_empty():
+		return
+	chats.rename_chat(rename_target_id, title_text)
+	rename_target_id = ""
+	_refresh_chat_list()
+	_render_active_chat()
+
+func _render_active_chat() -> void:
+	if message_list == null:
+		return
+	var chat := chats.get_active_chat()
+	active_title.text = str(chat.get("title", "Новый чат")) if active_title != null else "Новый чат"
+	var messages: Array = chat.get("messages", [])
+	var changed_chat := _rendered_chat_id != chats.active_chat_id or messages.size() < _rendered_message_count
+	if changed_chat:
+		for child in message_list.get_children():
+			child.queue_free()
+		_rendered_chat_id = chats.active_chat_id
+		_rendered_message_count = 0
+	if messages.is_empty():
+		if changed_chat or message_list.get_child_count() == 0:
+			_add_welcome_state()
+	else:
+		if _rendered_message_count == 0 and not changed_chat:
+			for child in message_list.get_children():
+				child.queue_free()
+		for i in range(_rendered_message_count, messages.size()):
+			var message = messages[i]
+			if message is Dictionary:
+				_add_message_card(message)
+	_rendered_message_count = messages.size()
+	call_deferred("_scroll_messages_to_bottom")
+
+func _fit_message_widths() -> void:
+	if message_list == null:
+		return
+	var width := _bubble_width()
+	for row in message_list.get_children():
+		var card := row.get_node_or_null("MessageCard") as PanelContainer
+		if card == null:
+			continue
+		card.custom_minimum_size.x = width
+		var content := card.find_child("MessageContent", true, false) as RichTextLabel
+		if content != null:
+			content.custom_minimum_size.x = maxf(176.0, width - 44.0)
+
+func _add_welcome_state() -> void:
+	var center := VBoxContainer.new()
+	center.alignment = BoxContainer.ALIGNMENT_CENTER
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center.custom_minimum_size.y = maxf(300.0, get_viewport_rect().size.y * 0.48)
+	message_list.add_child(center)
+	var logo := TextureRect.new()
+	logo.texture = FOX_LOGO
+	logo.custom_minimum_size = Vector2(116, 116)
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	center.add_child(logo)
+	var title := Label.new()
+	title.text = "Чем займёмся?"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_color_override("font_color", WHITE)
+	center.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "Чат, код, файлы, проекты и локальные инструменты — в одном диалоге."
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	subtitle.add_theme_font_size_override("font_size", 15)
+	subtitle.add_theme_color_override("font_color", MUTED)
+	center.add_child(subtitle)
+
+func _bubble_width() -> float:
+	var available := get_viewport_rect().size.x
+	if message_scroll != null and message_scroll.size.x > 0.0:
+		available = message_scroll.size.x
+	available = maxf(220.0, available - 18.0)
+	return minf(690.0, maxf(220.0, available * 0.66))
+
+func _add_message_card(message: Dictionary) -> void:
+	var role := str(message.get("role", "assistant"))
+	var is_user := role == "user"
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.alignment = BoxContainer.ALIGNMENT_END if is_user else BoxContainer.ALIGNMENT_BEGIN
+	row.add_theme_constant_override("separation", 9)
+	message_list.add_child(row)
+
+	if not is_user:
+		var avatar := TextureRect.new()
+		avatar.texture = FOX_LOGO
+		avatar.custom_minimum_size = Vector2(34, 34)
+		avatar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		avatar.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		avatar.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		row.add_child(avatar)
+
+	var bubble_width := _bubble_width()
+	var card := PanelContainer.new()
+	card.name = "MessageCard"
+	card.custom_minimum_size.x = bubble_width
+	card.size_flags_horizontal = Control.SIZE_SHRINK_END if is_user else Control.SIZE_SHRINK_BEGIN
+	card.add_theme_stylebox_override("panel", _style(Color(0.10, 0.18, 0.20, 0.96) if is_user else Color.TRANSPARENT, Color.TRANSPARENT, 14, 0))
+	card.tooltip_text = str(message.get("time", ""))
+	row.add_child(card)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	card.add_child(margin)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 7)
+	margin.add_child(body)
+	if not is_user:
+		var meta := Label.new()
+		meta.text = "AuroraFox"
+		meta.add_theme_font_size_override("font_size", 11)
+		meta.add_theme_color_override("font_color", MUTED)
+		body.add_child(meta)
+	var content := RichTextLabel.new()
+	content.name = "MessageContent"
+	content.bbcode_enabled = false
+	content.selection_enabled = true
+	content.fit_content = true
+	content.scroll_active = false
+	content.custom_minimum_size.x = maxf(176.0, bubble_width - 44.0)
+	content.text = str(message.get("content", ""))
+	content.add_theme_font_size_override("normal_font_size", 16)
+	content.add_theme_color_override("default_color", WHITE)
+	body.add_child(content)
+	var metadata: Dictionary = message.get("metadata", {})
+	if not is_user and str(metadata.get("response_origin", "")) == "deterministic_ui_greeting":
+		var origin := Label.new()
+		origin.text = "Быстрый системный ответ • AuroraFox Core не использовался"
+		origin.add_theme_font_size_override("font_size", 10)
+		origin.add_theme_color_override("font_color", MUTED)
+		body.add_child(origin)
+	var message_attachments: Array = message.get("attachments", [])
+	if not message_attachments.is_empty():
+		var files := HFlowContainer.new()
+		files.add_theme_constant_override("h_separation", 6)
+		files.add_theme_constant_override("v_separation", 6)
+		body.add_child(files)
+		for item in message_attachments:
+			if not item is Dictionary:
+				continue
+			var chip := Label.new()
+			chip.text = _short_file_name(str(item.get("name", "file")))
+			chip.tooltip_text = str(item.get("name", "file"))
+			chip.add_theme_font_size_override("font_size", 11)
+			chip.add_theme_color_override("font_color", Color(0.78, 0.84, 0.94, 0.94))
+			chip.add_theme_stylebox_override("normal", _style(Color(0.03, 0.04, 0.065, 0.72), Color(0.3, 0.35, 0.48, 0.55), 9, 1))
+			files.add_child(chip)
+	if is_user:
+		var actions_row := HBoxContainer.new()
+		actions_row.name = "MessageActions"
+		body.add_child(actions_row)
+		actions_row.add_child(_copy_message_button(str(message.get("content", ""))))
+	else:
+		_add_feedback_controls(body, message)
+
+func _copy_message_button(message_text: String) -> Button:
+	var copy := Button.new()
+	copy.name = "CopyMessageButton"
+	copy.text = "Копировать"
+	copy.tooltip_text = "Копировать сообщение"
+	copy.accessibility_name = copy.tooltip_text
+	copy.flat = true
+	copy.custom_minimum_size.y = 26
+	copy.add_theme_font_size_override("font_size", 12)
+	copy.add_theme_color_override("font_color", MUTED)
+	copy.pressed.connect(func(): DisplayServer.clipboard_set(message_text))
+	return copy
+
+func _add_feedback_controls(body: VBoxContainer, message: Dictionary) -> void:
+	var message_id := str(message.get("id", ""))
+	var feedback: Dictionary = message.get("feedback", {})
+	var current_score := int(feedback.get("score", 0))
+	var controls := HBoxContainer.new()
+	controls.name = "FeedbackControls"
+	controls.add_theme_constant_override("separation", 4)
+	body.add_child(controls)
+	controls.add_child(_copy_message_button(str(message.get("content", ""))))
+	if message_id.is_empty():
+		return
+	for definition in [
+		{"score": 1, "icon": ICON_FEEDBACK_POSITIVE, "tooltip": "Полезный и правильный ответ"},
+		{"score": -1, "icon": ICON_FEEDBACK_NEGATIVE, "tooltip": "Неправильный или бесполезный ответ"}
+	]:
+		var button := Button.new()
+		var score := int(definition.score)
+		button.name = "FeedbackPositive" if score > 0 else "FeedbackNegative"
+		button.icon = definition.icon
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		button.tooltip_text = str(definition.tooltip)
+		button.custom_minimum_size = Vector2(30, 28)
+		button.focus_mode = Control.FOCUS_ALL
+		button.accessibility_name = str(definition.tooltip)
+		_apply_button(button, current_score == score, score < 0, true)
+		button.pressed.connect(_on_message_feedback.bind(message_id, score))
+		controls.add_child(button)
+	var state := str(feedback.get("state", ""))
+	if not state.is_empty():
+		var state_label := Label.new()
+		state_label.text = {
+			"recorded": "Оценка сохранена",
+			"reviewing": "Анализирую…",
+			"awaiting_confirmation": "Разбор готов — требуется подтверждение",
+			"accepted": "Личный опыт сохранён",
+			"declined": "Разбор не сохранён",
+			"review_failed": "Оценка сохранена, разбор не выполнен"
+		}.get(state, "Оценка сохранена")
+		state_label.add_theme_font_size_override("font_size", 10)
+		state_label.add_theme_color_override("font_color", MUTED)
+		controls.add_child(state_label)
+
+func _on_message_feedback(message_id: String, requested_score: int) -> void:
+	if feedback_review_busy:
+		_set_status("Завершаю текущий разбор оценки…")
+		return
+	if not pending_feedback_context.is_empty():
+		_set_status("Сначала подтвердите или отклоните уже подготовленный разбор")
+		return
+	var context := chats.feedback_context(message_id)
+	if context.is_empty():
+		_set_status("Не удалось связать оценку с точным ответом", false, true)
+		return
+	var current: Dictionary = context.get("feedback", {})
+	var score := 0 if int(current.get("score", 0)) == requested_score else requested_score
+	agent.experience.retract_feedback(message_id)
+	if not chats.set_message_feedback(message_id, score):
+		_set_status("Не удалось сохранить оценку ответа", false, true)
+		return
+	_force_chat_rerender()
+	if score == 0:
+		_set_status("Оценка ответа отменена", true)
+		return
+	feedback_review_busy = true
+	chats.set_message_feedback(message_id, score, {}, "reviewing")
+	_force_chat_rerender()
+	_set_status("Локально анализирую оценённый ответ; ничего не изменяю без подтверждения…")
+	var analysis := await agent.analyze_user_feedback(str(context.get("prompt", "")), str(context.get("answer", "")), score)
+	feedback_review_busy = false
+	if not bool(analysis.get("ok", false)):
+		chats.set_message_feedback(message_id, score, analysis, "review_failed")
+		_force_chat_rerender()
+		_set_status("Оценка сохранена, но Core не подготовил честный разбор: " + str(analysis.get("error", "неизвестная ошибка")), false, true)
+		return
+	chats.set_message_feedback(message_id, score, analysis, "awaiting_confirmation")
+	pending_feedback_context = context
+	pending_feedback_context["message_id"] = message_id
+	pending_feedback_analysis = analysis
+	pending_feedback_score = score
+	_force_chat_rerender()
+	feedback_dialog.dialog_text = "%s\n\nНаблюдение: %s\n\nПредлагаемый личный опыт: %s\n\nНичего не будет сохранено в опыт или обучение без вашего подтверждения." % [
+		str(analysis.get("summary", "Разбор готов")),
+		str(analysis.get("observed", "")),
+		str(analysis.get("proposed_lesson", ""))
+	]
+	feedback_dialog.popup_centered(Vector2i(620, 420))
+
+func _confirm_feedback_learning() -> void:
+	if pending_feedback_context.is_empty() or pending_feedback_analysis.is_empty():
+		return
+	var prompt := str(pending_feedback_context.get("prompt", "")).strip_edges()
+	var lesson := str(pending_feedback_analysis.get("proposed_lesson", "")).strip_edges()
+	var message_id := str(pending_feedback_context.get("message_id", ""))
+	if not bool(pending_feedback_analysis.get("safe_to_save", false)):
+		chats.set_message_feedback(message_id, pending_feedback_score, pending_feedback_analysis, "declined")
+		_clear_pending_feedback()
+		_force_chat_rerender()
+		_set_status("Core пометил предложение как небезопасное — личный опыт не изменён", false, true)
+		return
+	if pending_feedback_score < 0:
+		agent.experience.record_failure(prompt, "Подтверждённый владельцем feedback: " + lesson, message_id)
+	else:
+		agent.experience.save_skill({
+			"name": "Подтверждённый полезный ответ",
+			"goal_pattern": prompt,
+			"summary": lesson,
+			"steps": [],
+			"tools": [],
+			"confidence": clampf(float(pending_feedback_analysis.get("confidence", 0.6)), 0.35, 0.9),
+			"source_feedback_id": message_id
+		})
+	chats.set_message_feedback(message_id, pending_feedback_score, pending_feedback_analysis, "accepted")
+	_clear_pending_feedback()
+	_force_chat_rerender()
+	_set_status("Разбор сохранён только как личный опыт; веса и Core не изменялись", true)
+
+func _decline_feedback_learning() -> void:
+	if not pending_feedback_context.is_empty():
+		chats.set_message_feedback(str(pending_feedback_context.get("message_id", "")), pending_feedback_score, pending_feedback_analysis, "declined")
+	_clear_pending_feedback()
+	_force_chat_rerender()
+	_set_status("Оценка сохранена, предложенный опыт не применён", true)
+
+func _clear_pending_feedback() -> void:
+	pending_feedback_context.clear()
+	pending_feedback_analysis.clear()
+	pending_feedback_score = 0
+
+func _force_chat_rerender() -> void:
+	_rendered_chat_id = ""
+	_rendered_message_count = 0
+	_render_active_chat()
+
+func _scroll_messages_to_bottom() -> void:
+	if message_scroll == null:
+		return
+	await get_tree().process_frame
+	var bar := message_scroll.get_v_scroll_bar()
+	message_scroll.scroll_vertical = int(bar.max_value)
+
+func _open_file_dialog() -> void:
+	if not request_busy and not file_processing_busy:
+		file_dialog.popup_centered_ratio(0.72)
+
+func _on_files_selected(paths: PackedStringArray) -> void:
+	await _ingest_files(paths)
+
+func _on_files_dropped(paths: PackedStringArray) -> void:
+	await _ingest_files(paths)
+
+func _ingest_files(paths: PackedStringArray) -> void:
+	if request_busy or file_processing_busy or paths.is_empty():
+		return
+	file_processing_busy = true
+	var failures: Array[String] = []
+	for path in paths:
+		var duplicate := false
+		for existing in pending_attachments:
+			if str(existing.get("path", "")) == path:
+				duplicate = true
+				break
+		if duplicate:
+			continue
+		_set_status("Добавляю файл: %s…" % path.get_file())
+		# Keep file selection instant. The actual instruction-aware analysis starts
+		# only after Send, when words such as "изучи" are available.
+		var item := attachments.describe(path)
+		if item.get("ok", false):
+			pending_attachments.append(item)
+		else:
+			failures.append("%s: %s" % [path.get_file(), str(item.get("error", "анализ не выполнен"))])
+	_refresh_attachment_bar()
+	file_processing_busy = false
+	if failures.is_empty():
+		_set_status("Файлы готовы • %d вложений" % pending_attachments.size(), true)
+	else:
+		_set_status("Не удалось разобрать %d файл(а/ов): %s" % [failures.size(), failures[0]], false, true)
+
+func _short_file_name(value: String) -> String:
+	if value.length() <= 34:
+		return value
+	return value.substr(0, 19) + "…" + value.substr(value.length() - 12)
+
+func _refresh_attachment_bar() -> void:
+	if attachment_bar == null:
+		return
+	for child in attachment_bar.get_children():
+		child.queue_free()
+	for item in pending_attachments:
+		var chip := Button.new()
+		var full_name := str(item.get("name", "file"))
+		chip.text = _short_file_name(full_name)
+		chip.tooltip_text = "%s\n%s • %s B%s\nНажмите, чтобы убрать вложение" % [
+			full_name, item.get("kind", ""), item.get("size", 0),
+			" • анализ готов" if bool(item.get("analyzed", false)) else " • анализ ограничен"
+		]
+		chip.icon = ICON_ATTACH
+		chip.custom_minimum_size.y = 36
+		_apply_button(chip, false, false, true)
+		var target = item
+		chip.pressed.connect(func(): pending_attachments.erase(target); _refresh_attachment_bar())
+		attachment_bar.add_child(chip)
+
+func _on_input_gui(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ENTER and not event.shift_pressed:
+		get_viewport().set_input_as_handled()
+		_submit_current()
+
+func submit_voice_text(text: String) -> void:
+	var clean := text.strip_edges()
+	if clean.is_empty():
+		return
+	if request_busy or file_processing_busy:
+		queued_voice_text = clean
+		return
+	if input == null:
+		return
+	input.text = clean
+	_submit_current()
+
+func _submit_queued_voice() -> void:
+	if request_busy or file_processing_busy or queued_voice_text.is_empty():
+		return
+	var next := queued_voice_text
+	queued_voice_text = ""
+	submit_voice_text(next)
+
+func _submit_current() -> void:
+	if request_busy:
+		return
+	if file_processing_busy:
+		_set_status("Сначала заканчиваю локальный анализ вложений…")
+		return
+	var text := input.text.strip_edges()
+	if text.is_empty() and pending_attachments.is_empty():
+		return
+	request_busy = true
+	AuroraVoice.stop()
+	input.clear()
+	var shown := text
+	if shown.is_empty():
+		shown = "Проанализируй прикреплённые файлы."
+	var attachment_copy := pending_attachments.duplicate(true)
+	chats.add_message("user", shown, attachment_copy)
+	user_message_submitted.emit(shown)
+	pending_attachments.clear()
+	_refresh_attachment_bar()
+	_refresh_chat_list()
+	_render_active_chat()
+	var work_state := "AI_READING" if not attachment_copy.is_empty() else "AI_WORKING"
+	if not attachment_copy.is_empty():
+		_set_status("Локально разбираю вложения по вашей команде…")
+		for i in range(attachment_copy.size()):
+			var path := str(attachment_copy[i].get("path", ""))
+			if path.is_empty():
+				continue
+			var analyzed := await attachments.analyze(path, shown, false)
+			if bool(analyzed.get("ok", false)):
+				attachment_copy[i] = analyzed
+	_set_status("AuroraFox думает…")
+	ai_working_started.emit(work_state)
+	AuroraVoice.set_ai_working(true, work_state)
+	var web_result := await public_web.process_user_message(shown)
+	var web_context := str(web_result.get("context", "")) if bool(web_result.get("handled", false)) else ""
+	var task := shown + attachments.build_context(attachment_copy) + web_context
+	var answer := _fast_local_reply(shown, attachment_copy)
+	var response_origin := "deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core"
+	var core_failed := false
+	var core_startup_failed := false
+	if answer.is_empty():
+		answer = await agent.run_task(task)
+	if answer.begins_with("Ошибка модели:"):
+		core_failed = true
+		var core_error := answer.trim_prefix("Ошибка модели:").strip_edges()
+		core_startup_failed = _is_core_startup_failure(core_error)
+		response_origin = "core_startup_status" if core_startup_failed else "core_request_error"
+		if core_startup_failed:
+			# ADR-0003 forbids relaunching requests that missed a deadline.
+			ai.retry_core_now()
+			if not core_recovery_busy:
+				core_recovery_busy = true
+				call_deferred("_recover_core_background")
+		answer = _core_failure_message(core_error)
+	AuroraVoice.set_ai_working(false)
+	ai_working_finished.emit()
+	var runtime := ai.runtime_info()
+	chats.add_message("assistant", answer, [], {
+		"response_origin": response_origin,
+		"runtime": str(runtime.get("runtime", "AuroraFox Core")),
+		"active_model": str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
+		"app_version": _current_version(),
+		"core_failed": core_failed
+	})
+	_render_active_chat()
+	_refresh_chat_list()
+	if core_failed:
+		if core_startup_failed:
+			_set_status("Текстовый интерфейс готов • Core запускается в фоне • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()])
+		else:
+			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
+	else:
+		_set_status("Готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
+	assistant_response_ready.emit(answer)
+	if not core_failed:
+		AuroraVoice.say(answer)
+	request_busy = false
+	if not queued_voice_text.is_empty():
+		call_deferred("_submit_queued_voice")
+
+func _is_core_startup_failure(error: String) -> bool:
+	var lower := error.to_lower()
+	if lower.begins_with("core request deadline:"):
+		return false
+	return lower.contains("подготов") or lower.contains("запуска") or lower.contains("не удалось запустить") or lower.contains("завершился во время загрузки")
+
+func _core_failure_message(error: String) -> String:
+	if _is_core_startup_failure(error):
+		return "Встроенный AI ещё запускается в фоне. Сообщение сохранено; повторите его через несколько секунд — устанавливать или настраивать ничего не нужно."
+	if error.begins_with("Core request deadline:"):
+		return "Встроенный AI не успел ответить вовремя. Сообщение сохранено; попробуйте повторить запрос."
+	if error.is_empty():
+		return "Не удалось получить ответ от локального Core. Сообщение сохранено; попробуйте повторить запрос."
+	return "Не удалось получить ответ от локального Core. " + error
+
+func _recover_core_background() -> void:
+	var result := await ai.warmup()
+	core_recovery_busy = false
+	if bool(result.get("ok", false)):
+		_set_status("AuroraFox Core готов • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
+	else:
+		_set_status("Текстовый режим доступен • AuroraFox Core продолжит восстановление при следующем запросе")
+
+func _fast_local_reply(text: String, attachment_copy: Array) -> String:
+	if not attachment_copy.is_empty():
+		return ""
+	var normalized := text.to_lower().strip_edges()
+	while normalized.ends_with("!") or normalized.ends_with(".") or normalized.ends_with(","):
+		normalized = normalized.substr(0, normalized.length() - 1).strip_edges()
+	if normalized in ["привет", "здравствуй", "здравствуйте", "добрый день", "добрый вечер", "доброе утро", "hello", "hi"]:
+		return "Привет! Я AuroraFox. Чем могу помочь?"
+	return ""
+
+func _show_tools_info() -> void:
+	var settings_panel := get_node_or_null("SettingsOverlay")
+	if settings_panel != null and settings_panel.has_method("show_settings"):
+		settings_panel.call("show_settings")

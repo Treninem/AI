@@ -1,0 +1,65 @@
+name: AuroraFox Work Mode CI
+
+on:
+  pull_request:
+    paths:
+      - 'work/**'
+      - 'scripts/settings_visual_fix.gd'
+      - 'scripts/desktop_visual_theme.gd'
+      - 'scripts/ai_client.gd'
+      - 'scripts/agent_core.gd'
+      - 'tests/work_mode_smoke.gd'
+      - 'tests/work_mode_store_smoke.gd'
+      - 'tests/offline_autonomy_smoke.gd'
+      - 'main.tscn'
+      - '.github/workflows/work-mode-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'work/**'
+      - 'scripts/settings_visual_fix.gd'
+      - 'scripts/desktop_visual_theme.gd'
+      - 'scripts/ai_client.gd'
+      - 'scripts/agent_core.gd'
+      - 'tests/work_mode_smoke.gd'
+      - 'tests/work_mode_store_smoke.gd'
+      - 'tests/offline_autonomy_smoke.gd'
+      - 'main.tscn'
+      - '.github/workflows/work-mode-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  godot-work:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Download Godot 4.7.1
+        shell: bash
+        run: |
+          curl -L --fail --retry 3 -o godot.zip https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          godot="$(find . -maxdepth 1 -type f -name 'Godot_v4.7.1-stable_linux.x86_64*' | head -n1)"
+          test -n "$godot"
+          mv "$godot" godot
+          chmod +x godot
+          ./godot --version
+      - name: Import and parse project
+        run: timeout 90s ./godot --headless --editor --path . --quit
+      - name: Work store smoke
+        run: timeout 30s ./godot --headless --path . --script tests/work_mode_store_smoke.gd
+      - name: Work mode and settings smoke
+        run: timeout 40s ./godot --headless --path . --script tests/work_mode_smoke.gd
+      - name: AuroraFox Core offline self-reliance smoke
+        run: timeout 45s ./godot --headless --path . --script tests/offline_autonomy_smoke.gd

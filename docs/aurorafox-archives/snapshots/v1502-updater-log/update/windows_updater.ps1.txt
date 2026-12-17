@@ -1,0 +1,208 @@
+param(
+    [Parameter(Mandatory=$true)][string]$Package,
+    [Parameter(Mandatory=$true)][string]$InstallDir,
+    [Parameter(Mandatory=$true)][int]$ParentPid,
+    [Parameter(Mandatory=$true)][string]$ExeName,
+    [Parameter(Mandatory=$true)][string]$ExpectedSha256,
+    [Parameter(Mandatory=$true)][string]$HealthFile
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+function Write-UpdateLog([string]$Message) {
+    try {
+        $logDir = Split-Path -Parent $HealthFile
+        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+        Add-Content -Path (Join-Path $logDir 'windows_updater.log') -Value "[$(Get-Date -Format s)] $Message" -Encoding UTF8
+    } catch {}
+}
+
+function Wait-ForExit([int]$ProcessId, [int]$TimeoutSec = 90) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if (-not $process) { return $true }
+        Start-Sleep -Milliseconds 300
+    }
+    return $false
+}
+
+function Stop-AuroraRuntimeProcesses([string]$Root) {
+    try {
+        $prefix = ([IO.Path]::GetFullPath($Root).TrimEnd('\') + '\').ToLowerInvariant()
+        $selfPid = $PID
+        $processes = Get-CimInstance Win32_Process -ErrorAction Stop
+        foreach ($process in $processes) {
+            if ([int]$process.ProcessId -eq $selfPid) { continue }
+            $path = [string]$process.ExecutablePath
+            if ([string]::IsNullOrWhiteSpace($path)) { continue }
+            $full = ([IO.Path]::GetFullPath($path)).ToLowerInvariant()
+            if ($full.StartsWith($prefix)) {
+                Write-UpdateLog "Stopping locked AuroraFox runtime pid=$($process.ProcessId) path=$path"
+                Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Start-Sleep -Milliseconds 650
+    } catch {
+        Write-UpdateLog "Runtime process cleanup warning: $($_.Exception.Message)"
+        Start-Sleep -Milliseconds 650
+    }
+}
+
+function Preserve-LocalRuntime([string]$OldRoot, [string]$NewRoot) {
+    $paths = @(
+        'voice\.venv',
+        'voice\models',
+        'computer\.venv',
+        'computer\models',
+        'file_intelligence\.venv',
+        'runtime\windows\python',
+        'runtime\windows\cache'
+    )
+    foreach ($relative in $paths) {
+        try {
+            $source = Join-Path $OldRoot $relative
+            $target = Join-Path $NewRoot $relative
+            if (-not (Test-Path -LiteralPath $source)) { continue }
+            if (Test-Path -LiteralPath $target) {
+                Get-ChildItem -LiteralPath $source -Force | ForEach-Object {
+                    Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force -ErrorAction Stop
+                }
+            } else {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+                Copy-Item -LiteralPath $source -Destination $target -Recurse -Force -ErrorAction Stop
+            }
+            Write-UpdateLog "Preserved $relative"
+        } catch {
+            Write-UpdateLog "Runtime preservation warning for $relative : $($_.Exception.Message)"
+        }
+    }
+}
+
+function Start-AuroraProcess([string]$Executable, [string[]]$Arguments = @(), [switch]$PassThru) {
+    $extension = [IO.Path]::GetExtension($Executable).ToLowerInvariant()
+    if ($extension -in @('.cmd', '.bat')) {
+        $escapedArgs = @($Arguments | ForEach-Object { '"' + ([string]$_).Replace('"', '""') + '"' })
+        $commandLine = '"' + $Executable + '"'
+        if ($escapedArgs.Count -gt 0) { $commandLine += ' ' + ($escapedArgs -join ' ') }
+        $params = @{
+            FilePath = $env:ComSpec
+            ArgumentList = @('/d', '/s', '/c', ('"' + $commandLine + '"'))
+            WindowStyle = 'Hidden'
+        }
+        if ($PassThru) { $params.PassThru = $true }
+        return Start-Process @params
+    }
+    $params = @{
+        FilePath = $Executable
+        ArgumentList = $Arguments
+    }
+    if ($PassThru) { $params.PassThru = $true }
+    return Start-Process @params
+}
+
+$Package = [IO.Path]::GetFullPath($Package)
+$InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+$ExpectedSha256 = $ExpectedSha256.ToLowerInvariant()
+$parentDir = Split-Path -Parent $InstallDir
+$name = Split-Path -Leaf $InstallDir
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$staging = Join-Path $parentDir ($name + '.__new_' + $stamp)
+$backup = Join-Path $parentDir ($name + '.__old_' + $stamp)
+$newExe = Join-Path $InstallDir $ExeName
+
+Write-UpdateLog "Updater started package=$Package install=$InstallDir parent=$ParentPid"
+
+try {
+    # Godot launches this helper from its own install directory. PowerShell's
+    # Set-Location does not update the native process working directory, which
+    # would keep the installation locked during Move-Item.
+    [Environment]::CurrentDirectory = $parentDir
+    Set-Location -LiteralPath $parentDir
+    if (-not (Test-Path -LiteralPath $Package -PathType Leaf)) { throw 'Update package is missing' }
+    $actual = (Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $ExpectedSha256) { throw "SHA-256 mismatch: $actual" }
+
+    if (-not (Wait-ForExit -ProcessId $ParentPid)) { throw 'AuroraFox did not exit in time' }
+    Stop-AuroraRuntimeProcesses -Root $InstallDir
+
+    Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+    Expand-Archive -LiteralPath $Package -DestinationPath $staging -Force
+
+    if (-not (Test-Path -LiteralPath (Join-Path $staging $ExeName))) {
+        $entries = @(Get-ChildItem -LiteralPath $staging -Force)
+        if ($entries.Count -eq 1 -and $entries[0].PSIsContainer -and (Test-Path -LiteralPath (Join-Path $entries[0].FullName $ExeName))) {
+            $inner = $entries[0].FullName
+            Get-ChildItem -LiteralPath $inner -Force | ForEach-Object { Move-Item -LiteralPath $_.FullName -Destination $staging -Force }
+            Remove-Item -LiteralPath $inner -Recurse -Force
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $staging $ExeName))) { throw "New package does not contain $ExeName" }
+
+    if (Test-Path -LiteralPath $HealthFile) { Remove-Item -LiteralPath $HealthFile -Force }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
+
+    Write-UpdateLog 'Switching application directories'
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            Move-Item -LiteralPath $InstallDir -Destination $backup -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -eq 5) { throw }
+            Write-UpdateLog "Install directory still busy, retry $attempt/5: $($_.Exception.Message)"
+            Stop-AuroraRuntimeProcesses -Root $InstallDir
+            Start-Sleep -Seconds 2
+        }
+    }
+    try {
+        Move-Item -LiteralPath $staging -Destination $InstallDir
+    } catch {
+        if (Test-Path -LiteralPath $InstallDir) { Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue }
+        Move-Item -LiteralPath $backup -Destination $InstallDir
+        throw
+    }
+
+    Preserve-LocalRuntime -OldRoot $backup -NewRoot $InstallDir
+
+    if (-not (Test-Path -LiteralPath $newExe)) { throw 'Updated executable disappeared after switch' }
+    Write-UpdateLog 'Launching updated AuroraFox for health confirmation'
+    $newProcess = Start-AuroraProcess -Executable $newExe -Arguments @('--', '--aurora-update-health', $HealthFile) -PassThru
+
+    $deadline = (Get-Date).AddSeconds(45)
+    $healthy = $false
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $HealthFile) { $healthy = $true; break }
+        if ($newProcess -and $newProcess.HasExited) { break }
+        Start-Sleep -Milliseconds 350
+    }
+
+    if (-not $healthy) {
+        Write-UpdateLog 'Health check failed, rolling back'
+        try { if ($newProcess -and -not $newProcess.HasExited) { Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue } } catch {}
+        Start-Sleep -Milliseconds 500
+        if (Test-Path -LiteralPath $InstallDir) { Remove-Item -LiteralPath $InstallDir -Recurse -Force }
+        Move-Item -LiteralPath $backup -Destination $InstallDir
+        $oldExe = Join-Path $InstallDir $ExeName
+        if (Test-Path -LiteralPath $oldExe) { Start-AuroraProcess -Executable $oldExe | Out-Null }
+        throw 'Updated AuroraFox did not pass startup health check; rollback completed'
+    }
+
+    Write-UpdateLog 'Update health check passed'
+    Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $Package -Force -ErrorAction SilentlyContinue
+    Write-UpdateLog 'Update completed successfully'
+    exit 0
+}
+catch {
+    Write-UpdateLog ("ERROR: " + $_.Exception.Message)
+    try {
+        if ((Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $InstallDir)) {
+            Move-Item -LiteralPath $backup -Destination $InstallDir
+        }
+    } catch {
+        Write-UpdateLog ("Rollback recovery failed: " + $_.Exception.Message)
+    }
+    exit 1
+}

@@ -1,0 +1,457 @@
+name: AuroraFox Knowledge Performance
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'benchmarks/knowledge/**'
+      - 'tests/*knowledge_performance*'
+      - 'tests/*knowledge_stress*'
+      - 'tests/test_knowledge_report_identity.py'
+      - 'benchmarks/core/report_identity.py'
+      - 'scripts/knowledge_store.gd'
+      - 'scripts/knowledge_import_transaction.gd'
+      - 'scripts/knowledge_manager.gd'
+      - 'scripts/knowledge_source_registry.gd'
+      - 'scripts/large_json_knowledge_importer.gd'
+      - 'scripts/json_stream_reader.gd'
+      - 'scripts/memory_store.gd'
+      - 'scripts/local_semantic_vectorizer.gd'
+      - '.github/workflows/knowledge-performance.yml'
+  pull_request:
+    paths:
+      - 'benchmarks/knowledge/**'
+      - 'tests/*knowledge_performance*'
+      - 'tests/*knowledge_stress*'
+      - 'tests/test_knowledge_report_identity.py'
+      - 'benchmarks/core/report_identity.py'
+      - 'scripts/knowledge_store.gd'
+      - 'scripts/knowledge_import_transaction.gd'
+      - 'scripts/knowledge_manager.gd'
+      - 'scripts/knowledge_source_registry.gd'
+      - 'scripts/large_json_knowledge_importer.gd'
+      - 'scripts/json_stream_reader.gd'
+      - 'scripts/memory_store.gd'
+      - 'scripts/local_semantic_vectorizer.gd'
+      - '.github/workflows/knowledge-performance.yml'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Benchmark profile
+        required: true
+        default: standard
+        type: choice
+        options:
+          - smoke
+          - standard
+          - stress
+
+permissions:
+  contents: read
+
+env:
+  AURORAFOX_BENCHMARK_EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+concurrency:
+  group: >-
+    ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[knowledge-large]')
+        && format('aurorafox-knowledge-performance-{0}-{1}', github.workflow, github.ref)
+        || github.event_name == 'push'
+        && format('aurorafox-knowledge-performance-{0}-{1}-regular', github.workflow, github.ref)
+        || github.event_name == 'workflow_dispatch'
+        && format('aurorafox-knowledge-performance-{0}-{1}-manual-{2}', github.workflow, github.ref, inputs.profile)
+        || format('aurorafox-knowledge-performance-{0}-{1}-{2}', github.workflow, github.ref, github.event_name) }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Validate benchmark contract
+        run: >-
+          python -m unittest
+          tests.test_knowledge_performance_contract
+          tests.test_knowledge_report_identity
+          tests.test_knowledge_performance_compare
+          tests.test_knowledge_stress_gates
+          tests.test_knowledge_stress_removal_transaction
+          tests.test_knowledge_stress_registry_durability
+          tests.test_knowledge_stress_workflow_contract
+          -v
+      - name: Compile Python tools
+        run: >-
+          python -m py_compile
+          benchmarks/knowledge/run_knowledge_benchmark.py
+          benchmarks/knowledge/run_knowledge_benchmark_portable.py
+          benchmarks/knowledge/run_godot_probe.py
+          benchmarks/knowledge/run_interrupted_import_recovery.py
+          benchmarks/knowledge/run_interrupted_removal_recovery.py
+          benchmarks/knowledge/compare_reports.py
+          benchmarks/knowledge/validate_performance_report.py
+          benchmarks/knowledge/run_memory_scaling.py
+          benchmarks/knowledge/run_search_scaling.py
+          benchmarks/knowledge/run_registry_scaling.py
+
+  smoke-linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.profile == 'smoke'
+    needs: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Download Godot 4.7.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o godot.zip https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          godot="$(find . -maxdepth 1 -type f -name 'Godot_v4.7.1-stable_linux.x86_64*' | head -n1)"
+          test -n "$godot"
+          mv "$godot" godot
+          chmod +x godot
+          ./godot --version
+      - name: Import and parse project
+        run: timeout 120s ./godot --headless --editor --path . --quit
+      - name: Verify dedupe alias removal safety
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot ./godot
+          --script benchmarks/knowledge/dedupe_alias_removal_probe.gd
+          --prefix AURORA_KNOWLEDGE_ALIAS_REMOVAL_RESULT=
+          --report artifacts/knowledge-performance/dedupe-alias-removal.json
+      - name: Verify record-level dedupe and shared-source lifecycle
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot ./godot
+          --script benchmarks/knowledge/record_dedupe_shared_source_probe.gd
+          --prefix AURORA_KNOWLEDGE_RECORD_DEDUPE_RESULT=
+          --report artifacts/knowledge-performance/record-dedupe-shared-source.json
+      - name: Verify pre-registry rollback safety
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot ./godot
+          --script benchmarks/knowledge/legacy_unregistered_rollback_probe.gd
+          --prefix AURORA_KNOWLEDGE_LEGACY_ROLLBACK_RESULT=
+          --report artifacts/knowledge-performance/legacy-unregistered-rollback.json
+      - name: Verify registry write failure rollback
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot ./godot
+          --script benchmarks/knowledge/write_failure_rollback_probe.gd
+          --prefix AURORA_KNOWLEDGE_WRITE_FAILURE_RESULT=
+          --report artifacts/knowledge-performance/write-failure-rollback.json
+      - name: Reject truncated registry temp before promotion
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot ./godot
+          --script benchmarks/knowledge/registry_truncated_temp_probe.gd
+          --prefix AURORA_KNOWLEDGE_TRUNCATED_REGISTRY_RESULT=
+          --report artifacts/knowledge-performance/registry-truncated-temp.json
+      - name: Reproduce interrupted reimport restart recovery
+        run: >-
+          python benchmarks/knowledge/run_interrupted_import_recovery.py
+          --godot ./godot
+          --target-mb 32
+          --timeout-seconds 240
+          --report artifacts/knowledge-performance/interrupted-reimport-recovery.json
+      - name: Reproduce interrupted canonical removal restart recovery
+        run: >-
+          python benchmarks/knowledge/run_interrupted_removal_recovery.py
+          --godot ./godot
+          --target-mb 8
+          --timeout-seconds 300
+          --report artifacts/knowledge-performance/interrupted-removal-recovery.json
+      - name: Run bounded knowledge smoke benchmark
+        run: python benchmarks/knowledge/run_knowledge_benchmark_portable.py --godot ./godot --profile smoke --timeout-seconds 600 --report artifacts/knowledge-performance/linux-smoke.json
+      - name: Validate smoke correctness
+        run: python benchmarks/knowledge/validate_performance_report.py artifacts/knowledge-performance/linux-smoke.json --output artifacts/knowledge-performance/linux-smoke-gate.json
+      - name: Upload Linux benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-performance-linux-smoke-${{ github.sha }}
+          path: artifacts/knowledge-performance/
+          if-no-files-found: error
+
+  smoke-windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.profile == 'smoke'
+    needs: contract
+    runs-on: windows-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Download Godot 4.7.1
+        shell: powershell
+        run: |
+          Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_win64.exe.zip' -OutFile godot.zip
+          Expand-Archive -Path godot.zip -DestinationPath godot-bin -Force
+          $godot = Get-ChildItem -Path godot-bin -Filter 'Godot_v4.7.1-stable_win64.exe' -Recurse | Select-Object -First 1
+          if (-not $godot) { throw 'Godot executable missing' }
+          Copy-Item $godot.FullName '.\godot.exe'
+          .\godot.exe --version
+      - name: Import and parse project
+        shell: powershell
+        run: .\godot.exe --headless --editor --path . --quit
+      - name: Verify dedupe alias removal safety
+        shell: powershell
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot .\godot.exe
+          --script benchmarks/knowledge/dedupe_alias_removal_probe.gd
+          --prefix AURORA_KNOWLEDGE_ALIAS_REMOVAL_RESULT=
+          --report artifacts/knowledge-performance/dedupe-alias-removal-windows.json
+      - name: Verify record-level dedupe and shared-source lifecycle
+        shell: powershell
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot .\godot.exe
+          --script benchmarks/knowledge/record_dedupe_shared_source_probe.gd
+          --prefix AURORA_KNOWLEDGE_RECORD_DEDUPE_RESULT=
+          --report artifacts/knowledge-performance/record-dedupe-shared-source-windows.json
+      - name: Verify pre-registry rollback safety
+        shell: powershell
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot .\godot.exe
+          --script benchmarks/knowledge/legacy_unregistered_rollback_probe.gd
+          --prefix AURORA_KNOWLEDGE_LEGACY_ROLLBACK_RESULT=
+          --report artifacts/knowledge-performance/legacy-unregistered-rollback-windows.json
+      - name: Verify registry write failure rollback
+        shell: powershell
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot .\godot.exe
+          --script benchmarks/knowledge/write_failure_rollback_probe.gd
+          --prefix AURORA_KNOWLEDGE_WRITE_FAILURE_RESULT=
+          --report artifacts/knowledge-performance/write-failure-rollback-windows.json
+      - name: Reject truncated registry temp before promotion
+        shell: powershell
+        run: >-
+          python benchmarks/knowledge/run_godot_probe.py
+          --godot .\godot.exe
+          --script benchmarks/knowledge/registry_truncated_temp_probe.gd
+          --prefix AURORA_KNOWLEDGE_TRUNCATED_REGISTRY_RESULT=
+          --report artifacts/knowledge-performance/registry-truncated-temp-windows.json
+      - name: Reproduce interrupted reimport restart recovery
+        shell: powershell
+        run: >-
+          python benchmarks/knowledge/run_interrupted_import_recovery.py
+          --godot .\godot.exe
+          --target-mb 32
+          --timeout-seconds 240
+          --report artifacts/knowledge-performance/interrupted-reimport-recovery-windows.json
+      - name: Reproduce interrupted canonical removal restart recovery
+        shell: powershell
+        run: >-
+          python benchmarks/knowledge/run_interrupted_removal_recovery.py
+          --godot .\godot.exe
+          --target-mb 8
+          --timeout-seconds 300
+          --report artifacts/knowledge-performance/interrupted-removal-recovery-windows.json
+      - name: Run bounded Windows knowledge smoke benchmark
+        shell: powershell
+        run: python benchmarks/knowledge/run_knowledge_benchmark_portable.py --godot .\godot.exe --profile smoke --timeout-seconds 600 --report artifacts/knowledge-performance/windows-smoke.json
+      - name: Validate Windows smoke correctness
+        shell: powershell
+        run: python benchmarks/knowledge/validate_performance_report.py artifacts/knowledge-performance/windows-smoke.json --output artifacts/knowledge-performance/windows-smoke-gate.json
+      - name: Upload Windows benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-performance-windows-smoke-${{ github.sha }}
+          path: artifacts/knowledge-performance/
+          if-no-files-found: error
+
+  standard-linux:
+    if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[knowledge-large]')
+    needs: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Download Godot 4.7.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o godot.zip https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          godot="$(find . -maxdepth 1 -type f -name 'Godot_v4.7.1-stable_linux.x86_64*' | head -n1)"
+          test -n "$godot"
+          mv "$godot" godot
+          chmod +x godot
+          ./godot --version
+      - name: Import and parse project
+        run: timeout 120s ./godot --headless --editor --path . --quit
+      - name: Run standard knowledge scale gate
+        run: python benchmarks/knowledge/run_knowledge_benchmark_portable.py --godot ./godot --profile standard --timeout-seconds 900 --report artifacts/knowledge-performance/linux-standard.json
+      - name: Measure persistent memory N-2N-4N scaling
+        run: python benchmarks/knowledge/run_memory_scaling.py --godot ./godot --counts 125,250,500 --timeout-seconds 600 --report artifacts/knowledge-performance/linux-memory-scaling.json
+      - name: Measure search N-2N-4N scaling
+        run: python benchmarks/knowledge/run_search_scaling.py --godot ./godot --sizes-mb 1,2,4 --timeout-seconds 600 --report artifacts/knowledge-performance/linux-search-scaling.json
+      - name: Measure registry-only N-2N-4N scaling
+        run: python benchmarks/knowledge/run_registry_scaling.py --godot ./godot --counts 16,32,64 --source-kb 4 --timeout-seconds 300 --report artifacts/knowledge-performance/linux-registry-scaling.json
+      - name: Enforce relative performance blockers
+        run: >-
+          python benchmarks/knowledge/validate_performance_report.py
+          artifacts/knowledge-performance/linux-standard.json
+          artifacts/knowledge-performance/linux-memory-scaling.json
+          artifacts/knowledge-performance/linux-search-scaling.json
+          artifacts/knowledge-performance/linux-registry-scaling.json
+          --enforce-performance
+          --output artifacts/knowledge-performance/linux-standard-gate.json
+      - name: Upload standard benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-performance-linux-standard-${{ github.sha }}
+          path: artifacts/knowledge-performance/
+          if-no-files-found: error
+
+  large-linux-push:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[knowledge-large]')
+    needs: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Download Godot 4.7.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o godot.zip https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          godot="$(find . -maxdepth 1 -type f -name 'Godot_v4.7.1-stable_linux.x86_64*' | head -n1)"
+          test -n "$godot"
+          mv "$godot" godot
+          chmod +x godot
+          ./godot --version
+      - name: Import and parse project
+        run: timeout 120s ./godot --headless --editor --path . --quit
+      - name: Run 10-50-100-250 MiB stress profile
+        run: python benchmarks/knowledge/run_knowledge_benchmark_portable.py --godot ./godot --profile stress --timeout-seconds 900 --report artifacts/knowledge-performance/linux-stress.json
+      - name: Measure stress persistent memory N-2N-4N scaling
+        run: python benchmarks/knowledge/run_memory_scaling.py --godot ./godot --counts 250,500,1000 --timeout-seconds 600 --report artifacts/knowledge-performance/linux-stress-memory-scaling.json
+      - name: Measure stress search N-2N-4N scaling
+        run: python benchmarks/knowledge/run_search_scaling.py --godot ./godot --sizes-mb 4,8,16 --timeout-seconds 600 --report artifacts/knowledge-performance/linux-stress-search-scaling.json
+      - name: Measure stress registry-only N-2N-4N scaling
+        run: python benchmarks/knowledge/run_registry_scaling.py --godot ./godot --counts 32,64,128 --source-kb 4 --timeout-seconds 300 --report artifacts/knowledge-performance/linux-stress-registry-scaling.json
+      - name: Enforce large-profile blockers
+        run: >-
+          python benchmarks/knowledge/validate_performance_report.py
+          artifacts/knowledge-performance/linux-stress.json
+          artifacts/knowledge-performance/linux-stress-memory-scaling.json
+          artifacts/knowledge-performance/linux-stress-search-scaling.json
+          artifacts/knowledge-performance/linux-stress-registry-scaling.json
+          --enforce-performance
+          --output artifacts/knowledge-performance/linux-stress-gate.json
+      - name: Upload large benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-performance-linux-stress-${{ github.sha }}
+          path: artifacts/knowledge-performance/
+          if-no-files-found: error
+
+  manual-large:
+    if: github.event_name == 'workflow_dispatch' && inputs.profile != 'smoke'
+    needs: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Download Godot 4.7.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o godot.zip https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          godot="$(find . -maxdepth 1 -type f -name 'Godot_v4.7.1-stable_linux.x86_64*' | head -n1)"
+          test -n "$godot"
+          mv "$godot" godot
+          chmod +x godot
+      - name: Import and parse project
+        run: timeout 120s ./godot --headless --editor --path . --quit
+      - name: Run selected large profile
+        run: python benchmarks/knowledge/run_knowledge_benchmark_portable.py --godot ./godot --profile '${{ inputs.profile }}' --timeout-seconds 900 --report artifacts/knowledge-performance/linux-${{ inputs.profile }}.json
+      - name: Measure profile-matched N-2N-4N scaling
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.profile }}" = "stress" ]; then
+            memory_counts="250,500,1000"
+            search_sizes="4,8,16"
+            registry_counts="32,64,128"
+          else
+            memory_counts="125,250,500"
+            search_sizes="1,2,4"
+            registry_counts="16,32,64"
+          fi
+          python benchmarks/knowledge/run_memory_scaling.py --godot ./godot --counts "$memory_counts" --timeout-seconds 600 --report artifacts/knowledge-performance/linux-${{ inputs.profile }}-memory-scaling.json
+          python benchmarks/knowledge/run_search_scaling.py --godot ./godot --sizes-mb "$search_sizes" --timeout-seconds 600 --report artifacts/knowledge-performance/linux-${{ inputs.profile }}-search-scaling.json
+          python benchmarks/knowledge/run_registry_scaling.py --godot ./godot --counts "$registry_counts" --source-kb 4 --timeout-seconds 300 --report artifacts/knowledge-performance/linux-${{ inputs.profile }}-registry-scaling.json
+      - name: Enforce large-profile relative performance blockers
+        run: >-
+          python benchmarks/knowledge/validate_performance_report.py
+          artifacts/knowledge-performance/linux-${{ inputs.profile }}.json
+          artifacts/knowledge-performance/linux-${{ inputs.profile }}-memory-scaling.json
+          artifacts/knowledge-performance/linux-${{ inputs.profile }}-search-scaling.json
+          artifacts/knowledge-performance/linux-${{ inputs.profile }}-registry-scaling.json
+          --enforce-performance
+          --output artifacts/knowledge-performance/linux-${{ inputs.profile }}-gate.json
+      - name: Upload large benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-performance-linux-${{ inputs.profile }}-${{ github.sha }}
+          path: artifacts/knowledge-performance/
+          if-no-files-found: error

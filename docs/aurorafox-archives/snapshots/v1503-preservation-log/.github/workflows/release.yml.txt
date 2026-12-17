@@ -1,0 +1,800 @@
+name: AuroraFox Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      secrets_only:
+        description: Validate pinned release signing secrets without building or publishing
+        required: true
+        default: false
+        type: boolean
+      publish_run_id:
+        description: Reuse artifacts from a completed release run and publish without rebuilding
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: Release tag used by publish-only recovery
+        required: false
+        default: ''
+        type: string
+      release_commit:
+        description: Verified source commit used by publish-only recovery evidence
+        required: false
+        default: ''
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  actions: read  # required by existing publish-only cross-run artifact recovery
+
+jobs:
+  secret-readiness:
+    if: github.event_name == 'workflow_dispatch' && inputs.secrets_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify private signing identities without publishing
+        shell: bash
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+          KEYSTORE_B64: ${{ secrets.AURORA_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_USER: ${{ secrets.AURORA_ANDROID_KEYSTORE_USER }}
+          KEYSTORE_PASSWORD: ${{ secrets.AURORA_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          test -n "$UPDATE_KEY_B64" || missing+=(AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64)
+          test -n "$KEYSTORE_B64" || missing+=(AURORA_ANDROID_KEYSTORE_BASE64)
+          test -n "$KEYSTORE_USER" || missing+=(AURORA_ANDROID_KEYSTORE_USER)
+          test -n "$KEYSTORE_PASSWORD" || missing+=(AURORA_ANDROID_KEYSTORE_PASSWORD)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'Missing required secret: %s\n' "${missing[@]}" >&2
+            exit 1
+          fi
+
+          echo "::add-mask::$KEYSTORE_USER"
+          echo "::add-mask::$KEYSTORE_PASSWORD"
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+
+          printf '%s' "$UPDATE_KEY_B64" | base64 --decode > "$work/update-private.pem"
+          openssl pkey -in "$work/update-private.pem" -check -noout >/dev/null 2>&1
+          openssl pkey -in "$work/update-private.pem" -pubout -outform DER 2>/dev/null > "$work/update-public.der"
+          expected_update="$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          value = json.loads(Path('update/release_identity.json').read_text(encoding='utf-8'))['update_signing_public_key_sha256']
+          print(str(value).replace(':', '').lower())
+          PY
+          )"
+          actual_update="$(sha256sum "$work/update-public.der" | awk '{print $1}')"
+          test "$actual_update" = "$expected_update" || { echo 'Update signing private key does not match the pinned public identity.' >&2; exit 1; }
+
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$work/aurorafox-release.keystore"
+          keytool -list -keystore "$work/aurorafox-release.keystore" -storepass "$KEYSTORE_PASSWORD" -alias "$KEYSTORE_USER" >/dev/null 2>&1
+          keytool -exportcert -keystore "$work/aurorafox-release.keystore" -storepass "$KEYSTORE_PASSWORD" -alias "$KEYSTORE_USER" -file "$work/android-cert.der" >/dev/null 2>&1
+          expected_android="$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          value = json.loads(Path('update/release_identity.json').read_text(encoding='utf-8'))['android_signing_cert_sha256']
+          print(str(value).replace(':', '').lower())
+          PY
+          )"
+          actual_android="$(sha256sum "$work/android-cert.der" | awk '{print $1}')"
+          test "$actual_android" = "$expected_android" || { echo 'Android keystore certificate does not match the pinned release identity.' >&2; exit 1; }
+          echo 'AURORAFOX_RELEASE_SIGNING_SECRETS_READY'
+
+  core-gates:
+    if: (github.event_name != 'workflow_dispatch' || !inputs.secrets_only) && (github.event_name != 'workflow_dispatch' || inputs.publish_run_id == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run autonomous and promotion contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check pytest==8.4.1 numpy==2.2.6
+          python -m compileall -q agent build/verify_core_candidate_bundle.py tests
+          python -m pytest -q \
+            tests/test_autonomous_evolution_contract.py \
+            tests/test_core_candidate_promotion.py
+
+      - name: Install Godot 4.7.1 for release gates
+        id: core_godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          base='https://github.com/godotengine/godot/releases/download/4.7.1-stable'
+          mkdir -p "$RUNNER_TEMP/aurora-core-godot"
+          curl -fL --retry 3 "$base/Godot_v4.7.1-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/aurora-core-godot.zip"
+          unzip -q "$RUNNER_TEMP/aurora-core-godot.zip" -d "$RUNNER_TEMP/aurora-core-godot"
+          godot="$(find "$RUNNER_TEMP/aurora-core-godot" -maxdepth 1 -type f -name 'Godot_v4.7.1-stable_linux.x86_64*' | head -n1)"
+          test -n "$godot"
+          chmod +x "$godot"
+          "$godot" --version
+          echo "path=$godot" >> "$GITHUB_OUTPUT"
+
+      - name: Run blocking AuroraFox Core release gates
+        shell: bash
+        env:
+          GODOT: ${{ steps.core_godot.outputs.path }}
+        run: |
+          set -euo pipefail
+          timeout 90s "$GODOT" --headless --editor --path . --quit
+          for script in \
+            tests/voice_smoke.gd \
+            tests/chat_context_smoke.gd \
+            tests/semantic_memory_smoke.gd \
+            tests/local_semantic_memory_smoke.gd \
+            tests/local_model_failover_smoke.gd \
+            tests/autonomous_coordinator_smoke.gd \
+            tests/desktop_ui_smoke.gd \
+            tests/self_improver_smoke.gd \
+            tests/runtime_extension_smoke.gd \
+            tests/update_smoke.gd \
+            tests/autonomy_learning_smoke.gd \
+            tests/knowledge_registry_smoke.gd \
+            tests/large_knowledge_streaming_smoke.gd \
+            tests/monolithic_json_stream_smoke.gd \
+            tests/knowledge_transaction_rollback_smoke.gd \
+            tests/core_candidate_benchmark_smoke.gd
+          do
+            test -f "$script"
+            echo "Release gate: $script"
+            timeout 60s "$GODOT" --headless --path . --script "$script"
+          done
+          echo 'AURORA_CORE_SIGNED_RELEASE_GATES_OK'
+
+  windows:
+    needs: core-gates
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download Godot 4.7.1 and export templates
+        id: godot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/godotengine/godot/releases/download/4.7.1-stable'
+          New-Item -ItemType Directory -Force .ci\godot,.ci\templates | Out-Null
+          Invoke-WebRequest "$base/Godot_v4.7.1-stable_win64.exe.zip" -OutFile .ci\godot.zip
+          Expand-Archive .ci\godot.zip .ci\godot -Force
+          $godot = (Get-ChildItem .ci\godot -Filter '*_console.exe' | Select-Object -First 1).FullName
+          if (-not $godot) { $godot = (Get-ChildItem .ci\godot -Filter '*.exe' | Select-Object -First 1).FullName }
+          if (-not $godot) { throw 'Godot executable not found' }
+          Invoke-WebRequest "$base/Godot_v4.7.1-stable_export_templates.tpz" -OutFile .ci\templates.tpz
+          Copy-Item .ci\templates.tpz .ci\templates.zip
+          Expand-Archive .ci\templates.zip .ci\templates -Force
+          $dest = Join-Path $env:APPDATA 'Godot\export_templates\4.7.1.stable'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          $source = Join-Path (Resolve-Path .ci\templates).Path 'templates'
+          Copy-Item "$source\*" $dest -Recurse -Force
+          "path=$godot" >> $env:GITHUB_OUTPUT
+
+      - name: Verify project and platform versions
+        shell: pwsh
+        run: |
+          .\tests\version_sync_test.ps1
+          $text = Get-Content project.godot -Raw
+          if ($text -notmatch 'config/version="([0-9.]+)"') { throw 'application/config/version missing' }
+          $version = $Matches[1]
+          if ('${{ github.ref_type }}' -eq 'tag') {
+            $tag = '${{ github.ref_name }}'.TrimStart('v')
+            if ($tag -ne $version) { throw "Tag $tag does not match project version $version" }
+          }
+
+      - name: Import project on Windows
+        shell: pwsh
+        run: |
+          & '${{ steps.godot.outputs.path }}' --headless --editor --path . --quit
+          if ($LASTEXITCODE -ne 0) { throw 'Godot project import failed on Windows' }
+
+      - name: Build Windows core package
+        shell: pwsh
+        run: |
+          .\build\build_windows.ps1 -Godot '${{ steps.godot.outputs.path }}' -SkipModelSetup
+
+      - name: Smoke exported Windows executable
+        shell: pwsh
+        run: |
+          . .\tests\windows_bounded_process.ps1
+          $exe = '.\build\windows\AuroraFox.exe'
+          if (-not (Test-Path $exe)) { throw 'AuroraFox.exe was not produced' }
+          $exit = Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'release-exported-app' -TimeoutSeconds 120
+          if ($exit -ne 0) { throw "Exported AuroraFox.exe exited with $exit" }
+
+      - name: Create Windows updater ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & 'C:\Program Files\7-Zip\7z.exe' a -tzip dist\AuroraFox-Windows.zip '.\build\windows\*'
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP64 Windows update package creation failed' }
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $text = Get-Content project.godot -Raw
+          $null = $text -match 'config/version="([0-9.]+)"'
+          $version = $Matches[1]
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup compiler not found' }
+          & $iscc "/DMyAppVersion=$version" build\AuroraFox.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+          if (-not (Test-Path build\release\AuroraFox_Setup_Windows.exe)) { throw 'Installer was not produced' }
+          Copy-Item build\release\AuroraFox_Setup_Windows.exe dist\AuroraFox_Setup_Windows.exe -Force
+
+      - name: Silent install, launch and uninstall Windows release
+        shell: pwsh
+        run: |
+          . .\tests\windows_bounded_process.ps1
+          $installDir = Join-Path $env:RUNNER_TEMP 'AuroraFoxReleaseInstalled'
+          $installer = (Resolve-Path 'build\release\AuroraFox_Setup_Windows.exe').Path
+          $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$installDir") -PassThru -Wait
+          if ($install.ExitCode -notin @(0,3010)) { throw "Installer exited with $($install.ExitCode)" }
+          $exe = Join-Path $installDir 'AuroraFox.exe'
+          if (-not (Test-Path $exe)) { throw 'Installed AuroraFox.exe is missing' }
+          $runExit = Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'release-installed-app' -TimeoutSeconds 120
+          if ($runExit -ne 0) { throw "Installed AuroraFox.exe exited with $runExit" }
+          .\tests\windows_installed_knowledge_pack_smoke.ps1 -InstallDir $installDir -ReportDir 'artifacts\windows-offline-knowledge-pack'
+          .\tests\windows_installed_voice_smoke.ps1 -InstallDir $installDir -ReportDir 'artifacts\windows-offline-voice'
+          .\tests\windows_installed_local_services_smoke.ps1 -InstallDir $installDir -ReportDir 'artifacts\windows-offline-services'
+          $uninstaller = Get-ChildItem $installDir -Filter 'unins*.exe' | Select-Object -First 1
+          if (-not $uninstaller) { throw 'Uninstaller is missing' }
+          $un = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru -Wait
+          if ($un.ExitCode -ne 0) { throw "Uninstaller exited with $($un.ExitCode)" }
+          Write-Host 'AURORA_WINDOWS_INSTALL_SMOKE_OK' -ForegroundColor Green
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurorafox-windows
+          path: |
+            dist/AuroraFox-Windows.zip
+            dist/AuroraFox_Setup_Windows.exe
+            artifacts/windows-offline-voice/**
+            artifacts/windows-offline-services/**
+            artifacts/windows-offline-knowledge-pack/**
+          if-no-files-found: error
+
+  android:
+    needs: core-gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Android release contract
+        shell: bash
+        run: python3 tests/test_android_contract.py
+
+      - name: Resolve canonical Android version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          numeric="$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          state = json.loads(Path('project/version.json').read_text(encoding='utf-8'))
+          numeric = str(state.get('numeric', '')).strip()
+          if not numeric or len(numeric.split('.')) != 4:
+              raise SystemExit('project/version.json has invalid numeric version')
+          print(numeric)
+          PY
+          )"
+          echo "numeric=$numeric" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = 'tag' ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            test "$tag" = "$numeric" || { echo "Tag $tag != project version $numeric" >&2; exit 1; }
+          fi
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android 35 / NDK r28b / CMake 3.22.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "build-tools;35.0.1" "platforms;android-35" "cmdline-tools;latest" "cmake;3.22.1" "ndk;28.1.13356709"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+
+      - name: Download Godot 4.7.1 and export templates
+        id: godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          base='https://github.com/godotengine/godot/releases/download/4.7.1-stable'
+          mkdir -p .ci/godot "$HOME/.local/share/godot/export_templates/4.7.1.stable"
+          curl -fL "$base/Godot_v4.7.1-stable_linux.x86_64.zip" -o .ci/godot.zip
+          unzip -q .ci/godot.zip -d .ci/godot
+          godot="$(find .ci/godot -maxdepth 1 -type f -name 'Godot*' | head -n1)"
+          test -n "$godot"
+          chmod +x "$godot"
+          curl -fL "$base/Godot_v4.7.1-stable_export_templates.tpz" -o .ci/templates.zip
+          rm -rf .ci/templates && mkdir -p .ci/templates
+          unzip -q .ci/templates.zip -d .ci/templates
+          cp -R .ci/templates/templates/. "$HOME/.local/share/godot/export_templates/4.7.1.stable/"
+          echo "path=$godot" >> "$GITHUB_OUTPUT"
+
+      - name: Install release-test Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check \
+            -r api/requirements.txt \
+            pytest==8.4.1 numpy==2.2.6 httpx==0.28.1 \
+            requests==2.32.5 pypdf==6.14.2 python-docx==1.2.0 \
+            openpyxl==3.1.5 xlrd==2.0.2 python-pptx==1.0.2 imageio-ffmpeg==0.6.0
+
+      - name: Run Python API, privacy, voice and file gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m compileall -q agent api voice/python file_intelligence tests
+          PYTHONPATH="$PWD" python3 -m pytest -q \
+            tests/test_api_gateway.py \
+            tests/test_api_privacy_contract.py \
+            tests/test_voice_configs.py \
+            tests/test_voice_resource_limits.py \
+            tests/test_xtts_contract.py \
+            tests/test_file_intelligence.py \
+            tests/test_project_index.py
+
+      - name: Import project and run Godot core gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          godot='${{ steps.godot.outputs.path }}'
+          timeout 90s "$godot" --headless --editor --path . --quit
+          for script in \
+            tests/voice_smoke.gd \
+            tests/chat_context_smoke.gd \
+            tests/semantic_memory_smoke.gd \
+            tests/work_mode_store_smoke.gd \
+            tests/work_mode_smoke.gd \
+            tests/desktop_ui_smoke.gd \
+            tests/api_gateway_smoke.gd \
+            tests/autonomous_coordinator_smoke.gd \
+            tests/self_improver_smoke.gd \
+            tests/runtime_extension_smoke.gd \
+            tests/update_smoke.gd
+          do
+            test -f "$script"
+            echo "Running $script"
+            timeout 45s "$godot" --headless --path . --script "$script"
+          done
+          echo 'AURORA_CORE_RELEASE_GATES_OK'
+
+      - name: Require stable Android signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.AURORA_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_USER: ${{ secrets.AURORA_ANDROID_KEYSTORE_USER }}
+          KEYSTORE_PASSWORD: ${{ secrets.AURORA_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_USER" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo 'Android release signing secrets are required so every update uses the same signing identity.' >&2
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/aurorafox-release.keystore"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/aurorafox-release.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEYSTORE_USER" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Build Android plugin and signed APK
+        shell: pwsh
+        run: |
+          ./build/build_android.ps1 -Godot '${{ steps.godot.outputs.path }}' -Gradle 'gradle'
+
+      - name: Collect and validate signed Android artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk='build/android/AuroraFox.apk'
+          test -s "$apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)"
+          test -n "$APKSIGNER" && test -n "$AAPT"
+          "$APKSIGNER" verify --verbose --print-certs "$apk" | tee build/android/release-signature.txt
+          "$AAPT" dump badging "$apk" | tee build/android/release-badging.txt
+          version='${{ steps.version.outputs.numeric }}'
+          grep -q "package: name='com.aurorafox.ai'" build/android/release-badging.txt
+          grep -q "versionName='${version}'" build/android/release-badging.txt
+          grep -q "sdkVersion:'26'" build/android/release-badging.txt
+          grep -q "targetSdkVersion:'35'" build/android/release-badging.txt
+          test "$(stat -c%s "$apk")" -gt 1048576
+          sha256sum "$apk" | tee build/android/release-sha256.txt
+          cp "$apk" dist/AuroraFox-Android.apk
+
+      - name: Enable KVM when available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            ls -l /dev/kvm
+          else
+            echo 'KVM is unavailable on this runner; emulator runner may use software acceleration.'
+          fi
+
+      - name: Install and launch signed APK on Android 35
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            # android-emulator-runner executes script lines independently; do not
+            # rely on a shell-local variable surviving into the next line.
+            set -eu
+            adb install -r dist/AuroraFox-Android.apk
+            adb shell pm path com.aurorafox.ai | tee build/android/release-emulator-package.txt
+            grep -q '^package:' build/android/release-emulator-package.txt
+            adb logcat -c
+            adb shell monkey -p com.aurorafox.ai -c android.intent.category.LAUNCHER 1
+            sleep 8
+            adb logcat -d -v brief > build/android/release-emulator-logcat.txt
+            adb shell pidof com.aurorafox.ai | tr -d '\r' | tee build/android/release-emulator-pid.txt
+            test -s build/android/release-emulator-pid.txt
+            adb shell dumpsys package com.aurorafox.ai | grep -F "versionName=${{ steps.version.outputs.numeric }}"
+            if grep -A10 -B4 'FATAL EXCEPTION' build/android/release-emulator-logcat.txt | grep -q 'com.aurorafox.ai'; then echo 'Signed AuroraFox APK crashed during Android release smoke.' >&2; grep -A20 -B6 'FATAL EXCEPTION' build/android/release-emulator-logcat.txt | tail -n 120 >&2; exit 1; fi
+            echo "AURORA_ANDROID_RELEASE_EMULATOR_OK pid=$(cat build/android/release-emulator-pid.txt)"
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurorafox-android
+          path: dist/AuroraFox-Android.apk
+          if-no-files-found: error
+
+      - name: Upload Android diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurorafox-android-diagnostics
+          path: |
+            build/android/release-signature.txt
+            build/android/release-badging.txt
+            build/android/release-sha256.txt
+            build/android/release-emulator-package.txt
+            build/android/release-emulator-pid.txt
+            build/android/release-emulator-logcat.txt
+          if-no-files-found: error
+
+  publish:
+    if: |
+      always() &&
+      (github.event_name != 'workflow_dispatch' || !inputs.secrets_only) &&
+      (
+        (startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.android.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.publish_run_id != '')
+      )
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+      RELEASE_COMMIT: ${{ inputs.release_commit || github.sha }}
+      ARTIFACT_RUN_ID: ${{ inputs.publish_run_id || github.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: aurorafox-windows
+          path: staged/windows
+          run-id: ${{ env.ARTIFACT_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: aurorafox-android
+          path: staged/android
+          run-id: ${{ env.ARTIFACT_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Normalize release artifact layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          win="$(find staged/windows -type f -name 'AuroraFox-Windows.zip' -print -quit)"
+          installer="$(find staged/windows -type f -name 'AuroraFox_Setup_Windows.exe' -print -quit)"
+          apk="$(find staged/android -type f -name 'AuroraFox-Android.apk' -print -quit)"
+          test -n "$win" && test -n "$installer" && test -n "$apk"
+          cp "$win" dist/AuroraFox-Windows.zip
+          cp "$installer" dist/AuroraFox_Setup_Windows.exe
+          cp "$apk" dist/AuroraFox-Android.apk
+          test -s dist/AuroraFox-Windows.zip
+          test -s dist/AuroraFox_Setup_Windows.exe
+          test -s dist/AuroraFox-Android.apk
+
+      - name: Prepare GitHub-size-safe Windows release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+          source = Path('dist/AuroraFox-Windows.zip')
+          target = Path('dist/AuroraFox-Windows.slim.zip')
+          excluded = (
+              'voice/.venv/', 'voice/models/',
+              'computer/.venv/', 'computer/models/',
+              'file_intelligence/.venv/',
+              'runtime/windows/python/', 'runtime/windows/cache/',
+          )
+          kept = 0
+          skipped = 0
+          with ZipFile(source, 'r') as src, ZipFile(target, 'w', compression=ZIP_DEFLATED, compresslevel=9, allowZip64=True) as dst:
+              for info in src.infolist():
+                  normalized = str(PurePosixPath(info.filename.replace('\\', '/'))).lstrip('./').lower()
+                  if any(normalized.startswith(prefix) for prefix in excluded):
+                      skipped += info.file_size
+                      continue
+                  if info.is_dir():
+                      dst.writestr(info, b'')
+                      continue
+                  with src.open(info, 'r') as reader, dst.open(info, 'w', force_zip64=True) as writer:
+                      while True:
+                          chunk = reader.read(8 * 1024 * 1024)
+                          if not chunk:
+                              break
+                          writer.write(chunk)
+                  kept += info.file_size
+          print(f'AURORA_WINDOWS_SLIM_ZIP kept_uncompressed={kept} skipped_uncompressed={skipped} size={target.stat().st_size}')
+          PY
+          mv dist/AuroraFox-Windows.slim.zip dist/AuroraFox-Windows.zip
+          max_asset=2147483648
+          win_size="$(stat -c%s dist/AuroraFox-Windows.zip)"
+          test "$win_size" -lt "$max_asset" || { echo "Slim Windows update ZIP still exceeds GitHub's 2 GiB asset limit: $win_size" >&2; exit 1; }
+
+          # App updates are additionally published as small independently
+          # hashed parts. The signed manifest lets clients retain completed
+          # parts across disconnects/restarts and assemble only after all pass.
+          split -b 64M -d -a 3 dist/AuroraFox-Windows.zip dist/AuroraFox-Windows.zip.chunk-
+          split -b 64M -d -a 3 dist/AuroraFox-Android.apk dist/AuroraFox-Android.apk.chunk-
+          test "$(find dist -maxdepth 1 -type f -name 'AuroraFox-Windows.zip.chunk-*' | wc -l)" -ge 2
+          test "$(find dist -maxdepth 1 -type f -name 'AuroraFox-Android.apk.chunk-*' | wc -l)" -ge 2
+
+          installer_sha="$(sha256sum dist/AuroraFox_Setup_Windows.exe | awk '{print $1}')"
+          split -b 1900M -d -a 2 dist/AuroraFox_Setup_Windows.exe dist/AuroraFox_Setup_Windows.exe.part-
+          part_count="$(find dist -maxdepth 1 -type f -name 'AuroraFox_Setup_Windows.exe.part-*' | wc -l)"
+          test "$part_count" -ge 2
+          for part in dist/AuroraFox_Setup_Windows.exe.part-*; do
+            test "$(stat -c%s "$part")" -lt "$max_asset"
+          done
+          {
+            echo "$installer_sha  AuroraFox_Setup_Windows.exe"
+            sha256sum dist/AuroraFox_Setup_Windows.exe.part-* | sed 's#  dist/#  #'
+          } > dist/AuroraFox_Setup_Windows.parts.sha256
+          cat > dist/AuroraFox_Setup_Windows.reassemble.ps1 <<'PS1'
+          $ErrorActionPreference = 'Stop'
+          $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+          $parts = @(Get-ChildItem -LiteralPath $root -Filter 'AuroraFox_Setup_Windows.exe.part-*' | Sort-Object Name)
+          if ($parts.Count -lt 2) { throw 'Installer parts are missing.' }
+          $output = Join-Path $root 'AuroraFox_Setup_Windows.exe'
+          $stream = [IO.File]::Open($output, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+          try {
+              foreach ($part in $parts) {
+                  $input = [IO.File]::OpenRead($part.FullName)
+                  try { $input.CopyTo($stream) } finally { $input.Dispose() }
+              }
+          } finally { $stream.Dispose() }
+          $checks = Get-Content -LiteralPath (Join-Path $root 'AuroraFox_Setup_Windows.parts.sha256')
+          $expected = (($checks | Select-Object -First 1) -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { Remove-Item -LiteralPath $output -Force; throw "Installer SHA-256 mismatch: $actual" }
+          Write-Host "AuroraFox installer reconstructed and verified: $output" -ForegroundColor Green
+          PS1
+
+      - name: Generate verified update manifest and release evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          win='dist/AuroraFox-Windows.zip'
+          apk='dist/AuroraFox-Android.apk'
+          win_sha="$(sha256sum "$win" | awk '{print $1}')"
+          apk_sha="$(sha256sum "$apk" | awk '{print $1}')"
+          win_size="$(stat -c%s "$win")"
+          apk_size="$(stat -c%s "$apk")"
+          python3 - "$version" "$win_sha" "$apk_sha" "$win_size" "$apk_size" "$RELEASE_COMMIT" <<'PY'
+          import hashlib, json, sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+          version, win_sha, apk_sha, win_size, apk_size, commit = sys.argv[1:]
+          tag = 'v' + version
+          base = f'https://github.com/${{ github.repository }}/releases/download/{tag}'
+          now = datetime.now(timezone.utc).isoformat()
+          def sha256(path):
+              digest = hashlib.sha256()
+              with path.open('rb') as handle:
+                  for block in iter(lambda: handle.read(4 * 1024 * 1024), b''):
+                      digest.update(block)
+              return digest.hexdigest()
+          def parts_for(asset_name, expected_size):
+              paths = sorted(Path('dist').glob(asset_name + '.chunk-*'))
+              if len(paths) < 2 or sum(path.stat().st_size for path in paths) != int(expected_size):
+                  raise SystemExit(f'invalid chunk plan for {asset_name}')
+              return [
+                  {
+                      'name': path.name,
+                      'url': base + '/' + path.name,
+                      'sha256': sha256(path),
+                      'size': path.stat().st_size,
+                  }
+                  for path in paths
+              ]
+          windows_parts = parts_for('AuroraFox-Windows.zip', win_size)
+          android_parts = parts_for('AuroraFox-Android.apk', apk_size)
+          manifest = {
+              'schema_version': 2,
+              'version': version,
+              'channel': 'stable',
+              'mandatory': False,
+              'published_at': now,
+              'notes': f'AuroraFox {version}',
+              'assets': {
+                  'windows': {'url': base + '/AuroraFox-Windows.zip', 'sha256': win_sha, 'size': int(win_size), 'format': 'zip', 'chunk_size': 67108864, 'parts': windows_parts},
+                  'android': {'url': base + '/AuroraFox-Android.apk', 'sha256': apk_sha, 'size': int(apk_size), 'format': 'apk', 'chunk_size': 67108864, 'parts': android_parts},
+              },
+          }
+          evidence = {
+              'schema_version': 1,
+              'verified': True,
+              'version': 'V' + version,
+              'commit': commit,
+              'verified_at': now,
+              'passed_gates': [
+                  'android_apk', 'android_emulator', 'windows_package', 'windows_install',
+                  'voice_core', 'api_gateway', 'api_privacy', 'semantic_memory',
+                  'local_semantic_memory', 'local_model_failover',
+                  'knowledge_registry', 'large_knowledge_streaming', 'monolithic_json_streaming',
+                  'knowledge_transaction_rollback', 'core_candidate_benchmark',
+                  'core_candidate_promotion', 'work_mode', 'updater',
+              ],
+              'artifacts': {
+                  'windows_sha256': win_sha,
+                  'android_sha256': apk_sha,
+              },
+          }
+          Path('dist/update.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+          Path('dist/release_verification.json').write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+          PY
+          cat dist/update.json
+          cat dist/release_verification.json
+
+      - name: Sign update manifest with pinned AuroraFox release key
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f update/release_public.pub || { echo 'update/release_public.pub is missing. Run build/create_update_signing_key.ps1 and commit only the public key.' >&2; exit 1; }
+          test -n "$UPDATE_KEY_B64" || { echo 'AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 secret is missing.' >&2; exit 1; }
+          key="$RUNNER_TEMP/aurora-update-signing-private.pem"
+          derived="$RUNNER_TEMP/aurora-update-derived-public.pem"
+          printf '%s' "$UPDATE_KEY_B64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          openssl pkey -in "$key" -pubout -out "$derived"
+          committed_fp="$(openssl pkey -pubin -in update/release_public.pub -outform DER | sha256sum | awk '{print $1}')"
+          derived_fp="$(openssl pkey -pubin -in "$derived" -outform DER | sha256sum | awk '{print $1}')"
+          test "$committed_fp" = "$derived_fp" || { echo 'Update signing private key does not match pinned public key.' >&2; exit 1; }
+          openssl dgst -sha256 -sign "$key" -out dist/update.sig dist/update.json
+          openssl dgst -sha256 -verify update/release_public.pub -signature dist/update.sig dist/update.json
+          rm -f "$key" "$derived"
+          echo "Signed update.json with pinned key fingerprint $committed_fp"
+
+      - name: Create or update draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "AuroraFox $tag" --generate-notes --draft
+          fi
+          gh release upload "$tag" \
+            dist/AuroraFox-Windows.zip \
+            dist/AuroraFox-Windows.zip.chunk-* \
+            dist/AuroraFox_Setup_Windows.exe.part-* \
+            dist/AuroraFox_Setup_Windows.reassemble.ps1 \
+            dist/AuroraFox_Setup_Windows.parts.sha256 \
+            dist/AuroraFox-Android.apk \
+            dist/AuroraFox-Android.apk.chunk-* \
+            dist/update.json \
+            dist/update.sig \
+            dist/release_verification.json \
+            --clobber
+
+      - name: Record verified release evidence on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="V${RELEASE_TAG#v}"
+          git config user.name 'AuroraFox Release Bot'
+          git config user.email 'aurorafox-release@users.noreply.github.com'
+          git fetch origin main
+          git checkout -B main origin/main
+          current="$(python3 - <<'PY'
+          import json
+          print(json.load(open('project/version.json', encoding='utf-8'))['version'])
+          PY
+          )"
+          if [ "$current" != "$version" ]; then
+            echo "main moved to $current while verified tag is $version; refusing to write stale readiness evidence" >&2
+            exit 1
+          fi
+          mkdir -p agent/state
+          cp dist/release_verification.json agent/state/release_verification.json
+          git add -f agent/state/release_verification.json
+          git commit -m "release: record verified ${version}" || true
+          git push origin main
+
+      - name: Publish verified GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release edit "$RELEASE_TAG" --draft=false

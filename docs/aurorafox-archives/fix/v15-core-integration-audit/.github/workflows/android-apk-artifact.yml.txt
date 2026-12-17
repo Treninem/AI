@@ -1,0 +1,261 @@
+name: AuroraFox Android APK Artifact
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android_plugin/**'
+      - 'addons/AuroraFoxRuntime/**'
+      - 'agent/**'
+      - 'scripts/**'
+      - 'update/**'
+      - 'voice/**'
+      - 'work/**'
+      - 'api/**'
+      - 'build/build_android.ps1'
+      - 'build/android_artifact_trigger.txt'
+      - 'export_presets.cfg'
+      - 'project.godot'
+      - 'project/version.json'
+      - 'tests/test_android_contract.py'
+      - 'tools/verify_android_archive_runtime.py'
+      - 'tests/test_android_archive_runtime.py'
+      - '.github/workflows/android-apk-artifact.yml'
+      - 'benchmarks/core/run_android_apk_smoke.sh'
+  pull_request:
+    paths:
+      - 'android_plugin/**'
+      - 'addons/AuroraFoxRuntime/**'
+      - 'agent/**'
+      - 'scripts/**'
+      - 'update/**'
+      - 'voice/**'
+      - 'work/**'
+      - 'api/**'
+      - 'build/build_android.ps1'
+      - 'build/android_artifact_trigger.txt'
+      - 'export_presets.cfg'
+      - 'project.godot'
+      - 'project/version.json'
+      - 'tests/test_android_contract.py'
+      - 'tools/verify_android_archive_runtime.py'
+      - 'tests/test_android_archive_runtime.py'
+      - '.github/workflows/android-apk-artifact.yml'
+      - 'benchmarks/core/run_android_apk_smoke.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurorafox-android-apk-${{ github.workflow }}-${{ github.ref }}
+  # Preserve real runtime evidence; queue the newest candidate until it finishes.
+  cancel-in-progress: false
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      AURORAFOX_NATIVE_CACHE_DIR: ${{ github.workspace }}/.ci/native-cache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+
+      - name: Android release contract
+        shell: bash
+        run: python3 tests/test_android_contract.py
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-cleanup: on-success
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install pinned Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            'platform-tools' \
+            'platforms;android-35' \
+            'build-tools;35.0.1' \
+            'cmake;3.22.1' \
+            'ndk;28.1.13356709'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+
+      - name: Prepare Godot 4.7.1 and export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          base='https://github.com/godotengine/godot/releases/download/4.7.1-stable'
+          mkdir -p .ci/godot .ci/templates
+
+          GODOT="$(find .ci/godot -maxdepth 1 -type f -name 'Godot*' | head -n1 || true)"
+          if [ -z "$GODOT" ]; then
+            if [ ! -s .ci/godot.zip ]; then
+              curl --retry 4 --retry-all-errors -fL "$base/Godot_v4.7.1-stable_linux.x86_64.zip" -o .ci/godot.zip
+            fi
+            unzip -qo .ci/godot.zip -d .ci/godot
+            GODOT="$(find .ci/godot -maxdepth 1 -type f -name 'Godot*' | head -n1)"
+          fi
+          test -n "$GODOT"
+          chmod +x "$GODOT"
+
+          template_dir="$HOME/.local/share/godot/export_templates/4.7.1.stable"
+          mkdir -p "$template_dir"
+          if [ ! -s "$template_dir/android_debug.apk" ] || [ ! -s "$template_dir/android_release.apk" ]; then
+            if [ ! -s .ci/templates.tpz ]; then
+              curl --retry 4 --retry-all-errors -fL "$base/Godot_v4.7.1-stable_export_templates.tpz" -o .ci/templates.tpz
+            fi
+            rm -rf .ci/templates
+            mkdir -p .ci/templates
+            unzip -q .ci/templates.tpz -d .ci/templates
+            cp -a .ci/templates/templates/. "$template_dir/"
+          fi
+
+          echo "GODOT=$GODOT" >> "$GITHUB_ENV"
+          "$GODOT" --version
+
+      - name: Prove Android Core asset export hook
+        shell: bash
+        run: |
+          timeout 90s "$GODOT" --headless --editor --path . --quit
+          timeout 30s "$GODOT" --headless --editor --path . --script tests/android_asset_export_hook_smoke.gd
+
+      - name: Resolve canonical AuroraFox version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          numeric="$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          state = json.loads(Path('project/version.json').read_text(encoding='utf-8'))
+          numeric = str(state.get('numeric', '')).strip()
+          if not numeric or len(numeric.split('.')) != 4:
+              raise SystemExit('project/version.json has invalid numeric version')
+          print(numeric)
+          PY
+          )"
+          echo "numeric=$numeric" >> "$GITHUB_OUTPUT"
+          echo "AuroraFox Android version: $numeric"
+
+      - name: Build unsigned AuroraFox release APK
+        shell: pwsh
+        run: ./build/build_android.ps1 -Godot "$env:GODOT" -Gradle 'gradle' -ReleaseOnly -AllowUnsignedRelease
+
+      - name: Sign and validate installable APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          version='${{ steps.version.outputs.numeric }}'
+          raw='build/android/AuroraFox.apk'
+          aligned='build/android/AuroraFox-aligned.apk'
+          final="build/android/AuroraFox-V${version}-Android-Test.apk"
+          test -s "$raw"
+
+          KS="$RUNNER_TEMP/aurorafox-test.keystore"
+          keytool -genkeypair \
+            -keystore "$KS" \
+            -storepass aurorafox \
+            -keypass aurorafox \
+            -alias aurorafox-test \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 3650 \
+            -dname 'CN=AuroraFox Test, O=AuroraFox, C=RU'
+
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)"
+          ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort -V | tail -n1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)"
+          test -n "$APKSIGNER" && test -n "$ZIPALIGN" && test -n "$AAPT"
+
+          "$ZIPALIGN" -f -p 4 "$raw" "$aligned"
+          "$APKSIGNER" sign \
+            --ks "$KS" \
+            --ks-key-alias aurorafox-test \
+            --ks-pass pass:aurorafox \
+            --key-pass pass:aurorafox \
+            --out "$final" \
+            "$aligned"
+          "$APKSIGNER" verify --verbose --print-certs "$final"
+          "$AAPT" dump badging "$final" | tee build/android/aapt-badging.txt
+          grep -q "package: name='com.aurorafox.ai'" build/android/aapt-badging.txt
+          grep -q "versionName='${version}'" build/android/aapt-badging.txt
+          grep -q "sdkVersion:'26'" build/android/aapt-badging.txt
+          grep -q "targetSdkVersion:'35'" build/android/aapt-badging.txt
+          test "$(stat -c%s "$final")" -gt 1048576
+
+          sha256sum "$final" | tee build/android/SHA256SUMS.txt
+          echo "APK_PATH=$final" >> "$GITHUB_ENV"
+
+      - name: Enable KVM when available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            ls -l /dev/kvm
+          else
+            echo 'KVM is unavailable on this runner; emulator runner may use software acceleration.'
+          fi
+
+      - name: Install and launch APK on Android 35
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          disable-linux-hw-accel: auto
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: 'bash benchmarks/core/run_android_apk_smoke.sh "$APK_PATH" "${{ steps.version.outputs.numeric }}"'
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuroraFox-V${{ steps.version.outputs.numeric }}-Android-Test
+          path: |
+            ${{ env.APK_PATH }}
+            build/android/SHA256SUMS.txt
+            build/android/aapt-badging.txt
+            build/android/emulator-package.txt
+            build/android/emulator-pid.txt
+            build/android/emulator-logcat.txt
+          if-no-files-found: error
+
+      - name: Upload Android diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuroraFox-Android-Failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/android/*.txt
+            build/android/*.apk
+            android_plugin/plugin/build/reports/**
+          if-no-files-found: ignore
+          retention-days: 7

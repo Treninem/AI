@@ -1,0 +1,148 @@
+[gd_scene load_steps=36 format=3]
+
+[ext_resource path="res://scripts/main_compat.gd" type="Script" id="1_main"]
+[ext_resource path="res://scripts/voice_overlay_compat.gd" type="Script" id="2_voice"]
+[ext_resource path="res://scripts/computer_overlay_compat.gd" type="Script" id="3_computer"]
+[ext_resource path="res://scripts/sandbox_tool_bridge.gd" type="Script" id="4_sandbox"]
+[ext_resource path="res://scripts/mobile_ui_adapter.gd" type="Script" id="5_mobile"]
+[ext_resource path="res://scripts/android_first_run.gd" type="Script" id="6_first_run"]
+[ext_resource path="res://voice/ai_activity_controller.gd" type="Script" id="7_activity"]
+[ext_resource path="res://voice/setup_wizard.gd" type="Script" id="8_voice_setup"]
+[ext_resource path="res://update/update_overlay.gd" type="Script" id="9_update"]
+[ext_resource path="res://file_intelligence/setup_wizard.gd" type="Script" id="11_file_setup"]
+[ext_resource path="res://scripts/settings_overlay.gd" type="Script" id="12_settings"]
+[ext_resource path="res://scripts/android_file_tool_bridge.gd" type="Script" id="13_android_files"]
+[ext_resource path="res://scripts/project_index_tool_bridge.gd" type="Script" id="14_project_index"]
+[ext_resource path="res://scripts/trusted_project_sandbox_bridge.gd" type="Script" id="15_trusted_sandbox"]
+[ext_resource path="res://scripts/windows_trusted_project_bridge.gd" type="Script" id="16_windows_trusted_sandbox"]
+[ext_resource path="res://scripts/developer_runtime_tool_bridge.gd" type="Script" id="17_developer_runtime"]
+[ext_resource path="res://scripts/runtime_extension_manager.gd" type="Script" id="18_runtime_extensions"]
+[ext_resource path="res://scripts/self_improvement_overlay.gd" type="Script" id="19_self_improvement"]
+[ext_resource path="res://agent/autonomous_coordinator.gd" type="Script" id="20_autonomous_coordinator"]
+[ext_resource path="res://api/agent_bridge.gd" type="Script" id="21_api_bridge"]
+[ext_resource path="res://api/gateway_manager.gd" type="Script" id="22_api_manager"]
+[ext_resource path="res://api/settings_overlay.gd" type="Script" id="23_api_settings"]
+[ext_resource path="res://scripts/desktop_visual_theme.gd" type="Script" id="24_desktop_theme"]
+[ext_resource path="res://scripts/windows_startup_coordinator.gd" type="Script" id="25_startup"]
+[ext_resource path="res://work/work_manager.gd" type="Script" id="26_work_manager"]
+[ext_resource path="res://work/work_overlay.gd" type="Script" id="27_work_overlay"]
+[ext_resource path="res://scripts/settings_visual_fix.gd" type="Script" id="28_settings_visual_fix"]
+[ext_resource path="res://scripts/knowledge_base_overlay.gd" type="Script" id="29_knowledge_base"]
+[ext_resource path="res://scripts/core_status_coordinator.gd" type="Script" id="30_core_status"]
+[ext_resource path="res://scripts/core_improvement_pipeline.gd" type="Script" id="31_core_improvement"]
+[ext_resource path="res://agent/learning_curator.gd" type="Script" id="32_learning_curator"]
+[ext_resource path="res://scripts/update_autonomy_guard.gd" type="Script" id="33_update_guard"]
+[ext_resource path="res://scripts/autonomy_settings_manager.gd" type="Script" id="34_autonomy_settings"]
+[ext_resource path="res://evolution_engine/integration/runtime_service.gd" type="Script" id="35_evolution_runtime"]
+[ext_resource path="res://evolution_engine/integration/user_control_surface.gd" type="Script" id="36_evolution_controls"]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_main")
+
+[node name="VoiceOverlay" type="Node" parent="."]
+script = ExtResource("2_voice")
+
+[node name="ComputerOverlay" type="Node" parent="."]
+script = ExtResource("3_computer")
+
+[node name="SandboxTools" type="Node" parent="."]
+script = ExtResource("4_sandbox")
+
+[node name="MobileUI" type="Node" parent="."]
+script = ExtResource("5_mobile")
+
+[node name="AndroidFirstRun" type="Node" parent="."]
+script = ExtResource("6_first_run")
+
+[node name="VoiceActivity" type="Node" parent="."]
+script = ExtResource("7_activity")
+
+[node name="VoiceSetup" type="Node" parent="."]
+script = ExtResource("8_voice_setup")
+
+[node name="UpdateOverlay" type="Node" parent="."]
+script = ExtResource("9_update")
+
+[node name="FileSetup" type="Node" parent="."]
+script = ExtResource("11_file_setup")
+
+[node name="SettingsOverlay" type="Node" parent="."]
+script = ExtResource("12_settings")
+
+[node name="KnowledgeBase" type="Node" parent="."]
+script = ExtResource("29_knowledge_base")
+
+[node name="AndroidFileTools" type="Node" parent="."]
+script = ExtResource("13_android_files")
+
+[node name="ProjectIndexTools" type="Node" parent="."]
+script = ExtResource("14_project_index")
+
+[node name="TrustedProjectSandbox" type="Node" parent="."]
+script = ExtResource("15_trusted_sandbox")
+
+[node name="WindowsTrustedProjectSandbox" type="Node" parent="."]
+script = ExtResource("16_windows_trusted_sandbox")
+
+[node name="DeveloperRuntimeTools" type="Node" parent="."]
+script = ExtResource("17_developer_runtime")
+
+[node name="RuntimeExtensions" type="Node" parent="."]
+script = ExtResource("18_runtime_extensions")
+
+[node name="SelfImprovementCenter" type="Node" parent="."]
+script = ExtResource("19_self_improvement")
+
+[node name="AutonomousCoordinator" type="Node" parent="."]
+script = ExtResource("20_autonomous_coordinator")
+
+[node name="LearningCurator" type="Node" parent="."]
+script = ExtResource("32_learning_curator")
+
+[node name="CoreImprovementPipeline" type="Node" parent="."]
+script = ExtResource("31_core_improvement")
+
+[node name="AutonomySettings" type="Node" parent="."]
+script = ExtResource("34_autonomy_settings")
+
+[node name="UpdateAutonomyGuard" type="Node" parent="."]
+script = ExtResource("33_update_guard")
+
+[node name="EvolutionRuntime" type="Node" parent="."]
+script = ExtResource("35_evolution_runtime")
+
+[node name="UserControlSurface" type="Node" parent="EvolutionRuntime"]
+script = ExtResource("36_evolution_controls")
+
+[node name="ApiAgentBridge" type="Node" parent="."]
+script = ExtResource("21_api_bridge")
+
+[node name="ApiGatewayManager" type="Node" parent="."]
+script = ExtResource("22_api_manager")
+
+[node name="ApiSettings" type="Node" parent="."]
+script = ExtResource("23_api_settings")
+
+[node name="WorkManager" type="Node" parent="."]
+script = ExtResource("26_work_manager")
+
+[node name="WorkOverlay" type="Node" parent="."]
+script = ExtResource("27_work_overlay")
+
+[node name="DesktopVisualTheme" type="Node" parent="."]
+script = ExtResource("24_desktop_theme")
+
+[node name="SettingsVisualFix" type="Node" parent="."]
+script = ExtResource("28_settings_visual_fix")
+
+[node name="CoreStatusCoordinator" type="Node" parent="."]
+script = ExtResource("30_core_status")
+
+[node name="WindowsStartupCoordinator" type="Node" parent="."]
+script = ExtResource("25_startup")

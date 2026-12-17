@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "verified": true,
+  "version": "V1.5.0.0",
+  "commit": "ac222f545b6a69727b4b5ba38fffb458a67e3680",
+  "verified_at": "2026-10-09T00:10:32.583430+00:00",
+  "passed_gates": [
+    "android_apk",
+    "android_emulator",
+    "windows_package",
+    "windows_install",
+    "voice_core",
+    "api_gateway",
+    "api_privacy",
+    "semantic_memory",
+    "local_semantic_memory",
+    "local_model_failover",
+    "knowledge_registry",
+    "large_knowledge_streaming",
+    "monolithic_json_streaming",
+    "knowledge_transaction_rollback",
+    "core_candidate_benchmark",
+    "core_candidate_promotion",
+    "work_mode",
+    "updater"
+  ],
+  "artifacts": {
+    "windows_sha256": "08520a1a8fc1d274a6bf5303697d02ede02bd6341ba5bc174e46fad829ef8524",
+    "android_sha256": "d6ccfa55ec130a8628ef92464c15bc47074d4ac0d2a65095a836498cc0b025e5"
+  }
+}

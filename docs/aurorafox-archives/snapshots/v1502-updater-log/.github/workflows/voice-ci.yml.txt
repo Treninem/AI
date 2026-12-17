@@ -1,0 +1,295 @@
+name: AuroraFox Core / Voice CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'voice/**'
+      - 'file_intelligence/**'
+      - 'models/**'
+      - 'runtime/**'
+      - 'update/**'
+      - 'agent/**'
+      - 'scripts/**'
+      - 'api/**'
+      - 'android_plugin/**'
+      - 'build/**'
+      - 'project.godot'
+      - 'main.tscn'
+      - 'export_presets.cfg'
+      - 'tests/test_voice_text.py'
+      - 'tests/test_voice_resource_limits.py'
+      - 'tests/test_voice_configs.py'
+      - 'tests/test_xtts_contract.py'
+      - 'tests/test_autonomous_evolution_contract.py'
+      - 'tests/test_core_candidate_promotion.py'
+      - 'tests/test_release_core_gates.py'
+      - 'tests/test_api_runtime_resilience.py'
+      - 'tests/test_project_master_contract.py'
+      - 'tests/test_standalone_core_contract.py'
+      - 'tests/test_file_intelligence.py'
+      - 'tests/test_spreadsheet_owner_budgets.py'
+      - 'tests/test_file_listing_owner_budgets.py'
+      - 'tests/test_archive_owner_budgets.py'
+      - 'tests/test_extended_formats.py'
+      - 'tests/test_project_index.py'
+      - 'tests/voice_smoke.gd'
+      - 'tests/self_reliance_smoke.gd'
+      - 'tests/offline_autonomy_smoke.gd'
+      - 'tests/chat_context_smoke.gd'
+      - 'tests/autonomous_coordinator_smoke.gd'
+      - 'tests/desktop_ui_smoke.gd'
+      - 'tests/self_improver_smoke.gd'
+      - 'tests/runtime_extension_smoke.gd'
+      - 'tests/update_smoke.gd'
+      - 'tests/autonomy_learning_smoke.gd'
+      - 'tests/knowledge_registry_smoke.gd'
+      - 'tests/local_semantic_memory_smoke.gd'
+      - 'tests/local_model_failover_smoke.gd'
+      - 'tests/large_knowledge_streaming_smoke.gd'
+      - 'tests/monolithic_json_stream_smoke.gd'
+      - 'tests/knowledge_transaction_rollback_smoke.gd'
+      - 'tests/core_candidate_benchmark_smoke.gd'
+      - 'tests/core_candidate_submitter_smoke.gd'
+      - 'tests/version_sync_test.ps1'
+      - 'tests/windows_updater_test.ps1'
+      - '.github/workflows/voice-ci.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/core-candidate-promotion.yml'
+  pull_request:
+    paths:
+      - 'voice/**'
+      - 'file_intelligence/**'
+      - 'models/**'
+      - 'runtime/**'
+      - 'update/**'
+      - 'agent/**'
+      - 'scripts/**'
+      - 'api/**'
+      - 'android_plugin/**'
+      - 'build/**'
+      - 'project.godot'
+      - 'main.tscn'
+      - 'export_presets.cfg'
+      - 'tests/test_voice_text.py'
+      - 'tests/test_voice_resource_limits.py'
+      - 'tests/test_voice_configs.py'
+      - 'tests/test_xtts_contract.py'
+      - 'tests/test_autonomous_evolution_contract.py'
+      - 'tests/test_core_candidate_promotion.py'
+      - 'tests/test_release_core_gates.py'
+      - 'tests/test_api_runtime_resilience.py'
+      - 'tests/test_project_master_contract.py'
+      - 'tests/test_standalone_core_contract.py'
+      - 'tests/test_file_intelligence.py'
+      - 'tests/test_spreadsheet_owner_budgets.py'
+      - 'tests/test_file_listing_owner_budgets.py'
+      - 'tests/test_archive_owner_budgets.py'
+      - 'tests/test_extended_formats.py'
+      - 'tests/test_project_index.py'
+      - 'tests/voice_smoke.gd'
+      - 'tests/self_reliance_smoke.gd'
+      - 'tests/offline_autonomy_smoke.gd'
+      - 'tests/chat_context_smoke.gd'
+      - 'tests/autonomous_coordinator_smoke.gd'
+      - 'tests/desktop_ui_smoke.gd'
+      - 'tests/self_improver_smoke.gd'
+      - 'tests/runtime_extension_smoke.gd'
+      - 'tests/update_smoke.gd'
+      - 'tests/autonomy_learning_smoke.gd'
+      - 'tests/knowledge_registry_smoke.gd'
+      - 'tests/local_semantic_memory_smoke.gd'
+      - 'tests/local_model_failover_smoke.gd'
+      - 'tests/large_knowledge_streaming_smoke.gd'
+      - 'tests/monolithic_json_stream_smoke.gd'
+      - 'tests/knowledge_transaction_rollback_smoke.gd'
+      - 'tests/core_candidate_benchmark_smoke.gd'
+      - 'tests/core_candidate_submitter_smoke.gd'
+      - 'tests/version_sync_test.ps1'
+      - 'tests/windows_updater_test.ps1'
+      - '.github/workflows/voice-ci.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/core-candidate-promotion.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurorafox-core-voice-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-voice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile Python modules
+        run: python -m compileall -q agent api voice/python voice/voice_service.py file_intelligence/file_service.py file_intelligence/project_index_service.py build/verify_core_candidate_bundle.py tests
+      - name: Install lightweight voice test dependencies
+        run: python -m pip install --disable-pip-version-check pytest==8.4.1 numpy==2.2.6 requests==2.32.5 fastapi==0.116.1 pydantic==2.11.7 httpx==0.28.1
+      - name: Run voice autonomous-evolution promotion release provider-independence and project contracts
+        run: >-
+          PYTHONPATH="$PWD" pytest -q
+          tests/test_voice_text.py
+          tests/test_voice_resource_limits.py
+          tests/test_voice_configs.py
+          tests/test_xtts_contract.py
+          tests/test_autonomous_evolution_contract.py
+          tests/test_core_candidate_promotion.py
+          tests/test_release_core_gates.py
+          tests/test_api_runtime_resilience.py
+          tests/test_project_master_contract.py
+          tests/test_standalone_core_contract.py
+
+  file-intelligence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install parser/index test dependencies
+        run: >-
+          python -m pip install --disable-pip-version-check
+          pytest==8.4.1 fastapi==0.116.1 pydantic==2.11.7 requests==2.32.5
+          pypdf==6.14.2 python-docx==1.2.0 openpyxl==3.1.5 xlrd==2.0.2 python-pptx==1.0.2 rarfile==4.2 imageio-ffmpeg==0.6.0
+      - name: Run real document archive and project-index tests
+        run: pytest -q tests/test_file_intelligence.py tests/test_project_index.py tests/test_extended_formats.py tests/test_spreadsheet_owner_budgets.py tests/test_file_listing_owner_budgets.py tests/test_archive_owner_budgets.py
+
+  godot-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Install Godot 4.7.1
+        run: |
+          curl -L --fail --retry 3 -o godot.zip https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          godot="$(find . -maxdepth 1 -type f -name 'Godot_v4.7.1-stable_linux.x86_64*' | head -n1)"
+          test -n "$godot"
+          mv "$godot" godot
+          chmod +x godot
+          ./godot --version
+      - name: Import project and parse scripts
+        run: timeout 90s ./godot --headless --editor --path . --quit
+      - name: Run AuroraFox subsystem GDScript smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/voice_smoke.gd
+      - name: Run explicit self-reliance local-only isolation smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/self_reliance_smoke.gd
+      - name: Run full offline autonomy chat memory planning and local-tool smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/offline_autonomy_smoke.gd
+      - name: Run per-chat attachment context smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/chat_context_smoke.gd
+      - name: Run autonomous coordinator smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/autonomous_coordinator_smoke.gd
+      - name: Run desktop UI integration smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/desktop_ui_smoke.gd
+      - name: Run self-improver tournament smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/self_improver_smoke.gd
+      - name: Run guarded runtime extension lifecycle smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/runtime_extension_smoke.gd
+      - name: Run updater GDScript smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/update_smoke.gd
+      - name: Run autonomy, learning and core rewrite safety smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/autonomy_learning_smoke.gd
+      - name: Run fingerprinted knowledge registry and rich document smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/knowledge_registry_smoke.gd
+      - name: Run dependency-free local semantic memory smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/local_semantic_memory_smoke.gd
+      - name: Run local GGUF quarantine and replacement recovery smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/local_model_failover_smoke.gd
+      - name: Run streaming large knowledge import search and removal smoke test
+        run: timeout 45s ./godot --headless --path . --script tests/large_knowledge_streaming_smoke.gd
+      - name: Run monolithic arbitrary JSON streaming smoke test
+        run: timeout 45s ./godot --headless --path . --script tests/monolithic_json_stream_smoke.gd
+      - name: Run source-scoped transaction rollback after partial import smoke test
+        run: timeout 60s ./godot --headless --path . --script tests/knowledge_transaction_rollback_smoke.gd
+      - name: Run core candidate benchmark safety and regression gate smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/core_candidate_benchmark_smoke.gd
+      - name: Run credential-gated Core candidate submission transport smoke test
+        run: timeout 30s ./godot --headless --path . --script tests/core_candidate_submitter_smoke.gd
+
+  windows-integration:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify exact candidate checkout
+        env:
+          AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); expected = os.environ['AURORA_EXPECTED_HEAD_SHA']; print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == expected else 'Candidate checkout SHA mismatch: expected ' + expected)"
+      - name: Parse Windows bootstrap scripts
+        shell: powershell
+        run: |
+          $files = @(
+            '.\runtime\ensure_uv.ps1',
+            '.\voice\install_voice.ps1',
+            '.\voice\prepare_ffmpeg.ps1',
+            '.\computer\install_computer.ps1',
+            '.\file_intelligence\install_files.ps1',
+            '.\models\install_models.ps1',
+            '.\update\windows_updater.ps1',
+            '.\build\build_windows.ps1',
+            '.\build\build_android.ps1',
+            '.\build\create_update_signing_key.ps1',
+            '.\build\configure_release_signing.ps1',
+            '.\build\release_preflight.ps1',
+            '.\build\bridge_release_readiness.ps1',
+            '.\build\set_version.ps1'
+          )
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              foreach ($parseError in $errors) {
+                $extent = $parseError.Extent
+                Write-Error ("{0}:{1}:{2}: {3} | token={4}" -f $file, $extent.StartLineNumber, $extent.StartColumnNumber, $parseError.Message, $extent.Text)
+              }
+              throw "PowerShell parse failed: $file"
+            }
+          }
+      - name: Verify managed uv bootstrap without system Python dependency
+        shell: powershell
+        run: |
+          .\runtime\ensure_uv.ps1 -RuntimeRoot "$env:RUNNER_TEMP\aurora-runtime" -SkipPythonInstall | Out-Null
+          $uv = Join-Path $env:RUNNER_TEMP 'aurora-runtime\uv\uv.exe'
+          if (-not (Test-Path $uv)) { throw 'uv.exe was not prepared' }
+          & $uv --version
+          if ($LASTEXITCODE -ne 0) { throw 'bundled uv bootstrap is not executable' }
+      - name: Verify release version synchronization
+        shell: pwsh
+        run: .\tests\version_sync_test.ps1
+      - name: Run transactional updater integration test
+        shell: powershell
+        run: .\tests\windows_updater_test.ps1

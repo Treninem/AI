@@ -1,0 +1,13 @@
+{
+    "version":  "V1.5.0.3",
+    "numeric":  "1.5.0.3",
+    "major":  1,
+    "minor":  5,
+    "patch":  0,
+    "build":  3,
+    "android_version_code":  100011,
+    "status":  "evolving",
+    "auto_increment":  true,
+    "updated_at":  "2026-10-18T00:48:35Z",
+    "reason":  "Experimental local V1.5.0.3 owner-PC candidate; release blocked pending Core quality and installed acceptance"
+}
