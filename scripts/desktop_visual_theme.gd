@@ -144,7 +144,7 @@ func _preserve_flow_button_label(button: Button) -> void:
 func _apply_safe_button_styles(node: Node) -> void:
 	# Production chat owns its desktop palette, including buttons rebuilt for
 	# a newly selected chat. Leave theme normalization for other surfaces.
-	if node.name == &"RootLayout" and OS.get_name() != "Android" and not _mobile_preview():
+	if node.name in [&"RootLayout", &"TrenvoqTitleBar"] and OS.get_name() != "Android" and not _mobile_preview():
 		return
 	for child in node.get_children():
 		if child is Button:
@@ -192,7 +192,8 @@ func _apply_responsive_layout() -> void:
 		return
 	_last_size = viewport
 	var compact := viewport.x < 1180.0
-	var desktop_layout := OS.get_name() != "Android" and not _mobile_preview()
+	var desktop_layout := OS.get_name() != "Android" and not _mobile_preview() \
+		and _root.find_child("TrenvoqTitleBar", true, false) == null
 
 	var sidebar := _root.find_child("Sidebar", true, false) as Control
 	if sidebar != null and desktop_layout:

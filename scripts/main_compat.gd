@@ -1,6 +1,8 @@
 extends "res://scripts/main.gd"
 
 const OWNER_BACKGROUND_MASTER: Texture2D = preload("res://assets/ui/aurorafox_background_master.png")
+const DesktopMenu = preload("res://scripts/trenvoq_desktop_menu.gd")
+const DesktopLayout = preload("res://scripts/trenvoq_desktop_layout.gd")
 const VIOLET_THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const DESKTOP_BACKGROUND: Texture2D = preload("res://assets/ui/trenvoq_desktop_background.png")
 const DESKTOP_SIDEBAR: Texture2D = preload("res://assets/ui/trenvoq_desktop_sidebar.png")
@@ -68,6 +70,14 @@ func _build_ui() -> void:
 	_ensure_work_entry()
 	if _uses_violet_desktop():
 		_apply_violet_desktop()
+		var title_row := DesktopLayout.install(self)
+		if title_row != null:
+			DesktopMenu.install(title_row, self)
+			DesktopLayout.put_status_last(title_row)
+			for launcher_name in ["WorkButton", "EvolutionLauncher"]:
+				var launcher := find_child(launcher_name, true, false) as Button
+				if launcher != null:
+					launcher.hide()
 	var avatar_slot := find_child("AvatarSlot", true, false) as Control
 	if avatar_slot != null:
 		avatar_slot.visible = false
@@ -195,6 +205,8 @@ func _apply_owner_background() -> void:
 			rect.visible = not _uses_violet_desktop()
 
 func _on_viewport_resized() -> void:
+	if _uses_violet_desktop() and find_child("TrenvoqTitleRow", true, false) != null:
+		DesktopLayout.fit(self, get_viewport_rect().size)
 	super._on_viewport_resized()
 	call_deferred("_apply_owner_background")
 
@@ -259,7 +271,132 @@ func _add_welcome_state() -> void:
 	subtitle.add_theme_color_override("font_color", MUTED)
 	center.add_child(subtitle)
 
+var _closed_desktop_folders: Dictionary = {}
+
+func _refresh_chat_list(query: String = "") -> void:
+	super._refresh_chat_list(query)
+	if not _uses_violet_desktop() or chat_list == null:
+		return
+	var groups: Dictionary = {}
+	var recent: Array[Control] = []
+	for node in chat_list.get_children():
+		var row := node as HBoxContainer
+		if row == null or row.is_queued_for_deletion() or row.get_node_or_null("ChatRowMenu") != null:
+			continue
+		var choice := row.get_node_or_null("ChatSelectButton") as Button
+		var rename := row.get_node_or_null("ChatRenameButton") as Button
+		var remove := row.get_node_or_null("ChatDeleteButton") as Button
+		if choice == null or rename == null or remove == null:
+			continue
+		choice.custom_minimum_size.y = 31
+		choice.add_theme_font_size_override(&"font_size", 13)
+		rename.hide()
+		remove.hide()
+		var menu := MenuButton.new()
+		menu.name = "ChatRowMenu"
+		menu.text = "…"
+		menu.accessibility_name = "Действия с чатом: " + choice.text
+		menu.tooltip_text = "Действия с чатом"
+		menu.custom_minimum_size = Vector2(30, 30)
+		menu.flat = true
+		menu.get_popup().add_item("Переименовать", 1)
+		var chat_id := str(row.get_meta(&"chat_id", ""))
+		var folder := str(chats.get_chat(chat_id).get("folder", "")).strip_edges()
+		menu.get_popup().add_item("Папка чата…", 3)
+		menu.get_popup().add_separator()
+		menu.get_popup().add_item("Удалить", 2)
+		menu.get_popup().id_pressed.connect(func(id: int):
+			if id == 1:
+				rename.pressed.emit()
+			elif id == 2:
+				remove.pressed.emit()
+			elif id == 3:
+				_open_desktop_folder_dialog(chat_id, folder, query)
+		)
+		row.add_child(menu)
+		if folder.is_empty():
+			recent.append(row)
+		else:
+			if not groups.has(folder):
+				groups[folder] = []
+			groups[folder].append(row)
+	_group_desktop_chat_rows(groups, recent, query)
+
+func _group_desktop_chat_rows(groups: Dictionary, recent: Array[Control], query: String) -> void:
+	var names := groups.keys()
+	names.sort_custom(func(a, b): return str(a).naturalnocasecmp_to(str(b)) < 0)
+	for name in names:
+		var folder_name := str(name)
+		var heading := Button.new()
+		heading.name = "ChatFolderHeading"
+		heading.accessibility_name = "Папка: " + folder_name
+		heading.tooltip_text = folder_name
+		heading.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		heading.focus_mode = Control.FOCUS_ALL
+		heading.custom_minimum_size.y = 31
+		heading.add_theme_font_size_override(&"font_size", 14)
+		heading.clip_text = true
+		heading.flat = true
+		var folder_stack := VBoxContainer.new()
+		folder_stack.name = "ChatFolderRows"
+		folder_stack.add_theme_constant_override(&"separation", 3)
+		chat_list.add_child(heading)
+		chat_list.add_child(folder_stack)
+		folder_stack.visible = not bool(_closed_desktop_folders.get(folder_name, false)) or not query.is_empty()
+		heading.text = ("⌄  " if folder_stack.visible else "›  ") + folder_name
+		heading.pressed.connect(func():
+			folder_stack.visible = not folder_stack.visible
+			_closed_desktop_folders[folder_name] = not folder_stack.visible
+			heading.text = ("⌄  " if folder_stack.visible else "›  ") + folder_name
+		)
+		for row in groups[folder_name]:
+			row.reparent(folder_stack, false)
+	if not recent.is_empty():
+		var heading := Label.new()
+		heading.name = "DesktopRecentHeading"
+		heading.text = "Недавние"
+		heading.add_theme_font_size_override(&"font_size", 14)
+		heading.add_theme_color_override(&"font_color", Color("#e071ff"))
+		chat_list.add_child(heading)
+		for row in recent:
+			chat_list.move_child(row, -1)
+
+func _open_desktop_folder_dialog(chat_id: String, old_folder: String, query: String) -> void:
+	if request_busy or chats.get_chat(chat_id).is_empty():
+		return
+	var dialog := AcceptDialog.new()
+	dialog.name = "DesktopChatFolderDialog"
+	dialog.title = "Папка чата"
+	dialog.dialog_text = "Введи название папки. Пустое поле оставит чат в «Недавних»."
+	dialog.ok_button_text = "Сохранить"
+	dialog.add_cancel_button("Отмена")
+	var field := LineEdit.new()
+	field.name = "ChatFolderName"
+	field.accessibility_name = "Название папки чата"
+	field.placeholder_text = "Название папки"
+	field.max_length = 48
+	field.text = old_folder
+	field.custom_minimum_size.x = 340
+	dialog.add_child(field)
+	dialog.register_text_enter(field)
+	add_child(dialog)
+	dialog.confirmed.connect(func():
+		if chats.set_chat_folder(chat_id, field.text):
+			_closed_desktop_folders.erase(field.text.strip_edges())
+			_refresh_chat_list(query)
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+	field.grab_focus()
+	field.select_all()
+
 func _bubble_width() -> float:
+	if _uses_violet_desktop():
+		# Use the viewport target. Reading the existing ScrollContainer width here
+		# makes wide bubbles keep the compact layout at its previous minimum size.
+		var target := DesktopLayout.message_lane_width(self, get_viewport_rect().size)
+		return minf(768.0, maxf(218.0, target * 0.88))
 	var available := get_viewport_rect().size.x
 	if message_scroll != null and message_scroll.size.x > 0.0:
 		available = message_scroll.size.x
@@ -280,6 +417,18 @@ func _add_message_card(message: Dictionary) -> void:
 		if card != null:
 			var key := &"user_message" if str(message.get("role", "assistant")) == "user" else &"assistant_message"
 			card.add_theme_stylebox_override(&"panel", VIOLET_THEME.get_stylebox(key, VIOLET_SURFACE))
+			var meta := card.find_child("MessageSender", true, false) as Label
+			if meta != null:
+				card.tooltip_text = meta.text
+				meta.hide()
+			var content := card.find_child("MessageContent", true, false) as RichTextLabel
+			if content != null:
+				content.add_theme_font_size_override(&"normal_font_size", 15)
+			for action_name in ["FeedbackPositive", "FeedbackNegative"]:
+				var feedback := card.find_child(action_name, true, false) as Button
+				if feedback != null:
+					feedback.clip_text = false
+					feedback.custom_minimum_size.y = 23.0
 	for child in row.get_children():
 		if child is TextureRect:
 			child.visible = false

@@ -38,7 +38,8 @@ func _run() -> void:
 		"Sidebar art must stay behind interactive chat controls") and passed
 	passed = _require(background != null and not background.visible and background.texture is AtlasTexture,
 		"Desktop must hide, not remove, the original illustrated background") and passed
-	passed = _require(composer != null and composer.get_theme_stylebox(&"panel") == THEME.get_stylebox(&"composer", SURFACE)
+	passed = _require(composer != null and composer.get_theme_stylebox(&"panel") is StyleBoxFlat
+		and (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).border_width_top == 1
 		and field != null and field.get_theme_stylebox(&"focus") == THEME.get_stylebox(&"input_focus", SURFACE),
 		"Composer must use violet resource and preserve focus styling") and passed
 	passed = _require(send != null and send.get_theme_stylebox(&"normal") == THEME.get_stylebox(&"normal", &"PrimaryButton")
@@ -51,6 +52,58 @@ func _run() -> void:
 	passed = _require(launcher != null and gear != null and launcher.get_parent() == gear.get_parent()
 		and not launcher.pressed.get_connections().is_empty(),
 		"Evolution launcher must remain accessible without overlaying the composer") and passed
+	var title_row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
+	var file_menu := main.find_child("DesktopFileMenu", true, false) as MenuButton
+	var view_menu := main.find_child("DesktopViewMenu", true, false) as MenuButton
+	var plus := main.find_child("ComposerMore", true, false) as MenuButton
+	passed = _require(title_row != null and file_menu != null and view_menu != null
+		and title_row.is_ancestor_of(view_menu) and plus != null,
+		"Desktop needs the working title menu and composer actions from the reference") and passed
+	if view_menu != null:
+		var popup := view_menu.get_popup()
+		for i in popup.item_count:
+			if popup.get_item_text(i) == "Evolution Engine":
+				popup.id_pressed.emit(popup.get_item_id(i))
+				await process_frame
+				var surface := main.get_node_or_null("EvolutionRuntime/UserControlSurface")
+				var dialog := surface.get("_popup") as PopupPanel if surface != null else null
+				passed = _require(dialog != null and dialog.visible,
+					"View menu must open the real Evolution confirmation surface") and passed
+				if dialog != null:
+					dialog.hide()
+	var store := main.get("chats") as ChatStore
+	var chat_id := store.create_chat("Проверка папок")
+	main.call("_refresh_chat_list")
+	await process_frame
+	var chat_menu: MenuButton
+	for action_node in main.find_children("ChatRowMenu", "MenuButton", true, false):
+		if str(action_node.get_parent().get_meta(&"chat_id", "")) == chat_id:
+			chat_menu = action_node as MenuButton
+			break
+	if chat_menu != null:
+		chat_menu.get_popup().id_pressed.emit(3)
+		await process_frame
+	var folder_dialog := main.find_child("DesktopChatFolderDialog", true, false) as AcceptDialog
+	var field_folder := main.find_child("ChatFolderName", true, false) as LineEdit
+	passed = _require(folder_dialog != null and field_folder != null and folder_dialog.visible,
+		"Chat actions must open a real folder editor") and passed
+	if field_folder != null and folder_dialog != null:
+		field_folder.text = "Интерфейс"
+		folder_dialog.confirmed.emit()
+		await process_frame
+		await process_frame
+		store.load_all()
+		var heading := main.find_child("ChatFolderHeading", true, false) as Button
+		var folder_rows := main.find_child("ChatFolderRows", true, false) as VBoxContainer
+		passed = _require(store.get_chat(chat_id).get("folder") == "Интерфейс"
+			and heading != null and folder_rows != null and folder_rows.get_child_count() == 1,
+			"Folder assignment must persist and display in the sidebar") and passed
+		if heading != null and folder_rows != null:
+			heading.pressed.emit()
+			passed = _require(not folder_rows.visible, "Chat folder must collapse") and passed
+		store.set_chat_folder(chat_id, "")
+		passed = _require(not store.get_chat(chat_id).has("folder"),
+			"Removing the folder label must preserve the chat") and passed
 	var first_category := main.find_child("SettingsNav_general", true, false) as Button
 	var second_category := main.find_child("SettingsNav_voice", true, false) as Button
 	passed = _require(first_category != null and second_category != null

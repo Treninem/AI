@@ -19,15 +19,15 @@ func _run() -> void:
 	for _frame in range(10):
 		await process_frame
 	var passed := _require(root.title == BRAND, "Main window still has the old product name")
-	var brand := main.find_child("ProductBrandLabel", true, false) as Label
+	var brand := main.find_child("TrenvoqWordmark", true, false) as TextureRect
 	var composer := main.find_child("MessageInput", true, false) as TextEdit
 	var settings := main.find_child("SettingsPopup", true, false) as Window
 	var version := main.find_child("SettingsProductVersion", true, false) as Label
 	var knowledge := main.find_child("KnowledgeHeading", true, false) as Label
-	passed = _require(brand != null and brand.text == BRAND and brand.is_visible_in_tree()
-		and brand.size.x + 1.0 >= brand.get_combined_minimum_size().x,
-		"Sidebar product name is missing or clipped at compact size") and passed
-	passed = _require(composer != null and composer.placeholder_text == "Сообщение для %s…" % BRAND,
+	passed = _require(brand != null and brand.accessibility_name == BRAND and brand.is_visible_in_tree()
+		and brand.texture is AtlasTexture and brand.texture.atlas.resource_path.ends_with("trenvoq_desktop_wordmark.png"),
+		"Owner wordmark is missing from compact desktop title bar") and passed
+	passed = _require(composer != null and composer.placeholder_text == "Напиши сообщение…",
 		"Chat input still has the old product name") and passed
 	passed = _require(settings != null and settings.title == "Настройки %s" % BRAND
 		and version != null and version.text.begins_with(BRAND + " "),

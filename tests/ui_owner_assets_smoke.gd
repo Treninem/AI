@@ -83,8 +83,10 @@ func _assert_owner_surface(main: Control, requested_size: Vector2i, mobile := fa
 	if _tree_contains_texture(main, "fox_logo.svg", true):
 		_fail("Legacy placeholder fox is visible together with owner artwork", 21)
 		return false
-	if not mobile and not avatar.is_visible_in_tree():
-		_fail("Owner avatar is not visible in the desktop brand surface", 22)
+	var wordmark := main.find_child("TrenvoqWordmark", true, false) as TextureRect
+	if (mobile and (not avatar.visible or wordmark != null)) or (not mobile and (
+		avatar.is_visible_in_tree() or wordmark == null or not wordmark.is_visible_in_tree())):
+		_fail("Desktop wordmark and mobile launcher art must not duplicate each other", 22)
 		return false
 	return true
 

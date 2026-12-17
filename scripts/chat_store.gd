@@ -143,6 +143,18 @@ func rename_chat(id: String, title: String) -> void:
 	chat["title"] = OwnerResourcePolicy.clip(title.strip_edges(), "chat_title_chars")
 	save_all()
 
+func set_chat_folder(id: String, folder: String) -> bool:
+	var chat := get_chat(id)
+	if chat.is_empty():
+		return false
+	var name := folder.replace("\n", " ").replace("\r", " ").strip_edges().left(48)
+	if name.is_empty():
+		chat.erase("folder")
+	else:
+		chat["folder"] = name
+	queue_save()
+	return true
+
 func delete_chat(id: String) -> void:
 	for i in range(chats.size() - 1, -1, -1):
 		if str(chats[i].get("id", "")) == id:

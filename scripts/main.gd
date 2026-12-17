@@ -317,6 +317,7 @@ func _build_ui() -> void:
 	search_row.add_child(search)
 
 	var history_title := Label.new()
+	history_title.name = "HistoryHeading"
 	history_title.text = "ИСТОРИЯ"
 	history_title.add_theme_font_size_override("font_size", 11)
 	history_title.add_theme_color_override("font_color", Color(0.58, 0.62, 0.72, 0.9))
@@ -589,6 +590,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_theme_constant_override("separation", 4)
 		var id := str(chat.get("id", ""))
+		row.set_meta(&"chat_id", id)
 		var title_text := str(chat.get("title", "Новый чат"))
 		var active := id == chats.active_chat_id
 
