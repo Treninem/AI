@@ -73,11 +73,17 @@ func _run() -> void:
 		var field_height := field_frame.get_global_rect().size.y
 		passed = _require(original_height <= 34.0 and field_height <= 46.0,
 			"One-line field should be compact at rest") and passed
-		field.insert_text_at_caret("Первая строка\nВторая строка\nТретья строка")
-		await process_frame
-		await process_frame
-		passed = _require(field.custom_minimum_size.y > original_height and field_frame.get_global_rect().size.y > field_height,
-			"Composer must expand when typing a multi-line message") and passed
+		var bottom := field_frame.get_global_rect().end.y
+		var last_height := field_height
+		for lines in range(2, 8):
+			field.insert_text_at_caret(("Первая строка" if lines == 2 else "") + "\nСтрока %d" % lines)
+			await process_frame
+			await process_frame
+			var rect := field_frame.get_global_rect()
+			passed = _require(absf(rect.end.y - bottom) <= 1.0
+				and (rect.size.y > last_height if lines <= 6 else is_equal_approx(rect.size.y, last_height)),
+				"Composer must grow upwards up to six visible lines, then scroll") and passed
+			last_height = rect.size.y
 		field.clear()
 		await process_frame
 		await process_frame

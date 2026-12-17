@@ -38,8 +38,9 @@ func _run() -> void:
 	var card := reply.get_parent().get_node("MessageCard") as PanelContainer
 	var like := feedback.get_node("FeedbackPositive") as Button
 	var dislike := feedback.get_node("FeedbackNegative") as Button
-	var passed := _require(feedback.get_parent() == message_list and not card.is_ancestor_of(feedback)
-		and feedback.get_global_rect().position.y >= card.get_global_rect().end.y
+	var passed := _require(feedback.get_parent().name == &"TrenvoqFeedbackInset" and feedback.get_parent().get_parent() == message_list and not card.is_ancestor_of(feedback)
+		and absf(feedback.get_global_rect().position.y - card.get_global_rect().end.y - 4.0) <= 1.0
+		and absf(dislike.get_global_rect().get_center().x - like.get_global_rect().get_center().x - 33.0) <= 1.0
 		and reply.get_global_rect().position.x >= card.get_global_rect().end.x,
 		"Desktop layout must put votes below the card and reply outside right")
 	passed = _require(like.text.is_empty() and dislike.text.is_empty()

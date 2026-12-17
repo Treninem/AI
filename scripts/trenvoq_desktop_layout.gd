@@ -7,7 +7,7 @@ const SURFACE := &"ChatSurface"
 const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_attachment.png")
 const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
 const COMPOSER_SINGLE_LINE := 32
-const COMPOSER_MAX_EXTRA_LINES := 4
+const COMPOSER_MAX_EXTRA_LINES := 5
 const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_chevron_down.svg")
 const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
 const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings.svg")
@@ -42,15 +42,20 @@ static func install(main: Control) -> HBoxContainer:
 	var bar := PanelContainer.new()
 	bar.name = "TrenvoqTitleBar"
 	bar.custom_minimum_size.y = 42
-	bar.add_theme_stylebox_override(&"panel", THEME.get_stylebox(&"header", SURFACE))
+	# The inner fill must follow the outer frame's radius minus the six-pixel inset.
+	var title_surface := THEME.get_stylebox(&"header", SURFACE).duplicate() as StyleBoxFlat
+	title_surface.corner_radius_top_left = 14
+	title_surface.corner_radius_top_right = 14
+	title_surface.anti_aliasing = true
+	bar.add_theme_stylebox_override(&"panel", title_surface)
 	stack.add_child(bar)
 	var bar_margin := MarginContainer.new()
 	bar_margin.add_theme_constant_override(&"margin_left", 16)
-	bar_margin.add_theme_constant_override(&"margin_right", 15)
+	bar_margin.add_theme_constant_override(&"margin_right", 16)
 	bar.add_child(bar_margin)
 	var row := HBoxContainer.new()
 	row.name = "TrenvoqTitleRow"
-	row.add_theme_constant_override(&"separation", 14)
+	row.add_theme_constant_override(&"separation", 12)
 	bar_margin.add_child(row)
 
 	var wordmark := TextureRect.new()
@@ -61,6 +66,7 @@ static func install(main: Control) -> HBoxContainer:
 	framed.region = Rect2(56, 138, 1936, 412)
 	wordmark.texture = framed
 	wordmark.custom_minimum_size = Vector2(188, 40)
+	wordmark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	wordmark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	wordmark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	wordmark.tooltip_text = "TRENVOQ AI"
@@ -79,6 +85,7 @@ static func install(main: Control) -> HBoxContainer:
 	if status != null:
 		status.reparent(row, false)
 		status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		status.add_theme_font_size_override(&"font_size", 11)

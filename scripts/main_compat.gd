@@ -483,7 +483,14 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 		# Keep the original connected buttons and feedback state label. A sibling
 		# row won't affect either bubble's horizontal anchor or width calculation.
 		feedback.name = "FeedbackControls_%s" % feedback.get_instance_id()
-		feedback.reparent(message_list, false)
+		var lift := MarginContainer.new()
+		lift.name = "TrenvoqFeedbackInset"
+		lift.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lift.add_theme_constant_override(&"margin_top", -6)
+		lift.add_theme_constant_override(&"margin_bottom", 6)
+		message_list.add_child(lift)
+		feedback.reparent(lift, false)
+		feedback.add_theme_constant_override(&"separation", 1)
 		feedback.alignment = BoxContainer.ALIGNMENT_BEGIN
 		var score := int(message.get("feedback", {}).get("score", 0))
 		for action in [&"FeedbackPositive", &"FeedbackNegative"]:
@@ -494,6 +501,7 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 			button.text = ""
 			button.icon = MESSAGE_ACTION_LIKE if positive else MESSAGE_ACTION_DISLIKE
 			_style_desktop_message_action(button, score == (1 if positive else -1))
+			button.custom_minimum_size.x = 32
 
 	var source_text := str(message.get("content", ""))
 	if source_text.strip_edges().is_empty():

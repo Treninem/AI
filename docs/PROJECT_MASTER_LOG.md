@@ -10411,3 +10411,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - In the violet desktop layout only, nudge the start of the composer and its plus left; align microphone and send farther right without changing the editable height, background or bubble anchors. Use the supplied frameless glyphs for microphone, send, account chevron and settings, retaining hover/focus color and action bindings.
 - Keep the new-chat label, search, one-line chat names and account at content width; leave the account group's outline and remove the separate chevron outline. This visual pass targets the Godot source build and is not an installed Windows or live microphone acceptance check.
+
+### 2026-12-18 — Rounded title bar and six-line desktop composer
+
+- Match the inner title bar to the outer top corners, align its content, and lift the unframed feedback pair by six pixels while keeping message alignment and hit areas intact.
+- Increase the violet desktop composer limit to six visible lines. Godot screenshots confirm growth upward at 2, 3, 4, 5 and 6 lines, with the lower edge fixed. Additional text scrolls in the field. No changes to the background, mobile layout or voice implementation.
