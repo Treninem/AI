@@ -734,6 +734,8 @@ func _bubble_width() -> float:
 	return minf(760.0, maxf(220.0, available * 0.72))
 
 func _add_message_card(message: Dictionary) -> void:
+	if find_child("TrenvoqTitleBar", true, false) != null:
+		preload("res://scripts/trenvoq_desktop_layout.gd").add_day_separator(message_list, message)
 	var role := str(message.get("role", "assistant"))
 	var is_user := role == "user"
 	var row := HBoxContainer.new()
@@ -1034,6 +1036,9 @@ func _submit_queued_voice() -> void:
 	queued_voice_text = ""
 	submit_voice_text(next)
 
+func _take_desktop_reply_context() -> String:
+	return ""
+
 func _submit_current() -> void:
 	if request_busy:
 		return
@@ -1050,7 +1055,9 @@ func _submit_current() -> void:
 	if shown.is_empty():
 		shown = "Проанализируй прикреплённые файлы."
 	var attachment_copy := pending_attachments.duplicate(true)
-	chats.add_message("user", shown, attachment_copy)
+	var reply_context := _take_desktop_reply_context()
+	var submitted_metadata: Dictionary = {} if reply_context.is_empty() else {"reply_quote": reply_context}
+	chats.add_message("user", shown, attachment_copy, submitted_metadata)
 	user_message_submitted.emit(shown)
 	pending_attachments.clear()
 	_refresh_attachment_bar()
@@ -1072,13 +1079,19 @@ func _submit_current() -> void:
 	var web_result := await public_web.process_user_message(shown)
 	var web_context := str(web_result.get("context", "")) if bool(web_result.get("handled", false)) else ""
 	var task := shown + attachments.build_context(attachment_copy) + web_context
-	var answer := _fast_local_reply(shown, attachment_copy)
+	var quoted_context: Array = []
+	if not reply_context.is_empty():
+		# The quoted answer is prior assistant context, not part of the user task
+		# consumed by the planner, intent routing or durable task memory.
+		quoted_context = agent._active_chat_context()
+		quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\n" + reply_context})
+	var answer := _fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else ""
 	var response_origin := "deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core"
 	var core_failed := false
 	var core_startup_failed := false
 	var core_unavailable := false
 	if answer.is_empty():
-		answer = await agent.run_task(task)
+		answer = await agent.run_task(task, quoted_context)
 	if answer.begins_with("Ошибка модели:"):
 		core_failed = true
 		var core_error := answer.trim_prefix("Ошибка модели:").strip_edges()

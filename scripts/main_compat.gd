@@ -343,11 +343,13 @@ func _group_desktop_chat_rows(groups: Dictionary, recent: Array[Control], query:
 		chat_list.add_child(heading)
 		chat_list.add_child(folder_stack)
 		folder_stack.visible = not bool(_closed_desktop_folders.get(folder_name, false)) or not query.is_empty()
-		heading.text = ("⌄  " if folder_stack.visible else "›  ") + folder_name
+		heading.text = folder_name
+		heading.icon = OPEN_FOLDER_ICON if folder_stack.visible else CLOSED_FOLDER_ICON
+		heading.add_theme_constant_override(&"icon_max_width", 23)
 		heading.pressed.connect(func():
 			folder_stack.visible = not folder_stack.visible
 			_closed_desktop_folders[folder_name] = not folder_stack.visible
-			heading.text = ("⌄  " if folder_stack.visible else "›  ") + folder_name
+			heading.icon = OPEN_FOLDER_ICON if folder_stack.visible else CLOSED_FOLDER_ICON
 		)
 		for row in groups[folder_name]:
 			row.reparent(folder_stack, false)
@@ -405,6 +407,22 @@ func _bubble_width() -> float:
 		return maxf(240.0, available * 0.90)
 	return minf(780.0, maxf(320.0, available * 0.72))
 
+const CLOSED_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_folder.png")
+const OPEN_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_folder_open.png")
+const MESSAGE_ACTION_LIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_like.png")
+const MESSAGE_ACTION_DISLIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_dislike.png")
+const MESSAGE_ACTION_REPLY: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_reply.png")
+const MAX_REPLY_QUOTE := 4000
+var _desktop_reply_quote := ""
+var _desktop_reply_chat_id := ""
+var _desktop_reply_preview: HBoxContainer
+var _desktop_reply_label: Label
+
+func _render_active_chat() -> void:
+	if not _desktop_reply_chat_id.is_empty() and _desktop_reply_chat_id != chats.active_chat_id:
+		_clear_desktop_reply()
+	super._render_active_chat()
+
 func _add_message_card(message: Dictionary) -> void:
 	super._add_message_card(message)
 	if message_list == null or message_list.get_child_count() == 0:
@@ -424,13 +442,116 @@ func _add_message_card(message: Dictionary) -> void:
 			var content := card.find_child("MessageContent", true, false) as RichTextLabel
 			if content != null:
 				content.add_theme_font_size_override(&"normal_font_size", 15)
-			for action_name in ["FeedbackPositive", "FeedbackNegative"]:
-				var feedback := card.find_child(action_name, true, false) as Button
-				if feedback != null:
-					feedback.clip_text = false
-					feedback.custom_minimum_size.y = 23.0
+			if str(message.get("role", "assistant")) == "assistant":
+				_add_desktop_message_actions(row, card, message)
+			elif content != null:
+				var prior := str(message.get("metadata", {}).get("reply_quote", ""))
+				if not prior.is_empty():
+					var quote := Label.new()
+					quote.name = "TrenvoqSentReplyQuote"
+					quote.text = "↩ " + prior.replace("\n", " ").replace("\r", " ").left(180)
+					quote.tooltip_text = prior
+					quote.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+					quote.add_theme_font_size_override(&"font_size", 12)
+					quote.add_theme_color_override(&"font_color", Color("#d9bcff"))
+					content.get_parent().add_child(quote)
+					content.get_parent().move_child(quote, content.get_index())
 	for child in row.get_children():
 		if child is TextureRect:
 			child.visible = false
 			child.custom_minimum_size = Vector2.ZERO
 			child.queue_free()
+
+func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, message: Dictionary) -> void:
+	var feedback := card.find_child("FeedbackControls", true, false) as HBoxContainer
+	if feedback != null:
+		# Keep the original connected buttons and feedback state label. A sibling
+		# row won't affect either bubble's horizontal anchor or width calculation.
+		feedback.name = "FeedbackControls_%s" % feedback.get_instance_id()
+		feedback.reparent(message_list, false)
+		feedback.alignment = BoxContainer.ALIGNMENT_BEGIN
+		var score := int(message.get("feedback", {}).get("score", 0))
+		for action in [&"FeedbackPositive", &"FeedbackNegative"]:
+			var button := feedback.get_node_or_null(NodePath(action)) as Button
+			if button == null:
+				continue
+			var positive: bool = action == &"FeedbackPositive"
+			button.text = ""
+			button.icon = MESSAGE_ACTION_LIKE if positive else MESSAGE_ACTION_DISLIKE
+			_style_desktop_message_action(button, score == (1 if positive else -1))
+
+	var source_text := str(message.get("content", ""))
+	if source_text.strip_edges().is_empty():
+		return
+	var reply := Button.new()
+	reply.name = "ReplyToAssistantMessage"
+	reply.icon = MESSAGE_ACTION_REPLY
+	reply.tooltip_text = "Ответить на это сообщение"
+	reply.accessibility_name = reply.tooltip_text
+	reply.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_style_desktop_message_action(reply, false)
+	row.add_child(reply)
+	var source_chat_id := chats.active_chat_id
+	reply.pressed.connect(func():
+		if source_chat_id == chats.active_chat_id:
+			_set_desktop_reply(source_text)
+	)
+
+func _style_desktop_message_action(button: Button, selected: bool) -> void:
+	DesktopLayout.apply_kit_button(button, button.icon, Vector2(37, 32))
+	button.clip_text = false
+	button.focus_mode = Control.FOCUS_ALL
+	if selected:
+		var selected_style := (button.get_theme_stylebox(&"normal") as StyleBoxFlat).duplicate() as StyleBoxFlat
+		selected_style.set_border_width_all(1)
+		selected_style.border_color = Color("#d29eff")
+		button.add_theme_stylebox_override(&"normal", selected_style)
+
+func _set_desktop_reply(text: String) -> void:
+	if not _uses_violet_desktop() or input == null:
+		return
+	var composer_row := find_child("InputRow", true, false) as HBoxContainer
+	if composer_row == null or not composer_row.get_parent() is VBoxContainer:
+		return
+	if not is_instance_valid(_desktop_reply_preview):
+		_desktop_reply_preview = HBoxContainer.new()
+		_desktop_reply_preview.name = "DesktopReplyPreview"
+		_desktop_reply_preview.add_theme_constant_override(&"separation", 6)
+		var parent := composer_row.get_parent()
+		parent.add_child(_desktop_reply_preview)
+		parent.move_child(_desktop_reply_preview, composer_row.get_index())
+		_desktop_reply_label = Label.new()
+		_desktop_reply_label.name = "DesktopReplyQuote"
+		_desktop_reply_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_desktop_reply_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		_desktop_reply_label.add_theme_color_override(&"font_color", Color("#e0b7ff"))
+		_desktop_reply_preview.add_child(_desktop_reply_label)
+		var dismiss := Button.new()
+		dismiss.name = "DesktopReplyDismiss"
+		dismiss.text = "×"
+		dismiss.tooltip_text = "Убрать цитату"
+		dismiss.accessibility_name = dismiss.tooltip_text
+		dismiss.pressed.connect(_clear_desktop_reply)
+		_desktop_reply_preview.add_child(dismiss)
+
+	_desktop_reply_quote = text.left(MAX_REPLY_QUOTE)
+	_desktop_reply_chat_id = chats.active_chat_id
+	var one_line := _desktop_reply_quote.replace("\r", " ").replace("\n", " ")
+	_desktop_reply_label.text = "Ответ на: %s" % (one_line.left(180) + ("…" if one_line.length() > 180 else ""))
+	_desktop_reply_label.tooltip_text = _desktop_reply_quote
+	_desktop_reply_preview.show()
+	input.grab_focus()
+
+func _clear_desktop_reply() -> void:
+	_desktop_reply_quote = ""
+	_desktop_reply_chat_id = ""
+	if is_instance_valid(_desktop_reply_preview):
+		_desktop_reply_preview.hide()
+		_desktop_reply_label.text = ""
+		_desktop_reply_label.tooltip_text = ""
+
+func _take_desktop_reply_context() -> String:
+	# Called only by the explicit submit flow after its empty/busy checks.
+	var result := _desktop_reply_quote if _desktop_reply_chat_id == chats.active_chat_id else ""
+	_clear_desktop_reply()
+	return result

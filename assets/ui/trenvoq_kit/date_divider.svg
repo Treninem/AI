@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="48" viewBox="0 0 640 48">
+ <defs>
+  <linearGradient id="left"><stop offset="0" stop-color="#6c20ff" stop-opacity="0"/><stop offset=".40" stop-color="#962cff"/><stop offset=".82" stop-color="#d375ff"/><stop offset="1" stop-color="#a653ff" stop-opacity="0"/></linearGradient>
+  <linearGradient id="right"><stop offset="0" stop-color="#a653ff" stop-opacity="0"/><stop offset=".18" stop-color="#d375ff"/><stop offset=".60" stop-color="#962cff"/><stop offset="1" stop-color="#6c20ff" stop-opacity="0"/></linearGradient>
+ </defs>
+ <g fill="none" stroke-linecap="round">
+  <g stroke="url(#left)"><path d="M16 24H240" stroke-width="18" opacity=".045"/><path d="M16 24H240" stroke-width="11" opacity=".09"/><path d="M16 24H240" stroke-width="6" opacity=".18"/><path d="M16 24H240" stroke-width="3" opacity=".35"/><path d="M16 24H240" stroke-width="1.5"/></g>
+  <g stroke="url(#right)"><path d="M400 24H624" stroke-width="18" opacity=".045"/><path d="M400 24H624" stroke-width="11" opacity=".09"/><path d="M400 24H624" stroke-width="6" opacity=".18"/><path d="M400 24H624" stroke-width="3" opacity=".35"/><path d="M400 24H624" stroke-width="1.5"/></g>
+ </g>
+</svg>

@@ -42,7 +42,7 @@ func _run() -> void:
 		and (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).border_width_top == 1
 		and field != null and field.get_theme_stylebox(&"focus") == THEME.get_stylebox(&"input_focus", SURFACE),
 		"Composer must use violet resource and preserve focus styling") and passed
-	passed = _require(send != null and send.get_theme_stylebox(&"normal") == THEME.get_stylebox(&"normal", &"PrimaryButton")
+	passed = _require(send != null and send.icon != null and send.icon.resource_path.contains("trenvoq_kit/")
 		and not send.pressed.get_connections().is_empty(),
 		"Send action must be branded and remain connected") and passed
 	passed = _require(gear != null and gear.text.is_empty() and gear.icon != null
@@ -52,6 +52,38 @@ func _run() -> void:
 	passed = _require(launcher != null and gear != null and launcher.get_parent() == gear.get_parent()
 		and not launcher.pressed.get_connections().is_empty(),
 		"Evolution launcher must remain accessible without overlaying the composer") and passed
+	var attach := main.find_child("AttachButton", true, false) as Button
+	var mic := main.find_child("VoiceMicButton", true, false) as Button
+	var field_frame := main.find_child("TrenvoqComposerField", true, false) as Control
+	passed = _require(composer != null and not (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).draw_center
+		and field_frame != null and field != null and field_frame.is_ancestor_of(field)
+		and attach != null and not field_frame.is_ancestor_of(attach)
+		and mic != null and not field_frame.is_ancestor_of(mic)
+		and attach.icon.resource_path.ends_with("icon_attachment.png")
+		and mic.icon.resource_path.ends_with("trenvoq_kit/icon_microphone.png") and field.placeholder_text.is_empty(),
+		"Composer must use the transparent background and independent owner icons") and passed
+	if field != null:
+		var original_height := field.custom_minimum_size.y
+		field.insert_text_at_caret("Первая строка\nВторая строка\nТретья строка")
+		await process_frame
+		await process_frame
+		passed = _require(field.custom_minimum_size.y > original_height,
+			"Composer must expand when typing a multi-line message") and passed
+		field.clear()
+		await process_frame
+		await process_frame
+		passed = _require(is_equal_approx(field.custom_minimum_size.y, original_height),
+			"Composer must shrink after clearing the draft") and passed
+	var today := Time.get_date_string_from_system()
+	var yesterday := Time.get_date_string_from_unix_time(Time.get_unix_time_from_datetime_string(today + "T00:00:00") - 86400)
+	var prior_date_count := main.find_children("TrenvoqDayLabel", "Label", true, false).size()
+	for stamp in ["2026-11-12", yesterday, today, today]:
+		main.call("_add_message_card", {"role": "user", "content": "Проверка дат", "time": stamp + "T12:00:00"})
+	var date_names: Array[String] = []
+	for date_label in main.find_children("TrenvoqDayLabel", "Label", true, false).slice(prior_date_count):
+		date_names.append((date_label as Label).text)
+	passed = _require(date_names == ["12.11.26", "Вчера", "Сегодня"],
+		"Chat groups must use real dates and not repeat the same day") and passed
 	var title_row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
 	var file_menu := main.find_child("DesktopFileMenu", true, false) as MenuButton
 	var view_menu := main.find_child("DesktopViewMenu", true, false) as MenuButton

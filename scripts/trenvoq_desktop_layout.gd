@@ -4,6 +4,13 @@ const WORDMARK: Texture2D = preload("res://assets/ui/trenvoq_desktop_wordmark.pn
 const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
 
+const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.png")
+const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.png")
+const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
+const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings.png")
+const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
+const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
+
 static func install(main: Control) -> HBoxContainer:
 	var body := main.find_child("RootLayout", false, false) as HBoxContainer
 	if body == null:
@@ -14,7 +21,9 @@ static func install(main: Control) -> HBoxContainer:
 	var border := StyleBoxFlat.new()
 	border.draw_center = false
 	border.border_color = Color("#8024e3")
-	border.set_border_width_all(3)
+	border.set_border_width_all(1)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		border.set_content_margin(side, 3)
 	border.set_corner_radius_all(20)
 	shell.add_theme_stylebox_override(&"panel", border)
 	main.add_child(shell)
@@ -77,8 +86,9 @@ static func install(main: Control) -> HBoxContainer:
 	var new_chat := main.find_child("NewChatButton", true, false) as Button
 	if new_chat != null:
 		new_chat.custom_minimum_size.y = 37
-		new_chat.icon = null
-		new_chat.text = "+  Новый чат"
+		new_chat.icon = KIT_PLUS
+		new_chat.add_theme_constant_override(&"icon_max_width", 25)
+		new_chat.text = "Новый чат"
 		new_chat.accessibility_name = "Новый чат"
 		new_chat.add_theme_font_size_override(&"font_size", 14)
 	var search := main.find_child("ChatSearch", true, false) as LineEdit
@@ -110,6 +120,8 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	var account := Button.new()
 	account.name = "DesktopAccountButton"
 	account.text = "Аккаунт  ⌄"
+	account.icon = KIT_PROFILE
+	account.add_theme_constant_override(&"icon_max_width", 25)
 	account.accessibility_name = "Аккаунт и память"
 	account.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	account.clip_text = true
@@ -126,12 +138,8 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 			account.tooltip_text = "Аккаунт и память"
 		update.call(api.call("personal_state"))
 		api.connect("personal_session_changed", update)
-	for state in [&"normal", &"hover", &"pressed", &"focus"]:
-		var shape := (THEME.get_stylebox(state, &"QuietButton") as StyleBoxFlat).duplicate() as StyleBoxFlat
-		shape.set_corner_radius_all(23)
-		shape.content_margin_left = 6.0
-		shape.content_margin_right = 6.0
-		gear.add_theme_stylebox_override(state, shape)
+	apply_kit_button(gear, KIT_GEAR, Vector2(44, 44))
+	gear.add_theme_constant_override(&"icon_max_width", 42)
 
 static func put_status_last(row: HBoxContainer) -> void:
 	var status := row.get_node_or_null("MainStatus")
@@ -178,6 +186,85 @@ static func message_bubble_budget(main: Control, viewport: Vector2) -> float:
 	var insets := _message_width_reference_insets(main_width, viewport.x)
 	return main_width - insets.x - insets.y - 10.0
 
+static func apply_kit_button(button: Button, icon: Texture2D, min_size: Vector2, primary := false) -> void:
+	button.icon = icon
+	button.expand_icon = true
+	button.add_theme_constant_override(&"icon_max_width", int(min_size.x))
+	button.custom_minimum_size = min_size
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
+		var shape := StyleBoxFlat.new()
+		shape.draw_center = false
+		shape.set_corner_radius_all(11)
+		var accent: bool = state in [&"hover", &"pressed", &"focus"]
+		shape.set_border_width_all(1 if accent else 0)
+		shape.border_color = Color("#d29eff") if primary or state == &"focus" else Color("#7940ac")
+		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			shape.set_content_margin(side, 1)
+		button.add_theme_stylebox_override(state, shape)
+
+static func add_day_separator(list: VBoxContainer, message: Dictionary) -> void:
+	var date := str(message.get("time", "")).left(10)
+	var parts := date.split("-")
+	if parts.size() != 3 or parts[0].length() != 4 or parts[1].length() != 2 or parts[2].length() != 2:
+		return
+	if not parts[0].is_valid_int() or not parts[1].is_valid_int() or not parts[2].is_valid_int():
+		return
+	if int(parts[1]) not in range(1, 13) or int(parts[2]) not in range(1, 32):
+		return
+	for i in range(list.get_child_count() - 1, -1, -1):
+		var prior := list.get_child(i)
+		if not prior.is_queued_for_deletion() and prior.has_meta(&"trenvoq_message_day"):
+			if prior.get_meta(&"trenvoq_message_day") == date:
+				return
+			break
+
+	var today := Time.get_date_string_from_system()
+	var yesterday := Time.get_date_string_from_unix_time(Time.get_unix_time_from_datetime_string(today + "T00:00:00") - 86400)
+	var caption := "%s.%s.%s" % [parts[2], parts[1], parts[0].right(2)]
+	if date == today:
+		caption = "Сегодня"
+	elif date == yesterday:
+		caption = "Вчера"
+	var line := HBoxContainer.new()
+	line.name = "TrenvoqDaySeparator"
+	line.set_meta(&"trenvoq_message_day", date)
+	line.add_theme_constant_override(&"separation", 8)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	list.add_child(line)
+	_add_date_wing(line, Rect2(0, 0, 252, 48))
+	var pill := PanelContainer.new()
+	var surface := StyleBoxFlat.new()
+	surface.bg_color = Color("#110923")
+	surface.border_color = Color("#642792")
+	surface.set_border_width_all(1)
+	surface.set_corner_radius_all(11)
+	pill.add_theme_stylebox_override(&"panel", surface)
+	line.add_child(pill)
+	var label := Label.new()
+	label.name = "TrenvoqDayLabel"
+	label.text = caption
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.custom_minimum_size = Vector2(85, 26)
+	label.add_theme_font_size_override(&"font_size", 12)
+	label.add_theme_color_override(&"font_color", Color("#e6d4fb"))
+	pill.add_child(label)
+	_add_date_wing(line, Rect2(388, 0, 252, 48))
+
+static func _add_date_wing(row: HBoxContainer, region: Rect2) -> void:
+	var atlas := AtlasTexture.new()
+	atlas.atlas = DATE_DIVIDER
+	atlas.region = region
+	var wing := TextureRect.new()
+	wing.texture = atlas
+	wing.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	wing.stretch_mode = TextureRect.STRETCH_SCALE
+	wing.custom_minimum_size.y = 26
+	wing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wing.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(wing)
+
 static func _fit_composer(main: Control) -> void:
 	var composer := main.find_child("ComposerPanel", true, false) as PanelContainer
 	var row := main.find_child("InputRow", true, false) as HBoxContainer
@@ -188,15 +275,16 @@ static func _fit_composer(main: Control) -> void:
 	if composer == null or row == null or entry == null or attach == null or send == null or dock == null:
 		return
 	var edge := StyleBoxFlat.new()
-	edge.bg_color = Color("#060410")
+	edge.draw_center = false
 	edge.border_color = Color("#4c226b")
 	edge.border_width_top = 1
 	composer.add_theme_stylebox_override(&"panel", edge)
-	entry.placeholder_text = "Напиши сообщение…"
+	entry.placeholder_text = ""
+	entry.accessibility_name = "Текст сообщения"
 	entry.custom_minimum_size.y = 54
 	entry.add_theme_font_size_override(&"font_size", 15)
-	attach.custom_minimum_size = Vector2(42, 46)
-	send.custom_minimum_size = Vector2(56, 54)
+	apply_kit_button(attach, KIT_ATTACHMENT, Vector2(42, 46))
+	apply_kit_button(send, KIT_SEND, Vector2(56, 54), true)
 	row.add_theme_constant_override(&"separation", 7)
 	var field_frame := PanelContainer.new()
 	field_frame.name = "TrenvoqComposerField"
@@ -205,24 +293,30 @@ static func _fit_composer(main: Control) -> void:
 	row.add_child(field_frame)
 	row.move_child(field_frame, 0)
 	var content := HBoxContainer.new()
-	content.add_theme_constant_override(&"separation", 2)
 	field_frame.add_child(content)
 	entry.reparent(content, false)
-	attach.reparent(content, false)
-	dock.reparent(content, false)
 	entry.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
+	var resize_input := func():
+		var visual_lines := 0
+		for i in range(entry.get_line_count()):
+			visual_lines += 1 + entry.get_line_wrap_count(i)
+		entry.custom_minimum_size.y = 54 + mini(4, maxi(0, visual_lines - 1)) * maxi(15, entry.get_line_height())
+	entry.text_changed.connect(resize_input)
+	if entry.has_signal(&"text_set"):
+		entry.connect(&"text_set", resize_input)
+	entry.resized.connect(resize_input, CONNECT_DEFERRED)
 	attach.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	dock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var plus := MenuButton.new()
 	plus.name = "ComposerMore"
-	plus.text = "+"
+	plus.icon = KIT_PLUS
+	plus.add_theme_constant_override(&"icon_max_width", 28)
+	plus.text = ""
 	plus.flat = false
 	plus.accessibility_name = "Вложения и действия"
 	plus.tooltip_text = "Вложения и действия"
 	plus.custom_minimum_size = Vector2(44, 54)
-	plus.add_theme_font_size_override(&"font_size", 23)
-	for state in [&"normal", &"hover", &"pressed", &"focus"]:
-		plus.add_theme_stylebox_override(state, THEME.get_stylebox(state, &"AccentButton"))
+	apply_kit_button(plus, KIT_PLUS, Vector2(44, 54))
 	plus.get_popup().add_item("Прикрепить файлы", 1)
 	plus.get_popup().add_item("Новый чат", 2)
 	plus.get_popup().id_pressed.connect(func(id: int):

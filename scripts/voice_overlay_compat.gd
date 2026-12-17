@@ -1,6 +1,11 @@
 extends "res://scripts/voice_overlay.gd"
 
 func _apply_button(button: Button, accent: bool) -> void:
+	var main := get_parent()
+	if main != null and main.has_method("_uses_violet_desktop") and bool(main.call("_uses_violet_desktop")):
+		preload("res://scripts/trenvoq_desktop_layout.gd").apply_kit_button(
+			button, preload("res://assets/ui/trenvoq_kit/icon_microphone.png"), Vector2(44, 46), accent)
+		return
 	var border := Color(0.30, 0.34, 0.46, 0.6)
 	if accent:
 		border = Color(0.27, 0.83, 1.0, 0.68)
