@@ -10401,3 +10401,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - The short height distorted the owner pixel strip when rendered as a nine-slice and focused TextEdit painted a second fill. Retain the supplied sprite in assets; render the matching violet field as one rounded, resolution-independent Godot style with its own focused outline.
 - Verified on the real Godot viewport: text entry is 32 px for one line and 84 px for three lines, grows upward with fixed bottom; hover still reveals the adjacent reply/forward actions while the transcript scrolls. Focused composer and action tests pass. No changes to text or reply behavior, mobile, CI, packaging or release.
+
+### 2026-12-18 — Desktop composer control positions
+
+- Desktop only: attach remains outside on the left; plus sits just inside the input field on the left, and mic/send sit inside on its right. Removed the extra send-button rim, preserving visible violet icon focus and the existing action. No change to message anchors, chat behavior, mobile or release.
+- Godot 4.7.1: desktop/mobile UI, desktop actions and layout smokes passed, reference geometry passed at 1671×941, 1420×900 and 960×640, and real pointer submission plus the one-line→three-line draft was checked. The text area remains 32 px for one line and 84 px for three at the tested viewport. This is not a model inference or installed Windows acceptance.

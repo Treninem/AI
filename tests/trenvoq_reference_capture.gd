@@ -65,11 +65,17 @@ func _capture() -> void:
 			"Sidebar must start under the common title bar") and passed
 		passed = _require(absf(sidebar.get_global_rect().end.x / target.x - 0.188) < 0.015,
 			"Sidebar width no longer matches the reference proportions") and passed
-		passed = _require(entry.get_global_rect().end.x <= attach.get_global_rect().position.x + 1.0
-			and attach.get_global_rect().end.x <= send.get_global_rect().position.x + 1.0
-			and send.get_global_rect().end.x <= target.x
+		var composer_frame := main.find_child("TrenvoqComposerField", true, false) as Control
+		var add := main.find_child("ComposerMore", true, false) as Control
+		var mic := main.find_child("VoiceMicButton", true, false) as Control
+		passed = _require(composer_frame != null and add != null and mic != null
+			and attach.get_global_rect().end.x <= composer_frame.get_global_rect().position.x + 1.0
+			and composer_frame.is_ancestor_of(add) and add.get_global_rect().end.x <= entry.get_global_rect().position.x + 1.0
+			and composer_frame.is_ancestor_of(mic) and entry.get_global_rect().end.x <= mic.get_global_rect().position.x + 1.0
+			and composer_frame.is_ancestor_of(send) and mic.get_global_rect().end.x <= send.get_global_rect().position.x + 1.0
+			and send.get_global_rect().end.x <= composer_frame.get_global_rect().end.x
 			and settings.get_global_rect().end.y >= target.y - 36,
-			"Composer controls overlap or the settings gear is not pinned to the bottom") and passed
+			"Composer controls are out of order or the settings gear is not pinned to the bottom") and passed
 		var cards := main.find_children("MessageCard", "PanelContainer", true, false)
 		passed = _require(cards.size() == 3, "Could not find the chat bubbles to measure") and passed
 		if cards.size() == 3:

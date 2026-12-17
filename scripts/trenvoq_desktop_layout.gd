@@ -352,7 +352,11 @@ static func _fit_composer(main: Control) -> void:
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
 	entry.add_theme_font_size_override(&"font_size", 15)
 	apply_kit_button(attach, KIT_ATTACHMENT, Vector2(40, 40))
-	apply_kit_button(send, KIT_SEND, Vector2(49, 42), true)
+	apply_kit_button(send, KIT_SEND, Vector2(42, 32), true)
+	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
+		send.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	send.add_theme_color_override(&"icon_focus_color", Color("#ba72ff"))
+	send.add_theme_color_override(&"icon_hover_color", Color("#e2c8ff"))
 	send.size_flags_vertical = Control.SIZE_SHRINK_END
 	row.add_theme_constant_override(&"separation", 7)
 	var field_frame := PanelContainer.new()
@@ -361,10 +365,13 @@ static func _fit_composer(main: Control) -> void:
 	field_frame.size_flags_vertical = Control.SIZE_SHRINK_END
 	field_frame.add_theme_stylebox_override(&"panel", _composer_surface())
 	row.add_child(field_frame)
-	row.move_child(field_frame, 0)
+	row.move_child(attach, 0)
 	var content := HBoxContainer.new()
+	content.add_theme_constant_override(&"separation", 6)
 	field_frame.add_child(content)
 	entry.reparent(content, false)
+	dock.reparent(content, false)
+	send.reparent(content, false)
 	entry.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
 	entry.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
 	entry.focus_entered.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface(true)))
@@ -389,7 +396,7 @@ static func _fit_composer(main: Control) -> void:
 	plus.accessibility_name = "Вложения и инструменты"
 	plus.tooltip_text = "Вложения и инструменты"
 	plus.size_flags_vertical = Control.SIZE_SHRINK_END
-	apply_kit_button(plus, KIT_PLUS, Vector2(40, 42))
+	apply_kit_button(plus, KIT_PLUS, Vector2(36, 32))
 	plus.get_popup().add_item("Прикрепить файлы", 1)
 	plus.get_popup().add_item("Новый чат", 2)
 	plus.get_popup().add_item("Инструменты…", 3)
@@ -403,8 +410,8 @@ static func _fit_composer(main: Control) -> void:
 			if settings != null:
 				settings.call("show_settings", "tools")
 	)
-	row.add_child(plus)
-	row.move_child(plus, 0)
+	content.add_child(plus)
+	content.move_child(plus, 0)
 	var hint := main.find_child("ComposerHint", true, false) as Label
 	if hint != null:
 		entry.tooltip_text = hint.text
