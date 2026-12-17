@@ -8,7 +8,6 @@ const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_
 const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_send.png")
 const COMPOSER_SINGLE_LINE := 32
 const COMPOSER_MAX_EXTRA_LINES := 4
-const KIT_INPUT_SURFACE: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_field.png")
 const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_dropdown.png")
 const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
 const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings.png")
@@ -367,6 +366,9 @@ static func _fit_composer(main: Control) -> void:
 	field_frame.add_child(content)
 	entry.reparent(content, false)
 	entry.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
+	entry.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
+	entry.focus_entered.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface(true)))
+	entry.focus_exited.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface()))
 	var resize_input := func():
 		var visual_lines := 0
 		for i in range(entry.get_line_count()):
@@ -409,15 +411,16 @@ static func _fit_composer(main: Control) -> void:
 		hint.hide()
 
 
-static func _composer_surface() -> StyleBoxTexture:
-	# Keep the owner raster pixels intact. Godot scales the middle separately
-	# from the fixed glowing corners when the draft grows vertically.
-	var box := StyleBoxTexture.new()
-	box.texture = KIT_INPUT_SURFACE
-	box.texture_margin_left = 85.0
-	box.texture_margin_right = 108.0
-	box.texture_margin_top = 12.0
-	box.texture_margin_bottom = 12.0
+static func _composer_surface(focused := false) -> StyleBoxFlat:
+	# The owner sprite is retained as a reference. A painted border avoids
+	# compressing its glow into a sliver at the new one-line height.
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color("#130824")
+	box.border_color = Color("#b958fa") if focused else Color("#7940ac")
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(15)
+	box.shadow_color = Color(0.52, 0.12, 0.98, 0.30 if focused else 0.17)
+	box.shadow_size = 5
 	box.content_margin_left = 19.0
 	box.content_margin_right = 19.0
 	box.content_margin_top = 5.0

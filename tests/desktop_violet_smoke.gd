@@ -40,7 +40,7 @@ func _run() -> void:
 		"Desktop must hide, not remove, the original illustrated background") and passed
 	passed = _require(composer != null and composer.get_theme_stylebox(&"panel") is StyleBoxFlat
 		and (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).border_width_top == 1
-		and field != null and field.get_theme_stylebox(&"focus") == THEME.get_stylebox(&"input_focus", SURFACE),
+		and field != null and field.get_theme_stylebox(&"focus") is StyleBoxEmpty,
 		"Composer must use violet resource and preserve focus styling") and passed
 	passed = _require(send != null and send.icon != null and send.icon.resource_path.contains("trenvoq_kit/")
 		and not send.pressed.get_connections().is_empty(),
@@ -56,7 +56,8 @@ func _run() -> void:
 	var mic := main.find_child("VoiceMicButton", true, false) as Button
 	var field_frame := main.find_child("TrenvoqComposerField", true, false) as Control
 	passed = _require(composer != null and not (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).draw_center
-		and field_frame != null and field != null and field_frame.is_ancestor_of(field)
+		and field_frame is PanelContainer and field != null and field_frame.is_ancestor_of(field)
+		and (field_frame as PanelContainer).get_theme_stylebox(&"panel") is StyleBoxFlat
 		and attach != null and not field_frame.is_ancestor_of(attach)
 		and mic != null and not field_frame.is_ancestor_of(mic)
 		and attach.icon.resource_path.ends_with("composer_attachment.png")
