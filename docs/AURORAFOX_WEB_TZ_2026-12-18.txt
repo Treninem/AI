@@ -16,6 +16,22 @@
 
 Ты продолжаешь разработку уже существующего проекта AuroraFox.
 
+Для веб-чата все 11 снимков доступны прямо в main. Начни с оглавления
+и списков отличий, затем изучи нужные файлы по ссылкам из раздела 4.
+
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/README.md
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives
+
+Снимки хранятся отдельно от рабочего кода. Их наличие в main
+не означает, что изменения уже интегрированы. Сравнивай их с текущими
+файлами вне docs/aurorafox-archives/. Вноси исправления в рабочий код.
+Вложенные журналы и инструкции отражают состояние на дату снимка.
+
+К именам архивных файлов добавлено .txt, кроме PNG, ICO, Markdown и TXT.
+Например, scripts/main.gd хранится как scripts/main.gd.txt.
+Общий сертификат Android указан в оглавлении. Для истории коммитов
+используй исходные ветки. Для чтения снимков достаточно доступа к main.
+
 Ты работаешь как ведущий разработчик, архитектор, специалист
 по локальным языковым моделям, оптимизации, автоматизации, Godot,
 Windows, Android, тестированию, UI/UX и выпуску программного обеспечения.
@@ -94,8 +110,7 @@ Windows, Android, тестированию, UI/UX и выпуску програ
 
 Они ещё не объединены в единую стабильную версию.
 
-Нельзя начинать дальнейшую разработку только от main,
-игнорируя архивные ветки.
+До интеграции проверь все 11 снимков в docs/aurorafox-archives/.
 
 Нельзя автоматически объединять все 11 веток в main без анализа.
 
@@ -204,23 +219,23 @@ https://github.com/Treninem/AI/blob/main/docs/adr/ADR-0003-progress-aware-core-r
 
 Ветка поздней интеграции интерфейса, команд и обучения:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile/docs/PROJECT_MASTER_LOG.md
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/fix/v15-pr107-ui-reconcile/docs/PROJECT_MASTER_LOG.md
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile/docs/AURORAFOX_ENGINEERING_MEMORY.md
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/fix/v15-pr107-ui-reconcile/docs/AURORAFOX_ENGINEERING_MEMORY.md
 
 Ветка интеграции Core:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-core-integration-audit/docs/PROJECT_MASTER_LOG.md
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/fix/v15-core-integration-audit/docs/PROJECT_MASTER_LOG.md
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-core-integration-audit/docs/AURORAFOX_ENGINEERING_MEMORY.md
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/fix/v15-core-integration-audit/docs/AURORAFOX_ENGINEERING_MEMORY.md
 
 Ветка памяти Core:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-core-memory-admission/docs/PROJECT_MASTER_LOG.md
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/fix/v15-core-memory-admission/docs/PROJECT_MASTER_LOG.md
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-core-memory-admission/docs/AURORAFOX_ENGINEERING_MEMORY.md
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/fix/v15-core-memory-admission/docs/AURORAFOX_ENGINEERING_MEMORY.md
 
-Сначала установить, какие записи и разработки отсутствуют в main.
+Сначала установить, какие записи и разработки ещё не перенесены в рабочие файлы main.
 
 При объединении сохранить полезную историю и устранить
 дублирование записей.
@@ -228,12 +243,13 @@ https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-core-memo
 Не создавать несколько конкурирующих основных журналов проекта.
 
 ====================================================================
-4. ВСЕ 11 ЗАГРУЖЕННЫХ АРХИВНЫХ ВЕТОК
+4. ВСЕ 11 СНИМКОВ В MAIN И ИСХОДНЫЕ АРХИВНЫЕ ВЕТКИ
 ====================================================================
 
-Общий префикс:
-
-archive/aurorafox-20261218/
+Ссылки на папки ведут в main. Названия веток и архивные SHA
+относятся к исходным веткам archive/aurorafox-20261218/.
+В оглавлении доступны оригиналы и списки отличий от базы 6cfb471.
+Перед переносом перепроверь отличия относительно актуального main.
 
 ------------------------------------------------------------
 АРХИВ №1 — ИНТЕРФЕЙС, КОМАНДЫ, AGENTCORE И ОБУЧЕНИЕ
@@ -245,7 +261,7 @@ archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-pr107-ui-reconcile
 
 Архивный HEAD на момент загрузки:
 
@@ -291,7 +307,7 @@ archive/aurorafox-20261218/fix/v15-core-integration-audit
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-core-integration-audit
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-core-integration-audit
 
 Архивный HEAD:
 
@@ -328,7 +344,7 @@ archive/aurorafox-20261218/fix/v15-core-memory-admission
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-core-memory-admission
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-core-memory-admission
 
 Архивный HEAD:
 
@@ -358,7 +374,7 @@ archive/aurorafox-20261218/fix/v15-fts-broad-query-bounds
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-fts-broad-query-bounds
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-fts-broad-query-bounds
 
 Архивный HEAD:
 
@@ -388,7 +404,7 @@ archive/aurorafox-20261218/experiment/v15-multi-fact-core-gate
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/experiment/v15-multi-fact-core-gate
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/experiment/v15-multi-fact-core-gate
 
 Архивный HEAD:
 
@@ -415,7 +431,7 @@ archive/aurorafox-20261218/experiment/v1503-local-identity
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/experiment/v1503-local-identity
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/experiment/v1503-local-identity
 
 Архивный HEAD:
 
@@ -441,7 +457,7 @@ archive/aurorafox-20261218/fix/v1501-promotion-api-retry
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v1501-promotion-api-retry
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v1501-promotion-api-retry
 
 Архивный HEAD:
 
@@ -466,11 +482,11 @@ archive/aurorafox-20261218/snapshots/godot-editor
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/snapshots/godot-editor
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/snapshots/godot-editor
 
 Файл:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/snapshots/godot-editor/project.godot
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/snapshots/godot-editor/project.godot.txt
 
 Архивный HEAD:
 
@@ -493,15 +509,15 @@ archive/aurorafox-20261218/snapshots/ui-captures
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/snapshots/ui-captures
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/snapshots/ui-captures
 
 Папка со скриншотами:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/snapshots/ui-captures/artifacts/ui
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/snapshots/ui-captures/artifacts/ui
 
 Манифест:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/snapshots/ui-captures/artifacts/ui/acceptance_manifest.json
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/snapshots/ui-captures/artifacts/ui/acceptance_manifest.json.txt
 
 Архивный HEAD:
 
@@ -542,11 +558,11 @@ archive/aurorafox-20261218/snapshots/v1502-updater-log
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/snapshots/v1502-updater-log
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/snapshots/v1502-updater-log
 
 Журнал:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/snapshots/v1502-updater-log/docs/PROJECT_MASTER_LOG.md
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/snapshots/v1502-updater-log/docs/PROJECT_MASTER_LOG.md
 
 Архивный HEAD:
 
@@ -565,11 +581,11 @@ archive/aurorafox-20261218/snapshots/v1503-preservation-log
 
 Ссылка:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/snapshots/v1503-preservation-log
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/snapshots/v1503-preservation-log
 
 Журнал:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/snapshots/v1503-preservation-log/docs/PROJECT_MASTER_LOG.md
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/snapshots/v1503-preservation-log/docs/PROJECT_MASTER_LOG.md
 
 Архивный HEAD:
 
@@ -842,7 +858,7 @@ HEAD на момент проверки:
 
 archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-pr107-ui-reconcile
 
 Не ограничиваться состоянием опубликованного PR121.
 
@@ -1494,11 +1510,11 @@ https://github.com/Treninem/AI/pull/108
 
 Архив Core Integration:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-core-integration-audit
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-core-integration-audit
 
 Архив FTS:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-fts-broad-query-bounds
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-fts-broad-query-bounds
 
 Уже исследовались:
 
@@ -1649,11 +1665,11 @@ AuroraFox должен проверить допустимость обновл�
 
 Особенно изучить:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-core-memory-admission
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-core-memory-admission
 
 Архивная реализация:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-core-memory-admission/scripts/core_memory_admission.gd
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/fix/v15-core-memory-admission/scripts/core_memory_admission.gd.txt
 
 ====================================================================
 19. ГИБРИДНОЕ ОБУЧЕНИЕ
@@ -1880,11 +1896,11 @@ a70dc5f — Keep failed tool steps visible in final answer.
 Искать соответствующие изменения по названиям коммитов
 в архивной ветке:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-pr107-ui-reconcile
 
 Файл AgentCore:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile/scripts/agent_core.gd
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/fix/v15-pr107-ui-reconcile/scripts/agent_core.gd.txt
 
 Не потерять поздние исправления.
 
@@ -2106,7 +2122,7 @@ scripts/main_compat.gd расширяет scripts/main.gd.
 
 Однако более позднее состояние интерфейса находится в архиве:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-pr107-ui-reconcile
 
 Перед переработкой UI изучить именно позднее состояние.
 
@@ -2356,7 +2372,7 @@ res://ui/preview/InterfacePreview.tscn
 
 Исходные визуальные материалы:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/snapshots/ui-captures/artifacts/ui
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/snapshots/ui-captures/artifacts/ui
 
 Последние локальные изменения оформления:
 
@@ -2553,7 +2569,7 @@ Intel UHD Graphics 610
 
 Снимок состояния project.godot:
 
-https://github.com/Treninem/AI/blob/archive/aurorafox-20261218/snapshots/godot-editor/project.godot
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/snapshots/godot-editor/project.godot.txt
 
 ====================================================================
 34. ПРОИЗВОДИТЕЛЬНОСТЬ
@@ -2956,7 +2972,7 @@ V1.7.2.0 — EXPERIENCE-DRIVEN EVOLUTION
 Проверь возможность:
 
 1. Чтения приватного репозитория.
-2. Чтения архивных веток.
+2. Чтения снимков в main и, при наличии доступа, истории архивных веток.
 3. Получения исходников.
 4. Создания рабочей ветки.
 5. Изменения файлов.
@@ -3644,17 +3660,18 @@ https://cli.github.com/
 
 https://github.com/Treninem/AI
 
-Сначала проверь доступность main и всех 11 архивных веток.
+Сначала проверь все 11 папок в main по оглавлению и разделу 4.
+https://github.com/Treninem/AI/blob/main/docs/aurorafox-archives/README.md
 
 Особенно:
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-pr107-ui-reconcile
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-pr107-ui-reconcile
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-core-integration-audit
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-core-integration-audit
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/fix/v15-core-memory-admission
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/fix/v15-core-memory-admission
 
-https://github.com/Treninem/AI/tree/archive/aurorafox-20261218/snapshots/ui-captures/artifacts/ui
+https://github.com/Treninem/AI/tree/main/docs/aurorafox-archives/snapshots/ui-captures/artifacts/ui
 
 Прочитай обязательные документы и поздние записи журналов.
 
