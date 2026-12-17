@@ -1,0 +1,744 @@
+{
+  "captures": [
+    {
+      "captured_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "clicks": [],
+      "content_scale_size": {
+        "height": 900,
+        "width": 1440
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_chat_1440x900",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "scenario": "full_acceptance",
+      "surface": "chat",
+      "window_size": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "clicks": [
+        "Настройки"
+      ],
+      "content_scale_size": {
+        "height": 900,
+        "width": 1440
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_settings_general_1440x900",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "scenario": "full_acceptance",
+      "surface": "settings/degraded_runtime",
+      "window_size": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "clicks": [
+        "Настройки",
+        "Настройки → Аккаунт и память"
+      ],
+      "content_scale_size": {
+        "height": 900,
+        "width": 1440
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_account_login_1440x900",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "scenario": "full_acceptance",
+      "surface": "login_guest",
+      "window_size": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "clicks": [
+        "Настройки",
+        "Настройки → Аккаунт и память"
+      ],
+      "content_scale_size": {
+        "height": 900,
+        "width": 1440
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_personal_memory_guest_1440x900",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "scenario": "full_acceptance",
+      "surface": "user_memory_management",
+      "window_size": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "clicks": [
+        "Настройки",
+        "Настройки → Аккаунт и память",
+        "Настройки → Файлы и проекты"
+      ],
+      "content_scale_size": {
+        "height": 900,
+        "width": 1440
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_files_projects_1440x900",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "scenario": "full_acceptance",
+      "surface": "files_projects",
+      "window_size": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "clicks": [
+        "Настройки",
+        "Настройки → Аккаунт и память",
+        "Настройки → Файлы и проекты",
+        "Настройки → Инструменты"
+      ],
+      "content_scale_size": {
+        "height": 900,
+        "width": 1440
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_tools_1440x900",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "scenario": "full_acceptance",
+      "surface": "tools",
+      "window_size": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "clicks": [
+        "Настройки",
+        "Настройки → Аккаунт и память",
+        "Настройки → Файлы и проекты",
+        "Настройки → Инструменты",
+        "Инструменты → Открыть базу знаний"
+      ],
+      "content_scale_size": {
+        "height": 900,
+        "width": 1440
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_knowledge_base_1440x900",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "scenario": "full_acceptance",
+      "surface": "knowledge_base",
+      "window_size": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "clicks": [
+        "Настройки",
+        "Настройки → Аккаунт и память",
+        "Настройки → Файлы и проекты",
+        "Настройки → Инструменты",
+        "Инструменты → Открыть базу знаний",
+        "База знаний → Готово",
+        "Настройки",
+        "Настройки → Обновления"
+      ],
+      "content_scale_size": {
+        "height": 900,
+        "width": 1440
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_updates_1440x900",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 900,
+        "width": 1440
+      },
+      "scenario": "full_acceptance",
+      "surface": "updates_error_resilience",
+      "window_size": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 720,
+        "width": 1280
+      },
+      "clicks": [],
+      "content_scale_size": {
+        "height": 720,
+        "width": 1280
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_mid_chat_1280x720",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 720,
+        "width": 1280
+      },
+      "scenario": "mid_responsive",
+      "surface": "chat_mid",
+      "window_size": {
+        "height": 720,
+        "width": 1280
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 720,
+        "width": 1280
+      },
+      "clicks": [
+        "Настройки"
+      ],
+      "content_scale_size": {
+        "height": 720,
+        "width": 1280
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_mid_settings_1280x720",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 720,
+        "width": 1280
+      },
+      "scenario": "mid_responsive",
+      "surface": "settings_mid",
+      "window_size": {
+        "height": 720,
+        "width": 1280
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 640,
+        "width": 960
+      },
+      "clicks": [],
+      "content_scale_size": {
+        "height": 640,
+        "width": 960
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_compact_chat_960x640",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 640,
+        "width": 960
+      },
+      "scenario": "compact_responsive",
+      "surface": "chat_compact",
+      "window_size": {
+        "height": 640,
+        "width": 960
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 640,
+        "width": 960
+      },
+      "clicks": [
+        "Настройки"
+      ],
+      "content_scale_size": {
+        "height": 640,
+        "width": 960
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_compact_settings_960x640",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 640,
+        "width": 960
+      },
+      "scenario": "compact_responsive",
+      "surface": "settings_compact",
+      "window_size": {
+        "height": 640,
+        "width": 960
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 640,
+        "width": 960
+      },
+      "clicks": [
+        "Настройки",
+        "Настройки → Аккаунт и память"
+      ],
+      "content_scale_size": {
+        "height": 640,
+        "width": 960
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_compact_account_960x640",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 640,
+        "width": 960
+      },
+      "scenario": "compact_responsive",
+      "surface": "login_guest_compact",
+      "window_size": {
+        "height": 640,
+        "width": 960
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 560,
+        "width": 760
+      },
+      "clicks": [],
+      "content_scale_size": {
+        "height": 560,
+        "width": 760
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_narrow_chat_760x560",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 560,
+        "width": 760
+      },
+      "scenario": "narrow_responsive",
+      "surface": "chat_narrow",
+      "window_size": {
+        "height": 560,
+        "width": 760
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 560,
+        "width": 760
+      },
+      "clicks": [
+        "Настройки"
+      ],
+      "content_scale_size": {
+        "height": 560,
+        "width": 760
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "desktop_narrow_settings_760x560",
+      "platform": "Windows",
+      "requested_viewport": {
+        "height": 560,
+        "width": 760
+      },
+      "scenario": "narrow_responsive",
+      "surface": "settings_narrow",
+      "window_size": {
+        "height": 560,
+        "width": 760
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_chat_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "chat",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [
+        "Чаты"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_chat_drawer_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "chat_navigation",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_settings_general_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "settings/degraded_runtime",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки",
+        "Настройки → Аккаунт и память"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_account_login_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "login_guest",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки",
+        "Настройки → Аккаунт и память"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_personal_memory_guest_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "user_memory_management",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки",
+        "Настройки → Аккаунт и память",
+        "Настройки → Файлы и проекты"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_files_projects_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "files_projects",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки",
+        "Настройки → Аккаунт и память",
+        "Настройки → Файлы и проекты",
+        "Настройки → Инструменты"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_tools_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "tools",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки",
+        "Настройки → Аккаунт и память",
+        "Настройки → Файлы и проекты",
+        "Настройки → Инструменты",
+        "Инструменты → Открыть базу знаний"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_knowledge_base_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "knowledge_base",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки",
+        "Настройки → Аккаунт и память",
+        "Настройки → Файлы и проекты",
+        "Настройки → Инструменты",
+        "Инструменты → Открыть базу знаний",
+        "База знаний → Готово",
+        "Настройки",
+        "Настройки → Обновления"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_portrait_updates_720x1280",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 1280,
+        "width": 720
+      },
+      "scenario": "portrait_acceptance",
+      "surface": "updates_error_resilience",
+      "window_size": {
+        "height": 1280,
+        "width": 720
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 960,
+        "width": 480
+      },
+      "clicks": [],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_narrow_chat_480x960",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 960,
+        "width": 480
+      },
+      "scenario": "narrow_responsive",
+      "surface": "chat_narrow",
+      "window_size": {
+        "height": 960,
+        "width": 480
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 960,
+        "width": 480
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_narrow_settings_480x960",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 960,
+        "width": 480
+      },
+      "scenario": "narrow_responsive",
+      "surface": "settings_narrow",
+      "window_size": {
+        "height": 960,
+        "width": 480
+      }
+    },
+    {
+      "captured_viewport": {
+        "height": 960,
+        "width": 480
+      },
+      "clicks": [
+        "Чаты",
+        "Настройки",
+        "Настройки → Аккаунт и память"
+      ],
+      "content_scale_size": {
+        "height": 1280,
+        "width": 720
+      },
+      "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+      "name": "android_narrow_account_480x960",
+      "platform": "Android",
+      "requested_viewport": {
+        "height": 960,
+        "width": 480
+      },
+      "scenario": "narrow_responsive",
+      "surface": "login_guest_narrow",
+      "window_size": {
+        "height": 960,
+        "width": 480
+      }
+    }
+  ],
+  "generated_at_utc": "2026-10-15T13:42:42",
+  "head_sha": "LOCAL_UNCOMMITTED_UI_REDESIGN",
+  "known_missing_client_surfaces": []
+}
