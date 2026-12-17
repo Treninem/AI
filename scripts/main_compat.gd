@@ -395,7 +395,7 @@ func _bubble_width() -> float:
 	if _uses_violet_desktop():
 		# Use the viewport target. Reading the existing ScrollContainer width here
 		# makes wide bubbles keep the compact layout at its previous minimum size.
-		var target := DesktopLayout.message_lane_width(self, get_viewport_rect().size)
+		var target := DesktopLayout.message_bubble_budget(self, get_viewport_rect().size)
 		return minf(768.0, maxf(218.0, target * 0.88))
 	var available := get_viewport_rect().size.x
 	if message_scroll != null and message_scroll.size.x > 0.0:

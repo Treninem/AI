@@ -1,8 +1,8 @@
 extends SceneTree
 # Run only with an isolated user profile. This writes screenshots, not chat history.
 const OUT := "res://artifacts/ui"
-const SIZES := [Vector2i(1671, 941), Vector2i(960, 640)]
-const FRAME_NAMES := ["trenvoq_reference_1671x941", "trenvoq_compact_960x640"]
+const SIZES := [Vector2i(1671, 941), Vector2i(1420, 900), Vector2i(960, 640)]
+const FRAME_NAMES := ["trenvoq_reference_1671x941", "trenvoq_message_edges_1420x900", "trenvoq_compact_960x640"]
 
 func _initialize() -> void:
 	call_deferred("_capture")
@@ -70,10 +70,20 @@ func _capture() -> void:
 			and send.get_global_rect().end.x <= target.x
 			and settings.get_global_rect().end.y >= target.y - 36,
 			"Composer controls overlap or the settings gear is not pinned to the bottom") and passed
-		if index == 0:
-			passed = _require(absf(pane.get_global_rect().position.x - 546.0) < 34.0
-				and absf(pane.get_global_rect().end.x - 1398.0) < 34.0,
-				"Message lane differs from the reference at its native resolution") and passed
+		var cards := main.find_children("MessageCard", "PanelContainer", true, false)
+		passed = _require(cards.size() == 3, "Could not find the chat bubbles to measure") and passed
+		if cards.size() == 3:
+			var sender := cards[0] as PanelContainer
+			var assistant := cards[1] as PanelContainer
+			var left := assistant.get_global_rect().position.x
+			var right := sender.get_global_rect().end.x
+			print("TRENVOQ_MESSAGE_EDGES %s left=%.0f right=%.0f" % [target, left, right])
+			passed = _require(absf(left - pane.get_global_rect().position.x) < 3.0
+				and absf(right - pane.get_global_rect().end.x) < 3.0,
+				"Message bubbles are not aligned to the edges of the desktop chat lane") and passed
+			if target == Vector2i(1420, 900):
+				passed = _require(absf(left - 322.0) <= 4.0 and absf(right - 1355.0) <= 4.0,
+					"Message positions do not fit the two owner guide lines") and passed
 		var frame := root.get_texture().get_image()
 		passed = _require(not frame.is_empty() and frame.get_size() == target,
 			"Rendered framebuffer is missing or has the wrong dimensions") and passed

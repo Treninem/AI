@@ -153,7 +153,7 @@ static func fit(main: Control, viewport: Vector2) -> void:
 	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
 	if messages != null:
 		var main_width := viewport.x - (side_width if sidebar != null and sidebar.visible else 0)
-		var insets := _message_insets(main_width, viewport.x)
+		var insets := Vector2i(maxi(18, roundi(main_width * 0.047)), maxi(18, roundi(main_width * 0.051)))
 		messages.add_theme_constant_override(&"margin_left", insets.x)
 		messages.add_theme_constant_override(&"margin_right", insets.y)
 		messages.add_theme_constant_override(&"margin_top", 8)
@@ -165,16 +165,17 @@ static func fit(main: Control, viewport: Vector2) -> void:
 static func _sidebar_width(viewport_width: float) -> int:
 	return clampi(roundi(viewport_width * 0.188) - 5, 176, 316)
 
-static func _message_insets(main_width: float, viewport_width: float) -> Vector2i:
+# Keep the established bubble size while moving its alignment anchors outwards.
+static func _message_width_reference_insets(main_width: float, viewport_width: float) -> Vector2i:
 	return Vector2i(
 		maxi(18, roundi(main_width * (0.17 if viewport_width >= 1150 else 0.075))),
 		maxi(18, roundi(main_width * (0.198 if viewport_width >= 1150 else 0.075)))
 	)
 
-static func message_lane_width(main: Control, viewport: Vector2) -> float:
+static func message_bubble_budget(main: Control, viewport: Vector2) -> float:
 	var sidebar := main.find_child("Sidebar", true, false) as Control
 	var main_width := viewport.x - 12.0 - (_sidebar_width(viewport.x) if sidebar != null and sidebar.visible else 0)
-	var insets := _message_insets(main_width, viewport.x)
+	var insets := _message_width_reference_insets(main_width, viewport.x)
 	return main_width - insets.x - insets.y - 10.0
 
 static func _fit_composer(main: Control) -> void:
