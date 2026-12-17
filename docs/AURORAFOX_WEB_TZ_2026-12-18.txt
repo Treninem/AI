@@ -16,6 +16,14 @@
 
 Ты продолжаешь разработку уже существующего проекта AuroraFox.
 
+В веб-чате выбери GitHub и проверь доступ к Treninem/AI, ветка main.
+Если ссылка не открывается через коннектор, передай ему имя репозитория,
+ветку и путь после /blob/main/ или /tree/main/. Большие журналы читай
+диапазонами строк до конца. Проверь, что в ТЗ прочитаны разделы 0–51.
+Для начала работы достаточно файлов Treninem/AI. Приватные чаты, старые
+артефакты CI и репозиторий Bot-Knowledge могут иметь отдельные права
+доступа. Для публикации изменений проверь права записи отдельно.
+
 Для веб-чата все 11 снимков доступны прямо в main. Начни с оглавления
 и списков отличий, затем изучи нужные файлы по ссылкам из раздела 4.
 
@@ -144,6 +152,23 @@ https://github.com/Treninem/AI/issues
 
 GitHub Actions:
 https://github.com/Treninem/AI/actions
+
+Если коннектор не принимает фильтры веб-страниц GitHub, используй
+следующие адреса через авторизованный GitHub API. Для запросов с
+per_page=5 указана первая страница. Для продолжения следуй ссылке
+next из заголовка Link или увеличивай параметр page.
+
+Открытые PR
+https://api.github.com/repos/Treninem/AI/pulls?state=open&per_page=5
+
+Закрытые PR
+https://api.github.com/repos/Treninem/AI/pulls?state=closed&per_page=5
+
+Запуски GitHub Actions
+https://api.github.com/repos/Treninem/AI/actions/runs?per_page=5
+
+Теги Git
+https://api.github.com/repos/Treninem/AI/git/matching-refs/tags/
 
 Конфигурации CI/CD:
 https://github.com/Treninem/AI/tree/main/.github/workflows
@@ -677,7 +702,7 @@ integration/aurorafox-v15-recovery-20261218
 6. ТЕКУЩЕЕ СОСТОЯНИЕ MAIN И РЕЛИЗОВ
 ====================================================================
 
-На дату передачи подтверждён HEAD main:
+Историческая точка main до публикации ТЗ и снимков:
 
 505f257f332d89e39964be7251aa220621495bb0
 
@@ -3409,6 +3434,10 @@ RELEASED
 48. ИСТОРИЯ ПРЕДЫДУЩИХ ЧАТОВ
 ====================================================================
 
+Ссылки /c/ ниже ведут в личную историю владельца. Они не предоставляют
+новому чату права на чтение переписки. Основные решения доступны в ТЗ,
+журналах и документах ADR из раздела 3.
+
 Если доступна история ChatGPT, использовать следующие чаты
 для восстановления требований и принятых решений.
 
@@ -3476,7 +3505,7 @@ https://github.com/Treninem/AI/commit/2b988eefdaa290b1f0dd5f23aa557474429ba8f5
 
 Исторический журнал:
 
-https://github.com/Treninem/AI/blob/chat-2026-09-17-unified-finalization/docs/PROJECT_MASTER_LOG.md
+https://github.com/Treninem/AI/blob/2b988eefdaa290b1f0dd5f23aa557474429ba8f5/docs/PROJECT_MASTER_LOG.md
 
 Исторический подписанный релизный прогон:
 
@@ -3498,37 +3527,37 @@ GODOT
 https://godotengine.org/
 
 Документация:
-https://docs.godotengine.org/
+https://docs.godotengine.org/en/4.7/
 
 GitHub:
 https://github.com/godotengine/godot
 
 UI:
-https://docs.godotengine.org/en/stable/tutorials/ui/index.html
+https://docs.godotengine.org/en/4.7/tutorials/ui/index.html
 
 Control:
-https://docs.godotengine.org/en/stable/classes/class_control.html
+https://docs.godotengine.org/en/4.7/classes/class_control.html
 
 Theme:
-https://docs.godotengine.org/en/stable/classes/class_theme.html
+https://docs.godotengine.org/en/4.7/classes/class_theme.html
 
 Container:
-https://docs.godotengine.org/en/stable/classes/class_container.html
+https://docs.godotengine.org/en/4.7/classes/class_container.html
 
 StyleBoxFlat:
-https://docs.godotengine.org/en/stable/classes/class_styleboxflat.html
+https://docs.godotengine.org/en/4.7/classes/class_styleboxflat.html
 
 PackedScene:
-https://docs.godotengine.org/en/stable/classes/class_packedscene.html
+https://docs.godotengine.org/en/4.7/classes/class_packedscene.html
 
 WorkerThreadPool:
-https://docs.godotengine.org/en/stable/classes/class_workerthreadpool.html
+https://docs.godotengine.org/en/4.7/classes/class_workerthreadpool.html
 
 Windows export:
-https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_windows.html
+https://docs.godotengine.org/en/4.7/tutorials/export/exporting_for_windows.html
 
 Android export:
-https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_android.html
+https://docs.godotengine.org/en/4.7/tutorials/export/exporting_for_android.html
 
 ЛОКАЛЬНЫЕ МОДЕЛИ
 
