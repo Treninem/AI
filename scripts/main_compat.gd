@@ -1,7 +1,7 @@
 extends "res://scripts/main.gd"
 
 const OWNER_BACKGROUND_MASTER: Texture2D = preload("res://assets/ui/aurorafox_background_master.png")
-const OWNER_AVATAR_MASTER: Texture2D = preload("res://assets/ui/aurorafox_avatar_master.png")
+const PRODUCT_HEADER_ICON: Texture2D = preload("res://assets/ui/trenvoq_app_icon.png")
 
 func _apply_button(button: Button, accent := false, danger := false, compact := false) -> void:
 	var normal := SURFACE_2 if not accent else Color(0.15, 0.09, 0.25, 0.98)
@@ -49,7 +49,7 @@ func _ensure_work_entry() -> void:
 	var button := Button.new()
 	button.name = "WorkButton"
 	button.text = "Работа"
-	button.tooltip_text = "Проекты и длинные задачи AuroraFox"
+	button.tooltip_text = "Проекты и длинные задачи %s" % Brand.DISPLAY_NAME
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.custom_minimum_size.y = 44
 	button.pressed.connect(Callable(work_overlay, "show_work"))
@@ -126,7 +126,7 @@ func _apply_owner_brand_art() -> void:
 				image.queue_free()
 	var owner := TextureRect.new()
 	owner.name = "OwnerAvatar"
-	owner.texture = OWNER_AVATAR_MASTER
+	owner.texture = PRODUCT_HEADER_ICON
 	owner.custom_minimum_size = Vector2(52, 52)
 	owner.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	owner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -151,7 +151,8 @@ func _add_welcome_state() -> void:
 	message_list.add_child(center)
 
 	var eyebrow := Label.new()
-	eyebrow.text = "AURORAFOX CORE"
+	eyebrow.name = "WelcomeProductLabel"
+	eyebrow.text = Brand.DISPLAY_NAME
 	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	eyebrow.add_theme_font_size_override("font_size", 12)
 	eyebrow.add_theme_color_override("font_color", ACCENT)

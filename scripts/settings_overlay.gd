@@ -1,6 +1,8 @@
 class_name AuroraSettingsOverlay
 extends Node
 
+const Brand = preload("res://ui/display_brand.gd")
+
 const BG := Color(0.018, 0.022, 0.038, 0.995)
 const SURFACE := Color(0.043, 0.050, 0.078, 0.985)
 const SURFACE_HOVER := Color(0.074, 0.086, 0.132, 0.995)
@@ -182,7 +184,7 @@ func _build_ui() -> void:
 	if popup is PopupPanel:
 		(popup as PopupPanel).add_theme_stylebox_override("panel", _panel_style())
 	else:
-		popup.title = "Настройки AuroraFox"
+		popup.title = "Настройки %s" % Brand.DISPLAY_NAME
 		popup.force_native = OS.get_name() == "Windows" and not OS.has_feature("editor")
 		# The app draws its own complete header. Removing duplicated native chrome
 		# avoids the empty white strip seen on Windows while retaining a real window.
@@ -232,7 +234,8 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", WHITE)
 	heading_box.add_child(title)
 	var version := Label.new()
-	version.text = "AuroraFox %s • Godot %s" % [ProjectSettings.get_setting("application/config/version", "0.0.0"), Engine.get_version_info().get("string", "4.7.1")]
+	version.name = "SettingsProductVersion"
+	version.text = "%s %s • Godot %s" % [Brand.DISPLAY_NAME, ProjectSettings.get_setting("application/config/version", "0.0.0"), Engine.get_version_info().get("string", "4.7.1")]
 	version.add_theme_font_size_override("font_size", 12)
 	version.add_theme_color_override("font_color", MUTED)
 	heading_box.add_child(version)
@@ -356,7 +359,7 @@ func _build_pages() -> void:
 	_build_voice_page(_page("voice", "Голос", "Микрофон, озвучивание и параметры локального голоса."))
 	_build_files_page(_page("files", "Файлы и проекты", "Локальный разбор файлов и доступ к выбранным рабочим папкам."))
 	_build_autonomy_page(_page("autonomy", "Автономность", "Управление обучением, циклами анализа и проверенными улучшениями."))
-	_build_tools_page(_page("tools", "Инструменты", "Отдельные рабочие поверхности AuroraFox без лишних кнопок в чате."))
+	_build_tools_page(_page("tools", "Инструменты", "Отдельные рабочие поверхности %s без лишних кнопок в чате." % Brand.DISPLAY_NAME))
 	_build_updates_page(_page("updates", "Обновления", "Проверенные stable-обновления и безопасное применение пакетов."))
 
 func _page(key: String, title_text: String, subtitle_text: String) -> VBoxContainer:
@@ -454,7 +457,7 @@ func _build_general_page(page: VBoxContainer) -> void:
 
 func _build_voice_page(page: VBoxContainer) -> void:
 	var voice := _voice_manager()
-	var basic := _add_card(page, "Основные параметры", "Все параметры применяются к локальному голосовому модулю AuroraFox.")
+	var basic := _add_card(page, "Основные параметры", "Все параметры применяются к локальному голосовому модулю %s." % Brand.DISPLAY_NAME)
 	if voice == null:
 		var unavailable := Label.new()
 		unavailable.text = "Голосовой runtime сейчас не подключён. Основной чат продолжает работать."
@@ -463,7 +466,7 @@ func _build_voice_page(page: VBoxContainer) -> void:
 		basic.add_child(unavailable)
 
 	var voice_enabled := CheckButton.new()
-	voice_enabled.text = "Включить голос AuroraFox"
+	voice_enabled.text = "Включить голос %s" % Brand.DISPLAY_NAME
 	voice_enabled.button_pressed = bool(_voice_value("enabled", true))
 	voice_enabled.disabled = voice == null
 	voice_enabled.toggled.connect(_set_voice_enabled)
@@ -529,7 +532,7 @@ func _build_files_page(page: VBoxContainer) -> void:
 		_build_file_intelligence_limits(page)
 		_build_core_wait_limits(page)
 
-	var projects := _add_card(page, "Проекты и кодовая база", "AuroraFox получает доступ только к папкам, которые пользователь выбрал явно. Индекс хранится локально.")
+	var projects := _add_card(page, "Проекты и кодовая база", "%s получает доступ только к выбранным вами папкам. Индекс хранится локально." % Brand.DISPLAY_NAME)
 	project_select = OptionButton.new()
 	project_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	projects.add_child(project_select)
@@ -803,7 +806,7 @@ func _build_tools_page(page: VBoxContainer) -> void:
 		work_button.pressed.connect(func(): _open_surface("WorkOverlay", "show_work"))
 		work.add_child(work_button)
 
-		var api := _add_card(page, "API и интеграции", "Локальные ключи и подключение приложений к тому же AgentCore и памяти AuroraFox.")
+		var api := _add_card(page, "API и интеграции", "Локальные ключи и подключение приложений к тому же AgentCore и памяти %s." % Brand.DISPLAY_NAME)
 		var api_button := Button.new()
 		api_button.text = "Открыть API и интеграции"
 		api_button.pressed.connect(func(): _open_surface("ApiSettings", "show_api_settings"))

@@ -1,5 +1,7 @@
 extends Control
 
+const Brand = preload("res://ui/display_brand.gd")
+
 const InstalledKnowledgePackSmokeScript = preload("res://scripts/installed_knowledge_pack_smoke.gd")
 const InstalledProductionKnowledgePackSmokeScript = preload("res://scripts/installed_production_knowledge_pack_smoke.gd")
 const INSTALLED_SMOKE_ENV := "AURORAFOX_INSTALLED_SMOKE_MODE"
@@ -91,6 +93,7 @@ func _ready() -> void:
 	if installed_smoke_mode:
 		call_deferred("_run_installed_knowledge_pack_smoke")
 		return
+	get_window().title = Brand.DISPLAY_NAME
 	theme = _build_global_theme()
 	add_child(ai)
 	add_child(memory)
@@ -113,8 +116,8 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var available := await ai.is_available()
 	_set_status(
-		"AuroraFox Core готов • %s • %d инструментов" % [ai.model, tools.tools.size()] if available
-		else "AuroraFox Core запускается — локальный чат останется основным режимом",
+		"Локальное ядро готово • %s • %d инструментов" % [ai.model, tools.tools.size()] if available
+		else "Встроенный AI недоступен • текстовый интерфейс работает",
 		available
 	)
 
@@ -271,7 +274,8 @@ func _build_ui() -> void:
 	brand_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	brand_row.add_child(brand_text)
 	var brand := Label.new()
-	brand.text = "AuroraFox"
+	brand.name = "ProductBrandLabel"
+	brand.text = Brand.DISPLAY_NAME
 	brand.add_theme_font_size_override("font_size", 23)
 	brand.add_theme_color_override("font_color", WHITE)
 	brand_text.add_child(brand)
@@ -455,7 +459,7 @@ func _build_ui() -> void:
 
 	input = TextEdit.new()
 	input.name = "MessageInput"
-	input.placeholder_text = "Сообщение AuroraFox…"
+	input.placeholder_text = "Сообщение для %s…" % Brand.DISPLAY_NAME
 	input.custom_minimum_size.y = 72
 	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
@@ -757,7 +761,8 @@ func _add_message_card(message: Dictionary) -> void:
 	body.add_theme_constant_override("separation", 7)
 	margin.add_child(body)
 	var meta := Label.new()
-	meta.text = ("Вы" if is_user else "AuroraFox") + ("  •  " + str(message.get("time", "")) if not str(message.get("time", "")).is_empty() else "")
+	meta.name = "MessageSender"
+	meta.text = ("Вы" if is_user else Brand.DISPLAY_NAME) + ("  •  " + str(message.get("time", "")) if not str(message.get("time", "")).is_empty() else "")
 	meta.add_theme_font_size_override("font_size", 11)
 	meta.add_theme_color_override("font_color", CYAN if is_user else ACCENT)
 	body.add_child(meta)
@@ -774,7 +779,7 @@ func _add_message_card(message: Dictionary) -> void:
 	var metadata: Dictionary = message.get("metadata", {})
 	if not is_user and str(metadata.get("response_origin", "")) == "deterministic_ui_greeting":
 		var origin := Label.new()
-		origin.text = "Быстрый системный ответ • AuroraFox Core не использовался"
+		origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
 		origin.add_theme_font_size_override("font_size", 10)
 		origin.add_theme_color_override("font_color", MUTED)
 		body.add_child(origin)
@@ -1054,7 +1059,7 @@ func _submit_current() -> void:
 			var analyzed := await attachments.analyze(path, shown, false)
 			if bool(analyzed.get("ok", false)):
 				attachment_copy[i] = analyzed
-	_set_status("AuroraFox думает…")
+	_set_status("%s думает…" % Brand.DISPLAY_NAME)
 	ai_working_started.emit(work_state)
 	AuroraVoice.set_ai_working(true, work_state)
 	var web_result := await public_web.process_user_message(shown)
@@ -1063,19 +1068,28 @@ func _submit_current() -> void:
 	var answer := _fast_local_reply(shown, attachment_copy)
 	var response_origin := "deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core"
 	var core_failed := false
+	var core_startup_failed := false
+	var core_unavailable := false
 	if answer.is_empty():
 		answer = await agent.run_task(task)
 	if answer.begins_with("Ошибка модели:"):
 		core_failed = true
-		response_origin = "core_startup_status"
-		# Never make the same user request wait through a second multi-minute
-		# startup attempt. Recovery continues independently and text chat remains
-		# responsive; the user can retry when the honest status becomes ready.
-		ai.retry_core_now()
-		if not core_recovery_busy:
+		var core_error := answer.trim_prefix("Ошибка модели:").strip_edges()
+		core_startup_failed = _is_core_startup_failure(core_error)
+		core_unavailable = _is_core_unavailable(core_error)
+		if core_startup_failed:
+			response_origin = "core_startup_status"
+		elif core_unavailable:
+			response_origin = "core_unavailable"
+		else:
+			response_origin = "core_request_error"
+		if core_startup_failed and not core_recovery_busy:
+			# Startup recovery is independent of this failed request. ADR-0003
+			# forbids retrying or relaunching a request that missed its deadline.
+			ai.retry_core_now()
 			core_recovery_busy = true
 			call_deferred("_recover_core_background")
-		answer = "Встроенный AI ещё запускается в фоне. Сообщение сохранено; повторите его через несколько секунд — устанавливать или настраивать ничего не нужно."
+		answer = _core_failure_message(core_error)
 	AuroraVoice.set_ai_working(false)
 	ai_working_finished.emit()
 	var runtime := ai.runtime_info()
@@ -1089,22 +1103,58 @@ func _submit_current() -> void:
 	_render_active_chat()
 	_refresh_chat_list()
 	if core_failed:
-		_set_status("Текстовый интерфейс готов • Core запускается в фоне • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()])
+		if core_startup_failed:
+			_set_status("Текстовый интерфейс готов • Core запускается в фоне • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()])
+		elif core_unavailable:
+			_set_status("Встроенный AI недоступен • текстовый интерфейс работает")
+		else:
+			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
 	else:
 		_set_status("Готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
 	assistant_response_ready.emit(answer)
-	AuroraVoice.say(answer)
+	if not core_failed:
+		AuroraVoice.say(answer)
 	request_busy = false
 	if not queued_voice_text.is_empty():
 		call_deferred("_submit_queued_voice")
+
+func _is_core_startup_failure(error: String) -> bool:
+	var lower := error.to_lower()
+	return lower.begins_with("aurorafox core продолжает подготовку") \
+		or lower.begins_with("aurorafox core не успел подготовиться") \
+		or lower.begins_with("aurorafox core занят подготовкой") \
+		or lower.begins_with("фоновая подготовка aurorafox core") \
+		or lower.begins_with("не удалось запустить встроенный aurorafox core engine") \
+		or lower.begins_with("aurorafox core engine завершился во время загрузки")
+
+func _is_core_unavailable(error: String) -> bool:
+	var lower := error.to_lower()
+	return lower.begins_with("встроенный aurorafox core отсутствует") \
+		or lower.begins_with("встроенный aurorafox core engine отсутствует") \
+		or lower == "локальная модель aurorafox не установлена" \
+		or lower == "локальный core backend пока не подключён на этой платформе" \
+		or lower == "desktop core runtime is windows-only" \
+		or lower == "встроенное ядро aurorafox недоступно в этой android-сборке" \
+		or lower == "встроенный inference runtime не включен" \
+		or lower == "local android llm runtime unavailable" \
+		or lower == "local runtime unavailable"
+
+func _core_failure_message(error: String) -> String:
+	if _is_core_startup_failure(error):
+		return "Встроенный AI ещё запускается в фоне. Сообщение сохранено; повторите его через несколько секунд — устанавливать или настраивать ничего не нужно."
+	if _is_core_unavailable(error):
+		return "Встроенный AI недоступен в текущей установке. Ваше сообщение осталось в чате."
+	if error.begins_with("Core request deadline:"):
+		return "Встроенный AI не успел ответить вовремя. Сообщение сохранено; попробуйте повторить запрос."
+	return "Не удалось получить ответ от встроенного AI. Сообщение сохранено; попробуйте повторить запрос."
 
 func _recover_core_background() -> void:
 	var result := await ai.warmup()
 	core_recovery_busy = false
 	if bool(result.get("ok", false)):
-		_set_status("AuroraFox Core готов • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
+		_set_status("Локальное ядро готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
 	else:
-		_set_status("Текстовый режим доступен • AuroraFox Core продолжит восстановление при следующем запросе")
+		_set_status("Текстовый режим доступен • локальное ядро продолжит восстановление при следующем запросе")
 
 func _fast_local_reply(text: String, attachment_copy: Array) -> String:
 	if not attachment_copy.is_empty():
@@ -1113,7 +1163,7 @@ func _fast_local_reply(text: String, attachment_copy: Array) -> String:
 	while normalized.ends_with("!") or normalized.ends_with(".") or normalized.ends_with(","):
 		normalized = normalized.substr(0, normalized.length() - 1).strip_edges()
 	if normalized in ["привет", "здравствуй", "здравствуйте", "добрый день", "добрый вечер", "доброе утро", "hello", "hi"]:
-		return "Привет! Я AuroraFox. Чем могу помочь?"
+		return "Привет! Я %s. Чем могу помочь?" % Brand.DISPLAY_NAME
 	return ""
 
 func _show_tools_info() -> void:

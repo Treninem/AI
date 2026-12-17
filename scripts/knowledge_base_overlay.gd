@@ -1,6 +1,8 @@
 class_name KnowledgeBaseOverlay
 extends Node
 
+const Brand = preload("res://ui/display_brand.gd")
+
 var popup: PopupPanel
 var stats_label: Label
 var progress_label: Label
@@ -99,7 +101,8 @@ func _build_ui() -> void:
 	header.add_theme_constant_override("separation", 10)
 	root.add_child(header)
 	var title := Label.new()
-	title.text = "База знаний AuroraFox"
+	title.name = "KnowledgeHeading"
+	title.text = Brand.KNOWLEDGE_TITLE
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title.add_theme_font_size_override("font_size", 26)

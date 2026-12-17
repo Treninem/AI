@@ -1,5 +1,6 @@
 extends SceneTree
 
+const PRODUCT_HEADER_ICON := "res://assets/ui/trenvoq_app_icon.png"
 const OWNER_AVATAR_MASTER := "res://assets/ui/aurorafox_avatar_master.png"
 const OWNER_BACKGROUND_MASTER := "res://assets/ui/aurorafox_background_master.png"
 
@@ -87,8 +88,8 @@ func _assert_owner_art(main: Control, mobile: bool) -> bool:
 	if avatar == null or background == null or brand_row == null:
 		_fail("Owner-approved AuroraFox art is missing", 59)
 		return false
-	if avatar.texture == null or avatar.texture.resource_path != OWNER_AVATAR_MASTER:
-		_fail("Owner avatar is not the canonical master asset", 63)
+	if avatar.texture == null or avatar.texture.resource_path != PRODUCT_HEADER_ICON:
+		_fail("BrandRow is not using the approved TRENVOQ AI icon", 63)
 		return false
 	if not background.texture is AtlasTexture:
 		_fail("Owner background is not using focal AtlasTexture cropping", 64)
@@ -347,8 +348,8 @@ func _exercise_chat(main: Control) -> bool:
 	OwnerResourcePolicy._cached.chat_title_chars = previous_title_cap
 	main.get("rename_dialog").hide()
 	store.add_message("user", "Проверка ровной пользовательской карточки")
-	store.add_message("assistant", "Проверка ответа AuroraFox без временной картинки рядом с сообщением.")
-	store.rename_chat(store.active_chat_id, "Очень длинное название чата для проверки безопасного поведения заголовка AuroraFox без наложений")
+	store.add_message("assistant", "Проверка ответа TRENVOQ AI без временной картинки рядом с сообщением.")
+	store.rename_chat(store.active_chat_id, "Очень длинное название чата для проверки безопасного поведения заголовка TRENVOQ AI без наложений")
 	main.call("_render_active_chat")
 	await process_frame
 	await process_frame
@@ -470,7 +471,7 @@ func _run_mobile_preview(packed: PackedScene) -> bool:
 	return true
 
 func _run() -> void:
-	for asset in [OWNER_AVATAR_MASTER, OWNER_BACKGROUND_MASTER]:
+	for asset in [PRODUCT_HEADER_ICON, OWNER_AVATAR_MASTER, OWNER_BACKGROUND_MASTER]:
 		if load(asset) == null:
 			_fail("Owner-approved AuroraFox asset cannot be loaded: " + asset, 2)
 			return

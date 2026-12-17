@@ -30,6 +30,7 @@ var _silence_time := 0.0
 var _noise_floor := 0.004
 var _segment := PackedFloat32Array()
 var _busy_stt := false
+var _capture_generation := 0
 
 func _ready() -> void:
 	if OS.get_name() == "Android":
@@ -39,6 +40,13 @@ func _ready() -> void:
 	set_process(true)
 
 func set_mode(value: String, p_sensitivity := 0.5, p_noise_suppression := true) -> void:
+	if mode != value:
+		# In-flight recognition belongs to the old capture session, even if the mic is later re-enabled.
+		_capture_generation += 1
+		conversation_until = 0.0
+		_reset_segment()
+		if capture != null:
+			capture.clear_buffer()
 	mode = value
 	sensitivity = clampf(p_sensitivity, 0.0, 1.0)
 	noise_suppression = p_noise_suppression
@@ -134,19 +142,17 @@ func _finish_segment() -> void:
 	var samples := _segment
 	var began_during_tts := _started_during_tts
 	var spoken_at_start := _tts_text_at_start
+	var generation := _capture_generation
 	_reset_segment()
 	user_speech_finished.emit()
+	if generation != _capture_generation or mode in ["off", "push_to_talk"]:
+		return
 	if samples.size() < int(_source_rate * MIN_SPEECH_SEC): return
 	_busy_stt = true
-	var resampled := _resample(samples, _source_rate, TARGET_RATE)
-	var path := "user://aurorafox_android_voice_input.wav"
-	if not _write_wav16(path, resampled, TARGET_RATE):
-		_busy_stt = false
-		microphone_error.emit("Не удалось сохранить временный голосовой буфер")
-		return
-	var result: Dictionary = await runtime.transcribe("", ProjectSettings.globalize_path(path), "ru")
+	var result: Dictionary = await _transcribe_segment(samples)
 	_busy_stt = false
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if generation != _capture_generation or mode in ["off", "push_to_talk"]:
+		return
 	if not result.get("ok", false):
 		microphone_error.emit(str(result.get("error", "Ошибка распознавания речи")))
 		return
@@ -166,6 +172,16 @@ func _finish_segment() -> void:
 	if mode == "continuous" or now <= conversation_until:
 		open_conversation_window(conversation_window)
 		transcript_ready.emit(text)
+
+func _transcribe_segment(samples: PackedFloat32Array) -> Dictionary:
+	var resampled := _resample(samples, _source_rate, TARGET_RATE)
+	var path := "user://aurorafox_android_voice_input.wav"
+	if not _write_wav16(path, resampled, TARGET_RATE):
+		return {"ok": false, "error": "Не удалось сохранить временный голосовой буфер"}
+	var absolute_path := ProjectSettings.globalize_path(path)
+	var result: Dictionary = await runtime.transcribe("", absolute_path, "ru")
+	DirAccess.remove_absolute(absolute_path)
+	return result
 
 func _reset_segment() -> void:
 	_speech = false

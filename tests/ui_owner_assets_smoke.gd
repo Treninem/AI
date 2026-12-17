@@ -1,5 +1,6 @@
 extends SceneTree
 
+const PRODUCT_HEADER_ICON := "res://assets/ui/trenvoq_app_icon.png"
 const MASTER_AVATAR_PATH := "res://assets/ui/aurorafox_avatar_master.png"
 const MASTER_BACKGROUND_PATH := "res://assets/ui/aurorafox_background_master.png"
 
@@ -35,8 +36,8 @@ func _assert_owner_surface(main: Control, requested_size: Vector2i, mobile := fa
 	if avatar == null or background == null or brand_row == null:
 		_fail("Owner-approved AuroraFox art is missing from the UI tree", 10)
 		return false
-	if avatar.texture == null or avatar.texture.resource_path != MASTER_AVATAR_PATH:
-		_fail("Brand avatar is not using the canonical owner master asset", 11)
+	if avatar.texture == null or avatar.texture.resource_path != PRODUCT_HEADER_ICON:
+		_fail("BrandRow is not using the approved TRENVOQ AI icon", 11)
 		return false
 	if _background_master_path(background) != MASTER_BACKGROUND_PATH:
 		_fail("Application background is not using the canonical owner master asset", 12)
@@ -63,7 +64,7 @@ func _assert_owner_surface(main: Control, requested_size: Vector2i, mobile := fa
 			_fail("Portrait owner background crop is not right-biased for the logical canvas", 17)
 			return false
 	if not brand_row.is_ancestor_of(avatar):
-		_fail("Owner avatar must stay in the AuroraFox brand row", 18)
+		_fail("Product icon must stay in BrandRow", 18)
 		return false
 	if avatar.custom_minimum_size.x < 44.0 or avatar.custom_minimum_size.y < 44.0:
 		_fail("Owner avatar is too small for a clear brand mark", 19)
@@ -94,7 +95,7 @@ func _assert_messages_stay_clean(main: Control) -> bool:
 	if messages == null:
 		_fail("MessageList is missing", 24)
 		return false
-	if _tree_contains_texture(messages, "aurorafox_avatar_master.png", false):
+	if _tree_contains_texture(messages, "aurorafox_avatar_master.png", false) or _tree_contains_texture(messages, "trenvoq_app_icon.png", false):
 		_fail("Owner avatar was duplicated beside an assistant message", 25)
 		return false
 	if _tree_contains_texture(messages, "fox_logo.svg", false):
@@ -132,7 +133,7 @@ func _run_scene(packed: PackedScene, size: Vector2i, mobile: bool) -> bool:
 	return true
 
 func _run() -> void:
-	for path in [MASTER_AVATAR_PATH, MASTER_BACKGROUND_PATH]:
+	for path in [PRODUCT_HEADER_ICON, MASTER_AVATAR_PATH, MASTER_BACKGROUND_PATH]:
 		if not FileAccess.file_exists(path):
 			_fail("Required owner artwork is missing: " + path, 2)
 			return

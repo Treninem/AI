@@ -167,7 +167,7 @@ func _populate_chat(main: Control, mobile: bool) -> bool:
 	await process_frame
 	store.add_message("user", "Покажи, как теперь выглядит аккуратный интерфейс без лишних элементов.")
 	store.add_message("assistant", "Готово. Основной чат оставляет только нужные действия, а расширенные функции собраны по понятным разделам настроек.")
-	store.rename_chat(store.active_chat_id, "Интерфейс AuroraFox" if mobile else "Проверка интерфейса AuroraFox")
+	store.rename_chat(store.active_chat_id, "Интерфейс TRENVOQ AI" if mobile else "Проверка интерфейса TRENVOQ AI")
 	main.call("_render_active_chat")
 	main.call("_refresh_chat_list")
 	await process_frame

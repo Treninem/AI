@@ -10315,3 +10315,48 @@ DONE: owner preference recorded in the one canonical master journal; no code, mo
 REMAINING: future implementation and acceptance of hybrid learning / safe adapter or weight candidate path.
 BLOCKERS: no blocker to recording this decision; compute feasibility, dataset quality/privacy and hardware-specific training are future implementation gates, not current release blockers.
 NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scoped CLAIM and technical design/tests for dataset curation, LoRA feasibility, comparative evaluation and authorized promotion.
+
+### ACTIVE CLAIM — DOT-2026-12-18-V15-RECOVERY-FIRST-SLICE
+
+- STATUS: ACTIVE on isolated integration branch; main and source snapshots are read-only for this batch.
+- ROADMAP_RELEASE: V1.5.0.x stabilization. SCOPE_CLASS: CRITICAL for the error/status and Voice lifecycle fixes; PARALLEL_NON_BLOCKING for Inspector-editable UI styling.
+- ROADMAP_SECTION: Canonical Roadmap §4; Web TZ §8, §12, §25, §27, §42, §45, §51.
+- ADR_REFS: ADR-0003 confirmed-progress request behavior; ADR-0001 Voice non-blocking; ADR-0002 no new autonomy or learning scope.
+- STARTING_HEAD: a9d971cd59dee706459e002e17a3eb15fc1e854e.
+- CLAIM_RECONCILIATION: historical PR107/119 and the September UI/Voice claims are not rewritten. In this integration branch, take only the observed chat failure presentation/retry boundary from PR119 and only the desktop style resources/settings-toggle ownership from the prior UI lane. Android Voice scope is limited to stale capture-result handling; Voice Python, CI workflows, release, version and Android package configuration remain outside the claim.
+- OWNED_PATHS: focused chat error presentation and regression, Android capture monitor and Voice regression, desktop theme/style and its regression, this journal; engineering memory only for substantiated discoveries.
+- DEPENDENCIES: GitHub and Godot checks. Real installed Windows Core, updater and Android microphone verification require appropriate device/package acceptance; no shipping gate is waived.
+- NON_BLOCKERS: no Knowledge scale migration, weight changes, new capabilities, Android packaging changes, release or production update in this isolated batch.
+- INTENDED_BUMP: BUILD later, only after integration and release gates; no version change now.
+- ACCEPTANCE_GATES: clean import; focused regressions including a reproduced failure; check real UI/control entry points where supported; exact-SHA CI; device checks remain separately identified.
+
+### ACTIVE CLAIM ADDENDUM — AF-183 JSONL PREFILTER
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization. SCOPE_CLASS: CRITICAL baseline of Knowledge response latency; no persistent FTS migration in this change.
+- ROADMAP_SECTION: Canonical Roadmap §4; Web TZ §17, §45. ADR_REFS: ADR-0002 bounded context; ADR-0003 benchmark limits remain unchanged.
+- STARTING_HEAD: a9d971cd59dee706459e002e17a3eb15fc1e854e. OWNED_PATHS: scripts/knowledge_store.gd and a focused native Knowledge prefilter smoke.
+- CLAIM_RECONCILIATION: incorporate only the first-stage guard tested against PR108 (28e713c); PR108/other Knowledge owners retain indexing and full-pack restart work. Do not copy archived FTS experiments or change the search scoring contract.
+- ACCEPTANCE_GATES: real JSONL pack search, escaping and Cyrillic, provenance/limits and cross-regression. DEPENDENCIES: Godot. NON_BLOCKERS: no dependence on external providers; full-pack p95 and persistent-index work are separate open gates. INTENDED_BUMP: BUILD later, when the release gates pass.
+
+### ACTIVE CLAIM ADDENDUM — OWNER DISPLAY BRAND TRENVOQ AI
+
+- OWNER DECISION: new display name exactly TRENVOQ AI, plus owner-provided app icon, 2026-12-18.
+- ROADMAP_RELEASE: V1.5.0.x stabilization. SCOPE_CLASS: PARALLEL_NON_BLOCKING. ROADMAP_SECTION: Canonical Roadmap §4; Web TZ §26–32.
+- ADR_REFS: ADR-0002 preserve platform capability and recovery boundaries; signed update identity unchanged.
+- STARTING_HEAD: a9d971cd59dee706459e002e17a3eb15fc1e854e. OWNED_PATHS: visible title and user-facing UI labels, approved display icon assets and existing icon configuration, focused branding smoke.
+- CLAIM_RECONCILIATION: owner explicitly supplies new app artwork; use it for the app icon only. Do not remove the assistant avatar or change storage, config/name, executable/update identity, Android applicationId/signature, model IDs or endpoints.
+- DEPENDENCIES: existing Godot project and real-scene branding regression. NON_BLOCKERS: no full visual redesign, repackaging, update, platform re-signing or release in this slice. INTENDED_BUMP: later release process only.
+- ACCEPTANCE_GATES: exact visible brand, actual app icon, original alpha, native icon resolution variants, and verified legacy data/path identity.
+
+### 2026-12-18 — First isolated recovery and owner branding batch
+
+- BASE: main a9d971cd59dee706459e002e17a3eb15fc1e854e; only integration/aurorafox-v15-recovery-20261218.
+- EVIDENCE: reviewed Web TZ §§0–51 and all 11 snapshot inventories; 426 inventory links verified and 13 historical deletions recorded. PR107/108/119/120/121 were open at preflight. Existing archive .gdignore excluded 49 historical PNG source files in a clean import; live resources imported. No wholesale branch merge.
+- DONE: AF-185/PR119 narrow reconciliation: chat distinguishes startup, deadline, unavailable and generic Core errors; no automatic recovery for completed-request errors, no technical TTS, prompt retained, successful replies still use normal Voice. This is not a speed or model-quality fix.
+- DONE: AF-184/#109 narrow Android capture lifetime protection: invalidate outstanding results on mic mode change, including Off→On; normal wake/transcript/barge-in survives the guard. Does not close real-device echo acceptance.
+- DONE: AF-183 first-stage JSONL prefilter before parse; conservatively retain relevant escaping/Unicode and test provenance and limits. It still scans the complete file; permanent FTS/rebuild and full-package latency remain open.
+- DONE: editable Godot desktop Theme resource, preserve native Settings toggles, visible TRENVOQ AI title/controls and approved product icon. Source PNG exact SHA256 c3510fd2eebbbea87bd1f68bcec0bfa3ec3a859471430b362c06c84156cfea26; generated Windows multi-resolution ICO and 192px Android launcher PNG. Old artwork files and chat background retained; project storage name AuroraFox, user://, runtime IDs, Android applicationId/signature, executable names, version and update endpoints unchanged.
+- LOCAL PASS (Linux Godot 4.7.1 a13da4feb): clean import; focused chat deadline, desktop branding, desktop theme (11 switches), desktop/mobile structure, owner art, Android capture lifetime, voice consent, JSONL prefilter (eight test scripts); additional Knowledge registry, semantic memory, pack-installer, Core progress and UI smoke passed during tranche development. Pytest 40 passed (Voice, branding and legacy recovery contracts).
+- VISUAL PASS: existing ui_visual_capture.gd rendered 25 actual viewport captures at five sizes (1440×900, 1280×720, 960×640, 720×1280, 480×960); Android viewports here are Linux previews, not Android device results. Existing ObjectDB/resource cleanup warnings and one nonblocking Python dependency warning are not waived release gates.
+- STATUS: local source verification complete; exact published SHA CI and installed Windows/Android are pending/not executed. No version bump, merge, publishing, update or physical microphone/inference acceptance. CURRENT CLAIM: keep open for same-SHA CI; do not mark full V1.5 release complete.
+- NEXT: inspect the integration PR runs on the published head. Before merging, reproduce ordinary request latency/profile phases on Windows 8 GiB; then selectively integrate memory admission/short-answer routing and persistent FTS without overlapping PR107/108, verify installed-version/user-data update and Android separately.
