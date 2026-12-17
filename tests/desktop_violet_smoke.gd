@@ -42,7 +42,8 @@ func _run() -> void:
 		and (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).border_width_top == 1
 		and field != null and field.get_theme_stylebox(&"focus") is StyleBoxEmpty,
 		"Composer must use violet resource and preserve focus styling") and passed
-	passed = _require(send != null and send.icon != null and send.icon.resource_path.contains("trenvoq_kit/")
+	passed = _require(send != null and send.icon is AtlasTexture
+		and (send.icon as AtlasTexture).atlas.resource_path.ends_with("trenvoq_kit/icon_send.svg")
 		and not send.pressed.get_connections().is_empty(),
 		"Send action must be branded and remain connected") and passed
 	passed = _require(gear != null and gear.text.is_empty() and gear.icon != null
@@ -64,7 +65,8 @@ func _run() -> void:
 		and send.get_theme_stylebox(&"focus") is StyleBoxEmpty
 		and attach.get_global_rect().end.x <= field_frame.get_global_rect().position.x + 1.0
 		and attach.icon.resource_path.ends_with("composer_attachment.png")
-		and mic.icon.resource_path.ends_with("trenvoq_kit/composer_microphone.png") and field.placeholder_text.is_empty(),
+		and mic.icon.resource_path.ends_with("trenvoq_kit/icon_microphone.svg")
+		and mic.get_theme_stylebox(&"focus") is StyleBoxEmpty and field.placeholder_text.is_empty(),
 		"Composer must use the transparent background and independent owner icons") and passed
 	if field != null:
 		var original_height := field.custom_minimum_size.y
@@ -116,10 +118,17 @@ func _run() -> void:
 	var sidebar_search := main.find_child("TrenvoqSidebarSearch", true, false) as Control
 	var sidebar_account := main.find_child("TrenvoqSidebarAccount", true, false) as Control
 	var sidebar_new := main.find_child("NewChatButton", true, false) as Control
+	var account_label := main.find_child("DesktopAccountButton", true, false) as Button
+	var account_text_width := account_label.get_theme_font(&"font").get_string_size(account_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x if account_label != null else 0.0
 	passed = _require(sidebar_search != null and sidebar_account != null and sidebar_new != null
 		and absf(sidebar_search.get_global_rect().position.x - sidebar_new.get_global_rect().position.x) < 1.0
-		and absf(sidebar_account.get_global_rect().end.x - sidebar_new.get_global_rect().end.x) < 1.0,
-		"Sidebar controls must use the same horizontal guides") and passed
+		and absf(sidebar_account.get_global_rect().position.x - sidebar_new.get_global_rect().position.x) < 1.0
+		and sidebar_new.size.x < 140.0 and sidebar_search.size.x < 170.0 and sidebar_account.size.x < 160.0
+		and (sidebar_new as Button).get_theme_stylebox(&"normal").get_margin(SIDE_LEFT) == 9.0
+		and account_label != null and account_label.size.x >= account_text_width + 45.0
+		and account_menu.get_theme_stylebox(&"normal") is StyleBoxEmpty
+		and (gear as Button).get_theme_stylebox(&"normal") is StyleBoxEmpty,
+		"Sidebar controls must hug their labels and keep the same left guide") and passed
 	var message_list := main.find_child("MessageList", true, false) as Control
 	var day := main.find_child("TrenvoqDaySeparator", true, false) as Control
 	passed = _require(day != null and message_list != null and day.get_parent() == message_list,

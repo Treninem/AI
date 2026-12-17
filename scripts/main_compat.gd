@@ -294,10 +294,12 @@ func _refresh_chat_list(query: String = "") -> void:
 			continue
 		choice.custom_minimum_size.y = 31
 		choice.add_theme_font_size_override(&"font_size", 13)
-		var outline := (choice.get_theme_stylebox(&"normal") as StyleBoxFlat).duplicate() as StyleBoxFlat
-		outline.shadow_size = mini(outline.shadow_size, 2)
-		outline.border_color.a *= 0.63
-		choice.add_theme_stylebox_override(&"normal", outline)
+		choice.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		DesktopLayout.style_compact_label(choice, str(row.get_meta(&"chat_id", "")) == chats.active_chat_id)
+		var fit_title := func():
+			DesktopLayout.fit_sidebar_label(choice, maxf(55.0, row.size.x - 34.0))
+		row.resized.connect(fit_title)
+		fit_title.call()
 		rename.hide()
 		remove.hide()
 		var menu := MenuButton.new()

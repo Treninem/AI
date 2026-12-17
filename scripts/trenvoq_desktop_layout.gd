@@ -5,12 +5,12 @@ const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
 
 const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_attachment.png")
-const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_send.png")
+const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
 const COMPOSER_SINGLE_LINE := 32
 const COMPOSER_MAX_EXTRA_LINES := 4
-const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_dropdown.png")
+const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_chevron_down.svg")
 const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
-const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings.png")
+const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings.svg")
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
 const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
 
@@ -89,6 +89,9 @@ static func install(main: Control) -> HBoxContainer:
 	var new_chat := main.find_child("NewChatButton", true, false) as Button
 	if new_chat != null:
 		new_chat.custom_minimum_size.y = 37
+		new_chat.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		new_chat.clip_text = false
+		style_compact_label(new_chat)
 		new_chat.icon = KIT_PLUS
 		new_chat.add_theme_constant_override(&"icon_max_width", 25)
 		new_chat.text = "Новый чат"
@@ -121,8 +124,10 @@ static func _fit_sidebar_search(search: LineEdit) -> void:
 	var position := inner.get_index()
 	var shell := PanelContainer.new()
 	shell.name = "TrenvoqSidebarSearch"
+	shell.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var frame := (THEME.get_stylebox(&"input", SURFACE) as StyleBoxFlat).duplicate() as StyleBoxFlat
 	frame.set_corner_radius_all(11)
+	frame.set_border_width_all(0)
 	frame.set_content_margin(SIDE_LEFT, 8)
 	frame.set_content_margin(SIDE_RIGHT, 7)
 	frame.set_content_margin(SIDE_TOP, 1)
@@ -137,15 +142,13 @@ static func _fit_sidebar_search(search: LineEdit) -> void:
 		glyph.custom_minimum_size = Vector2(18, 18)
 		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	search.custom_minimum_size.y = 34
 	search.add_theme_font_size_override(&"font_size", 13)
-	search.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
-	var focus := StyleBoxFlat.new()
-	focus.draw_center = false
-	focus.set_border_width_all(1)
-	focus.set_corner_radius_all(9)
-	focus.border_color = Color("#d29eff")
-	search.add_theme_stylebox_override(&"focus", focus)
+	var font := search.get_theme_font(&"font")
+	search.custom_minimum_size = Vector2(ceilf(font.get_string_size(search.placeholder_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x) + 9.0, 34)
+	for state in [&"normal", &"focus", &"read_only"]:
+		search.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	search.focus_entered.connect(func(): inner.modulate = Color("#eed9ff"))
+	search.focus_exited.connect(func(): inner.modulate = Color.WHITE)
 
 static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	var settings := main.get_node_or_null("SettingsOverlay")
@@ -169,6 +172,7 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	account_row.add_theme_constant_override(&"separation", 4)
 	var account_shell := PanelContainer.new()
 	account_shell.name = "TrenvoqSidebarAccount"
+	account_shell.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var frame := (THEME.get_stylebox(&"input", SURFACE) as StyleBoxFlat).duplicate() as StyleBoxFlat
 	frame.set_corner_radius_all(11)
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
@@ -179,12 +183,17 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	account_shell.add_child(account_row)
 	account.flat = true
 	account_row.add_child(account)
-	account.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	account.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	style_compact_label(account)
+	var fit_account := func():
+		fit_sidebar_label(account, maxf(76.0, sidebar.size.x - 42.0), 51.0)
+	sidebar.resized.connect(fit_account)
+	fit_account.call()
 	var account_menu := MenuButton.new()
 	account_menu.name = "DesktopAccountMenu"
 	account_menu.accessibility_name = "Меню профиля"
 	account_menu.tooltip_text = "Меню профиля"
-	apply_kit_button(account_menu, KIT_DROPDOWN, Vector2(36, 36))
+	apply_frameless_icon(account_menu, KIT_DROPDOWN, Vector2(30, 36))
 	account_row.add_child(account_menu)
 	account_menu.get_popup().add_item("Профиль и память", 1)
 	account_menu.get_popup().add_item("Настройки", 2)
@@ -200,11 +209,12 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 			var profile: Dictionary = state.get("account", {})
 			var display_name := str(profile.get("display_name", "")).strip_edges()
 			account.text = ("Аккаунт" if display_name.is_empty() else display_name)
-			account.tooltip_text = "Аккаунт и память"
+			account.tooltip_text = account.text + " · Память"
+			fit_account.call()
 		update.call(api.call("personal_state"))
 		api.connect("personal_session_changed", update)
-	apply_kit_button(gear, KIT_GEAR, Vector2(44, 44))
-	gear.add_theme_constant_override(&"icon_max_width", 42)
+	apply_frameless_icon(gear, KIT_GEAR, Vector2(44, 44))
+	gear.add_theme_constant_override(&"icon_max_width", 36)
 
 static func put_status_last(row: HBoxContainer) -> void:
 	var status := row.get_node_or_null("MainStatus")
@@ -270,6 +280,36 @@ static func apply_kit_button(button: Button, icon: Texture2D, min_size: Vector2,
 		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 			shape.set_content_margin(side, 1)
 		button.add_theme_stylebox_override(state, shape)
+
+static func apply_frameless_icon(button: Button, icon: Texture2D, min_size: Vector2, accented := false) -> void:
+	apply_kit_button(button, icon, min_size)
+	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
+		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	button.add_theme_color_override(&"icon_normal_color", Color("#e6bcff") if accented else Color.WHITE)
+	button.add_theme_color_override(&"icon_hover_color", Color("#e2c8ff"))
+	button.add_theme_color_override(&"icon_focus_color", Color("#ba72ff"))
+	button.add_theme_color_override(&"icon_pressed_color", Color("#d797ff"))
+
+
+static func style_compact_label(button: Button, selected := false) -> void:
+	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
+		var shape := StyleBoxFlat.new()
+		shape.set_corner_radius_all(9)
+		shape.set_content_margin(SIDE_LEFT, 9.0)
+		shape.set_content_margin(SIDE_RIGHT, 9.0)
+		if state in [&"hover", &"focus", &"pressed"] or (selected and state == &"normal"):
+			shape.bg_color = Color("#211031")
+		else:
+			shape.draw_center = false
+		button.add_theme_stylebox_override(state, shape)
+
+
+static func fit_sidebar_label(button: Button, available: float, extra := 18.0) -> void:
+	var font := button.get_theme_font(&"font")
+	var font_size := button.get_theme_font_size(&"font_size")
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.custom_minimum_size.x = minf(available, ceilf(font.get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x) + extra)
+
 
 static func add_day_separator(list: VBoxContainer, message: Dictionary) -> void:
 	var date := str(message.get("time", "")).left(10)
@@ -352,11 +392,12 @@ static func _fit_composer(main: Control) -> void:
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
 	entry.add_theme_font_size_override(&"font_size", 15)
 	apply_kit_button(attach, KIT_ATTACHMENT, Vector2(40, 40))
-	apply_kit_button(send, KIT_SEND, Vector2(42, 32), true)
-	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
-		send.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	send.add_theme_color_override(&"icon_focus_color", Color("#ba72ff"))
-	send.add_theme_color_override(&"icon_hover_color", Color("#e2c8ff"))
+	apply_frameless_icon(send, KIT_SEND, Vector2(44, 32), true)
+	var send_glyph := AtlasTexture.new()
+	send_glyph.atlas = KIT_SEND
+	send_glyph.region = Rect2(13, 13, 38, 38)
+	send.icon = send_glyph
+	send.add_theme_constant_override(&"icon_max_width", 28)
 	send.size_flags_vertical = Control.SIZE_SHRINK_END
 	row.add_theme_constant_override(&"separation", 7)
 	var field_frame := PanelContainer.new()
@@ -396,7 +437,7 @@ static func _fit_composer(main: Control) -> void:
 	plus.accessibility_name = "Вложения и инструменты"
 	plus.tooltip_text = "Вложения и инструменты"
 	plus.size_flags_vertical = Control.SIZE_SHRINK_END
-	apply_kit_button(plus, KIT_PLUS, Vector2(36, 32))
+	apply_kit_button(plus, KIT_PLUS, Vector2(30, 32))
 	plus.get_popup().add_item("Прикрепить файлы", 1)
 	plus.get_popup().add_item("Новый чат", 2)
 	plus.get_popup().add_item("Инструменты…", 3)
@@ -428,8 +469,8 @@ static func _composer_surface(focused := false) -> StyleBoxFlat:
 	box.set_corner_radius_all(15)
 	box.shadow_color = Color(0.52, 0.12, 0.98, 0.30 if focused else 0.17)
 	box.shadow_size = 5
-	box.content_margin_left = 19.0
-	box.content_margin_right = 19.0
+	box.content_margin_left = 13.0
+	box.content_margin_right = 8.0
 	box.content_margin_top = 5.0
 	box.content_margin_bottom = 5.0
 	return box

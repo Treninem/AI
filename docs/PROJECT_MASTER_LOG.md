@@ -10406,3 +10406,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Desktop only: attach remains outside on the left; plus sits just inside the input field on the left, and mic/send sit inside on its right. Removed the extra send-button rim, preserving visible violet icon focus and the existing action. No change to message anchors, chat behavior, mobile or release.
 - Godot 4.7.1: desktop/mobile UI, desktop actions and layout smokes passed, reference geometry passed at 1671×941, 1420×900 and 960×640, and real pointer submission plus the one-line→three-line draft was checked. The text area remains 32 px for one line and 84 px for three at the tested viewport. This is not a model inference or installed Windows acceptance.
+
+### 2026-12-18 — Compact sidebar labels and frameless composer glyphs
+
+- In the violet desktop layout only, nudge the start of the composer and its plus left; align microphone and send farther right without changing the editable height, background or bubble anchors. Use the supplied frameless glyphs for microphone, send, account chevron and settings, retaining hover/focus color and action bindings.
+- Keep the new-chat label, search, one-line chat names and account at content width; leave the account group's outline and remove the separate chevron outline. This visual pass targets the Godot source build and is not an installed Windows or live microphone acceptance check.
