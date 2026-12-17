@@ -59,15 +59,18 @@ func _run() -> void:
 		and field_frame != null and field != null and field_frame.is_ancestor_of(field)
 		and attach != null and not field_frame.is_ancestor_of(attach)
 		and mic != null and not field_frame.is_ancestor_of(mic)
-		and attach.icon.resource_path.ends_with("icon_attachment.png")
-		and mic.icon.resource_path.ends_with("trenvoq_kit/icon_microphone.png") and field.placeholder_text.is_empty(),
+		and attach.icon.resource_path.ends_with("composer_attachment.png")
+		and mic.icon.resource_path.ends_with("trenvoq_kit/composer_microphone.png") and field.placeholder_text.is_empty(),
 		"Composer must use the transparent background and independent owner icons") and passed
 	if field != null:
 		var original_height := field.custom_minimum_size.y
+		var field_height := field_frame.get_global_rect().size.y
+		passed = _require(original_height <= 34.0 and field_height <= 46.0,
+			"One-line field should be compact at rest") and passed
 		field.insert_text_at_caret("Первая строка\nВторая строка\nТретья строка")
 		await process_frame
 		await process_frame
-		passed = _require(field.custom_minimum_size.y > original_height,
+		passed = _require(field.custom_minimum_size.y > original_height and field_frame.get_global_rect().size.y > field_height,
 			"Composer must expand when typing a multi-line message") and passed
 		field.clear()
 		await process_frame
@@ -84,6 +87,39 @@ func _run() -> void:
 		date_names.append((date_label as Label).text)
 	passed = _require(date_names == ["12.11.26", "Вчера", "Сегодня"],
 		"Chat groups must use real dates and not repeat the same day") and passed
+	main.call("_add_message_card", {"role": "user", "content": "Да"})
+	main.call("_add_message_card", {"role": "user", "content": "Проверка длинного сообщения. ".repeat(24)})
+	main.call("_add_message_card", {"role": "assistant", "content": "Да"})
+	main.call("_add_message_card", {"role": "assistant", "content": "Проверка многострочного ответа. ".repeat(24)})
+	await process_frame
+	await process_frame
+	var sizing := main.find_children("MessageCard", "PanelContainer", true, false)
+	if sizing.size() >= 4:
+		var short_user := sizing[-4] as Control
+		var long_user := sizing[-3] as Control
+		var short_ai := sizing[-2] as Control
+		var long_ai := sizing[-1] as Control
+		passed = _require(short_user.size.x < long_user.size.x and short_user.size.y < long_user.size.y
+			and short_ai.size.x < long_ai.size.x and short_ai.size.y < long_ai.size.y,
+			"Both user and assistant cards must change width and height with text") and passed
+	else:
+		passed = _require(false, "Missing adaptive cards") and passed
+	var actions := main.find_child("ComposerMore", true, false) as MenuButton
+	var account_menu := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	passed = _require(actions != null and actions.get_popup().get_item_index(3) >= 0
+		and account_menu != null and account_menu.get_popup().item_count == 2,
+		"Composer and profile actions must open real option lists") and passed
+	var sidebar_search := main.find_child("TrenvoqSidebarSearch", true, false) as Control
+	var sidebar_account := main.find_child("TrenvoqSidebarAccount", true, false) as Control
+	var sidebar_new := main.find_child("NewChatButton", true, false) as Control
+	passed = _require(sidebar_search != null and sidebar_account != null and sidebar_new != null
+		and absf(sidebar_search.get_global_rect().position.x - sidebar_new.get_global_rect().position.x) < 1.0
+		and absf(sidebar_account.get_global_rect().end.x - sidebar_new.get_global_rect().end.x) < 1.0,
+		"Sidebar controls must use the same horizontal guides") and passed
+	var message_list := main.find_child("MessageList", true, false) as Control
+	var day := main.find_child("TrenvoqDaySeparator", true, false) as Control
+	passed = _require(day != null and message_list != null and day.get_parent() == message_list,
+		"Date separator must be part of the scrolling transcript") and passed
 	var title_row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
 	var file_menu := main.find_child("DesktopFileMenu", true, false) as MenuButton
 	var view_menu := main.find_child("DesktopViewMenu", true, false) as MenuButton

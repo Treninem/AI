@@ -690,15 +690,32 @@ func _render_active_chat() -> void:
 func _fit_message_widths() -> void:
 	if message_list == null:
 		return
-	var width := _bubble_width()
+	var maximum := _bubble_width()
+	var adaptive := find_child("TrenvoqTitleBar", true, false) != null
 	for row in message_list.get_children():
 		var card := row.get_node_or_null("MessageCard") as PanelContainer
-		if card == null:
+		if card == null or row.is_queued_for_deletion():
 			continue
-		card.custom_minimum_size.x = width
 		var content := card.find_child("MessageContent", true, false) as RichTextLabel
-		if content != null:
-			content.custom_minimum_size.x = maxf(176.0, width - 44.0)
+		if adaptive and content != null:
+			_fit_desktop_card(card, content, maximum)
+		else:
+			card.custom_minimum_size.x = maximum
+			if content != null:
+				content.custom_minimum_size.x = maxf(176.0, maximum - 44.0)
+
+func _fit_desktop_card(card: PanelContainer, content: RichTextLabel, maximum: float) -> void:
+	var font := content.get_theme_font(&"normal_font")
+	var font_size := content.get_theme_font_size(&"normal_font_size")
+	var width := 0.0
+	for line in content.text.left(4096).split("\n"):
+		width = maxf(width, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
+		if width >= maximum:
+			break
+	var floor := 100.0 if bool(card.get_meta(&"author_is_user", false)) else 160.0
+	var final_width := clampf(ceilf(width) + 35.0, floor, maximum)
+	card.custom_minimum_size.x = final_width
+	content.custom_minimum_size.x = maxf(34.0, final_width - 34.0)
 
 func _add_welcome_state() -> void:
 	var center := VBoxContainer.new()
@@ -734,7 +751,8 @@ func _bubble_width() -> float:
 	return minf(760.0, maxf(220.0, available * 0.72))
 
 func _add_message_card(message: Dictionary) -> void:
-	if find_child("TrenvoqTitleBar", true, false) != null:
+	var adaptive := find_child("TrenvoqTitleBar", true, false) != null
+	if adaptive:
 		preload("res://scripts/trenvoq_desktop_layout.gd").add_day_separator(message_list, message)
 	var role := str(message.get("role", "assistant"))
 	var is_user := role == "user"
@@ -756,6 +774,7 @@ func _add_message_card(message: Dictionary) -> void:
 	var bubble_width := _bubble_width()
 	var card := PanelContainer.new()
 	card.name = "MessageCard"
+	card.set_meta(&"author_is_user", is_user)
 	card.custom_minimum_size.x = bubble_width
 	card.size_flags_horizontal = Control.SIZE_SHRINK_END if is_user else Control.SIZE_SHRINK_BEGIN
 	card.add_theme_stylebox_override("panel", _style(USER_BUBBLE if is_user else ASSISTANT_BUBBLE, Color(CYAN.r, CYAN.g, CYAN.b, 0.34) if is_user else Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.38), 18, 1))
@@ -782,13 +801,20 @@ func _add_message_card(message: Dictionary) -> void:
 	content.scroll_active = false
 	content.custom_minimum_size.x = maxf(176.0, bubble_width - 44.0)
 	content.text = str(message.get("content", ""))
-	content.add_theme_font_size_override("normal_font_size", 16)
+	content.add_theme_font_size_override("normal_font_size", 15 if adaptive else 16)
 	content.add_theme_color_override("default_color", WHITE)
 	body.add_child(content)
+	if adaptive:
+		content.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_fit_desktop_card(card, content, bubble_width)
 	var metadata: Dictionary = message.get("metadata", {})
 	if not is_user and str(metadata.get("response_origin", "")) == "deterministic_ui_greeting":
 		var origin := Label.new()
 		origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
+		if adaptive:
+			origin.clip_text = true
+			origin.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			origin.tooltip_text = origin.text
 		origin.add_theme_font_size_override("font_size", 10)
 		origin.add_theme_color_override("font_color", MUTED)
 		body.add_child(origin)

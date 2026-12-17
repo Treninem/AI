@@ -43,9 +43,41 @@ func _run() -> void:
 		and reply.get_global_rect().position.x >= card.get_global_rect().end.x,
 		"Desktop layout must put votes below the card and reply outside right")
 	passed = _require(like.text.is_empty() and dislike.text.is_empty()
-		and like.icon.resource_path.ends_with("/icon_like.png") and dislike.icon.resource_path.ends_with("/icon_dislike.png")
-		and reply.icon.resource_path.ends_with("/icon_reply.png"),
-		"Actions do not use the owner's exact cropped PNGs") and passed
+		and like.icon.resource_path.ends_with("/icon_like.svg") and dislike.icon.resource_path.ends_with("/icon_dislike.svg")
+		and reply.icon.resource_path.ends_with("/icon_reply.svg"),
+		"Actions do not use the owner's approved transparent kit glyphs") and passed
+
+	var forward := main.find_child("ForwardAssistantMessage", true, false) as MenuButton
+	var dots := main.find_child("DesktopThinkingDots", true, false) as Label
+	var dots_timer := main.get("_desktop_thinking_timer") as Timer
+	passed = _require(forward != null and forward.icon.resource_path.ends_with("/icon_forward.png")
+		and forward.get_global_rect().position.x >= card.get_global_rect().end.x
+		and like.get_theme_stylebox(&"normal") is StyleBoxEmpty
+		and dislike.get_theme_stylebox(&"normal") is StyleBoxEmpty
+		and reply.get_theme_stylebox(&"normal") is StyleBoxEmpty,
+		"Forward is on the outside and votes/reply must not have a frame") and passed
+	if forward != null:
+		passed = _require(reply.modulate.a == 0.0 and forward.modulate.a == 0.0
+			and reply.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+			"Reply and forward must be invisible by default") and passed
+		main.call("_update_desktop_message_hover", card.get_global_rect().get_center())
+		passed = _require(reply.modulate.a == 1.0 and forward.modulate.a == 1.0
+			and forward.mouse_filter == Control.MOUSE_FILTER_STOP,
+			"Hovering the assistant bubble must reveal both adjacent actions") and passed
+		main.call("_update_desktop_message_hover", Vector2(-1, -1))
+		passed = _require(reply.modulate.a == 0.0 and forward.modulate.a == 0.0,
+			"Moving away must hide reply and forward again") and passed
+	passed = _require(dots != null and dots_timer != null and not dots.is_visible_in_tree(),
+		"Thinking indicator must be hidden until work starts") and passed
+	if dots != null and dots_timer != null:
+		main.emit_signal("ai_working_started", "AI_WORKING")
+		passed = _require(dots.is_visible_in_tree() and dots.text == "•", "Thinking starts with one dot") and passed
+		for expected in ["••", "•••", "•"]:
+			dots_timer.timeout.emit()
+			passed = _require(dots.text == expected, "Thinking dots must cycle 1–2–3–1") and passed
+		main.emit_signal("ai_working_finished")
+		passed = _require(not dots.is_visible_in_tree() and dots_timer.is_stopped(),
+			"Thinking dots must stop when the response ends") and passed
 
 	var cards := message_list.find_children("MessageCard", "PanelContainer", true, false)
 	var user_row: Node = cards.front().get_parent() if cards.size() == 2 else null
@@ -82,6 +114,18 @@ func _run() -> void:
 	main.call("_render_active_chat")
 	passed = _require(main.call("_take_desktop_reply_context") == "" and not quote.is_visible_in_tree(),
 		"Quote leaked into another chat") and passed
+	var destination := store.active_chat_id
+	var destination_count := (store.get_active_chat().get("messages") as Array).size()
+	var origin := store.create_chat("Чат-источник")
+	field.text = "Несохранённый черновик"
+	main.call("_stage_desktop_forward", origin, destination, QUOTE)
+	passed = _require(store.active_chat_id == origin, "Forward must not overwrite an existing draft") and passed
+	field.clear()
+	main.call("_stage_desktop_forward", origin, destination, QUOTE)
+	passed = _require(store.active_chat_id == destination and field.text == "Пересылаю ответ TRENVOQ AI."
+		and main.call("_take_desktop_reply_context") == QUOTE
+		and (store.get_active_chat().get("messages") as Array).size() == destination_count,
+		"Forward must stage and quote locally without sending") and passed
 	main.queue_free()
 	await process_frame
 

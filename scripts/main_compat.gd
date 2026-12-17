@@ -70,6 +70,10 @@ func _build_ui() -> void:
 	_ensure_work_entry()
 	if _uses_violet_desktop():
 		_apply_violet_desktop()
+		_install_desktop_thinking()
+		if message_scroll != null:
+			message_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float): _queue_desktop_message_hover())
+			message_scroll.mouse_exited.connect(_queue_desktop_message_hover)
 		var title_row := DesktopLayout.install(self)
 		if title_row != null:
 			DesktopMenu.install(title_row, self)
@@ -290,6 +294,10 @@ func _refresh_chat_list(query: String = "") -> void:
 			continue
 		choice.custom_minimum_size.y = 31
 		choice.add_theme_font_size_override(&"font_size", 13)
+		var outline := (choice.get_theme_stylebox(&"normal") as StyleBoxFlat).duplicate() as StyleBoxFlat
+		outline.shadow_size = mini(outline.shadow_size, 2)
+		outline.border_color.a *= 0.63
+		choice.add_theme_stylebox_override(&"normal", outline)
 		rename.hide()
 		remove.hide()
 		var menu := MenuButton.new()
@@ -409,10 +417,15 @@ func _bubble_width() -> float:
 
 const CLOSED_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_folder.png")
 const OPEN_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_folder_open.png")
-const MESSAGE_ACTION_LIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_like.png")
-const MESSAGE_ACTION_DISLIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_dislike.png")
-const MESSAGE_ACTION_REPLY: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_reply.png")
+const MESSAGE_ACTION_LIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_like.svg")
+const MESSAGE_ACTION_DISLIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_dislike.svg")
+const MESSAGE_ACTION_REPLY: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_reply.svg")
+const MESSAGE_ACTION_FORWARD: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_forward.png")
 const MAX_REPLY_QUOTE := 4000
+var _desktop_thinking: Label
+var _desktop_thinking_timer: Timer
+var _desktop_thinking_phase := 0
+var _desktop_keyboard_navigation := false
 var _desktop_reply_quote := ""
 var _desktop_reply_chat_id := ""
 var _desktop_reply_preview: HBoxContainer
@@ -496,16 +509,166 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 		if source_chat_id == chats.active_chat_id:
 			_set_desktop_reply(source_text)
 	)
+	var forward := _add_desktop_forward_action(row, source_chat_id, source_text)
+	row.set_meta(&"desktop_pointer_actions", [reply, forward])
+	_set_desktop_pointer_actions([reply, forward], false)
+	for action in [reply, forward]:
+		action.focus_entered.connect(_queue_desktop_message_hover)
+		action.focus_exited.connect(_queue_desktop_message_hover)
+	forward.get_popup().popup_hide.connect(_queue_desktop_message_hover)
 
 func _style_desktop_message_action(button: Button, selected: bool) -> void:
-	DesktopLayout.apply_kit_button(button, button.icon, Vector2(37, 32))
+	button.expand_icon = true
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.add_theme_constant_override(&"icon_max_width", 32)
+	button.custom_minimum_size = Vector2(37, 32)
 	button.clip_text = false
 	button.focus_mode = Control.FOCUS_ALL
-	if selected:
-		var selected_style := (button.get_theme_stylebox(&"normal") as StyleBoxFlat).duplicate() as StyleBoxFlat
-		selected_style.set_border_width_all(1)
-		selected_style.border_color = Color("#d29eff")
-		button.add_theme_stylebox_override(&"normal", selected_style)
+	for state in [&"normal", &"hover", &"pressed", &"disabled"]:
+		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	var focus := StyleBoxFlat.new()
+	focus.draw_center = false
+	focus.border_color = Color("#d29eff")
+	focus.set_border_width_all(1)
+	focus.set_corner_radius_all(7)
+	button.add_theme_stylebox_override(&"focus", focus)
+	button.add_theme_color_override(&"icon_normal_color", Color("#c787ff") if selected else Color.WHITE)
+	button.add_theme_color_override(&"icon_hover_color", Color("#dfbaff"))
+	button.add_theme_color_override(&"icon_pressed_color", Color("#ce94ff"))
+
+func _add_desktop_forward_action(row: HBoxContainer, source_chat_id: String, source_text: String) -> MenuButton:
+	var forward := MenuButton.new()
+	forward.name = "ForwardAssistantMessage"
+	forward.tooltip_text = "Переслать в черновик другого чата"
+	forward.accessibility_name = forward.tooltip_text
+	forward.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	forward.focus_mode = Control.FOCUS_ALL
+	DesktopLayout.apply_kit_button(forward, MESSAGE_ACTION_FORWARD, Vector2(32, 30))
+	row.add_child(forward)
+	var menu := forward.get_popup()
+	menu.add_item("Нет другого чата")
+	forward.about_to_popup.connect(func():
+		menu.clear()
+		if not _desktop_can_forward(source_chat_id):
+			menu.add_item("Сначала завершите текущий запрос или черновик")
+			menu.set_item_disabled(0, true)
+			return
+		for chat in chats.chats:
+			if not chat is Dictionary:
+				continue
+			var id := str(chat.get("id", ""))
+			if id.is_empty() or id == source_chat_id:
+				continue
+			menu.add_item(str(chat.get("title", "Новый чат")).left(100))
+			menu.set_item_metadata(menu.item_count - 1, id)
+		if menu.item_count == 0:
+			menu.add_item("Нет другого чата")
+			menu.set_item_disabled(0, true)
+	)
+	menu.index_pressed.connect(func(index: int):
+		if index < 0 or index >= menu.item_count or menu.is_item_disabled(index):
+			return
+		_stage_desktop_forward(source_chat_id, str(menu.get_item_metadata(index)), source_text)
+	)
+	return forward
+
+func _input(event: InputEvent) -> void:
+	if not _uses_violet_desktop():
+		return
+	if event is InputEventKey and event.pressed:
+		_desktop_keyboard_navigation = true
+		_queue_desktop_message_hover()
+	elif event is InputEventMouse or event is InputEventScreenTouch:
+		_desktop_keyboard_navigation = false
+		var point: Vector2 = event.position
+		_update_desktop_message_hover(get_viewport().get_canvas_transform().affine_inverse() * point)
+
+func _queue_desktop_message_hover() -> void:
+	call_deferred("_update_desktop_message_hover", get_global_mouse_position())
+
+func _update_desktop_message_hover(pointer: Vector2) -> void:
+	if message_list == null or message_scroll == null:
+		return
+	var in_chat := message_scroll.get_global_rect().has_point(pointer)
+	for row in message_list.get_children():
+		if row.is_queued_for_deletion() or not row.has_meta(&"desktop_pointer_actions"):
+			continue
+		var actions: Array = row.get_meta(&"desktop_pointer_actions")
+		var card := row.get_node_or_null("MessageCard") as Control
+		if card == null:
+			continue
+		var area := card.get_global_rect()
+		var via_keyboard := false
+		var menu_is_open := false
+		for action in actions:
+			area = area.merge(action.get_global_rect())
+			via_keyboard = via_keyboard or (_desktop_keyboard_navigation and action.has_focus())
+			if action is MenuButton:
+				menu_is_open = action.get_popup().visible
+		_set_desktop_pointer_actions(actions, (in_chat and area.has_point(pointer)) or via_keyboard or menu_is_open)
+
+func _set_desktop_pointer_actions(actions: Array, shown: bool) -> void:
+	for action in actions:
+		action.modulate.a = 1.0 if shown else 0.0
+		# Keep keyboard focus possible and reserve the layout, but never let
+		# an invisible button eat pointer events.
+		action.mouse_filter = Control.MOUSE_FILTER_STOP if shown else Control.MOUSE_FILTER_IGNORE
+
+func _desktop_can_forward(source_chat_id: String) -> bool:
+	return _uses_violet_desktop() and not request_busy and not file_processing_busy \
+		and chats.active_chat_id == source_chat_id and input != null and input.text.is_empty() \
+		and pending_attachments.is_empty() and _desktop_reply_quote.is_empty()
+
+func _stage_desktop_forward(source_chat_id: String, destination: String, source_text: String) -> void:
+	if not _desktop_can_forward(source_chat_id) or destination == source_chat_id or chats.get_chat(destination).is_empty():
+		return
+	chats.active_chat_id = destination
+	chats.save_all()
+	_refresh_chat_list()
+	_render_active_chat()
+	# Place the source in quote context, not into the user's task text. No auto-send.
+	input.text = "Пересылаю ответ TRENVOQ AI."
+	_set_desktop_reply(source_text)
+	input.grab_focus()
+
+func _install_desktop_thinking() -> void:
+	var margin := find_child("MessagesMargin", true, false) as MarginContainer
+	if margin == null:
+		return
+	var wrapper := MarginContainer.new()
+	wrapper.name = "DesktopThinkingMargin"
+	wrapper.add_theme_constant_override(&"margin_left", 24)
+	wrapper.add_theme_constant_override(&"margin_bottom", 5)
+	wrapper.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var parent := margin.get_parent()
+	parent.add_child(wrapper)
+	parent.move_child(wrapper, margin.get_index() + 1)
+	wrapper.hide()
+	_desktop_thinking = Label.new()
+	_desktop_thinking.name = "DesktopThinkingDots"
+	_desktop_thinking.accessibility_name = "TRENVOQ AI готовит ответ"
+	_desktop_thinking.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_desktop_thinking.add_theme_font_size_override(&"font_size", 19)
+	_desktop_thinking.add_theme_color_override(&"font_color", Color("#c478ff"))
+	wrapper.add_child(_desktop_thinking)
+	_desktop_thinking_timer = Timer.new()
+	_desktop_thinking_timer.wait_time = 0.32
+	add_child(_desktop_thinking_timer)
+	_desktop_thinking_timer.timeout.connect(func():
+		_desktop_thinking_phase = _desktop_thinking_phase % 3 + 1
+		_desktop_thinking.text = "•".repeat(_desktop_thinking_phase)
+	)
+	ai_working_started.connect(func(_state: String):
+		_desktop_thinking_phase = 1
+		_desktop_thinking.text = "•"
+		wrapper.show()
+		call_deferred("_scroll_messages_to_bottom")
+		_desktop_thinking_timer.start()
+	)
+	ai_working_finished.connect(func():
+		_desktop_thinking_timer.stop()
+		wrapper.hide()
+	)
 
 func _set_desktop_reply(text: String) -> void:
 	if not _uses_violet_desktop() or input == null:

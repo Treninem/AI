@@ -4,8 +4,12 @@ const WORDMARK: Texture2D = preload("res://assets/ui/trenvoq_desktop_wordmark.pn
 const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
 
-const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.png")
-const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.png")
+const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_attachment.png")
+const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_send.png")
+const COMPOSER_SINGLE_LINE := 32
+const COMPOSER_MAX_EXTRA_LINES := 4
+const KIT_INPUT_SURFACE: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_field.png")
+const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_dropdown.png")
 const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
 const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings.png")
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
@@ -93,8 +97,7 @@ static func install(main: Control) -> HBoxContainer:
 		new_chat.add_theme_font_size_override(&"font_size", 14)
 	var search := main.find_child("ChatSearch", true, false) as LineEdit
 	if search != null:
-		search.custom_minimum_size.y = 34
-		search.add_theme_font_size_override(&"font_size", 13)
+		_fit_sidebar_search(search)
 	var history_heading := main.find_child("HistoryHeading", true, false) as Label
 	if history_heading != null:
 		history_heading.hide()
@@ -111,6 +114,40 @@ static func install(main: Control) -> HBoxContainer:
 	fit(main, main.get_viewport_rect().size)
 	return row
 
+static func _fit_sidebar_search(search: LineEdit) -> void:
+	var inner := search.get_parent() as HBoxContainer
+	if inner == null:
+		return
+	var sidebar := inner.get_parent()
+	var position := inner.get_index()
+	var shell := PanelContainer.new()
+	shell.name = "TrenvoqSidebarSearch"
+	var frame := (THEME.get_stylebox(&"input", SURFACE) as StyleBoxFlat).duplicate() as StyleBoxFlat
+	frame.set_corner_radius_all(11)
+	frame.set_content_margin(SIDE_LEFT, 8)
+	frame.set_content_margin(SIDE_RIGHT, 7)
+	frame.set_content_margin(SIDE_TOP, 1)
+	frame.set_content_margin(SIDE_BOTTOM, 1)
+	shell.add_theme_stylebox_override(&"panel", frame)
+	sidebar.add_child(shell)
+	sidebar.move_child(shell, position)
+	inner.reparent(shell, false)
+	inner.add_theme_constant_override(&"separation", 6)
+	var glyph := inner.get_child(0) as Control
+	if glyph != null:
+		glyph.custom_minimum_size = Vector2(18, 18)
+		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	search.custom_minimum_size.y = 34
+	search.add_theme_font_size_override(&"font_size", 13)
+	search.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
+	var focus := StyleBoxFlat.new()
+	focus.draw_center = false
+	focus.set_border_width_all(1)
+	focus.set_corner_radius_all(9)
+	focus.border_color = Color("#d29eff")
+	search.add_theme_stylebox_override(&"focus", focus)
+
 static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	var settings := main.get_node_or_null("SettingsOverlay")
 	var api := main.get_node_or_null("ApiSettings")
@@ -119,7 +156,7 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 		return
 	var account := Button.new()
 	account.name = "DesktopAccountButton"
-	account.text = "Аккаунт  ⌄"
+	account.text = "Аккаунт"
 	account.icon = KIT_PROFILE
 	account.add_theme_constant_override(&"icon_max_width", 25)
 	account.accessibility_name = "Аккаунт и память"
@@ -128,13 +165,42 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	account.custom_minimum_size.y = 34
 	account.add_theme_font_size_override(&"font_size", 14)
 	account.pressed.connect(func(): settings.call("show_settings", "account"))
-	sidebar.add_child(account)
-	sidebar.move_child(account, gear.get_index())
+	var account_row := HBoxContainer.new()
+	account_row.name = "DesktopAccountRow"
+	account_row.add_theme_constant_override(&"separation", 4)
+	var account_shell := PanelContainer.new()
+	account_shell.name = "TrenvoqSidebarAccount"
+	var frame := (THEME.get_stylebox(&"input", SURFACE) as StyleBoxFlat).duplicate() as StyleBoxFlat
+	frame.set_corner_radius_all(11)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		frame.set_content_margin(side, 1)
+	account_shell.add_theme_stylebox_override(&"panel", frame)
+	sidebar.add_child(account_shell)
+	sidebar.move_child(account_shell, gear.get_index())
+	account_shell.add_child(account_row)
+	account.flat = true
+	account_row.add_child(account)
+	account.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var account_menu := MenuButton.new()
+	account_menu.name = "DesktopAccountMenu"
+	account_menu.accessibility_name = "Меню профиля"
+	account_menu.tooltip_text = "Меню профиля"
+	apply_kit_button(account_menu, KIT_DROPDOWN, Vector2(36, 36))
+	account_row.add_child(account_menu)
+	account_menu.get_popup().add_item("Профиль и память", 1)
+	account_menu.get_popup().add_item("Настройки", 2)
+	account_menu.get_popup().id_pressed.connect(func(id: int):
+		if id == 1:
+			settings.call("show_settings", "account")
+		elif id == 2:
+			settings.call("show_settings", "general")
+	)
+
 	if api != null and api.has_method("personal_state") and api.has_signal("personal_session_changed"):
 		var update := func(state: Dictionary):
 			var profile: Dictionary = state.get("account", {})
 			var display_name := str(profile.get("display_name", "")).strip_edges()
-			account.text = ("Аккаунт" if display_name.is_empty() else display_name) + "  ⌄"
+			account.text = ("Аккаунт" if display_name.is_empty() else display_name)
 			account.tooltip_text = "Аккаунт и память"
 		update.call(api.call("personal_state"))
 		api.connect("personal_session_changed", update)
@@ -164,6 +230,9 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		var insets := Vector2i(maxi(18, roundi(main_width * 0.047)), maxi(18, roundi(main_width * 0.051)))
 		messages.add_theme_constant_override(&"margin_left", insets.x)
 		messages.add_theme_constant_override(&"margin_right", insets.y)
+		var thinking := main.find_child("DesktopThinkingMargin", true, false) as MarginContainer
+		if thinking != null:
+			thinking.add_theme_constant_override(&"margin_left", insets.x + 8)
 		messages.add_theme_constant_override(&"margin_top", 8)
 		messages.add_theme_constant_override(&"margin_bottom", 15)
 	var bar := main.find_child("TrenvoqTitleBar", true, false) as PanelContainer
@@ -281,15 +350,17 @@ static func _fit_composer(main: Control) -> void:
 	composer.add_theme_stylebox_override(&"panel", edge)
 	entry.placeholder_text = ""
 	entry.accessibility_name = "Текст сообщения"
-	entry.custom_minimum_size.y = 54
+	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
 	entry.add_theme_font_size_override(&"font_size", 15)
-	apply_kit_button(attach, KIT_ATTACHMENT, Vector2(42, 46))
-	apply_kit_button(send, KIT_SEND, Vector2(56, 54), true)
+	apply_kit_button(attach, KIT_ATTACHMENT, Vector2(40, 40))
+	apply_kit_button(send, KIT_SEND, Vector2(49, 42), true)
+	send.size_flags_vertical = Control.SIZE_SHRINK_END
 	row.add_theme_constant_override(&"separation", 7)
 	var field_frame := PanelContainer.new()
 	field_frame.name = "TrenvoqComposerField"
 	field_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	field_frame.add_theme_stylebox_override(&"panel", THEME.get_stylebox(&"input", SURFACE))
+	field_frame.size_flags_vertical = Control.SIZE_SHRINK_END
+	field_frame.add_theme_stylebox_override(&"panel", _composer_surface())
 	row.add_child(field_frame)
 	row.move_child(field_frame, 0)
 	var content := HBoxContainer.new()
@@ -300,30 +371,35 @@ static func _fit_composer(main: Control) -> void:
 		var visual_lines := 0
 		for i in range(entry.get_line_count()):
 			visual_lines += 1 + entry.get_line_wrap_count(i)
-		entry.custom_minimum_size.y = 54 + mini(4, maxi(0, visual_lines - 1)) * maxi(15, entry.get_line_height())
+		entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE + mini(COMPOSER_MAX_EXTRA_LINES, maxi(0, visual_lines - 1)) * maxi(15, entry.get_line_height())
 	entry.text_changed.connect(resize_input)
 	if entry.has_signal(&"text_set"):
 		entry.connect(&"text_set", resize_input)
 	entry.resized.connect(resize_input, CONNECT_DEFERRED)
-	attach.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	dock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	attach.size_flags_vertical = Control.SIZE_SHRINK_END
+	dock.size_flags_vertical = Control.SIZE_SHRINK_END
 	var plus := MenuButton.new()
 	plus.name = "ComposerMore"
 	plus.icon = KIT_PLUS
 	plus.add_theme_constant_override(&"icon_max_width", 28)
 	plus.text = ""
 	plus.flat = false
-	plus.accessibility_name = "Вложения и действия"
-	plus.tooltip_text = "Вложения и действия"
-	plus.custom_minimum_size = Vector2(44, 54)
-	apply_kit_button(plus, KIT_PLUS, Vector2(44, 54))
+	plus.accessibility_name = "Вложения и инструменты"
+	plus.tooltip_text = "Вложения и инструменты"
+	plus.size_flags_vertical = Control.SIZE_SHRINK_END
+	apply_kit_button(plus, KIT_PLUS, Vector2(40, 42))
 	plus.get_popup().add_item("Прикрепить файлы", 1)
 	plus.get_popup().add_item("Новый чат", 2)
+	plus.get_popup().add_item("Инструменты…", 3)
 	plus.get_popup().id_pressed.connect(func(id: int):
 		if id == 1:
 			attach.pressed.emit()
 		elif id == 2:
 			main.call("_new_chat")
+		elif id == 3:
+			var settings := main.get_node_or_null("SettingsOverlay")
+			if settings != null:
+				settings.call("show_settings", "tools")
 	)
 	row.add_child(plus)
 	row.move_child(plus, 0)
@@ -331,3 +407,19 @@ static func _fit_composer(main: Control) -> void:
 	if hint != null:
 		entry.tooltip_text = hint.text
 		hint.hide()
+
+
+static func _composer_surface() -> StyleBoxTexture:
+	# Keep the owner raster pixels intact. Godot scales the middle separately
+	# from the fixed glowing corners when the draft grows vertically.
+	var box := StyleBoxTexture.new()
+	box.texture = KIT_INPUT_SURFACE
+	box.texture_margin_left = 85.0
+	box.texture_margin_right = 108.0
+	box.texture_margin_top = 12.0
+	box.texture_margin_bottom = 12.0
+	box.content_margin_left = 19.0
+	box.content_margin_right = 19.0
+	box.content_margin_top = 5.0
+	box.content_margin_bottom = 5.0
+	return box
