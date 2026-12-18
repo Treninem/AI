@@ -559,8 +559,19 @@ static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
 			right_pad = 8
 		composer.add_theme_constant_override(&"margin_left", left_pad)
 		composer.add_theme_constant_override(&"margin_right", right_pad)
-		composer.add_theme_constant_override(&"margin_bottom", 12 if welcome else 7)
-		composer.add_theme_constant_override(&"margin_top", 6)
+		var work_folder := composer.find_child("WorkFolderOffset", true, false) as MarginContainer
+		var docked_work_folder := not welcome and work_folder != null and work_folder.visible
+		# Transfer the bottom spacing, without growing the dock or moving the transcript.
+		composer.add_theme_constant_override(&"margin_bottom", 12 if welcome else (0 if docked_work_folder else 7))
+		composer.add_theme_constant_override(&"margin_top", 13 if docked_work_folder else 6)
+		var composer_surface := composer.get_node_or_null("ComposerPanel") as PanelContainer
+		var inner := composer_surface.get_child(0) as MarginContainer if composer_surface != null and composer_surface.get_child_count() > 0 else null
+		if inner != null:
+			inner.add_theme_constant_override(&"margin_top", 16 if docked_work_folder else 8)
+			inner.add_theme_constant_override(&"margin_bottom", 0 if docked_work_folder else 8)
+		if work_folder != null:
+			work_folder.add_theme_constant_override(&"margin_top", -5 if docked_work_folder else -3)
+			work_folder.add_theme_constant_override(&"margin_bottom", 2 if docked_work_folder else 0)
 
 static func welcome_subtitle_width(main: Control, viewport: Vector2) -> float:
 	var room := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x) - 60.0

@@ -79,7 +79,7 @@ func _run() -> void:
 		var node := row.get_node_or_null(menu) as MenuButton
 		if not _check(node != null and node.get_theme_font("font").get_font_name().begins_with("Jura") and node.get_theme_font_size("font_size") == 13 and node.get_global_rect().position.y <= row.get_global_rect().position.y + 1.0, "Menu name/font/alignment missing " + menu):
 			return
-	if not _check(status.get_index() == group.get_index() - 1 and side.get_global_rect().position.y >= bar.get_global_rect().end.y and side.get_global_rect().position.y - bar.get_global_rect().end.y < 12.0, "Status or sidebar did not move into the expected layout"):
+	if not _check(status.get_index() == group.get_index() - 2 and absf(status.get_global_rect().end.x - (main.get_viewport_rect().size.x - 182.0)) <= 3.0 and side.get_global_rect().position.y >= bar.get_global_rect().end.y and side.get_global_rect().position.y - bar.get_global_rect().end.y < 12.0, "Status or sidebar did not move into the expected layout"):
 		return
 	var chat_canvas := main.get_node("ChatCanvas") as ColorRect
 	var wave_texture := chat_wave.texture
@@ -154,7 +154,7 @@ func _run() -> void:
 	if not _check(rating != null and copy != null and speak != null and not old_good.visible and not old_bad.visible
 		and copy.get_global_rect().end.x < rating.get_global_rect().position.x + 0.1
 		and rating.get_global_rect().end.x < speak.get_global_rect().position.x + 0.1
-		and absf(rating.get_global_rect().get_center().x - copy.get_global_rect().get_center().x - 27.0) <= 1.0
+		and absf(rating.get_global_rect().get_center().x - copy.get_global_rect().get_center().x - 25.0) <= 1.0
 		and rating.get_popup().item_count == 2 and rating.get_popup().get_item_text(0) == "Хороший ответ"
 		and rating.get_popup().get_item_text(1) == "Плохой ответ",
 		"Assistant must have one rating menu and separate copy/speech without overlap"):
@@ -243,6 +243,8 @@ func _run() -> void:
 	await process_frame
 	var chat_rect := chat_mode.get_global_rect()
 	var work_rect := mode.get_global_rect()
+	if not _check(absf(chat_rect.position.y - 34.0) <= 5.0, "Empty mode capsule must hug the titlebar guide, actual %s" % chat_rect):
+		return
 	if not _check(chat_mode.icon.resource_path.ends_with("chat-on.png") and mode.icon.resource_path.ends_with("work-off.png")
 		and chat_rect.size == work_rect.size and is_equal_approx(chat_rect.end.x, work_rect.position.x),
 		"Two equal capsule halves must touch and Chat selection must only swap art"):
@@ -338,7 +340,8 @@ func _run() -> void:
 	var mode_symbol := main.find_child("CurrentModeSymbol", true, false) as TextureRect
 	var mode_capsule := main.find_child("WelcomeModeCapsule", true, false) as Control
 	if not _check(mode_symbol.is_visible_in_tree() and mode_symbol.texture.resource_path.ends_with("work-mode-label.png")
-		and not mode_capsule.is_visible_in_tree() and mode_symbol.accessibility_name == "Работа",
+		and not mode_capsule.is_visible_in_tree() and mode_symbol.accessibility_name == "Работа"
+		and absf(mode_symbol.get_global_rect().position.y - 34.0) <= 5.0,
 		"Started Work dialogue must show its compact label and symbol rather than the selector"):
 		return
 	var rendered_result := false

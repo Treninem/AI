@@ -47,7 +47,7 @@ static func install(main: Control) -> bool:
 		return false
 	var shared_wave := _use_shared_wave(main, sidebar)
 	var logo_offset := MarginContainer.new()
-	logo_offset.add_theme_constant_override(&"margin_left", -5)
+	logo_offset.add_theme_constant_override(&"margin_left", 0)
 	logo_offset.add_theme_constant_override(&"margin_top", -5)
 	logo_offset.add_theme_constant_override(&"margin_bottom", 5)
 	sidebar_body.add_child(logo_offset)
@@ -58,7 +58,12 @@ static func install(main: Control) -> bool:
 	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
 	if sidebar_margin != null:
+		# Keep the sidebar widgets the same width, but align their left
+		# gutter to the marked inset. The footer follows the lower guide.
+		sidebar_margin.add_theme_constant_override(&"margin_left", 4)
+		sidebar_margin.add_theme_constant_override(&"margin_right", 28)
 		sidebar_margin.add_theme_constant_override(&"margin_top", 0)
+		sidebar_margin.add_theme_constant_override(&"margin_bottom", 13)
 	var search := sidebar_body.get_node_or_null("TrenvoqSidebarSearch") as PanelContainer
 	if search != null:
 		var search_right := MarginContainer.new()
@@ -109,10 +114,32 @@ static func install(main: Control) -> bool:
 				active_menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x)
 			menu.custom_minimum_size.x = ceilf(measured_width) + 5.0
 			_style_menu_interaction(menu, menu_font, active_menu_font)
+	main.set_meta(&"preview_raised_mode", true)
+	var mode_badge := main.find_child("CurrentModeBadge", true, false) as MarginContainer
+	if mode_badge != null:
+		mode_badge.add_theme_constant_override(&"margin_top", -19)
+		mode_badge.add_theme_constant_override(&"margin_bottom", 19)
+	var capsule_offset := main.find_child("WelcomeModeOffset", true, false) as MarginContainer
+	if capsule_offset != null:
+		capsule_offset.add_theme_constant_override(&"margin_top", -20)
+		capsule_offset.add_theme_constant_override(&"margin_bottom", 20)
+	var status := row.get_node_or_null("MainStatus") as Label
+	var status_gap := Control.new()
+	status_gap.name = "PreviewStatusTrailingGap"
+	status_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(status_gap)
+	if status != null:
+		row.move_child(status_gap, status.get_index() + 1)
+	var fit_status_gap := func() -> void:
+		status_gap.visible = status != null and status.visible and window.size.x > 600
+		status_gap.custom_minimum_size.x = roundf(71.0 * clampf((window.size.x - 600.0) / 300.0, 0.0, 1.0))
+	if status != null:
+		status.visibility_changed.connect(fit_status_gap)
 	var resize_bar := func() -> void:
 		bar.custom_minimum_size.y = 34.0
 		row.add_theme_constant_override(&"separation", 3)
 		mark.custom_minimum_size = Vector2(92 if window.size.x < 600 else 112, 27)
+		fit_status_gap.call()
 	window.size_changed.connect(resize_bar)
 	resize_bar.call()
 	main.tree_exiting.connect(func():
@@ -130,7 +157,6 @@ static func install(main: Control) -> bool:
 				window.start_drag()
 			row.accept_event()
 	)
-	var status := row.get_node_or_null("MainStatus") as Label
 	if status != null:
 		status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		status.custom_minimum_size.y = 30.0
@@ -181,16 +207,10 @@ static func _style_preview_account(main: Control) -> void:
 	row.add_theme_constant_override(&"separation", 1)
 	label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	arrow.icon = preload("res://assets/ui/caption/account-up.svg")
-	var size_label := func():
-		var fs := label.get_theme_font_size(&"font_size")
-		var font := label.get_theme_font(&"font")
-		var text_width := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		# The visual label hugs the chevron; its original click remains intact.
-		label.custom_minimum_size.x = clampf(ceilf(text_width) + 35.0, 68.0, 112.0)
-	size_label.call()
-	var api := main.get_node_or_null("ApiSettings")
-	if api != null and api.has_signal("personal_session_changed"):
-		api.personal_session_changed.connect(func(_state): size_label.call_deferred())
+	# A stable lane keeps the visible chevron on the guide, regardless
+	# of the account display name. Existing ellipsis and tooltip remain.
+	label.custom_minimum_size.x = 93.0
+
 
 static func _use_shared_wave(main: Control, sidebar: ColorRect) -> bool:
 	# Use the one fullscreen texture for both panes; a separately stretched

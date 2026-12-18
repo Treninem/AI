@@ -331,8 +331,9 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	mode_offset.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mode_offset.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mode_offset.z_index = 1  # Fixed chat header, above its scrolling messages.
-	mode_offset.add_theme_constant_override(&"margin_top", -7)
-	mode_offset.add_theme_constant_override(&"margin_bottom", 7)
+	var badge_raise := 19 if has_meta(&"preview_raised_mode") else 7
+	mode_offset.add_theme_constant_override(&"margin_top", -badge_raise)
+	mode_offset.add_theme_constant_override(&"margin_bottom", badge_raise)
 	mode_offset.hide()
 	center.add_child(mode_offset)
 	center.move_child(mode_offset, 1)
@@ -346,7 +347,13 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	var chooser := HBoxContainer.new()
 	chooser.name = "WelcomeModeChooser"
 	chooser.add_theme_constant_override(&"separation", 0)
-	capsule.add_child(chooser)
+	var offset := MarginContainer.new()
+	offset.name = "WelcomeModeOffset"
+	var capsule_raise := 20 if has_meta(&"preview_raised_mode") else 0
+	offset.add_theme_constant_override(&"margin_top", -capsule_raise)
+	offset.add_theme_constant_override(&"margin_bottom", capsule_raise)
+	capsule.add_child(offset)
+	offset.add_child(chooser)
 	var chat_mode := Button.new()
 	chat_mode.name = "WelcomeChatButton"
 	chat_mode.accessibility_name = "Чат"
@@ -488,6 +495,7 @@ func _sync_inline_folder_button() -> void:
 	pick.accessibility_name = "Рабочая папка: " + pick.text
 	pick.tooltip_text = "Сменить рабочую папку\n" + folder
 	offset.visible = is_work and not folder.is_empty()
+	DesktopLayout.fit_composer_margins(self, get_viewport_rect().size)
 
 func _style_inline_work_folder_action(button: Button) -> void:
 	button.flat = true
@@ -964,11 +972,11 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	rating.name = "AssistantRatingMenu"
 	var thumbs_up := preload("res://assets/ui/trenvoq_kit/icon_rating_like_flat.svg")
 	var thumbs_down := preload("res://assets/ui/trenvoq_kit/icon_rating_dislike_flat.svg")
-	_configure_answer_tool(rating, preload("res://assets/ui/trenvoq_kit/icon_rating_pair_flat.svg"), "Оценить ответ")
+	_configure_answer_tool(rating, preload("res://assets/ui/trenvoq_kit/icon_rating_pair_owner.png"), "Оценить ответ", 22.0)
 	if score != 0:
 		rating.add_theme_color_override(&"icon_normal_color", Color("#d6a5ff"))
 	feedback.add_child(rating)
-	rating.add_theme_constant_override(&"icon_max_width", 24)
+	rating.add_theme_constant_override(&"icon_max_width", 21)
 	var vote := rating.get_popup()
 	vote.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 	vote.add_radio_check_item("Хороший ответ", 1)
@@ -1003,8 +1011,8 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 			_set_status("Озвучка выключена в настройках")
 	)
 
-func _configure_answer_tool(button: Button, icon: Texture2D, caption: String) -> void:
-	DesktopLayout.apply_frameless_icon(button, icon, Vector2(26, 28))
+func _configure_answer_tool(button: Button, icon: Texture2D, caption: String, width: float = 26.0) -> void:
+	DesktopLayout.apply_frameless_icon(button, icon, Vector2(width, 28))
 	button.add_theme_constant_override(&"icon_max_width", 17)
 	button.tooltip_text = caption
 	button.accessibility_name = caption
