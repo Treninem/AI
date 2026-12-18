@@ -315,6 +315,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		menu.add_theme_font_size_override(&"font_size", 13)
 		DesktopLayout.style_compact_label(menu)
 		menu.flat = true
+		menu.get_popup().theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 		menu.get_popup().add_item("Переименовать", 1)
 		var chat_id := str(row.get_meta(&"chat_id", ""))
 		var folder := str(chats.get_chat(chat_id).get("folder", "")).strip_edges()

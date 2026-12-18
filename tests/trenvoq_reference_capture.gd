@@ -69,8 +69,8 @@ func _capture() -> void:
 		var add := main.find_child("ComposerMore", true, false) as Control
 		var mic := main.find_child("VoiceMicButton", true, false) as Control
 		passed = _require(composer_frame != null and add != null and mic != null
-			and composer_frame.is_ancestor_of(attach) and attach.get_global_rect().position.x > composer_frame.get_global_rect().position.x
-			and attach.get_global_rect().end.x <= add.get_global_rect().position.x + 1.0
+			and composer_frame.is_ancestor_of(attach) and not attach.is_visible_in_tree()
+			and absf(add.get_global_rect().position.x - composer_frame.get_global_rect().position.x - 4.0) <= 1.0
 			and composer_frame.is_ancestor_of(add) and add.get_global_rect().end.x <= entry.get_global_rect().position.x + 1.0
 			and composer_frame.is_ancestor_of(mic) and entry.get_global_rect().end.x <= mic.get_global_rect().position.x + 1.0
 			and composer_frame.is_ancestor_of(send) and mic.get_global_rect().end.x <= send.get_global_rect().position.x + 1.0

@@ -15,6 +15,8 @@ on:
       - 'tests/panel_audit_real_input.gd'
       - 'tests/settings_local_file_check_smoke.gd'
       - 'tests/ui_visual_capture.gd'
+      - 'tests/recent_chat_popup_capture.gd'
+      - 'ui/themes/TrenvoqTitlePopup.tres'
       - 'tests/ui_state_visual_capture.gd'
       - 'tests/ui_work_computer_visual_capture.gd'
       - 'tests/test_ui_visual_workflow.py'
@@ -95,6 +97,23 @@ jobs:
       - name: Import project and parse scripts
         shell: bash
         run: timeout 90s ./godot --headless --editor --path . --quit
+
+      - name: Render recent-chat menu
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/recent-chat
+          XDG_DATA_HOME="$(mktemp -d)" TRENVOQ_MENU_SCREENSHOT_DIR="$PWD/artifacts/recent-chat" xvfb-run -a -s '-screen 0 1440x960x24' timeout 35s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/recent_chat_popup_capture.gd
+          test -s artifacts/recent-chat/TRENVOQ-recent-chat-menu.png
+          test -s artifacts/recent-chat/TRENVOQ-attachment-menu.png
+
+      - name: Upload recent-chat menu screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-recent-chat-menu-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/recent-chat/*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Structural desktop and Android portrait UI gate
         shell: bash

@@ -565,7 +565,7 @@ static func message_card_room(main: Control, viewport: Vector2, card: PanelConta
 	if margin != null:
 		available -= margin.get_theme_constant("margin_left") + margin.get_theme_constant("margin_right")
 	if scroll != null:
-		available -= scroll.get_v_scroll_bar().get_combined_minimum_size().x + maxf(0, scroll.get_theme_constant("scrollbar_separation"))
+		available -= scroll.get_v_scroll_bar().get_combined_minimum_size().x + maxf(0, scroll.get_theme_constant("scrollbar_h_separation"))
 	var row := card.get_parent() as HBoxContainer
 	if row != null:
 		for sibling in row.get_children():
@@ -718,6 +718,7 @@ static func _fit_composer(main: Control) -> void:
 	left_actions.size_flags_vertical = Control.SIZE_SHRINK_END
 	content.add_child(left_actions)
 	attach.reparent(left_actions, false)
+	attach.hide() # Desktop uses the same file picker from the + menu.
 	entry.reparent(content, false)
 	var right_actions := HBoxContainer.new()
 	right_actions.name = "TrenvoqComposerRightActions"
@@ -745,19 +746,20 @@ static func _fit_composer(main: Control) -> void:
 	plus.icon = KIT_PLUS
 	plus.add_theme_constant_override(&"icon_max_width", 28)
 	plus.text = ""
-	plus.flat = false
+	plus.flat = true
+	plus.focus_mode = Control.FOCUS_ALL
 	plus.accessibility_name = "Вложения и инструменты"
 	plus.tooltip_text = "Вложения и инструменты"
 	plus.size_flags_vertical = Control.SIZE_SHRINK_END
-	apply_kit_button(plus, KIT_PLUS, Vector2(30, 32))
-	plus.get_popup().add_item("Прикрепить файлы", 1)
-	plus.get_popup().add_item("Новый чат", 2)
-	plus.get_popup().add_item("Инструменты…", 3)
-	plus.get_popup().id_pressed.connect(func(id: int):
+	apply_frameless_icon(plus, KIT_PLUS, Vector2(30, 32))
+	var popup := plus.get_popup()
+	popup.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
+	popup.add_icon_item(KIT_ATTACHMENT, "Прикрепить файл", 1)
+	popup.set_item_icon_max_width(popup.get_item_index(1), 20)
+	popup.add_item("Инструменты…", 3)
+	popup.id_pressed.connect(func(id: int):
 		if id == 1:
 			attach.pressed.emit()
-		elif id == 2:
-			main.call("_new_chat")
 		elif id == 3:
 			var settings := main.get_node_or_null("SettingsOverlay")
 			if settings != null:
@@ -861,7 +863,7 @@ static func _composer_surface(focused := false) -> StyleBoxFlat:
 	box.set_corner_radius_all(15)
 	box.shadow_color = Color(0.52, 0.12, 0.98, 0.30 if focused else 0.17)
 	box.shadow_size = 5
-	box.content_margin_left = 7.0
+	box.content_margin_left = 4.0
 	box.content_margin_right = 14.0
 	box.content_margin_top = 5.0
 	box.content_margin_bottom = 5.0

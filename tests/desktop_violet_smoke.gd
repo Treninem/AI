@@ -64,11 +64,10 @@ func _run() -> void:
 	passed = _require(composer != null and not (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).draw_center
 		and field_frame is PanelContainer and field != null and field_frame.is_ancestor_of(field)
 		and (field_frame as PanelContainer).get_theme_stylebox(&"panel") is StyleBoxFlat
-		and attach != null and field_frame.is_ancestor_of(attach)
+		and attach != null and field_frame.is_ancestor_of(attach) and not attach.visible
 		and mic != null and field_frame.is_ancestor_of(mic)
 		and send != null and field_frame.is_ancestor_of(send)
 		and send.get_theme_stylebox(&"focus") is StyleBoxEmpty
-		and attach.get_global_rect().position.x > field_frame.get_global_rect().position.x
 		and attach.get_theme_stylebox(&"normal") is StyleBoxEmpty
 		and attach.icon.resource_path.ends_with("icon_attachment.svg")
 		and mic.icon.resource_path.ends_with("trenvoq_kit/icon_microphone.svg")
@@ -122,8 +121,9 @@ func _run() -> void:
 		var initial_hint := field.placeholder_text
 		passed = _require(plus_action != null and hint_timer != null and not hint_timer.is_stopped()
 			and field.get_theme_color(&"font_placeholder_color").a < 0.7
-			and attach.get_global_rect().position.x - field_frame.get_global_rect().position.x <= 8.0
-			and plus_action.get_global_rect().position.x - attach.get_global_rect().end.x <= 2.0,
+			and absf(plus_action.get_global_rect().position.x - field_frame.get_global_rect().position.x - 4.0) <= 1.0
+			and not attach.is_visible_in_tree() and plus_action.get_theme_stylebox(&"hover") is StyleBoxEmpty
+			and plus_action.get_global_rect().end.x <= field.get_global_rect().position.x,
 			"Compose actions must be compact and the idle hint translucent") and passed
 		if hint_timer != null:
 			hint_timer.timeout.emit()
@@ -181,7 +181,7 @@ func _run() -> void:
 		passed = _require(false, "Missing adaptive cards") and passed
 	var actions := main.find_child("ComposerMore", true, false) as MenuButton
 	var account_menu := main.find_child("DesktopAccountMenu", true, false) as MenuButton
-	passed = _require(actions != null and field_frame.is_ancestor_of(actions) and actions.get_popup().get_item_index(3) >= 0
+	passed = _require(actions != null and field_frame.is_ancestor_of(actions) and actions.get_popup().get_item_index(3) >= 0 and actions.get_popup().item_count == 2 and actions.get_popup().get_item_index(2) == -1
 		and account_menu != null and account_menu.get_popup().item_count == 2,
 		"Composer and profile actions must open real option lists") and passed
 	var sidebar_search := main.find_child("TrenvoqSidebarSearch", true, false) as Control

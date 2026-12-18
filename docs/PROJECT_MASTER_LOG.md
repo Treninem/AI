@@ -10864,3 +10864,29 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: Windows package and visual check.
 - BLOCKERS: none in source; no elapsed-generation claim.
 - NEXT: include in next numbered build after exact Windows gate.
+
+### ACTIVE CLAIM — DOT-2026-12-18-RECENT-CHAT-SOFT-POPUP
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING owner Windows appearance and screenshot request
+- ROADMAP_SECTION: desktop recent-chat popup visual style
+- ADR_REFS: none
+- STARTING_HEAD: dd357069b6ad2c3387b10f15ff5f3cd090979772
+- INTENDED_BUMP: D, deferred to native package
+- OWNED_PATHS: scripts/main_compat.gd ChatRowMenu theme, shared popup resource, fixture and UI visual CI capture step
+- DEPENDENCIES: existing popup actions and desktop theme, Linux CI Xvfb for real screenshot
+- NON_BLOCKERS: no action or keyboard override; account and composer menus independent.
+- ACCEPTANCE_GATES: muted near-black violet theme, legible text, preserved actions across fresh/rebuilt menus and verified published synthetic screenshot from actual app.
+
+### ACTIVE continuation — same popup palette and one desktop composer entry
+
+- Owner clarified shared menu surface for recent chats, title menu («Правка») and composer «+»; border and separators should match the background family, not stand out. Share a single Theme (keep title check icons).
+- On desktop keep only one frameless «+» at the left padding; use the original attachment handler from «Прикрепить файл» with clip icon, preserve Tools, omit the duplicate New Chat menu command; do not change mobile input or Sidebar/File New Chat.
+- OWNED_PATHS: previous claim plus scripts/trenvoq_desktop_layout.gd, tests/desktop_violet_smoke.gd, tests/trenvoq_reference_capture.gd and two popup capture fixtures in one test run.
+- Applied one shared opaque `#191321` near-black-violet theme to title menus, recent chat row menus and the composer + popup. Hover `#2a2133`, border and separator `#261d30`; existing title check icons and action map retained. New chat stays in the normal desktop menu/sidebar, not under composer +.
+- Desktop attachment picker remains connected via the menu row with a 20px paperclip. Only the frameless 30×32 plus remains exposed at 4px from the field's left edge. Existing Tools opens the real tab. Corrected vertical scrollbar width separation lookup to the Godot property `scrollbar_h_separation`; mobile composer unchanged.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- DONE: Godot 4.8 headless checks passed for theme after recent-list rebuild, one-button composer, real attachment picker and Tools page, and responsive message gaps. The broader desktop violet smoke reports an Evolution confirmation-surface failure in headless mode, separate from these popup assertions; no full visual acceptance claim.
+- REMAINING: actual Linux CI frames for both open menus and Windows visual/device verification. This host refused local sockets for Xorg; no screenshot was fabricated.
+- NEXT: retrieve two PNGs from exact UI Visual CI, inspect actual colour/placement and deliver them inline to the owner; do not confuse Linux CI screenshot with Windows evidence.
