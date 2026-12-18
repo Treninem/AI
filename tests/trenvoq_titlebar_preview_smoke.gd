@@ -60,9 +60,17 @@ func _run() -> void:
 		and group.get_child_count() == 3 and zoom.get_index() == 1, "Restore must replace the middle icon, not add a target"):
 		return
 	Chrome._sync_maximize_icon(zoom, false)
+	var account_shell := main.find_child("TrenvoqSidebarAccount", true, false) as PanelContainer
+	var account_button := main.find_child("DesktopAccountButton", true, false) as Button
+	var account_arrow := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	if not _check(account_shell.get_theme_stylebox(&"panel") is StyleBoxEmpty
+		and absf(account_arrow.position.x - account_button.get_rect().end.x) <= 2.0
+		and account_arrow.icon.resource_path.ends_with("account-up.svg"),
+		"Account must use the shared background and the nearby real upward menu button"):
+		return
 	for menu in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
 		var node := row.get_node_or_null(menu) as MenuButton
-		if not _check(node != null and node.get_theme_font("font").get_font_name().begins_with("Jura") and node.get_global_rect().position.y <= row.get_global_rect().position.y + 1.0, "Menu name/font/alignment missing " + menu):
+		if not _check(node != null and node.get_theme_font("font").get_font_name().begins_with("Jura") and node.get_theme_font_size("font_size") == 13 and node.get_global_rect().position.y <= row.get_global_rect().position.y + 1.0, "Menu name/font/alignment missing " + menu):
 			return
 	if not _check(status.get_index() == group.get_index() - 1 and side.get_global_rect().position.y >= bar.get_global_rect().end.y and side.get_global_rect().position.y - bar.get_global_rect().end.y < 12.0, "Status or sidebar did not move into the expected layout"):
 		return

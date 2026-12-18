@@ -57,9 +57,7 @@ static func install(main: Control) -> bool:
 	var search := sidebar_body.get_node_or_null("TrenvoqSidebarSearch") as PanelContainer
 	if search != null:
 		search.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var account := main.find_child("DesktopAccountMenu", true, false) as MenuButton
-	if account != null:
-		account.icon = preload("res://assets/ui/caption/account-up.svg")
+	_style_preview_account(main)
 	sidebar_toggle.reparent(row, false)
 	row.move_child(sidebar_toggle, 0)
 	sidebar_toggle.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -84,19 +82,19 @@ static func install(main: Control) -> bool:
 		var menu := row.get_node_or_null(menu_name) as MenuButton
 		if menu != null:
 			menu.add_theme_font_override(&"font", menu_font)
-			menu.add_theme_font_size_override(&"font_size", 15)
+			menu.add_theme_font_size_override(&"font_size", 13)
 			menu.custom_minimum_size.y = 30.0
 			for state in [&"normal", &"hover", &"pressed", &"focus"]:
 				var menu_style := menu.get_theme_stylebox(state).duplicate() as StyleBox
-				menu_style.set_content_margin(SIDE_LEFT, 4.0)
-				menu_style.set_content_margin(SIDE_RIGHT, 4.0)
+				menu_style.set_content_margin(SIDE_LEFT, 2.5)
+				menu_style.set_content_margin(SIDE_RIGHT, 2.5)
 				menu_style.set_content_margin(SIDE_TOP, 5.0)
 				menu_style.set_content_margin(SIDE_BOTTOM, 5.0)
 				menu.add_theme_stylebox_override(state, menu_style)
 			menu.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-			var measured_width := maxf(menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
-				active_menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x)
-			menu.custom_minimum_size.x = ceilf(measured_width) + 8.0
+			var measured_width := maxf(menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x,
+				active_menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x)
+			menu.custom_minimum_size.x = ceilf(measured_width) + 5.0
 			_style_menu_interaction(menu, menu_font, active_menu_font)
 	var resize_bar := func() -> void:
 		bar.custom_minimum_size.y = 34.0
@@ -154,6 +152,29 @@ static func install(main: Control) -> bool:
 			bar_margin.add_theme_constant_override(&"margin_left", 3 if settings.popup.visible else 7)
 		)
 	return true
+
+static func _style_preview_account(main: Control) -> void:
+	var shell := main.find_child("TrenvoqSidebarAccount", true, false) as PanelContainer
+	var row := main.find_child("DesktopAccountRow", true, false) as HBoxContainer
+	var label := main.find_child("DesktopAccountButton", true, false) as Button
+	var arrow := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	if shell == null or row == null or label == null or arrow == null:
+		return
+	shell.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
+	label.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
+	row.add_theme_constant_override(&"separation", 1)
+	label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	arrow.icon = preload("res://assets/ui/caption/account-up.svg")
+	var size_label := func():
+		var fs := label.get_theme_font_size(&"font_size")
+		var font := label.get_theme_font(&"font")
+		var text_width := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		# The visual label hugs the chevron; its original click remains intact.
+		label.custom_minimum_size.x = clampf(ceilf(text_width) + 35.0, 68.0, 112.0)
+	size_label.call()
+	var api := main.get_node_or_null("ApiSettings")
+	if api != null and api.has_signal("personal_session_changed"):
+		api.personal_session_changed.connect(func(_state): size_label.call_deferred())
 
 static func _use_shared_wave(main: Control, sidebar: ColorRect) -> bool:
 	# Use the one fullscreen texture for both panes; a separately stretched
