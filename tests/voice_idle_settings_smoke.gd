@@ -21,7 +21,7 @@ func _run() -> void:
 	var packed := load("res://main.tscn") as PackedScene
 	var main := await _instantiate(packed, Vector2i(1280, 900))
 	var panel := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
-	if not await _real_click(main.find_child("SettingsButton", true, false), "Настройки"):
+	if not await _open_settings_from_account(main):
 		return
 	if not await _real_click(panel.popup.find_child("SettingsNav_voice", true, false), "Голос"):
 		return
