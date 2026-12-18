@@ -19,6 +19,13 @@ func _run() -> void:
 	root.add_child(main)
 	await process_frame
 	await process_frame
+	var sidebar_surface := main.find_child("Sidebar", true, false) as ColorRect
+	var sidebar_art := main.find_child("TrenvoqDesktopSidebar", true, false) as TextureRect
+	var chat_wave := main.find_child("TrenvoqDesktopBackground", true, false) as TextureRect
+	if not _check(sidebar_surface != null and sidebar_surface.color.a > 0.0
+		and sidebar_art != null and sidebar_art.visible and chat_wave != null,
+		"The default desktop must retain its separate sidebar art until preview is installed"):
+		return
 	if not _check(not root.borderless and Chrome.install(main), "Expected normal frame until preview is explicitly installed"):
 		return
 	await process_frame
@@ -30,15 +37,31 @@ func _run() -> void:
 	var side := main.find_child("TrenvoqSidebarLane", true, false) as Control
 	if not _check((DisplayServer.get_name() == "headless" or root.borderless) and group.get_child_count() == 3 and row.get_node("DesktopSidebarToggle").get_index() == 0, "One title row must contain the brand and controls"):
 		return
+	var zoom := group.get_node("PreviewCaptionZoom") as Button
+	if not _check(group.get_child(0).icon == Chrome.MINIMIZE_ICON and group.get_child(2).icon == Chrome.CLOSE_ICON
+		and zoom.icon == Chrome.MAXIMIZE_ICON and zoom.tooltip_text == "Развернуть",
+		"Three caption targets must use the supplied normal-state icons"):
+		return
+	Chrome._sync_maximize_icon(zoom, true)
+	if not _check(zoom.icon == Chrome.RESTORE_ICON and zoom.tooltip_text == "Восстановить размер окна"
+		and group.get_child_count() == 3 and zoom.get_index() == 1, "Restore must replace the middle icon, not add a target"):
+		return
+	Chrome._sync_maximize_icon(zoom, false)
 	for menu in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
 		var node := row.get_node_or_null(menu) as MenuButton
 		if not _check(node != null and node.get_theme_font("font").get_font_name().begins_with("Jura") and node.get_global_rect().position.y <= row.get_global_rect().position.y + 1.0, "Menu name/font/alignment missing " + menu):
 			return
 	if not _check(status.get_index() == group.get_index() - 1 and side.get_global_rect().position.y >= bar.get_global_rect().end.y and side.get_global_rect().position.y - bar.get_global_rect().end.y < 12.0, "Status or sidebar did not move into the expected layout"):
 		return
-	var sidebar_art := main.find_child("TrenvoqDesktopSidebar", true, false) as TextureRect
-	var interior := sidebar_art.texture as AtlasTexture if sidebar_art != null else null
-	if not _check(interior != null and interior.region.position.x > 0 and interior.region.end.x < interior.atlas.get_width(), "Sidebar should use only the original artwork interior"):
+	var chat_canvas := main.get_node("ChatCanvas") as ColorRect
+	var wave_texture := chat_wave.texture
+	var rail := side.get_node("TrenvoqSidebarIconRail") as PanelContainer
+	var rail_frame := rail.get_theme_stylebox(&"panel") as StyleBoxFlat
+	if not _check(not sidebar_art.visible and is_zero_approx(sidebar_surface.color.a)
+		and chat_wave.visible and chat_wave.get_parent() == chat_canvas
+		and chat_wave.get_global_rect() == main.get_global_rect()
+		and rail_frame != null and not rail_frame.draw_center,
+		"Preview panes must share the same fullscreen wave without an opaque sidebar/rail layer"):
 		return
 	var menu_center := (row.get_node("DesktopFileMenu") as Control).get_global_rect().get_center().y
 	var logo := side.find_child("TrenvoqWordmark", true, false) as TextureRect
@@ -55,6 +78,16 @@ func _run() -> void:
 	await process_frame
 	if not _check(logo.is_visible_in_tree(), "Reopening sidebar must restore its logo"):
 		return
+	root.size = Vector2i(890, 560)
+	await process_frame
+	await process_frame
+	if not _check(chat_wave.texture == wave_texture and chat_wave.get_global_rect() == main.get_global_rect()
+		and not sidebar_art.visible and is_zero_approx(sidebar_surface.color.a),
+		"Resize and sidebar toggles must not restore a separate wave segment"):
+		return
+	root.size = Vector2i(1050, 620)
+	await process_frame
+	await process_frame
 	var dir := OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR")
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
