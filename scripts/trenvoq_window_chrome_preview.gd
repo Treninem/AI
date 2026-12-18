@@ -121,8 +121,8 @@ static func install(main: Control) -> bool:
 		mode_badge.add_theme_constant_override(&"margin_bottom", 19)
 	var capsule_offset := main.find_child("WelcomeModeOffset", true, false) as MarginContainer
 	if capsule_offset != null:
-		capsule_offset.add_theme_constant_override(&"margin_top", -20)
-		capsule_offset.add_theme_constant_override(&"margin_bottom", 20)
+		capsule_offset.add_theme_constant_override(&"margin_top", -14)
+		capsule_offset.add_theme_constant_override(&"margin_bottom", 14)
 	var status := row.get_node_or_null("MainStatus") as Label
 	var status_gap := Control.new()
 	status_gap.name = "PreviewStatusTrailingGap"
