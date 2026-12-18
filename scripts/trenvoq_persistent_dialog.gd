@@ -20,13 +20,25 @@ static func create(parent: Node, title: String, preferred: Vector2i, style: Styl
 	dialog.add_child(background)
 	return dialog
 
-static func open(dialog: Window, parent_window: Window, preferred: Vector2i) -> void:
+static func open(dialog: Window, parent_window: Window, preferred: Vector2i, minimum_inside := Vector2i.ZERO, always_native := false) -> void:
 	if dialog is PopupPanel:
 		dialog.popup_centered()
 		return
+	if dialog.visible:
+		dialog.grab_focus()
+		return
 	var room := (parent_window.size - Vector2i(40, 40)).max(Vector2i.ONE)
-	dialog.size = preferred.min(room)
-	var offset := (parent_window.size - dialog.size) / 2
-	dialog.position = offset if parent_window.gui_embed_subwindows and not dialog.force_native else parent_window.position + offset
+	var too_small := room.x < minimum_inside.x or room.y < minimum_inside.y
+	dialog.force_native = always_native or (too_small and DisplayServer.get_name() != "headless")
+	var native_surface := dialog.force_native or not parent_window.gui_embed_subwindows
+	if native_surface and DisplayServer.get_name() != "headless":
+		var screen := DisplayServer.screen_get_usable_rect(parent_window.current_screen)
+		var screen_room := (screen.size - Vector2i(16, 16)).max(Vector2i.ONE)
+		dialog.size = preferred.max(minimum_inside).min(screen_room) if too_small else preferred.min(screen_room)
+		var origin := parent_window.position + (parent_window.size - dialog.size) / 2
+		dialog.position = origin.clamp(screen.position, screen.position + screen.size - dialog.size)
+	else:
+		dialog.size = preferred.min(room)
+		dialog.position = (parent_window.size - dialog.size) / 2
 	dialog.show()
 	dialog.grab_focus()

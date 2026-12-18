@@ -983,7 +983,7 @@ func show_api_settings() -> void:
 	if popup == null:
 		return
 	_refresh()
-	PersistentDialog.open(popup, get_window(), Vector2i(720, 680))
+	PersistentDialog.open(popup, get_window(), Vector2i(720, 680), Vector2i(660, 540))
 
 func _refresh() -> void:
 	if manager == null or popup == null:

@@ -174,7 +174,7 @@ func show_computer_panel() -> void:
 		return
 	_refresh_control_state()
 	_fit_popup()
-	PersistentDialog.open(popup, get_window(), popup.size)
+	PersistentDialog.open(popup, get_window(), popup.size, Vector2i(420, 400))
 	_refresh_health()
 
 func _fit_popup() -> void:

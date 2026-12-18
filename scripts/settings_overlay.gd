@@ -121,16 +121,10 @@ func show_settings(initial_page := "general") -> void:
 	if _is_mobile_layout():
 		popup.popup_centered()
 	else:
-		# A normal native window remains open when the user clicks the chat.
-		# Do not use PopupPanel here: it closes on outside input by design.
-		var centered_offset := (get_window().size - popup.size) / 2
-		# Native Windows use absolute screen coordinates. Embedded subwindows
-		# (editor/Linux visual CI) use parent-local coordinates; adding the OS
-		# window position there shifts the Settings surface outside a compact
-		# 960x640 viewport and clips its right/bottom edges.
-		popup.position = get_window().position + centered_offset if popup.force_native else centered_offset
-		popup.show()
-		popup.grab_focus()
+		# A compact chat must not trap the larger Settings UI in its tiny viewport.
+		var desktop_dialog := preload("res://scripts/trenvoq_persistent_dialog.gd")
+		desktop_dialog.open(popup, get_window(), popup.size, Vector2i(720, 560),
+			OS.get_name() == "Windows" and not OS.has_feature("editor"))
 	# Health probes can involve a slow local Core or file runtime. Paint the
 	# window first and refresh its status without blocking the opening action.
 	call_deferred("_sync_status")

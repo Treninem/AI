@@ -272,10 +272,11 @@ func _add_welcome_state() -> void:
 	center.add_child(title)
 
 	var subtitle := Label.new()
+	subtitle.name = "WelcomeSubtitle"
 	subtitle.text = "Чат, код, файлы и локальные инструменты — без лишних панелей."
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	subtitle.custom_minimum_size.x = minf(560.0, maxf(280.0, get_viewport_rect().size.x * 0.58))
+	subtitle.custom_minimum_size.x = DesktopLayout.welcome_subtitle_width(self, get_viewport_rect().size) if _uses_violet_desktop() else 280.0
 	subtitle.add_theme_font_size_override("font_size", 15)
 	subtitle.add_theme_color_override("font_color", MUTED)
 	center.add_child(subtitle)

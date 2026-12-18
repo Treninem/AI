@@ -23,6 +23,10 @@ const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_c
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
 const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
 
+const MIN_DESKTOP_WINDOW := Vector2i(420, 340)
+const AUTO_COLLAPSE_WIDTH := 860.0
+const SIDEBAR_PREFERENCE := &"trenvoq_sidebar_expanded"
+const SIDEBAR_PEEK := &"trenvoq_sidebar_peek"
 const SIDEBAR_RAIL_WIDTH := 36
 const SIDEBAR_COLLAPSED_LANE_WIDTH := 42
 const SIDEBAR_HEADER_GAP := 4
@@ -35,6 +39,7 @@ static func install(main: Control) -> HBoxContainer:
 	var body := main.find_child("RootLayout", false, false) as HBoxContainer
 	if body == null:
 		return null
+	_configure_desktop_window(main)
 	var shell := PanelContainer.new()
 	shell.name = "TrenvoqDesktopFrame"
 	shell.set_theme(THEME)
@@ -140,6 +145,20 @@ static func install(main: Control) -> HBoxContainer:
 	_fit_composer(main)
 	fit(main, main.get_viewport_rect().size)
 	return row
+
+static func _configure_desktop_window(main: Control) -> void:
+	var window := main.get_window()
+	if window != main.get_tree().root:
+		return
+	window.borderless = false
+	window.unresizable = false
+	window.wrap_controls = false
+	window.min_size = MIN_DESKTOP_WINDOW
+	# A fixed logical canvas scales the entire interface down rather than
+	# reflowing it. Use the actual window extent, keeping menu zoom separate.
+	if DisplayServer.get_name() != "headless":
+		window.content_scale_size = Vector2i.ZERO
+
 
 static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
 	var sidebar := body.get_node_or_null("Sidebar") as Control
@@ -263,16 +282,42 @@ static func _bind_rail_button(shortcut: Button, actual: Button) -> void:
 	)
 
 
+static func _is_narrow(main: Control) -> bool:
+	return main.get_viewport_rect().size.x < AUTO_COLLAPSE_WIDTH
+
+
 static func toggle_sidebar(main: Control, sidebar: Control) -> void:
-	sidebar.visible = not sidebar.visible
+	if _is_narrow(main):
+		# Narrow users may open an overlay temporarily for search/history.
+		# This must not overwrite their wide-layout preference.
+		main.set_meta(SIDEBAR_PEEK, not sidebar.visible)
+	else:
+		main.set_meta(SIDEBAR_PREFERENCE, not sidebar.visible)
+	fit(main, main.get_viewport_rect().size)
 	main.call_deferred("_on_viewport_resized")
 
 
 static func _occupied_sidebar_width(main: Control, viewport_width: float) -> int:
 	var sidebar := main.find_child("Sidebar", true, false) as Control
-	if sidebar != null and sidebar.visible:
+	if sidebar != null and sidebar.visible and viewport_width >= AUTO_COLLAPSE_WIDTH:
 		return _sidebar_width(viewport_width)
 	return SIDEBAR_COLLAPSED_LANE_WIDTH if main.find_child("TrenvoqSidebarLane", true, false) != null else 0
+
+
+static func _fit_sidebar_visibility(main: Control, viewport: Vector2) -> void:
+	var sidebar := main.find_child("Sidebar", true, false) as Control
+	if sidebar == null:
+		return
+	var narrow := viewport.x < AUTO_COLLAPSE_WIDTH
+	if not narrow:
+		main.set_meta(SIDEBAR_PEEK, false)
+	sidebar.visible = bool(main.get_meta(SIDEBAR_PEEK, false)) if narrow else bool(main.get_meta(SIDEBAR_PREFERENCE, true))
+	# Keep the rest of the window in its compact layout when history is opened.
+	sidebar.offset_right = 244 - SIDEBAR_COLLAPSED_LANE_WIDTH if narrow and sidebar.visible else 0
+	sidebar.z_index = 2 if narrow and sidebar.visible else 0
+	var toggle := main.find_child("DesktopSidebarToggle", true, false) as Control
+	if toggle != null:
+		toggle.z_index = 3 if narrow and sidebar.visible else 1
 
 
 static func _fit_sidebar_search(search: LineEdit) -> void:
@@ -434,6 +479,7 @@ static func put_status_last(row: HBoxContainer) -> void:
 		row.move_child(status, row.get_child_count() - 1)
 
 static func fit(main: Control, viewport: Vector2) -> void:
+	_fit_sidebar_visibility(main, viewport)
 	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
 	var side_width := _occupied_sidebar_width(main, viewport.x)
 	var compact := lane != null and side_width == SIDEBAR_COLLAPSED_LANE_WIDTH
@@ -441,9 +487,16 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		lane.custom_minimum_size.x = side_width
 	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer
 	if composer != null:
-		var padding := clampi(roundi(viewport.x * 0.013), 12, 24)
-		composer.add_theme_constant_override(&"margin_left", maxi(6, padding - 8) if compact else padding)
-		composer.add_theme_constant_override(&"margin_right", padding)
+		var main_width := viewport.x - 12.0 - side_width
+		var standard_pad := clampi(roundi(viewport.x * 0.013), 12, 24)
+		var center_pad := roundi((main_width - 1420.0) * 0.5)
+		var right_pad := maxi(standard_pad, center_pad)
+		var left_pad := maxi(maxi(6, standard_pad - 8), center_pad) if compact else right_pad
+		if compact and viewport.x < 600.0:
+			left_pad = 8
+			right_pad = 8
+		composer.add_theme_constant_override(&"margin_left", left_pad)
+		composer.add_theme_constant_override(&"margin_right", right_pad)
 		composer.add_theme_constant_override(&"margin_bottom", 12)
 		composer.add_theme_constant_override(&"margin_top", 6)
 	var left_actions := main.find_child("TrenvoqComposerLeftActions", true, false) as HBoxContainer
@@ -455,7 +508,8 @@ static func fit(main: Control, viewport: Vector2) -> void:
 	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
 	if messages != null:
 		var main_width := viewport.x - side_width
-		var insets := Vector2i(maxi(18, roundi(main_width * 0.047)), maxi(18, roundi(main_width * 0.051)))
+		var pad := maxi(maxi(12, roundi(main_width * 0.049)), roundi((main_width - 1180.0) * 0.5))
+		var insets := Vector2i(pad, pad)
 		messages.add_theme_constant_override(&"margin_left", insets.x)
 		messages.add_theme_constant_override(&"margin_right", insets.y)
 		var thinking := main.find_child("DesktopThinkingMargin", true, false) as MarginContainer
@@ -463,9 +517,31 @@ static func fit(main: Control, viewport: Vector2) -> void:
 			thinking.add_theme_constant_override(&"margin_left", insets.x + 8)
 		messages.add_theme_constant_override(&"margin_top", 8)
 		messages.add_theme_constant_override(&"margin_bottom", 15)
+	var welcome := main.find_child("WelcomeState", true, false) as Control
+	if welcome != null:
+		welcome.custom_minimum_size.y = minf(viewport.y * 0.46, 540.0)
+	var subtitle := main.find_child("WelcomeSubtitle", true, false) as Label
+	if subtitle != null:
+		subtitle.custom_minimum_size.x = welcome_subtitle_width(main, viewport)
 	var bar := main.find_child("TrenvoqTitleBar", true, false) as PanelContainer
 	if bar != null:
 		bar.custom_minimum_size.y = clampi(roundi(viewport.y * 0.0531), 42, 52)
+	var tiny := viewport.x < 600.0
+	var wordmark := main.find_child("TrenvoqWordmark", true, false) as TextureRect
+	if wordmark != null:
+		wordmark.custom_minimum_size.x = 76 if tiny else 188
+	var title_row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
+	if title_row != null:
+		title_row.add_theme_constant_override(&"separation", 3 if tiny else 12)
+		var status := title_row.get_node_or_null("MainStatus") as Label
+		if status != null:
+			status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			status.visible = not tiny
+
+static func welcome_subtitle_width(main: Control, viewport: Vector2) -> float:
+	var room := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x) - 60.0
+	return maxf(0.0, minf(room, minf(560.0, viewport.x * 0.58)))
+
 
 static func _sidebar_width(viewport_width: float) -> int:
 	return clampi(roundi(viewport_width * 0.188) - 5, 176, 316)
@@ -739,6 +815,12 @@ static func _install_composer_hints(entry: TextEdit) -> void:
 			entry.placeholder_text = ""
 			timer.stop()
 			return
+		if entry.size.x > 0.0 and entry.size.x < 200.0:
+			# Keep the hint on one line rather than drawing a second line's
+			# scrollbar in the minimum-size composer.
+			entry.placeholder_text = "Сообщение…"
+			timer.stop()
+			return
 		entry.placeholder_text = COMPOSER_HINTS[int(timer.get_meta(&"hint_index"))]
 		if timer.is_stopped():
 			timer.start()
@@ -750,6 +832,7 @@ static func _install_composer_hints(entry: TextEdit) -> void:
 	entry.text_changed.connect(refresh)
 	entry.text_set.connect(refresh)
 	entry.visibility_changed.connect(refresh)
+	entry.resized.connect(refresh, CONNECT_DEFERRED)
 	refresh.call()
 
 

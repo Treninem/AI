@@ -59,9 +59,8 @@ func show_work() -> void:
 		return
 	_refresh_projects()
 	_fit_popup()
-	popup.position = (get_window().size - popup.size) / 2
-	popup.show()
-	popup.grab_focus()
+	var desktop_dialog := preload("res://scripts/trenvoq_persistent_dialog.gd")
+	desktop_dialog.open(popup, get_window(), popup.size, Vector2i(720, 560))
 
 func _fit_popup() -> void:
 	var viewport := get_viewport().get_visible_rect().size

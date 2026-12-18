@@ -7,7 +7,6 @@ const BUTTON_COLOR_STATES := [&"font_color", &"font_hover_color"]
 
 const FINAL_BACKGROUND: Texture2D = preload("res://assets/ui/aurora_background_final.svg")
 
-const MIN_WINDOW := Vector2i(960, 640)
 const SIDEBAR_WIDE := 286.0
 const SIDEBAR_COMPACT := 228.0
 
@@ -21,8 +20,6 @@ func _ready() -> void:
 	_root = get_parent() as Control
 	if _root == null:
 		return
-	if OS.get_name() != "Android" and not _mobile_preview():
-		get_window().min_size = MIN_WINDOW
 	if not get_viewport().size_changed.is_connected(_apply_responsive_layout):
 		get_viewport().size_changed.connect(_apply_responsive_layout)
 	call_deferred("_apply_after_build")
