@@ -374,9 +374,11 @@ func _build_desktop_navigation(root: VBoxContainer) -> void:
 	nav_column.add_child(navigation_scroll)
 	var nav_content := VBoxContainer.new()
 	nav_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nav_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	navigation_scroll.add_child(nav_content)
 	var nav := VBoxContainer.new()
 	nav.name = "SettingsNavigation"
+	nav.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	nav.add_theme_constant_override("separation", 3)
 	nav_content.add_child(nav)
 	_settings_search_nav = nav
@@ -385,6 +387,14 @@ func _build_desktop_navigation(root: VBoxContainer) -> void:
 	_settings_search_results.hide()
 	nav_content.add_child(_settings_search_results)
 	_build_nav_buttons(nav)
+	var developer := nav.get_node_or_null("SettingsNav_developer")
+	if developer != null:
+		var spring := Control.new()
+		spring.name = "SettingsDeveloperSpacer"
+		spring.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		spring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		nav.add_child(spring)
+		nav.move_child(spring, developer.get_index())
 
 	page_stack = TabContainer.new()
 	page_stack.name = "SettingsPages"
@@ -451,18 +461,19 @@ func _add_nav_button(parent: Container, key: String, text: String) -> void:
 	parent.add_child(button)
 	var developer := parent.get_node_or_null("SettingsNav_developer")
 	if key != "developer" and developer != null:
-		parent.move_child(button, developer.get_index())
+		var spacer := parent.get_node_or_null("SettingsDeveloperSpacer")
+		parent.move_child(button, spacer.get_index() if spacer != null else developer.get_index())
 	nav_buttons.append(button)
 	nav_keys.append(key)
 	_style_nav_button(button, false)
 
 func _style_nav_button(button: Button, selected: bool) -> void:
-	var fill := Color("#a76af53d") if selected else Color.TRANSPARENT
+	var fill := Color("#a76af524") if selected else Color.TRANSPARENT
 	button.add_theme_stylebox_override("normal", _desktop_nav_style(fill))
 	button.add_theme_stylebox_override("hover", _desktop_nav_style(fill))
-	button.add_theme_stylebox_override("pressed", _desktop_nav_style(Color("#a76af34a")))
+	button.add_theme_stylebox_override("pressed", _desktop_nav_style(Color("#a76af334")))
 	var keyboard_focus := _desktop_nav_style(Color.TRANSPARENT)
-	keyboard_focus.bg_color = Color("#a76af525")
+	keyboard_focus.bg_color = Color("#a76af518")
 	button.add_theme_stylebox_override("focus", keyboard_focus)
 	var label_color := WHITE if selected else Color("#ded2ecdc")
 	var icon_color := Color.WHITE if selected else Color(1.0, 1.0, 1.0, 0.74)

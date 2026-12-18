@@ -38,6 +38,10 @@ func _run() -> void:
 		_expect(now == before_windows, "Settings must not add native window")
 		var nav := popup.find_child("SettingsNav_general", true, false) as Button
 		_expect(nav != null and nav.icon != null and nav.custom_minimum_size.y == 31, "Compact navigation with icon is missing")
+		var developer := popup.find_child("SettingsNav_developer", true, false) as Button
+		var spacer := popup.find_child("SettingsDeveloperSpacer", true, false) as Control
+		if viewport_width >= 1280:
+			_expect(developer != null and spacer != null and spacer.size.y > 32.0, "Developer entry did not settle at the bottom")
 		var voice_tab := popup.find_child("SettingsNav_voice", true, false) as Button
 		if nav != null and voice_tab != null:
 			var idle := voice_tab.get_theme_stylebox("normal") as StyleBoxFlat

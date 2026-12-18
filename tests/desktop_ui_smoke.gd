@@ -414,10 +414,12 @@ func _verify_settings_navigation(main: Control) -> bool:
 	var panel := settings.popup.find_child("SettingsNavigationPanel", true, false) as Control
 	var developer := nav.get_node("SettingsNav_developer") as Button
 	var account := nav.get_node("SettingsNav_account") as Button
-	if panel.custom_minimum_size.x != 212.0 or developer.get_index() != nav.get_child_count() - 1 or account.get_index() != developer.get_index() - 1:
+	if panel.custom_minimum_size.x != 212.0 or developer.get_index() != nav.get_child_count() - 1 or account.get_index() != developer.get_index() - 2 or nav.get_child(developer.get_index() - 1).name != &"SettingsDeveloperSpacer":
 		_fail("Desktop settings width or Account/Developer order regressed", 91)
 		return false
 	for child in nav.get_children():
+		if not child is Button:
+			continue
 		var button := child as Button
 		if button.size.y < 31.0 or button.size.y > 36.0 or not is_equal_approx(button.size.x, nav.size.x) or button.size.x < button.get_combined_minimum_size().x or button.alignment != HORIZONTAL_ALIGNMENT_LEFT:
 			_fail("Desktop settings nav row clipped or geometry regressed: " + button.name, 92)
