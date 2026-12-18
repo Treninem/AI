@@ -10576,3 +10576,19 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - ACCEPTANCE_GATES: reproduce real scorer differences on isolated non-private data, recover exact ordered results, verify source remains unchanged and quantify disk/latency; never enable live use here.
 - CHECKPOINT COMPLETE (offline experiment; owned paths released): the original trigram shortlist missed Greek final sigma and Turkish dotted capital I in 4 of 42 ordered comparisons (21 queries × limits 1 and 6) through Godot 4.7.1. In v2, uncertain rows are retained and unsupported queries use the scan; 42/42 matched with source bytes unchanged. Two Python regressions passed. Stale and damaged indexes still fall back. The live app was not modified.
 - On 30,000 synthetic rows, selective Python median 1.72–2.13 ms vs. 226.61–268.17 ms; a broad query was slower at 304.73 vs. 239.48 ms. The 35,239,889-byte JSONL needed a 19,030,016-byte sidecar (54% extra space); sparse public sample needed 102,400 bytes for 47,014 bytes of input. The Python timing is not app latency. Next: bound broad matching cost on a copy, then test whole retrieval, memory and storage on Windows before enabling anything. No weights or user profiles touched.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-UPDATE-RESTART-ROLLBACK
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL for a future signed stable Windows auto-update; not needed to download the already verified preview
+- ROADMAP_SECTION: Windows upgrade/rollback and exact-SHA package acceptance
+- ADR_REFS: none (retain release trust boundary and existing swap)
+- STARTING_HEAD: 7040b120efb3eff7c7b1f6deede3f644c8ce2a1e
+- INTENDED_BUMP: D, deferred until full release acceptance
+- OWNED_PATHS: update/windows_updater.ps1, tests/windows_update_restart_native_smoke.ps1, .github/workflows/windows-package-ci.yml (only isolated fixture hook)
+- DEPENDENCIES: existing expected-hash validation, app parent exit, backup and startup health handshake
+- NON_BLOCKERS: no public release, no production key, no owner Windows profile
+- ACCEPTANCE_GATES: demonstrate old folder recovery after native Windows new-process launch failure and after missing health; healthy replacement succeeds; keep content outside synthetic install untouched. Accept anything not run under Windows only as preparatory evidence.
+- Prior candidate [557f4e0 Windows Package CI](https://github.com/Treninem/AI/actions/runs/50216806970) passed installed-app startup, voice/services fixtures, historical installer bridges and SHA-256 generation; the Windows preview delivered to the owner is not a signed stable update. The later [7040b12 package run](https://github.com/Treninem/AI/actions/runs/50227817296) also passed. Neither exercised the native ZIP updater after a failed restart.
+- Identified a missing rollback route: if process launch threw after the directory swap, the old helper only restored a backup when the install path was absent. The native helper now uses one rollback path for unable-to-launch and missing health, stages the failed tree until the old tree is restored, restarts the previous executable, and passes a quoted health filename to a native EXE when it contains spaces.
+- Added exact-SHA Windows CI coverage with a private temporary install, known local ZIP digests, paths with spaces, a stale-marker fixture, and healthy, missing-health and invalid-executable cases. No public/test release keys and no stable feed mutation. Verified PowerShell 7.4.13 parser on Linux and clean diff; native CI is pending. This tests the real native swap/helper with miniature executable fixtures, not a released signed download, a full app standby handshake, or an owner-profile migration. Owned paths released for independent work; claim awaits native evidence.

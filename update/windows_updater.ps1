@@ -196,27 +196,42 @@ try {
         throw
     }
 
-    if (-not (Test-Path -LiteralPath $newExe)) { throw 'Updated executable disappeared after switch' }
-    Write-UpdateLog 'Launching updated AuroraFox for health confirmation'
-    $newProcess = Start-AuroraProcess -Executable $newExe -Arguments @('--', '--aurora-update-health', $HealthFile) -PassThru
+    $newProcess = $null
+    try {
+        if (-not (Test-Path -LiteralPath $newExe -PathType Leaf)) { throw 'Updated executable disappeared after switch' }
+        Write-UpdateLog 'Launching updated AuroraFox for health confirmation'
+        $healthArgument = $HealthFile
+        # Start-Process joins an argument array on Windows. The native executable
+        # needs explicit quotes for a file path containing whitespace; the .cmd
+        # fixture path is quoted by Start-AuroraProcess itself.
+        if ([IO.Path]::GetExtension($newExe).ToLowerInvariant() -notin @('.cmd', '.bat') -and $HealthFile -match '\s') {
+            $healthArgument = '"' + $HealthFile + '"'
+        }
+        $newProcess = Start-AuroraProcess -Executable $newExe -Arguments @('--', '--aurora-update-health', $healthArgument) -PassThru
 
-    $deadline = (Get-Date).AddSeconds(45)
-    $healthy = $false
-    while ((Get-Date) -lt $deadline) {
-        if (Test-Path -LiteralPath $HealthFile) { $healthy = $true; break }
-        if ($newProcess -and $newProcess.HasExited) { break }
-        Start-Sleep -Milliseconds 350
-    }
-
-    if (-not $healthy) {
-        Write-UpdateLog 'Health check failed, rolling back'
+        $deadline = (Get-Date).AddSeconds(45)
+        $healthy = $false
+        while ((Get-Date) -lt $deadline) {
+            if (Test-Path -LiteralPath $HealthFile -PathType Leaf) { $healthy = $true; break }
+            if ($newProcess -and $newProcess.HasExited) { break }
+            Start-Sleep -Milliseconds 350
+        }
+        if (-not $healthy) { throw 'Updated AuroraFox did not pass startup health check' }
+    } catch {
+        $startupError = $_.Exception.Message
+        Write-UpdateLog "Startup failed, rolling back: $startupError"
         try { if ($newProcess -and -not $newProcess.HasExited) { Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue } } catch {}
-        Start-Sleep -Milliseconds 500
-        if (Test-Path -LiteralPath $InstallDir) { Remove-Item -LiteralPath $InstallDir -Recurse -Force }
-        Move-Item -LiteralPath $backup -Destination $InstallDir
+        Stop-AuroraRuntimeProcesses -Root $InstallDir
+
+        # Do not destroy the failed tree until the old tree is back in place.
+        # If either move fails, the backup remains intact for offline recovery.
+        if (Test-Path -LiteralPath $InstallDir) {
+            Move-Item -LiteralPath $InstallDir -Destination $staging -ErrorAction Stop
+        }
+        Move-Item -LiteralPath $backup -Destination $InstallDir -ErrorAction Stop
         $oldExe = Join-Path $InstallDir $ExeName
-        if (Test-Path -LiteralPath $oldExe) { Start-AuroraProcess -Executable $oldExe | Out-Null }
-        throw 'Updated AuroraFox did not pass startup health check; rollback completed'
+        if (Test-Path -LiteralPath $oldExe -PathType Leaf) { Start-AuroraProcess -Executable $oldExe | Out-Null }
+        throw "Updated AuroraFox startup failed; rollback completed: $startupError"
     }
 
     Write-UpdateLog 'Update health check passed'

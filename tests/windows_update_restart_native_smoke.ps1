@@ -1,0 +1,160 @@
+param(
+    [string]$UpdaterPath = (Join-Path $PSScriptRoot '..\update\windows_updater.ps1')
+)
+
+$ErrorActionPreference = 'Stop'
+if ($env:OS -ne 'Windows_NT') { throw 'This smoke requires native Windows.' }
+$updater = (Resolve-Path -LiteralPath $UpdaterPath).Path
+$csc = @(
+    (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
+    (Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319\csc.exe')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $csc) { throw 'Windows .NET Framework C# compiler not found.' }
+$powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$root = Join-Path ([IO.Path]::GetTempPath()) "TRENVOQ updater smoke $([Guid]::NewGuid().ToString('N'))"
+$null = New-Item -ItemType Directory -Path $root
+$previousReceipt = $env:TRENVOQ_CI_OLD_RESTART_RECEIPT
+$previousCandidateReceipt = $env:TRENVOQ_CI_CANDIDATE_RECEIPT
+
+function Assert-True([bool]$Condition, [string]$Message) {
+    if (-not $Condition) { throw $Message }
+}
+
+function Quote-Single([string]$Value) {
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+function Wait-Receipt([string]$Path) {
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        if ([IO.File]::Exists($Path) -and [IO.File]::ReadAllText($Path) -eq 'old-restarted') { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    return $false
+}
+
+function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replacement) {
+    $caseDir = Join-Path $root $Case
+    $install = Join-Path $caseDir 'installed program'
+    $stagingInput = Join-Path $caseDir 'zip content'
+    $profile = Join-Path $caseDir 'isolated profile'
+    $runtime = Join-Path $install 'voice\models'
+    foreach ($directory in @($stagingInput, $profile, $runtime)) {
+        $null = New-Item -ItemType Directory -Force -Path $directory
+    }
+    $settings = Join-Path $profile 'settings fixture.json'
+    $health = Join-Path $profile 'expected health.ok'
+    $receipt = Join-Path $profile 'old restart.ok'
+    $candidateReceipt = Join-Path $profile 'candidate started.ok'
+    $runtimeMarker = Join-Path $runtime 'fixture.bin'
+    $exe = Join-Path $install 'AuroraFox.exe'
+    $package = Join-Path $caseDir 'next package.zip'
+    [IO.File]::WriteAllText($settings, '{"standby":true,"fixture":"unchanged"}')
+    [IO.File]::WriteAllText($runtimeMarker, 'locally-preserved')
+    [IO.File]::WriteAllText($health, 'stale marker must not count')
+    $settingsSha = (Get-FileHash -LiteralPath $settings -Algorithm SHA256).Hash
+    $runtimeSha = (Get-FileHash -LiteralPath $runtimeMarker -Algorithm SHA256).Hash
+    Copy-Item -LiteralPath $OldExe -Destination $exe
+    $oldSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $candidate = Join-Path $stagingInput 'AuroraFox.exe'
+    if ($Replacement) {
+        Copy-Item -LiteralPath $Replacement -Destination $candidate
+    } else {
+        # Regular file, included in a valid ZIP with the correct digest; Windows
+        # must refuse to start it, rather than a preflight rejecting the package.
+        [IO.File]::WriteAllText($candidate, 'not a native executable')
+    }
+    $newSha = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
+    Compress-Archive -LiteralPath $candidate -DestinationPath $package
+    $packageSha = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
+    $env:TRENVOQ_CI_OLD_RESTART_RECEIPT = $receipt
+    $env:TRENVOQ_CI_CANDIDATE_RECEIPT = $candidateReceipt
+
+    $parent = Start-Process -FilePath $exe -ArgumentList '--fixture-parent' -WorkingDirectory $install -WindowStyle Hidden -PassThru
+    $helper = $null
+    try {
+        $command = "& $(Quote-Single $updater) -Package $(Quote-Single $package) -InstallDir $(Quote-Single $install) -ParentPid $($parent.Id) -ExeName 'AuroraFox.exe' -ExpectedSha256 '$packageSha' -HealthFile $(Quote-Single $health); exit `$LASTEXITCODE"
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        $helper = Start-Process -FilePath $powerShell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded" -WorkingDirectory $install -WindowStyle Hidden -PassThru
+        if (-not $helper.WaitForExit(120000)) { throw "$Case updater helper timed out." }
+        $exitCode = $helper.ExitCode
+        $log = [IO.File]::ReadAllText((Join-Path $profile 'windows_updater.log'))
+        Write-Host "WINDOWS_UPDATE_NATIVE_RESULT case=$Case helper_exit=$exitCode"
+        Assert-True ($log.Contains('Switching application directories')) "$Case failed before testing the switch."
+        Assert-True ($log.Contains('Launching updated AuroraFox for health confirmation')) "$Case did not attempt candidate restart."
+        Assert-True ((Get-FileHash -LiteralPath $settings -Algorithm SHA256).Hash -eq $settingsSha) "$Case altered settings."
+        if ($Case -eq 'success') {
+            Assert-True ($exitCode -eq 0) 'Successful update did not return zero.'
+            Assert-True ([IO.File]::Exists($health)) 'Candidate did not write the expected spaced health path.'
+            Assert-True ([IO.File]::ReadAllText($health) -eq 'ok fixture-candidate') 'Candidate marker payload mismatch.'
+            Assert-True ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $newSha) 'Success did not keep the new executable.'
+            Assert-True (-not [IO.File]::Exists($package)) 'Successful update did not clean package.'
+            Assert-True (-not [IO.File]::Exists($receipt)) 'Old executable unexpectedly relaunched on success.'
+        } else {
+            Assert-True ($exitCode -eq 1) "$Case helper should report rollback with exit 1."
+            Assert-True ($log.Contains('rollback completed')) "$Case missed the rollback completion message."
+            Assert-True ([IO.File]::Exists($candidateReceipt) -eq ($Case -eq 'missing health')) "$Case did not exercise the expected child launch boundary."
+            Assert-True (-not [IO.File]::Exists($health)) "$Case unexpectedly accepted health."
+            Assert-True ([IO.File]::Exists($package)) "$Case did not retain the downloaded package."
+            Assert-True ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -eq $packageSha) "$Case changed package bytes."
+            Assert-True (Wait-Receipt $receipt) "$Case did not relaunch the old executable."
+            Assert-True ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $oldSha) "$Case did not restore the old executable."
+        }
+        Assert-True ((Get-FileHash -LiteralPath $runtimeMarker -Algorithm SHA256).Hash -eq $runtimeSha) "$Case did not preserve local runtime files."
+        Assert-True (@(Get-ChildItem -LiteralPath $caseDir -Force | Where-Object { $_.Name -like 'installed program.__*' }).Count -eq 0) "$Case left a staging or backup directory."
+    } finally {
+        foreach ($process in @($helper, $parent)) {
+            if ($null -ne $process) {
+                if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+                $process.Dispose()
+            }
+        }
+    }
+}
+
+try {
+    $source = Join-Path $root 'UpdateFixture.cs'
+    @'
+using System;
+using System.IO;
+using System.Threading;
+static class UpdateFixture {
+    public static int Main(string[] args) {
+#if OLD
+        if (args.Length == 1 && args[0] == "--fixture-parent") {
+            Thread.Sleep(1800);
+            return 0;
+        }
+        var receipt = Environment.GetEnvironmentVariable("TRENVOQ_CI_OLD_RESTART_RECEIPT");
+        if (String.IsNullOrEmpty(receipt)) return 4;
+        File.WriteAllText(receipt, "old-restarted");
+        return 0;
+#elif NOHEALTH
+        var ran = Environment.GetEnvironmentVariable("TRENVOQ_CI_CANDIDATE_RECEIPT");
+        if (String.IsNullOrEmpty(ran)) return 4;
+        File.WriteAllText(ran, "candidate-started");
+        return 9;
+#else
+        if (args.Length != 3 || args[0] != "--" || args[1] != "--aurora-update-health") return 3;
+        File.WriteAllText(args[2], "ok fixture-candidate");
+        return 0;
+#endif
+    }
+}
+'@ | Set-Content -LiteralPath $source -Encoding UTF8
+    $binaries = @{}
+    foreach ($variant in @('OLD', 'HEALTHY', 'NOHEALTH')) {
+        $binary = Join-Path $root "$variant.exe"
+        & $csc '/nologo' '/target:exe' "/define:$variant" "/out:$binary" $source
+        if ($LASTEXITCODE -ne 0) { throw "C# fixture compilation failed for $variant." }
+        $binaries[$variant] = $binary
+    }
+    Invoke-NativeUpdateCase 'success' $binaries.OLD $binaries.HEALTHY
+    Invoke-NativeUpdateCase 'missing health' $binaries.OLD $binaries.NOHEALTH
+    Invoke-NativeUpdateCase 'launch exception' $binaries.OLD ''
+    Write-Host 'TRENVOQ_WINDOWS_NATIVE_UPDATER_OK success=true missing_health=true launch_exception=true settings=true payload_retained=true'
+} finally {
+    $env:TRENVOQ_CI_OLD_RESTART_RECEIPT = $previousReceipt
+    $env:TRENVOQ_CI_CANDIDATE_RECEIPT = $previousCandidateReceipt
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}

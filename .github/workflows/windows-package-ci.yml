@@ -21,6 +21,7 @@ on:
       - 'tests/windows_v12_bridge_smoke.ps1'
       - 'tests/windows_v13_bridge_smoke.ps1'
       - 'tests/windows_bounded_process*.ps1'
+      - 'tests/windows_update_restart_native_smoke.ps1'
       - 'tests/windows_installed_voice_smoke.ps1'
       - 'tests/windows_installed_local_services_smoke.ps1'
       - 'tests/windows_installed_knowledge_pack_smoke.ps1'
@@ -45,6 +46,7 @@ on:
       - 'tests/windows_v12_bridge_smoke.ps1'
       - 'tests/windows_v13_bridge_smoke.ps1'
       - 'tests/windows_bounded_process*.ps1'
+      - 'tests/windows_update_restart_native_smoke.ps1'
       - 'tests/windows_installed_voice_smoke.ps1'
       - 'tests/windows_installed_local_services_smoke.ps1'
       - 'tests/windows_installed_knowledge_pack_smoke.ps1'
@@ -80,6 +82,10 @@ jobs:
         shell: pwsh
         run: .\tests\windows_bounded_process_smoke.ps1
 
+      - name: Exercise update restart and rollback on Windows
+        shell: pwsh
+        run: .\tests\windows_update_restart_native_smoke.ps1
+
   package-windows:
     needs: process-contract
     runs-on: windows-latest
@@ -110,6 +116,8 @@ jobs:
             '.\tests\windows_v13_bridge_smoke.ps1',
             '.\tests\windows_bounded_process.ps1',
             '.\tests\windows_bounded_process_smoke.ps1',
+            '.\tests\windows_update_restart_native_smoke.ps1',
+            '.\update\windows_updater.ps1',
             '.\tests\windows_installed_voice_smoke.ps1',
             '.\tests\windows_installed_local_services_smoke.ps1',
             '.\tests\windows_installed_knowledge_pack_smoke.ps1'
