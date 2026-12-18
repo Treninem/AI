@@ -1317,6 +1317,7 @@ func _install_desktop_thinking() -> void:
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(arrow)
 	var details := _activity_text()
+	details.name = "DesktopThinkingDetails"
 	var details_inset := MarginContainer.new()
 	details_inset.add_theme_constant_override(&"margin_left", 40)
 	details_inset.add_child(details)
@@ -1330,7 +1331,7 @@ func _install_desktop_thinking() -> void:
 		activity.self_modulate = Color.WHITE
 	var refresh := func():
 		var has_steps := not _composer_activity_steps.is_empty()
-		var next := str(_composer_activity_steps.back()) if has_steps else "Думаю…"
+		var next := "Ход работы" if has_steps else "Думаю…"
 		if activity.text != next or pulse.is_empty():
 			stop_pulse.call()
 			activity.text = next
@@ -1345,7 +1346,7 @@ func _install_desktop_thinking() -> void:
 		var activity_font := activity.get_theme_font(&"font")
 		var activity_px := activity.get_theme_font_size(&"font_size")
 		activity.custom_minimum_size.x = minf(290.0, ceilf(activity_font.get_string_size(activity.text, HORIZONTAL_ALIGNMENT_LEFT, -1, activity_px).x) + 2.0)
-		activity.tooltip_text = activity.text if has_steps else ""
+		activity.tooltip_text = ""
 		arrow.visible = has_steps
 		if has_steps:
 			arrow.text = "⌄" if details_inset.visible else "›"

@@ -109,14 +109,14 @@ func _run() -> void:
 		push_error("A completed answer must have no activity row, even when it contains a recorded step.")
 		quit(1)
 		return
-	if not line.visible or line.text != "Открываю сайт: example.org" or not disclosure.is_visible_in_tree() or disclosure.text != "›" or dots.text.is_empty() or not rows.is_ancestor_of(disclosure):
+	if not line.visible or line.text != "Ход работы" or not disclosure.is_visible_in_tree() or disclosure.text != "›" or dots.text.is_empty() or not rows.is_ancestor_of(disclosure):
 
 		push_error("Tracked website must replace status, not dots")
 		quit(1)
 		return
 	for frame in 3:
 		await process_frame
-	if line.get_global_rect().position.x <= dots.get_global_rect().end.x or absf(line.get_global_rect().get_center().y - dots.get_global_rect().get_center().y) > 2.0 or line.get_global_rect().size.x < 130.0:
+	if line.get_global_rect().position.x <= dots.get_global_rect().end.x or absf(line.get_global_rect().get_center().y - dots.get_global_rect().get_center().y) > 2.0 or line.get_global_rect().size.x < 55.0:
 		push_error("Live action belongs immediately right of the dots on the same row.")
 		quit(1)
 		return
@@ -126,7 +126,25 @@ func _run() -> void:
 		if root.get_texture().get_image().save_png(folder.path_join("TRENVOQ-ход-работы.png")) != OK:
 			quit(1)
 			return
-	if not motion.is_empty() and not await _capture_motion(motion, 10, 15):
+	var details := main.find_child("DesktopThinkingDetails", true, false) as Label
+	if details == null or details.is_visible_in_tree() or details.text != "Открываю сайт: example.org":
+		push_error("Collapsed progress must hide the actual step.")
+		quit(1)
+		return
+	if not motion.is_empty() and not await _capture_motion(motion, 10, 7):
+		quit(1)
+		return
+	disclosure.pressed.emit()
+	if not details.is_visible_in_tree() or disclosure.text != "⌄":
+		push_error("Clicking the arrow must reveal the real step.")
+		quit(1)
+		return
+	if not folder.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if root.get_texture().get_image().save_png(folder.path_join("TRENVOQ-шаги-раскрыты.png")) != OK:
+			quit(1)
+			return
+	if not motion.is_empty() and not await _capture_motion(motion, 17, 8):
 		quit(1)
 		return
 	main.emit_signal("ai_working_finished")
