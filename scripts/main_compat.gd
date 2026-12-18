@@ -895,9 +895,6 @@ func _add_message_card(message: Dictionary) -> void:
 				content.add_theme_font_size_override(&"normal_font_size", 14)
 				content.add_theme_color_override(&"default_color", Color("#f5efff"))
 			if str(message.get("role", "assistant")) == "assistant":
-				var steps: Array = message.get("metadata", {}).get("composer_activity", [])
-				if not steps.is_empty():
-					_add_desktop_activity(body_for_card(card), steps)
 				_add_desktop_message_actions(row, card, message)
 			elif content != null:
 				_add_desktop_user_tools(row, message)
@@ -1259,9 +1256,6 @@ func _stage_desktop_forward(source_chat_id: String, destination: String, source_
 	_set_desktop_reply(source_text)
 	input.grab_focus()
 
-func body_for_card(card: PanelContainer) -> VBoxContainer:
-	return card.get_child(0).get_child(0) as VBoxContainer
-
 func _activity_disclosure(node_name: String) -> Button:
 	var arrow := Button.new()
 	arrow.name = node_name
@@ -1280,21 +1274,6 @@ func _activity_text() -> Label:
 	label.add_theme_font_size_override(&"font_size", 12)
 	label.add_theme_color_override(&"font_color", Color("#d9cfe9"))
 	return label
-
-func _add_desktop_activity(parent: VBoxContainer, steps: Array) -> void:
-	var arrow := _activity_disclosure("DesktopActivityDisclosure")
-	arrow.text = "Ход работы ›"
-	arrow.accessibility_name = "Раскрыть ход работы"
-	parent.add_child(arrow)
-	var details := _activity_text()
-	details.text = "\n".join(steps)
-	parent.add_child(details)
-	details.hide()
-	arrow.pressed.connect(func():
-		details.visible = not details.visible
-		arrow.text = "Ход работы ⌄" if details.visible else "Ход работы ›"
-		arrow.accessibility_name = "Свернуть ход работы" if details.visible else "Раскрыть ход работы"
-	)
 
 var _desktop_thinking_block: VBoxContainer
 

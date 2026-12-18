@@ -105,9 +105,8 @@ func _run() -> void:
 		return
 	main.call("_record_web_activity", "example.org")
 	var disclosure := main.find_child("DesktopThinkingDisclosure", true, false) as Button
-	var completed := main.find_child("DesktopActivityDisclosure", true, false) as Button
-	if completed == null or completed is CheckButton or completed.text != "Ход работы ›" or completed.get_parent() != ai.get_parent() or completed.get_index() <= ai.get_index():
-		push_error("Finished activity must be a plain disclosure, not a settings switch.")
+	if main.find_child("DesktopActivityDisclosure", true, false) != null:
+		push_error("A completed answer must have no activity row, even when it contains a recorded step.")
 		quit(1)
 		return
 	if not line.visible or line.text != "Открываю сайт: example.org" or not disclosure.is_visible_in_tree() or disclosure.text != "›" or dots.text.is_empty() or not rows.is_ancestor_of(disclosure):
@@ -138,6 +137,10 @@ func _run() -> void:
 	if not motion.is_empty():
 		chats.add_message("assistant", "Тестовый шаг завершён.", [], {"composer_activity": ["Открываю сайт: example.org"]})
 		main.call("_render_active_chat")
+		if main.find_child("DesktopActivityDisclosure", true, false) != null or line.is_visible_in_tree():
+			push_error("No activity indicator may remain after the final answer is rendered.")
+			quit(1)
+			return
 		if not await _capture_motion(motion, 25, 7):
 			quit(1)
 			return
