@@ -41,6 +41,34 @@ func _outside_keeps_open(window: Window, size: Vector2i, label: String) -> bool:
 	print("TRENVOQ_OUTSIDE_CLICK_PERSISTS %s %dx%d" % [label, size.x, size.y])
 	return true
 
+func _settings_blank_keeps_open(window: Window, size: Vector2i) -> bool:
+	var bounds := Rect2i(window.position, window.size)
+	if not window.is_embedded() or bounds != Rect2i(root.get_visible_rect()):
+		return _fail("Settings must fill the embedded application viewport", 30)
+	var content := window.find_child("SettingsRoot", true, false) as Control
+	var margin := content.get_parent() as MarginContainer if content != null else null
+	if margin == null:
+		return _fail("Settings screen margin not found", 42)
+	# The desktop pane fills the app, so there is no outside point.
+	# Click the visible left gutter within the margin, outside its content.
+	var gutter := margin.get_theme_constant(&"margin_left")
+	var local := margin.get_global_rect().position + Vector2(gutter * 0.5, margin.size.y * 0.63)
+	if gutter < 2 or not Rect2(Vector2.ZERO, Vector2(window.size)).has_point(local) or content.get_global_rect().has_point(local):
+		return _fail("No noninteractive Settings gutter at the pointer test point", 43)
+	var point := window.get_screen_transform() * local
+	await _move_pointer(point)
+	await _click_at(point)
+	if not window.visible:
+		return _fail("Blank click dismissed full-window Settings", 31)
+	print("TRENVOQ_SETTINGS_BLANK_CLICK_PERSISTS %dx%d" % [size.x, size.y])
+	return true
+
+func _assert_chat_restored(main: Control, chat_id: String, draft: String, scroll_value: int) -> bool:
+	var chats := main.get("chats") as ChatStore
+	var input := main.get("input") as TextEdit
+	var scroll := main.get("message_scroll") as ScrollContainer
+	return (chats.active_chat_id == chat_id and input.text == draft and scroll.scroll_vertical == scroll_value) or _fail("Returning from Settings lost chat, draft or scroll", 44)
+
 # Visibility alone cannot distinguish reopening the initial tab from restoring
 # the page that launched the dialog. Do not select Tools again in the test:
 # the next click must be possible without manual navigation.
@@ -55,10 +83,26 @@ func _returned_to_tools(settings: AuroraSettingsOverlay, label: String) -> bool:
 
 func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 	var main := await _instantiate(packed, size)
+	var chats := main.get("chats") as ChatStore
+	var chat_id := chats.create_chat("Settings return pointer fixture")
+	for i in range(28):
+		chats.add_message("user", "Строка для проверки прокрутки %d" % i)
+	main.call("_render_active_chat")
+	var input := main.get("input") as TextEdit
+	var draft := "Черновик после настроек"
+	input.text = draft
+	await process_frame
+	await process_frame
+	var scroll := main.get("message_scroll") as ScrollContainer
+	scroll.scroll_vertical = 64
+	await process_frame
+	var scroll_value := scroll.scroll_vertical
+	if scroll_value <= 0 or scroll_value >= scroll.get_v_scroll_bar().max_value - scroll.get_v_scroll_bar().page:
+		return _fail("Chat fixture must scroll to a real interior offset", 45)
 	var settings := await _open_tools_real(main)
 	if settings == null:
 		return false
-	if not await _outside_keeps_open(settings.popup, size, "Settings"):
+	if not await _settings_blank_keeps_open(settings.popup, size):
 		return false
 	if not await _click_text(settings.popup, "Открыть базу знаний"):
 		return false
@@ -93,7 +137,12 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 		return false
 	if not await _returned_to_tools(settings, "Knowledge"):
 		return false
-	if not await _click_text(settings.popup, "Открыть Работу"):
+	if not await _real_click(settings.popup.find_child("SettingsDoneButton", true, false), "Вернуться в приложение"):
+		return false
+	if settings.popup.visible or not _assert_chat_restored(main, chat_id, draft, scroll_value):
+		return false
+	var file_menu := main.find_child("DesktopFileMenu", true, false) as MenuButton
+	if not await _real_click(file_menu, "Файл") or not await _click_popup_item(file_menu.get_popup(), "Файл", "Работа", 1):
 		return false
 	var work := main.get_node("WorkOverlay")
 	var popup: Window = work.get("popup")
@@ -136,7 +185,10 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 	await _capture_panel("Work", size)
 	if not await _click_text(popup, "Закрыть"):
 		return false
-	if not await _returned_to_tools(settings, "Work"):
+	if popup.visible or settings.popup.visible:
+		return _fail("Work opened from File must return to the application, not Settings", 46)
+	settings = await _open_tools_real(main)
+	if settings == null:
 		return false
 	for target: Array in [["Настроить компьютерный режим", "ComputerOverlay", "Готово"], ["Открыть API и интеграции", "ApiSettings", "Закрыть"]]:
 		if not await _click_text(settings.popup, target[0]):
@@ -206,7 +258,9 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 			return _fail("Updater toggle did not change: " + toggle_title, 24)
 	if not await _real_click(settings.popup.find_child("SettingsDoneButton", true, false), "Settings done"):
 		return false
-	if not await _real_click(main.find_child("SettingsButton", true, false), "Re-open Settings"):
+	if settings.popup.visible or not _assert_chat_restored(main, chat_id, draft, scroll_value):
+		return false
+	if not await _open_settings_from_account(main):
 		return false
 	if not await _wait_visible(settings.popup, "Settings before Escape"):
 		return false
@@ -218,6 +272,8 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 	await create_timer(0.10).timeout
 	if settings.popup.visible:
 		return _fail("Escape did not leave Settings", 28)
+	if not _assert_chat_restored(main, chat_id, draft, scroll_value):
+		return false
 	escape = InputEventKey.new()
 	escape.keycode = KEY_ESCAPE
 	Input.parse_input_event(escape)
