@@ -141,17 +141,27 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 			return false
 		if not await _wait_visible(settings.popup, "Return from " + str(target[1])):
 			return false
-	for key: String in ["general", "voice", "files", "autonomy", "account", "updates"]:
+	for key: String in ["general", "voice", "files", "autonomy", "developer", "account", "updates"]:
 		if not await _real_click(settings.popup.find_child("SettingsNav_" + key, true, false), "Settings tab " + key):
 			return false
 		var page := settings.popup.find_child("SettingsPage_" + key, true, false) as Control
 		if not page.is_visible_in_tree() or not await _assert_window_inside(settings.popup, size, "Settings " + key):
 			return _fail("Settings page did not show within window: " + key, 23)
 		await _capture_panel("Settings-" + key, size)
-		if key == "general":
-			if not await _click_text(settings.popup, "Показать ресурсные пределы") or not await _click_text(settings.popup, "Скрыть ресурсные пределы"):
+		if key == "general" and _button_by_text(page, "Показать ресурсные пределы") != null:
+			return _fail("Resource limits leaked into ordinary Settings", 36)
+		if key == "developer":
+			if not await _click_text(page, "Показать ресурсные пределы") or not await _click_text(page, "Скрыть ресурсные пределы"):
 				return false
-		elif key == "files":
+			for advanced: String in ["SettingsWebLimitsToggle", "SettingsCoreWaitToggle"]:
+				var fold := page.find_child(advanced, true, false) as Button
+				var advanced_details := page.find_child(advanced + "Details", true, false) as Control
+				if advanced_details == null or advanced_details.visible or not await _ensure_target_in_scroll(fold, advanced):
+					return _fail("Developer limits must be available and folded: " + advanced, 37)
+				if not await _real_click(fold, advanced + " open") or not advanced_details.visible:
+					return _fail("Could not expand " + advanced, 38)
+				if not await _real_click(fold, advanced + " close") or advanced_details.visible:
+					return _fail("Could not collapse " + advanced, 39)
 			var toggle := settings.popup.find_child("SettingsFileLimitsToggle", true, false) as Button
 			var details := settings.popup.find_child("SettingsFileLimitsToggleDetails", true, false) as Control
 			if details == null or details.visible or not await _ensure_target_in_scroll(toggle, "File limits"):
@@ -167,6 +177,9 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 				return _fail("Displayed default file text limit was rounded", 34)
 			if not await _real_click(toggle, "Hide File Intelligence limits") or details.visible:
 				return _fail("File limits did not collapse", 35)
+		elif key == "files":
+			if page.find_child("SettingsFileLimitsToggle", true, false) != null:
+				return _fail("Developer parser limits leaked into ordinary Settings", 40)
 			if not await _click_text(settings.popup, "Добавить папку"):
 				return false
 			if not await _wait_visible(settings.project_picker, "Settings folder picker"):

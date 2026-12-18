@@ -11,7 +11,7 @@ def _read() -> str:
 
 
 def _collect_body(text: str) -> str:
-    start = text.index("func collect(query: String) -> Dictionary:")
+    start = text.index("func collect(query: String,")
     end = text.index("\nfunc _collect_github", start)
     return text[start:end]
 

@@ -105,6 +105,7 @@ func _apply() -> void:
 	_bind_existing()
 	var master := bool(settings.get("master_enabled", false))
 	if coordinator != null:
+		coordinator.set_master_authorized(master)
 		coordinator.autonomous_enabled = master and bool(settings.get("autonomous_cycles", false))
 		coordinator.autonomous_hot_improvements = master and bool(settings.get("hot_improvements", false))
 		# Research collection remains part of autonomous cycles only when both the
@@ -145,7 +146,8 @@ func _load() -> void:
 		return
 	for key in DEFAULT_SETTINGS.keys():
 		if parsed.has(key):
-			settings[key] = bool(parsed.get(key, DEFAULT_SETTINGS[key]))
+			var saved = parsed[key]
+			settings[key] = saved if saved is bool else DEFAULT_SETTINGS[key]
 
 func _save() -> void:
 	var file := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)

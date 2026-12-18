@@ -46,6 +46,9 @@ func _bind_runtime_signals() -> void:
 	var voice := _voice_manager()
 	if voice != null and voice.has_signal("backend_status"):
 		voice.connect("backend_status", Callable(self, "_on_voice_backend_status"))
+	var autonomy := _autonomy_settings()
+	if autonomy != null:
+		autonomy.settings_changed.connect(func(_settings: Dictionary) -> void: _sync_improvement_status())
 
 func _on_update_available(info: Dictionary) -> void:
 	if update_status != null:
@@ -313,7 +316,7 @@ func _build_mobile_navigation(root: VBoxContainer) -> void:
 	mobile_nav.add_theme_stylebox_override("normal", _style(Color(0.035, 0.041, 0.068, 0.98), Color(0.30, 0.42, 0.62, 0.70), 12))
 	mobile_nav.add_theme_stylebox_override("hover", _style(SURFACE_HOVER, Color(CYAN.r, CYAN.g, CYAN.b, 0.72), 12))
 	mobile_nav.add_theme_stylebox_override("focus", _style(Color(0.055, 0.048, 0.09, 0.99), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.88), 12))
-	for item in [["general", "Основное"], ["voice", "Голос"], ["files", "Файлы и проекты"], ["autonomy", "Автономность"], ["tools", "Инструменты"], ["updates", "Обновления"]]:
+	for item in [["general", "Основное"], ["voice", "Голос"], ["files", "Файлы и проекты"], ["autonomy", "Автономность"], ["tools", "Инструменты"], ["updates", "Обновления"], ["developer", "Для разработчика"]]:
 		mobile_nav.add_item(str(item[1]))
 		mobile_nav.set_item_metadata(mobile_nav.item_count - 1, str(item[0]))
 	mobile_nav.item_selected.connect(_on_mobile_nav_selected)
@@ -338,6 +341,7 @@ func _build_nav_buttons(parent: Container) -> void:
 	_add_nav_button(parent, "autonomy", "Автономность")
 	_add_nav_button(parent, "tools", "Инструменты")
 	_add_nav_button(parent, "updates", "Обновления")
+	_add_nav_button(parent, "developer", "Для разработчика")
 
 func _add_nav_button(parent: Container, key: String, text: String) -> void:
 	var button := Button.new()
@@ -364,12 +368,13 @@ func _style_nav_button(button: Button, selected: bool) -> void:
 func _build_pages() -> void:
 	if page_stack == null:
 		return
-	_build_general_page(_page("general", "Основное", "Состояние AuroraFox Core и локальных модулей."))
+	_build_general_page(_page("general", "Основное", "Состояние локального ИИ и модулей TRENVOQ AI."))
 	_build_voice_page(_page("voice", "Голос", "Микрофон, озвучивание и параметры локального голоса."))
 	_build_files_page(_page("files", "Файлы и проекты", "Локальный разбор файлов и доступ к выбранным рабочим папкам."))
 	_build_autonomy_page(_page("autonomy", "Автономность", "Управление обучением, циклами анализа и проверенными улучшениями."))
 	_build_tools_page(_page("tools", "Инструменты", "Отдельные рабочие поверхности %s без лишних кнопок в чате." % Brand.DISPLAY_NAME))
 	_build_updates_page(_page("updates", "Обновления", "Проверенные stable-обновления и безопасное применение пакетов."))
+	_build_developer_page(_page("developer", "Для разработчика", "Служебные параметры тестовой сборки. Для обычной работы менять их не нужно."))
 
 func _scroll_style(fill: Color, radius: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -476,14 +481,14 @@ func _fold_section(parent: VBoxContainer, title: String, subtitle: String, butto
 	return details
 
 func _build_general_page(page: VBoxContainer) -> void:
-	var core := _add_card(page, "AuroraFox Core", "Собственный локальный Core является основным интеллектом приложения. Отдельная внешняя модель для обычной работы не требуется.")
+	var core := _add_card(page, "Локальный ИИ TRENVOQ AI", "Встроенная модель отвечает на устройстве без внешнего API.")
 	core_status = Label.new()
 	core_status.name = "SettingsCoreStatus"
 	core_status.text = "Проверяю локальный Core…"
 	core_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	core.add_child(core_status)
 
-	var local := _add_card(page, "Локальные модули", "Если дополнительный модуль временно недоступен, основной чат продолжает работать через AuroraFox Core.")
+	var local := _add_card(page, "Локальные модули", "Если дополнительный модуль недоступен, основной чат продолжает работать через локальный ИИ.")
 	voice_status = Label.new()
 	voice_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	local.add_child(voice_status)
@@ -491,16 +496,14 @@ func _build_general_page(page: VBoxContainer) -> void:
 	refresh.text = "Проверить локальный ИИ и голос"
 	refresh.pressed.connect(_refresh_local_status)
 	local.add_child(refresh)
-	_build_owner_resource_limits(page)
-	if _desktop_features():
-		_build_core_wait_limits(page)
 
 func _build_voice_page(page: VBoxContainer) -> void:
 	var voice := _voice_manager()
+	var voice_supported := voice != null and OS.get_name() in ["Windows", "Android"]
 	var basic := _add_card(page, "Основные параметры", "Все параметры применяются к локальному голосовому модулю %s." % Brand.DISPLAY_NAME)
-	if voice == null:
+	if not voice_supported:
 		var unavailable := Label.new()
-		unavailable.text = "Голосовой runtime сейчас не подключён. Основной чат продолжает работать."
+		unavailable.text = "Голосовой модуль ещё не входит в эту сборку Linux. Текстовый чат работает независимо." if OS.get_name() == "Linux" else "Голосовой модуль не подключён. Текстовый чат работает независимо."
 		unavailable.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		unavailable.add_theme_color_override("font_color", WARNING)
 		basic.add_child(unavailable)
@@ -508,19 +511,19 @@ func _build_voice_page(page: VBoxContainer) -> void:
 	var voice_enabled := CheckButton.new()
 	voice_enabled.text = "Включить голос %s" % Brand.DISPLAY_NAME
 	voice_enabled.button_pressed = bool(_voice_value("enabled", true))
-	voice_enabled.disabled = voice == null
+	voice_enabled.disabled = not voice_supported
 	voice_enabled.toggled.connect(_set_voice_enabled)
 	basic.add_child(voice_enabled)
 
 	var speak := CheckButton.new()
 	speak.text = "Озвучивать ответы"
 	speak.button_pressed = bool(_voice_value("auto_speak", true))
-	speak.disabled = voice == null
+	speak.disabled = not voice_supported
 	speak.toggled.connect(_set_auto_speak)
 	basic.add_child(speak)
-	basic.add_child(_slider_row("Громкость", float(_voice_value("volume", 0.86)), 0.0, 1.0, 0.01, _set_voice_volume, voice == null))
-	basic.add_child(_slider_row("Скорость речи", float(_voice_value("speed", 1.0)), 0.82, 1.20, 0.01, func(v): _set_voice_setting("speed", v), voice == null))
-	basic.add_child(_slider_row("Механический оттенок", float(_voice_value("mechanical_amount", 0.035)), 0.0, 0.10, 0.005, func(v): _set_voice_setting("mechanical_amount", v), voice == null))
+	basic.add_child(_slider_row("Громкость", float(_voice_value("volume", 0.86)), 0.0, 1.0, 0.01, _set_voice_volume, not voice_supported))
+	basic.add_child(_slider_row("Скорость речи", float(_voice_value("speed", 1.0)), 0.82, 1.20, 0.01, func(v): _set_voice_setting("speed", v), not voice_supported))
+	basic.add_child(_slider_row("Механический оттенок", float(_voice_value("mechanical_amount", 0.035)), 0.0, 0.10, 0.005, func(v): _set_voice_setting("mechanical_amount", v), not voice_supported))
 
 	var mic := _add_card(page, "Микрофон")
 	var mic_row := HBoxContainer.new()
@@ -531,8 +534,8 @@ func _build_voice_page(page: VBoxContainer) -> void:
 	mic_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mic_row.add_child(mic_label)
 	var mic_mode := OptionButton.new()
-	mic_mode.disabled = voice == null
-	var modes := [["Выкл.", "off"], ["Fox / Лиса", "wake_word"], ["Постоянный диалог", "continuous"], ["Push-to-talk", "push_to_talk"]]
+	mic_mode.disabled = not voice_supported
+	var modes := [["Выкл.", "off"], ["«Эй, помощник»", "wake_word"], ["Постоянный диалог", "continuous"], ["Удерживать для разговора", "push_to_talk"]]
 	var current_mode := str(_voice_value("mic_mode", "wake_word"))
 	for i in range(modes.size()):
 		mic_mode.add_item(str(modes[i][0]))
@@ -608,8 +611,6 @@ func _build_files_page(page: VBoxContainer) -> void:
 		platform_hint.add_theme_font_size_override("font_size", 12)
 		platform_hint.add_theme_color_override("font_color", MUTED)
 		projects.add_child(platform_hint)
-	if _desktop_features():
-		_build_file_intelligence_limits(page)
 
 func _build_file_intelligence_limits(page: VBoxContainer) -> void:
 	var client := _file_intelligence_client()
@@ -786,41 +787,34 @@ func _build_autonomy_page(page: VBoxContainer) -> void:
 	var settings := autonomy.get_settings() if autonomy != null else {}
 	var master := CheckButton.new()
 	master.text = "Автономное обучение и развитие"
-	master.button_pressed = bool(settings.get("master_enabled", true))
+	master.button_pressed = bool(settings.get("master_enabled", false))
 	master.disabled = autonomy == null
 	master.toggled.connect(func(v): if autonomy != null: autonomy.set_master_enabled(v))
 	autonomy_card.add_child(master)
 	var learning := CheckButton.new()
 	learning.text = "Пополнять Core Knowledge из проверенных исследований"
-	learning.button_pressed = bool(settings.get("autonomous_learning", true))
+	learning.button_pressed = bool(settings.get("autonomous_learning", false))
 	learning.disabled = autonomy == null
 	learning.toggled.connect(func(v): if autonomy != null: autonomy.set_autonomous_learning(v))
 	autonomy_card.add_child(learning)
 	var cycles := CheckButton.new()
 	cycles.text = "Запускать автономные циклы анализа"
-	cycles.button_pressed = bool(settings.get("autonomous_cycles", true))
+	cycles.button_pressed = bool(settings.get("autonomous_cycles", false))
 	cycles.disabled = autonomy == null
 	cycles.toggled.connect(func(v): if autonomy != null: autonomy.set_autonomous_cycles(v))
 	autonomy_card.add_child(cycles)
 	var hot := CheckButton.new()
 	hot.text = "Активировать только прошедшие проверки runtime-улучшения"
-	hot.button_pressed = bool(settings.get("hot_improvements", true))
+	hot.button_pressed = bool(settings.get("hot_improvements", false))
 	hot.disabled = autonomy == null
 	hot.toggled.connect(func(v): if autonomy != null: autonomy.set_hot_improvements(v))
 	autonomy_card.add_child(hot)
 	var core := CheckButton.new()
 	core.text = "Создавать проверяемые кандидаты изменения ядра"
-	core.button_pressed = bool(settings.get("core_candidates", true))
+	core.button_pressed = bool(settings.get("core_candidates", false))
 	core.disabled = autonomy == null
 	core.toggled.connect(func(v): if autonomy != null: autonomy.set_core_candidates(v))
 	autonomy_card.add_child(core)
-	var dev_apply := CheckButton.new()
-	dev_apply.text = "В dev/editor автоматически применять проверенного кандидата"
-	dev_apply.button_pressed = bool(settings.get("auto_apply_dev_checkout", true))
-	dev_apply.disabled = autonomy == null
-	dev_apply.visible = OS.has_feature("editor")
-	dev_apply.toggled.connect(func(v): if autonomy != null: autonomy.set_auto_apply_dev_checkout(v))
-	autonomy_card.add_child(dev_apply)
 
 	var status_card := _add_card(page, "Состояние")
 	improvement_status = Label.new()
@@ -862,11 +856,28 @@ func _build_tools_page(page: VBoxContainer) -> void:
 	else:
 		var mobile_note := _add_card(page, "Мобильная версия", "На Android здесь показываются только реально поддерживаемые локальные инструменты. Desktop-only функции не рисуются пустыми кнопками.")
 		var note := Label.new()
-		note.text = "Компьютерный режим, Work и локальный API доступны в Windows-клиенте."
+		note.text = "«Работа» и локальный API доступны в настольной версии. Управление компьютером пока поддерживается в Windows."
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		note.add_theme_color_override("font_color", MUTED)
 		mobile_note.add_child(note)
+
+func _build_developer_page(page: VBoxContainer) -> void:
+	# The test build intentionally shows this tab. A hidden tab or chat
+	# keyword must not be used as authorization in a public release.
+	_build_owner_resource_limits(page)
 	_build_web_policy_card(page)
+	if _desktop_features():
+		_build_core_wait_limits(page)
+		_build_file_intelligence_limits(page)
+		if OS.has_feature("editor"):
+			var autonomy := _autonomy_settings()
+			var development := _add_card(page, "Локальная разработка", "Параметры рабочего дерева проекта. Не применяются в пользовательской сборке.")
+			var dev_apply := CheckButton.new()
+			dev_apply.text = "Применять проверенного кандидата к локальной копии"
+			dev_apply.button_pressed = autonomy != null and bool(autonomy.get_settings().get("auto_apply_dev_checkout", false))
+			dev_apply.disabled = autonomy == null
+			dev_apply.toggled.connect(func(value): if autonomy != null: autonomy.set_auto_apply_dev_checkout(value))
+			development.add_child(dev_apply)
 
 func _build_web_policy_card(page: VBoxContainer) -> void:
 	var reader := _public_web_manager()
@@ -1119,15 +1130,25 @@ func _sync_core_status() -> void:
 		return
 	var main := get_parent()
 	if main == null:
-		core_status.text = "AuroraFox Core: интерфейс не подключён"
+		core_status.text = "Локальный ИИ: интерфейс не подключён"
 		return
 	var ai = main.get("ai")
 	if not ai is AIClient:
-		core_status.text = "AuroraFox Core: клиент не подключён"
+		core_status.text = "Локальный ИИ: клиент не подключён"
 		return
 	var available: bool = bool(await ai.is_available())
-	core_status.text = "Локальный ИИ готов" if available else "Локальный ИИ пока недоступен. Проверьте сборку и наличие встроенной модели."
-	core_status.add_theme_color_override("font_color", GREEN if available else WARNING)
+	var readiness := _core_readiness_label(available, ai.runtime_info())
+	core_status.text = readiness[0]
+	core_status.add_theme_color_override("font_color", readiness[1])
+
+static func _core_readiness_label(available: bool, info: Dictionary) -> Array:
+	if not available:
+		return ["Локальный ИИ недоступен. Проверьте наличие движка и модели.", WARNING]
+	if not str(info.get("last_local_error", "")).is_empty():
+		return ["Локальный ИИ установлен, но последний запрос завершился ошибкой.", WARNING]
+	if not str(info.get("last_model_path", "")).is_empty():
+		return ["Локальный ИИ ответил в этом сеансе.", GREEN]
+	return ["Локальный ИИ установлен. В этом сеансе ещё не проверялся.", MUTED]
 
 func _refresh_file_status() -> void:
 	if file_status == null:
@@ -1141,7 +1162,13 @@ func _refresh_file_status() -> void:
 		return
 	var result: Dictionary = await manager.intelligence.health()
 	if not result.get("ok", false):
-		file_status.text = "File Intelligence: требуется подготовка" if _desktop_features() else "File Intelligence: Android runtime недоступен"
+		match OS.get_name():
+			"Windows":
+				file_status.text = "Разбор файлов: требуется подготовка модуля."
+			"Android":
+				file_status.text = "Разбор файлов: модуль Android недоступен."
+			_:
+				file_status.text = "Расширенный разбор файлов не входит в эту сборку Linux. База знаний работает отдельно."
 		return
 	if not _desktop_features():
 		file_status.text = "File Intelligence: Android native • PDF/DOCX/XLSX/PPTX/ZIP • image-only OCR пока ограничен"
@@ -1220,7 +1247,7 @@ func _index_selected_project() -> void:
 	if result.get("ok", false):
 		project_status.text = "Индекс готов: %d файлов • обновлено %d • %d мс" % [int(result.get("total_files", 0)), int(result.get("updated_files", 0)), int(result.get("elapsed_ms", 0))]
 	else:
-		project_status.text = "Ошибка индекса: %s" % str(result.get("error", "unknown"))
+		project_status.text = "Индекс проектов не подключён в этой сборке Linux." if OS.get_name() == "Linux" else "Ошибка индекса: %s" % str(result.get("error", "unknown"))
 
 func _refresh_index_status() -> void:
 	if project_status == null:
@@ -1270,8 +1297,8 @@ func _sync_improvement_status() -> void:
 	var mode := "управление автономностью ещё подключается"
 	if autonomy != null:
 		var state := autonomy.status()
-		mode = "автономность включена" if bool(state.get("master_enabled", true)) else "автономность полностью остановлена пользователем"
-	improvement_status.text = "%s • runtime-расширения %d/%d • sandbox-проверка: %s" % [mode, active, items.size(), "Godot 4.7.1 / Windows" if _desktop_features() else "кандидаты ядра не применяются на этой платформе"]
+		mode = "автономность включена" if bool(state.get("master_enabled", false)) else "автономность полностью остановлена пользователем"
+	improvement_status.text = "%s • runtime-расширения %d/%d • sandbox-проверка: %s" % [mode, active, items.size(), "изолированная проверка кандидатов Windows" if OS.get_name() == "Windows" else "проверка кандидатов ядра доступна только в Windows"]
 
 func _open_self_improvement() -> void:
 	_open_surface("SelfImprovementCenter", "show_center")

@@ -52,7 +52,7 @@ func _build_ui() -> void:
 	box.add_theme_constant_override("separation", 14)
 	margin.add_child(box)
 	var title := Label.new()
-	title.text = "Подготовка голосового модуля AuroraFox"
+	title.text = "Подготовка голосового модуля TRENVOQ AI"
 	title.add_theme_font_size_override("font_size", 24)
 	box.add_child(title)
 	var description := Label.new()
@@ -71,7 +71,7 @@ func _build_ui() -> void:
 	progress.custom_minimum_size.y = 28
 	box.add_child(progress)
 	detail_label = Label.new()
-	detail_label.text = "Базовый профиль: VAD, Fox/Лиса wake word, Whisper STT и локальный Silero TTS. XTTS-v2 включается отдельно и только после явного принятия его лицензии."
+	detail_label.text = "Базовый профиль: VAD, активация по фразе «Эй, помощник», Whisper STT и локальный Silero TTS. XTTS-v2 включается отдельно и только после явного принятия его лицензии."
 	detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(detail_label)
 
@@ -109,7 +109,7 @@ func _build_ui() -> void:
 
 	xtts_agreement = ConfirmationDialog.new()
 	xtts_agreement.title = "XTTS-v2: лицензия и права на голос"
-	xtts_agreement.dialog_text = "XTTS-v2 распространяется по Coqui Public Model License (CPML) и требует явного принятия условий. Подтверждая, ты принимаешь CPML/TOS и подтверждаешь право использовать выбранную запись как образец голоса. AuroraFox сохранит подтверждение локально."
+	xtts_agreement.dialog_text = "XTTS-v2 распространяется по Coqui Public Model License (CPML) и требует явного принятия условий. Подтверждая, ты принимаешь CPML/TOS и подтверждаешь право использовать выбранную запись как образец голоса. TRENVOQ AI сохранит подтверждение локально."
 	xtts_agreement.get_ok_button().text = "Принимаю и установить"
 	xtts_agreement.confirmed.connect(_confirm_xtts_install)
 	layer.add_child(xtts_agreement)
@@ -183,7 +183,7 @@ func _stage_title(stage: String) -> String:
 		"dependencies":"Подготовка зависимостей",
 		"ffmpeg":"Подготовка FFmpeg для XTTS",
 		"xtts_dependencies":"Подготовка XTTS-v2",
-		"wake_word":"Подготовка Fox / Лиса",
+		"wake_word":"Подготовка голосовой активации",
 		"stt_model":"Подготовка распознавания речи",
 		"tts_model":"Подготовка базового голоса",
 		"xtts_model":"Проверка XTTS-v2",

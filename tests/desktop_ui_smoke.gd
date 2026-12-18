@@ -172,8 +172,8 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 		return false
 
 	var settings_pages := main.find_child("SettingsPages", true, false) as TabContainer
-	if settings_pages == null or settings_pages.tabs_visible or settings_pages.get_child_count() < 7:
-		_fail("Settings must contain seven category pages including account/memory", 30)
+	if settings_pages == null or settings_pages.tabs_visible or settings_pages.get_child_count() < 8:
+		_fail("Settings must contain eight category pages including account/memory and developer tools", 30)
 		return false
 	var settings_overlay := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
 	if settings_overlay == null:
@@ -220,11 +220,11 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 			_fail("Dead model-management button leaked into normal UI", 36)
 			return false
 
-	var nav_names := ["SettingsNav_general", "SettingsNav_voice", "SettingsNav_files", "SettingsNav_autonomy", "SettingsNav_tools", "SettingsNav_updates", "SettingsNav_account"]
+	var nav_names := ["SettingsNav_general", "SettingsNav_voice", "SettingsNav_files", "SettingsNav_autonomy", "SettingsNav_tools", "SettingsNav_updates", "SettingsNav_developer", "SettingsNav_account"]
 	if mobile:
 		var selector := main.find_child("SettingsMobileNavigation", true, false) as OptionButton
-		if selector == null or selector.item_count != 7:
-			_fail("Mobile settings must expose one seven-page category selector", 37)
+		if selector == null or selector.item_count != 8:
+			_fail("Mobile settings must expose one eight-page category selector", 37)
 			return false
 		if main.find_child("SettingsMobileNavigationScroll", true, false) != null:
 			_fail("Legacy horizontally scrolling settings ribbon leaked back into mobile UI", 38)
@@ -232,7 +232,7 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 		if selector.custom_minimum_size.y < 44.0 or selector.custom_minimum_size.y > 60.0 or selector.size_flags_horizontal != Control.SIZE_EXPAND_FILL:
 			_fail("Mobile settings page selector has unsafe geometry", 39)
 			return false
-		var expected_keys := ["general", "voice", "files", "autonomy", "tools", "updates", "account"]
+		var expected_keys := ["general", "voice", "files", "autonomy", "tools", "updates", "developer", "account"]
 		for i in range(selector.item_count):
 			if selector.get_item_text(i).strip_edges().is_empty() or str(selector.get_item_metadata(i)) != expected_keys[i]:
 				_fail("Mobile settings selector contains an unreadable or mismatched page", 40)

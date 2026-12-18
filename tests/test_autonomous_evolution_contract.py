@@ -122,7 +122,7 @@ def test_verified_release_updates_are_applied_automatically_by_default():
 def test_background_update_failures_remain_non_blocking():
     text = read("update/update_manager.gd")
     assert "func check_for_updates(manual := true)" in text
-    assert "func download_update(manual := true)" in text
+    assert "func download_update(manual := true, allow_auto_apply := true)" in text
     assert "func apply_downloaded_update(manual := true)" in text
     assert "if visible: update_error.emit(message)" in text
 

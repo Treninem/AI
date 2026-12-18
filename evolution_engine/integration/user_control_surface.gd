@@ -3,6 +3,8 @@ extends Node
 
 signal action_finished(action: String, result: Dictionary)
 
+const Brand = preload("res://ui/display_brand.gd")
+const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
 const MIN_MUTATIONS := 3
 const MAX_MUTATIONS := 10
 
@@ -13,7 +15,7 @@ var _busy := false
 
 var _layer: CanvasLayer
 var _open_button: Button
-var _popup: PopupPanel
+var _popup: Window
 var _confirmation: ConfirmationDialog
 var _level_selector: OptionButton
 var _goal_input: LineEdit
@@ -42,12 +44,16 @@ func move_launcher_to(container: Container) -> Button:
 
 func show_center() -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
-	_popup.size = Vector2i(
+	var wanted := Vector2i(
 		mini(760, maxi(320, int(viewport_size.x) - 32)),
 		mini(760, maxi(420, int(viewport_size.y) - 32))
 	)
 	refresh_status()
-	_popup.popup_centered()
+	if _popup is PopupPanel:
+		_popup.size = wanted
+		_popup.popup_centered()
+	else:
+		PersistentDialog.open(_popup, get_window(), wanted, Vector2i(640, 520))
 
 func status() -> Dictionary:
 	return {
@@ -69,7 +75,7 @@ func request_session_level(level: int) -> Dictionary:
 	return _stage_confirmation(
 		"session_level",
 		{"level": level},
-		"Разрешить %s только для текущей сессии?\n\nРазрешение не сохраняется после закрытия AuroraFox. Уровни 2–4 включают managed mode и отключают прежнюю автоматическую hot-активацию." % label
+		"Разрешить %s только для текущей сессии?\n\nРазрешение не сохраняется после закрытия приложения. Уровни 2–4 включают managed mode и отключают прежнюю автоматическую hot-активацию." % label
 	)
 
 func request_experiment(goal: String, mode: String, requested_target: String, requested_count: int) -> Dictionary:
@@ -237,8 +243,18 @@ func _build_ui() -> void:
 	_open_button.pressed.connect(show_center)
 	_layer.add_child(_open_button)
 
-	_popup = PopupPanel.new()
-	_layer.add_child(_popup)
+	var mobile := OS.get_name() == "Android" or bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false))
+	if mobile:
+		_popup = PopupPanel.new()
+		_layer.add_child(_popup)
+	else:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("100a1d")
+		style.border_color = Color("6c4a92")
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(16)
+		_popup = PersistentDialog.create(_layer, "Evolution Engine", Vector2i(760, 760), style)
+	_popup.name = "EvolutionEngineWindow"
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
@@ -253,7 +269,7 @@ func _build_ui() -> void:
 	scroll.add_child(box)
 
 	var title := Label.new()
-	title.text = "Контролируемая эволюция AuroraFox"
+	title.text = "Evolution Engine • %s" % Brand.DISPLAY_NAME
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.add_theme_font_size_override("font_size", 24)
 	box.add_child(title)
@@ -326,7 +342,12 @@ func _build_ui() -> void:
 	_confirmation.cancel_button_text = "Отмена"
 	_confirmation.confirmed.connect(_on_confirmation_confirmed)
 	_confirmation.canceled.connect(cancel_pending_action)
-	_layer.add_child(_confirmation)
+	if mobile:
+		_layer.add_child(_confirmation)
+	else:
+		_confirmation.transient = true
+		_confirmation.exclusive = true
+		_popup.add_child(_confirmation)
 
 func _on_confirmation_confirmed() -> void:
 	await confirm_pending_action()

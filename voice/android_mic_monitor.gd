@@ -192,10 +192,8 @@ func _reset_segment() -> void:
 	_segment = PackedFloat32Array()
 
 func _has_wake(text: String) -> bool:
-	var q := _normalize(text)
-	for word in ["fox", "фокс", "лиса"]:
-		if (" " + q + " ").contains(" " + word + " "): return true
-	return q.begins_with("эй фокс") or q.begins_with("эй лиса")
+	var words := _normalize(text).split(" ", false)
+	return words.size() >= 2 and words[0] == "эй" and words[1] == "помощник"
 
 func _similarity(a: String, b: String) -> float:
 	var aa := _normalize(a).split(" ", false)

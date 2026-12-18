@@ -38,6 +38,9 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 CONFIG = json.loads((CONFIG_DIR / "voice_config.json").read_text(encoding="utf-8-sig"))
+# Current bundled configuration calls the assistant by its role, not by the
+# retired product nickname. Never interpolate unchecked input into a grammar.
+WAKE_PHRASES = ("эй помощник",)
 VOICE_LIMITS = VoiceResourceLimits.from_environment(CONFIG)
 EMOTIONS = json.loads((CONFIG_DIR / "emotions.json").read_text(encoding="utf-8"))
 PERSONALITY = AuroraPersonality(CONFIG_DIR / "personality.json")
@@ -378,7 +381,7 @@ class MicMonitor:
     def _wake_text(self, audio: np.ndarray) -> str:
         if self.vosk_model is None:
             return ""
-        grammar = json.dumps(["лиса", "фокс", "fox", "эй лиса", "эй фокс", "[unk]"], ensure_ascii=False)
+        grammar = json.dumps([*WAKE_PHRASES, "[unk]"], ensure_ascii=False)
         rec = KaldiRecognizer(self.vosk_model, 16000, grammar)
         pcm = np.clip(audio * 32767.0, -32768, 32767).astype(np.int16).tobytes()
         rec.AcceptWaveform(pcm)
@@ -450,8 +453,7 @@ class MicMonitor:
                 if now <= self.ignore_wake_until:
                     continue
                 wake = self._wake_text(audio)
-                words = CONFIG["wake"]["words"]
-                if any(w in wake.split() for w in words) or "эй фокс" in wake or "эй лиса" in wake:
+                if " ".join(wake.split()) in WAKE_PHRASES:
                     self.conversation_until = now + float(CONFIG["wake"]["conversation_window_sec"])
                     hub.emit("wake_detected", text=wake)
                 continue

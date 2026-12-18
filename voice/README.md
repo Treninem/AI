@@ -39,7 +39,7 @@ Python на телефоне не требуется. `AuroraFoxRuntime` пре�
 - multilingual Whisper tiny STT;
 - Godot microphone capture;
 - локальный VAD/conversation segmentation;
-- wake recognition `Fox / Фокс / Лиса`;
+- wake recognition «Эй, помощник»;
 - barge-in и self-echo guard.
 
 Перед Android TTS выполняется локальная подготовка текста по тем же принципам: служебная разметка не проговаривается, URL заменяются понятной голосовой формой, технические числа/десятичные значения/проценты/температуры/версии преобразуются в произносимый русский текст. Piper меняет темп только внутри узкого безопасного диапазона; Godot playback не меняет pitch/tempo повторно.
@@ -57,10 +57,7 @@ Android voice assets подготавливаются `android_plugin/setup_nati
 
 Основные обращения:
 
-- `Fox`;
-- `Фокс`;
-- `Лиса`;
-- варианты `Эй, Fox` / `Эй, Лиса`.
+- «Эй, помощник».
 
 После wake-word открывается короткое conversational window, поэтому следующую фразу можно говорить без повторного обращения.
 

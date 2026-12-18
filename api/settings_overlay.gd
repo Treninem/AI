@@ -846,14 +846,17 @@ func _build_popup() -> void:
 	root.add_child(title)
 
 	var description := Label.new()
-	description.text = "Подключай Telegram/VK-ботов, сайты и приложения к тому же AgentCore, памяти и инструментам AuroraFox. API-диалоги и feedback участвуют в обучении."
+	description.text = "Подключай Telegram/VK-ботов, сайты и приложения к тому же AgentCore, памяти и инструментам TRENVOQ AI. API-диалоги и feedback участвуют в обучении."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	description.add_theme_color_override("font_color", Color("cbd4e8"))
 	root.add_child(description)
 
 	enabled_toggle = CheckButton.new()
-	enabled_toggle.text = "Запускать локальный API вместе с AuroraFox"
+	enabled_toggle.text = "Запускать локальный API вместе с TRENVOQ AI"
 	enabled_toggle.button_pressed = manager.enabled
+	enabled_toggle.disabled = OS.get_name() != "Windows"
+	if enabled_toggle.disabled:
+		enabled_toggle.tooltip_text = "Автозапуск локального API доступен только на Windows."
 	enabled_toggle.toggled.connect(_on_enabled_toggled)
 	root.add_child(enabled_toggle)
 
@@ -998,11 +1001,11 @@ func _on_status_changed(is_online: bool, details: Dictionary) -> void:
 	if status_label == null:
 		return
 	if is_online:
-		var core_state := "подключён" if bool(details.get("agent_online", false)) else "ожидает AuroraFox"
+		var core_state := "подключён" if bool(details.get("agent_online", false)) else "ожидает локальный ИИ"
 		status_label.text = "API: работает • AgentCore " + core_state
 		status_label.add_theme_color_override("font_color", GREEN)
 	else:
-		status_label.text = "API: запускается / не отвечает"
+		status_label.text = "API: локальный сервис не запущен. Встроенный запуск доступен только на Windows." if OS.get_name() != "Windows" else "API: запускается / не отвечает"
 		status_label.add_theme_color_override("font_color", WARNING)
 
 func _on_enabled_toggled(value: bool) -> void:

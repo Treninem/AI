@@ -13,7 +13,7 @@ func _ready() -> void:
 	AuroraVoice.backend_status.connect(_on_backend_status)
 	AuroraVoice.bridge.backend_event.connect(_on_backend_event)
 	AuroraVoice.speech_queue.speech_error.connect(func(message): write("TTS_ERROR", message))
-	AuroraVoice.wake_word_detected.connect(func(): write("WAKE", "Fox/Лиса detected"))
+	AuroraVoice.wake_word_detected.connect(func(): write("WAKE", "Voice activation phrase detected"))
 	write("CLIENT_START", "platform=" + OS.get_name())
 
 func _exit_tree() -> void:

@@ -13,7 +13,12 @@ const STATE_SCHEMA_VERSION := 1
 
 @export var autonomous_enabled := false
 @export var autonomous_hot_improvements := false
-@export var autonomous_research_enabled := true
+var _research_permission_generation := 0
+@export var autonomous_research_enabled := false:
+	set(enabled):
+		if autonomous_research_enabled != enabled:
+			_research_permission_generation += 1
+		autonomous_research_enabled = enabled
 @export_range(60.0, 86400.0, 1.0) var cycle_interval_seconds := 300.0
 @export_range(60.0, 604800.0, 1.0) var mutation_cooldown_seconds := 900.0
 @export_range(60.0, 604800.0, 1.0) var research_cooldown_seconds := 300.0
@@ -38,6 +43,21 @@ var _last_improvement_unix := 0
 var _last_research_unix := 0
 var _events: Array = []
 var _state_recovery_blocked := false
+var _master_authorized := false
+var _master_generation := 0
+
+func set_master_authorized(enabled: bool) -> void:
+	if _master_authorized == enabled:
+		return
+	_master_authorized = enabled
+	_master_generation += 1
+
+func master_ticket() -> int:
+	return _master_generation if _master_authorized else -1
+
+func master_ticket_valid(ticket: int) -> bool:
+	return _master_authorized and ticket == _master_generation
+
 
 func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(STATE_DIR))
@@ -273,10 +293,15 @@ func run_autonomous_cycle() -> Dictionary:
 		}
 		autonomous_cycle_failed.emit(recovery_blocked)
 		return recovery_blocked
+	var master := master_ticket()
+	if master < 0:
+		return {"ok": false, "stage": "master_stop", "error": "Autonomy is disabled by the owner"}
 	if _cycle_running:
 		return {"ok": false, "error": "Autonomous cycle is already running"}
 	_cycle_running = true
 	var sync_report: Dictionary = await synchronize_all()
+	if not master_ticket_valid(master):
+		return _finish_master_stopped()
 	if not bool(sync_report.get("compatible", false)):
 		var incompatible := {"ok": false, "stage": "compatibility", "sync": sync_report}
 		_record_event("cycle_blocked", incompatible)
@@ -304,7 +329,10 @@ func run_autonomous_cycle() -> Dictionary:
 	var research_ready := now - _last_research_unix >= int(research_cooldown_seconds)
 	if autonomous_research_enabled and research_ready:
 		report["research_attempted"] = true
-		var research_result: Dictionary = await research.collect(selected_goal)
+		var research_ticket := _research_permission_generation
+		var research_result: Dictionary = await research.collect(selected_goal, func(): return master_ticket_valid(master) and autonomous_research_enabled and research_ticket == _research_permission_generation)
+		if not master_ticket_valid(master):
+			return _finish_master_stopped()
 		report["research"] = _compact(research_result)
 		if research_result.get("ok", false):
 			_last_research_unix = now
@@ -320,8 +348,10 @@ func run_autonomous_cycle() -> Dictionary:
 		report["mutation_attempted"] = true
 		_record_event("mutation_tournament_started", {"goal": selected_goal, "requested": population_size, "platform": OS.get_name()})
 		var tournament: Dictionary = await improver.run_mutation_tournament(selected_goal, population_size)
+		if not master_ticket_valid(master):
+			return _finish_master_stopped()
 		report["tournament"] = _compact(tournament)
-		if tournament.get("ok", false):
+		if tournament.get("ok", false) and autonomous_hot_improvements:
 			var activated := extensions.activate_staged(str(tournament.get("stage_path", "")), str(tournament.get("sha256", "")))
 			report["activation"] = _compact(activated)
 			if activated.get("ok", false):
@@ -358,6 +388,12 @@ func run_autonomous_cycle() -> Dictionary:
 	_save_state()
 	autonomous_cycle_completed.emit(report)
 	return report
+
+func _finish_master_stopped() -> Dictionary:
+	_cycle_running = false
+	var result := {"ok": false, "stage": "master_stop", "error": "Autonomy was stopped by the owner; pending results were not applied"}
+	autonomous_cycle_failed.emit(result)
+	return result
 
 func _population_size_for_cycle(failures: Array) -> int:
 	var size := clampi(mutation_population_size, SelfImprover.MIN_MUTATIONS, SelfImprover.MAX_MUTATIONS)
