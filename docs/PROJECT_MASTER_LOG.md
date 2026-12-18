@@ -10844,3 +10844,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: exact CI, check rendered first response on Windows, and any separate owner preference for fully model-generated greetings.
 - BLOCKERS: unrelated older broad tests expect an empty composer hint and an obsolete single-argument AgentCore call; their changed greeting assertions are kept consistent, but the full legacy suites are not green.
 - NEXT: reconcile legacy contracts only in their own tested scope; continue UI/voice/feedback tasks independently.
+
+### ACTIVE CLAIM — DOT-2026-12-18-THINKING-ZERO-FRAME
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING, owner desktop chat feedback
+- ROADMAP_SECTION: local chat activity indicator
+- ADR_REFS: none; pure animation presentation
+- STARTING_HEAD: caf4b4ace9e01e354e7384fba6ebf3565de588c2
+- INTENDED_BUMP: D after packaging
+- OWNED_PATHS: scripts/main_compat.gd indicator animation and tests/desktop_message_actions_smoke.gd
+- DEPENDENCIES: existing desktop working start/finish events
+- NON_BLOCKERS: no overflow menu or inference change; request wait budgets separate.
+- ACCEPTANCE_GATES: begin at zero and cycle 0–1–2–3–0 without vertical resize; hide and stop timer on genuine completion.
+- Desktop waiting dots now start blank and cycle 0, 1, 2, 3, blank. The font row remains reserved for the blank phase and the entire indicator closes on working-finished. Timing/location/color unchanged.
+- PROGRESS_COMPLETE: 85%
+- PROGRESS_REMAINING: 15%
+- DONE: actual Godot 4.8 desktop signal/timeout test checks sequence, constant height, stop and existing hover action behavior.
+- REMAINING: Windows package and visual check.
+- BLOCKERS: none in source; no elapsed-generation claim.
+- NEXT: include in next numbered build after exact Windows gate.

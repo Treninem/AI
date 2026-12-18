@@ -703,16 +703,17 @@ func _install_desktop_thinking() -> void:
 	_desktop_thinking.add_theme_font_size_override(&"font_size", 19)
 	_desktop_thinking.add_theme_color_override(&"font_color", Color("#c478ff"))
 	wrapper.add_child(_desktop_thinking)
+	_desktop_thinking.custom_minimum_size.y = ceilf(_desktop_thinking.get_theme_font(&"font").get_height(19))
 	_desktop_thinking_timer = Timer.new()
 	_desktop_thinking_timer.wait_time = 0.32
 	add_child(_desktop_thinking_timer)
 	_desktop_thinking_timer.timeout.connect(func():
-		_desktop_thinking_phase = _desktop_thinking_phase % 3 + 1
+		_desktop_thinking_phase = (_desktop_thinking_phase + 1) % 4
 		_desktop_thinking.text = "•".repeat(_desktop_thinking_phase)
 	)
 	ai_working_started.connect(func(_state: String):
-		_desktop_thinking_phase = 1
-		_desktop_thinking.text = "•"
+		_desktop_thinking_phase = 0
+		_desktop_thinking.text = ""
 		wrapper.show()
 		call_deferred("_scroll_messages_to_bottom")
 		_desktop_thinking_timer.start()

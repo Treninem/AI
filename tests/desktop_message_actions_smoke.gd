@@ -78,10 +78,11 @@ func _run() -> void:
 		"Thinking indicator must be hidden until work starts") and passed
 	if dots != null and dots_timer != null:
 		main.emit_signal("ai_working_started", "AI_WORKING")
-		passed = _require(dots.is_visible_in_tree() and dots.text == "•", "Thinking starts with one dot") and passed
-		for expected in ["••", "•••", "•"]:
+		passed = _require(dots.is_visible_in_tree() and dots.text.is_empty(), "Thinking starts with zero dots") and passed
+		var reserved_height := dots.get_combined_minimum_size().y
+		for expected in ["•", "••", "•••", "", "•"]:
 			dots_timer.timeout.emit()
-			passed = _require(dots.text == expected, "Thinking dots must cycle 1–2–3–1") and passed
+			passed = _require(dots.text == expected and reserved_height > 0 and is_equal_approx(reserved_height, dots.get_combined_minimum_size().y), "Thinking dots must cycle 0–1–2–3 without changing height") and passed
 		main.emit_signal("ai_working_finished")
 		passed = _require(not dots.is_visible_in_tree() and dots_timer.is_stopped(),
 			"Thinking dots must stop when the response ends") and passed
