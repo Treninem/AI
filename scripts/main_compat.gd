@@ -326,16 +326,33 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	capsule.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	center.add_child(capsule)
 	center.move_child(capsule, 0)
+	var mode_offset := MarginContainer.new()
+	mode_offset.name = "CurrentModeBadge"
+	mode_offset.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	mode_offset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mode_offset.add_theme_constant_override(&"margin_top", -7)
+	mode_offset.add_theme_constant_override(&"margin_bottom", 7)
+	mode_offset.hide()
+	center.add_child(mode_offset)
+	center.move_child(mode_offset, 1)
+	var mode_badge := HBoxContainer.new()
+	mode_badge.name = "ModeContents"
+	mode_badge.add_theme_constant_override(&"separation", 4)
+	mode_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mode_offset.add_child(mode_badge)
 	var mode_symbol := TextureRect.new()
 	mode_symbol.name = "CurrentModeSymbol"
-	mode_symbol.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	mode_symbol.custom_minimum_size = Vector2(26, 26)
+	mode_symbol.custom_minimum_size = Vector2(22, 22)
 	mode_symbol.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	mode_symbol.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	mode_symbol.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mode_symbol.hide()
-	center.add_child(mode_symbol)
-	center.move_child(mode_symbol, 1)
+	mode_badge.add_child(mode_symbol)
+	var mode_text := Label.new()
+	mode_text.name = "CurrentModeText"
+	mode_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mode_text.add_theme_font_size_override(&"font_size", 12)
+	mode_text.add_theme_color_override(&"font_color", Color("#e8d9f6"))
+	mode_badge.add_child(mode_text)
 	var chooser := HBoxContainer.new()
 	chooser.name = "WelcomeModeChooser"
 	chooser.add_theme_constant_override(&"separation", 0)
@@ -428,9 +445,6 @@ func _sync_inline_folder_button() -> void:
 		chip.add_child(row)
 		var pick := Button.new()
 		pick.name = "WorkFolderPicker"
-		pick.icon = preload("res://assets/ui/trenvoq_kit/icon_work_folder_bright.svg")
-		pick.add_theme_constant_override(&"icon_max_width", 14)
-		pick.add_theme_constant_override(&"h_separation", 4)
 		pick.clip_text = true
 		pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		_style_inline_work_folder_action(pick)
@@ -438,9 +452,27 @@ func _sync_inline_folder_button() -> void:
 		row.add_child(pick)
 		var remove := Button.new()
 		remove.name = "UnlinkFolder"
-		remove.text = "×"
 		remove.custom_minimum_size = Vector2(22, 24)
 		_style_inline_work_folder_action(remove)
+		remove.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		remove.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		remove.add_theme_constant_override(&"icon_max_width", 14)
+		var folder_icon := preload("res://assets/ui/trenvoq_kit/icon_work_folder_bright.svg")
+		remove.icon = folder_icon
+		var refresh_glyph := func():
+			var hovered := row.is_visible_in_tree() and row.get_global_rect().has_point(row.get_global_mouse_position())
+			var show_unlink := hovered or remove.has_focus()
+			remove.text = "×" if show_unlink else ""
+			remove.icon = null if show_unlink else folder_icon
+		var reveal_unlink := func():
+			remove.text = "×"
+			remove.icon = null
+		for hover_target: Control in [remove, pick]:
+			hover_target.mouse_entered.connect(reveal_unlink)
+			hover_target.mouse_exited.connect(refresh_glyph, CONNECT_DEFERRED)
+		remove.focus_entered.connect(reveal_unlink)
+		remove.focus_exited.connect(refresh_glyph, CONNECT_DEFERRED)
+		chip.visibility_changed.connect(refresh_glyph, CONNECT_DEFERRED)
 		remove.tooltip_text = "Отвязать папку от чата. Файлы останутся на диске."
 		remove.accessibility_name = "Отвязать папку"
 		remove.pressed.connect(func():
@@ -450,13 +482,14 @@ func _sync_inline_folder_button() -> void:
 				input.grab_focus()
 		)
 		row.add_child(remove)
+		row.move_child(remove, 0)
 	var pick := chip.get_node("Parts/WorkFolderPicker") as Button
 	pick.text = folder.get_file()
 	var label_width := pick.get_theme_font(&"font").get_string_size(pick.text,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, pick.get_theme_font_size(&"font_size")).x
-	pick.custom_minimum_size = Vector2(clampf(ceilf(label_width) + 18.0, 24.0, 144.0), 24.0)
+	pick.custom_minimum_size = Vector2(clampf(ceilf(label_width) + 2.0, 24.0, 144.0), 24.0)
 	pick.accessibility_name = "Рабочая папка: " + pick.text
-	pick.tooltip_text = folder
+	pick.tooltip_text = "Сменить рабочую папку\n" + folder
 	chip.visible = is_work and not folder.is_empty()
 
 func _style_inline_work_folder_action(button: Button) -> void:
@@ -596,6 +629,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		DesktopLayout.style_compact_label(choice, str(row.get_meta(&"chat_id", "")) == chats.active_chat_id)
 		for state in DESKTOP_STYLE_STATES:
 			choice.get_theme_stylebox(state).set_content_margin(SIDE_RIGHT, 2.0)
+			choice.get_theme_stylebox(state).set_content_margin(SIDE_LEFT, 4.0)
 		rename.hide()
 		remove.hide()
 		var menu := MenuButton.new()
@@ -771,13 +805,15 @@ func _sync_empty_desktop_composer() -> void:
 	var modes := panel.get_node_or_null("WelcomeModeCapsule") as Control
 	if modes != null:
 		modes.visible = empty
-	var mode_symbol := panel.get_node_or_null("CurrentModeSymbol") as TextureRect
-	if mode_symbol != null:
-		mode_symbol.visible = not empty
+	var mode_badge := panel.get_node_or_null("CurrentModeBadge") as MarginContainer
+	if mode_badge != null:
+		mode_badge.visible = not empty
 		if not empty:
 			var is_work := _inline_work_selected(chats.get_active_chat())
+			var mode_symbol := mode_badge.get_node("ModeContents/CurrentModeSymbol") as TextureRect
+			var mode_text := mode_badge.get_node("ModeContents/CurrentModeText") as Label
 			mode_symbol.texture = preload("res://assets/ui/capsule/work-symbol.png") if is_work else preload("res://assets/ui/capsule/chat-symbol.png")
-			mode_symbol.accessibility_name = "Работа" if is_work else "Чат"
+			mode_text.text = "Работа" if is_work else "Чат"
 	var surface := composer.find_child("ComposerPanel", true, false) as PanelContainer
 	if surface != null:
 		if not surface.has_meta(&"dock_panel_style"):
@@ -909,11 +945,11 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	negative.hide()
 	var rating := MenuButton.new()
 	rating.name = "AssistantRatingMenu"
-	_configure_answer_tool(rating, preload("res://assets/ui/trenvoq_kit/icon_rating.png"), "Оценить ответ")
+	_configure_answer_tool(rating, preload("res://assets/ui/trenvoq_kit/icon_like.svg"), "Оценить ответ")
 	if score != 0:
 		rating.add_theme_color_override(&"icon_normal_color", Color("#d6a5ff"))
 	feedback.add_child(rating)
-	feedback.move_child(rating, 0)
+	rating.add_theme_constant_override(&"icon_max_width", 18)
 	var vote := rating.get_popup()
 	vote.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 	vote.add_radio_check_item("Хороший ответ", 1)
@@ -929,7 +965,8 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	copy.name = "AssistantCopyAnswer"
 	_configure_answer_tool(copy, preload("res://assets/ui/trenvoq_kit/icon_copy.svg"), "Скопировать ответ")
 	feedback.add_child(copy)
-	feedback.move_child(copy, 1)
+	feedback.move_child(copy, 0)
+	feedback.move_child(rating, 1)
 	copy.disabled = source_text.strip_edges().is_empty()
 	copy.pressed.connect(func(): DisplayServer.clipboard_set(source_text))
 	var speak := Button.new()
@@ -944,7 +981,7 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	)
 
 func _configure_answer_tool(button: Button, icon: Texture2D, caption: String) -> void:
-	DesktopLayout.apply_frameless_icon(button, icon, Vector2(30, 28))
+	DesktopLayout.apply_frameless_icon(button, icon, Vector2(26, 28))
 	button.add_theme_constant_override(&"icon_max_width", 17)
 	button.tooltip_text = caption
 	button.accessibility_name = caption

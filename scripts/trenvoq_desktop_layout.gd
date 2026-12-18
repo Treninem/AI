@@ -748,8 +748,10 @@ static func _fit_composer(main: Control) -> void:
 	content.add_child(right_actions)
 	dock.reparent(right_actions, false)
 	_install_composer_action(main, right_actions, entry, send)
-	entry.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
-	entry.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
+	var text_inset := StyleBoxEmpty.new()
+	text_inset.content_margin_top = 3.0
+	entry.add_theme_stylebox_override(&"normal", text_inset)
+	entry.add_theme_stylebox_override(&"focus", text_inset)
 	entry.focus_entered.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface(true)))
 	entry.focus_exited.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface()))
 	var resize_input := func():
@@ -915,6 +917,6 @@ static func _composer_surface(focused := false) -> StyleBoxFlat:
 	box.shadow_size = 5
 	box.content_margin_left = 4.0
 	box.content_margin_right = 14.0
-	box.content_margin_top = 3.0
-	box.content_margin_bottom = 3.0
+	box.content_margin_top = 1.0
+	box.content_margin_bottom = 1.0
 	return box

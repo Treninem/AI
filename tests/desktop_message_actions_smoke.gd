@@ -45,11 +45,11 @@ func _run() -> void:
 		return
 	var passed := _require(feedback.get_parent().name == &"TrenvoqFeedbackInset" and feedback.get_parent().get_parent() == message_list and not card.is_ancestor_of(feedback)
 		and absf(feedback.get_global_rect().position.y - card.get_global_rect().end.y - 4.0) <= 1.0
-		and copy.get_global_rect().position.x >= rating.get_global_rect().end.x
-		and speak.get_global_rect().position.x >= copy.get_global_rect().end.x
+		and rating.get_global_rect().position.x >= copy.get_global_rect().end.x
+		and speak.get_global_rect().position.x >= rating.get_global_rect().end.x
 		and reply.get_global_rect().position.x >= card.get_global_rect().end.x,
 		"Desktop layout must put answer tools below the card and reply outside right")
-	passed = _require(rating.icon.resource_path.ends_with("/icon_rating.png")
+	passed = _require(rating.icon.resource_path.ends_with("/icon_like.svg")
 		and copy.icon.resource_path.ends_with("/icon_copy.svg")
 		and speak.icon.resource_path.ends_with("/icon_speaker.svg")
 		and reply.icon.resource_path.ends_with("/icon_reply.svg"),

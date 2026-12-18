@@ -390,7 +390,7 @@ func _exercise_chat(main: Control) -> bool:
 			var copy := controls.get_node_or_null("AssistantCopyAnswer") as Button
 			var speak := controls.get_node_or_null("AssistantSpeakAnswer") as Button
 			var visible_actions := controls.get_children().filter(func(node): return node is BaseButton and node.visible)
-			if rating == null or copy == null or speak == null or visible_actions != [rating, copy, speak]:
+			if rating == null or copy == null or speak == null or visible_actions != [copy, rating, speak]:
 				_fail("Desktop answers must expose only the rating, copy and speak actions", 96)
 				return false
 			for action: Button in [rating, copy, speak]:

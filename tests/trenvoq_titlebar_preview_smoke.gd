@@ -137,8 +137,9 @@ func _run() -> void:
 	var old_good := main.find_child("FeedbackPositive", true, false) as Button
 	var old_bad := main.find_child("FeedbackNegative", true, false) as Button
 	if not _check(rating != null and copy != null and speak != null and not old_good.visible and not old_bad.visible
-		and rating.get_global_rect().end.x < copy.get_global_rect().position.x + 0.1
-		and copy.get_global_rect().end.x < speak.get_global_rect().position.x + 0.1
+		and copy.get_global_rect().end.x < rating.get_global_rect().position.x + 0.1
+		and rating.get_global_rect().end.x < speak.get_global_rect().position.x + 0.1
+		and absf(rating.get_global_rect().get_center().x - copy.get_global_rect().get_center().x - 27.0) <= 1.0
 		and rating.get_popup().item_count == 2 and rating.get_popup().get_item_text(0) == "Хороший ответ"
 		and rating.get_popup().get_item_text(1) == "Плохой ответ",
 		"Assistant must have one rating menu and separate copy/speech without overlap"):
@@ -270,8 +271,9 @@ func _run() -> void:
 	if not _check(folder_strip.get_global_rect().position.y >= folder_field.get_global_rect().end.y
 		and not folder_field.is_ancestor_of(folder_strip)
 		and folder_strip.get_theme_stylebox(&"panel") is StyleBoxEmpty
-		and folder_picker.icon.resource_path.ends_with("icon_work_folder_bright.svg")
-		and unlink_button.get_global_rect().position.x - folder_picker.get_global_rect().end.x <= 2.0
+		and unlink_button.icon != null and unlink_button.icon.resource_path.ends_with("icon_work_folder_bright.svg")
+		and unlink_button.text.is_empty()
+		and folder_picker.get_global_rect().position.x - unlink_button.get_global_rect().end.x <= 2.0
 		and unlink_button.size.x >= 22.0 and unlink_button.size.y >= 24.0,
 		"Selected folder must sit below the field in a transparent strip with a clear icon and usable nearby unlink"):
 		return
@@ -283,7 +285,14 @@ func _run() -> void:
 			"Could not capture selected folder chip"):
 			return
 		draft.text = "Черновик не отправляется"
+	folder_picker.pressed.emit()
+	if not _check(main.get("_inline_folder_dialog") is FileDialog, "Clicking the folder name must open the change-folder dialog"):
+		return
+	(main.get("_inline_folder_dialog") as FileDialog).hide()
 	var unlink := main.find_child("UnlinkFolder", true, false) as Button
+	unlink.mouse_entered.emit()
+	if not _check(unlink.icon == null and unlink.text == "×", "Hover must replace the folder icon with the unlink cross in the same slot"):
+		return
 	unlink.pressed.emit()
 	if not _check(not folder_picker.is_visible_in_tree() and DirAccess.dir_exists_absolute(folder) and draft.text == "Черновик не отправляется",
 		"Unlink must preserve the folder on disk and the unsent draft"):
@@ -313,8 +322,8 @@ func _run() -> void:
 	var mode_symbol := main.find_child("CurrentModeSymbol", true, false) as TextureRect
 	var mode_capsule := main.find_child("WelcomeModeCapsule", true, false) as Control
 	if not _check(mode_symbol.is_visible_in_tree() and mode_symbol.texture.resource_path.ends_with("work-symbol.png")
-		and not mode_capsule.is_visible_in_tree(),
-		"Started Work dialogue must show only its mode symbol rather than the selector"):
+		and not mode_capsule.is_visible_in_tree() and (main.find_child("CurrentModeText", true, false) as Label).text == "Работа",
+		"Started Work dialogue must show its compact label and symbol rather than the selector"):
 		return
 	var rendered_result := false
 	for label in main.find_children("MessageContent", "RichTextLabel", true, false):

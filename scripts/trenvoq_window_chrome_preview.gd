@@ -46,8 +46,13 @@ static func install(main: Control) -> bool:
 	if sidebar == null or sidebar_body == null or sidebar_toggle == null or mark == null:
 		return false
 	var shared_wave := _use_shared_wave(main, sidebar)
-	mark.reparent(sidebar_body, false)
-	sidebar_body.move_child(mark, 0)
+	var logo_offset := MarginContainer.new()
+	logo_offset.add_theme_constant_override(&"margin_left", -5)
+	logo_offset.add_theme_constant_override(&"margin_top", -5)
+	logo_offset.add_theme_constant_override(&"margin_bottom", 5)
+	sidebar_body.add_child(logo_offset)
+	sidebar_body.move_child(logo_offset, 0)
+	mark.reparent(logo_offset, false)
 	mark.custom_minimum_size = Vector2(102, 27)
 	mark.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -56,7 +61,15 @@ static func install(main: Control) -> bool:
 		sidebar_margin.add_theme_constant_override(&"margin_top", 0)
 	var search := sidebar_body.get_node_or_null("TrenvoqSidebarSearch") as PanelContainer
 	if search != null:
-		search.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var search_right := MarginContainer.new()
+		search_right.add_theme_constant_override(&"margin_right", 15)
+		sidebar_body.add_child(search_right)
+		sidebar_body.move_child(search_right, search.get_index())
+		search.reparent(search_right, false)
+		search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var search_editor := search.find_child("ChatSearch", true, false) as LineEdit
+		if search_editor != null:
+			search_editor.custom_minimum_size.y = 27
 	_style_preview_account(main)
 	sidebar_toggle.reparent(row, false)
 	row.move_child(sidebar_toggle, 0)
@@ -162,6 +175,8 @@ static func _style_preview_account(main: Control) -> void:
 		return
 	shell.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	label.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
+	label.icon = preload("res://assets/ui/caption/account-owner-clear.png")
+	label.add_theme_constant_override(&"icon_max_width", 22)
 	row.add_theme_constant_override(&"separation", 1)
 	label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	arrow.icon = preload("res://assets/ui/caption/account-up.svg")
