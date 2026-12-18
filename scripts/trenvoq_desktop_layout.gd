@@ -511,14 +511,14 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		right_actions.add_theme_constant_override(&"separation", 1)
 	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
 	if messages != null:
-		var main_width := viewport.x - side_width
-		var pad := maxi(maxi(12, roundi(main_width * 0.049)), roundi((main_width - 1180.0) * 0.5))
+		var pad := _conversation_column_pad(viewport.x, side_width)
 		var insets := Vector2i(pad, pad)
 		messages.add_theme_constant_override(&"margin_left", insets.x)
 		messages.add_theme_constant_override(&"margin_right", insets.y)
 		var thinking := main.find_child("DesktopThinkingMargin", true, false) as MarginContainer
 		if thinking != null:
-			thinking.add_theme_constant_override(&"margin_left", insets.x + 8)
+			thinking.add_theme_constant_override(&"margin_left", insets.x)
+			thinking.add_theme_constant_override(&"margin_right", insets.y)
 		messages.add_theme_constant_override(&"margin_top", 8)
 		messages.add_theme_constant_override(&"margin_bottom", 15)
 	var welcome := main.find_child("WelcomeState", true, false) as Control
@@ -544,21 +544,18 @@ static func fit(main: Control, viewport: Vector2) -> void:
 
 static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
 	var side_width := _occupied_sidebar_width(main, viewport.x)
-	var compact := side_width == SIDEBAR_COLLAPSED_LANE_WIDTH
 	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer
 	if composer != null:
 		var main_width := viewport.x - 12.0 - side_width
-		var standard_pad := clampi(roundi(viewport.x * 0.013), 12, 24)
 		var welcome := composer.get_parent().name == &"WelcomeState"
-		var max_width := 640.0 if welcome else 1420.0
-		var center_pad := roundi((main_width - max_width) * 0.5)
-		var right_pad := maxi(standard_pad, center_pad)
-		var left_pad := maxi(maxi(6, standard_pad - 8), center_pad) if compact and not welcome else right_pad
-		if compact and viewport.x < 600.0:
-			left_pad = 8
-			right_pad = 8
-		composer.add_theme_constant_override(&"margin_left", left_pad)
-		composer.add_theme_constant_override(&"margin_right", right_pad)
+		var pad := _conversation_column_pad(viewport.x, side_width)
+		if welcome:
+			pad = maxi(pad, roundi((main_width - 640.0) * 0.5))
+		else:
+			# The composer dock already insets the field 10 px on each side.
+			pad = maxi(0, pad - 10)
+		composer.add_theme_constant_override(&"margin_left", pad)
+		composer.add_theme_constant_override(&"margin_right", pad)
 		var work_folder := composer.find_child("WorkFolderOffset", true, false) as MarginContainer
 		var docked_work_folder := not welcome and work_folder != null and work_folder.visible
 		# Transfer the bottom spacing, without growing the dock or moving the transcript.
@@ -581,17 +578,16 @@ static func welcome_subtitle_width(main: Control, viewport: Vector2) -> float:
 static func _sidebar_width(viewport_width: float) -> int:
 	return clampi(roundi(viewport_width * 0.188) - 5, 176, 316)
 
-# Keep the established bubble size while moving its alignment anchors outwards.
-static func _message_width_reference_insets(main_width: float, viewport_width: float) -> Vector2i:
-	return Vector2i(
-		maxi(18, roundi(main_width * (0.17 if viewport_width >= 1150 else 0.075))),
-		maxi(18, roundi(main_width * (0.198 if viewport_width >= 1150 else 0.075)))
-	)
+# Match the 736 px reference column on wide screens without starving compact windows.
+const CHAT_COLUMN_WIDTH := 736.0
+
+static func _conversation_column_pad(viewport_width: float, side_width: int) -> int:
+	var available := viewport_width - 12.0 - side_width
+	return maxi(8 if viewport_width < 600.0 else 12, roundi((available - CHAT_COLUMN_WIDTH) * 0.5))
 
 static func message_bubble_budget(main: Control, viewport: Vector2) -> float:
-	var main_width := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x)
-	var insets := _message_width_reference_insets(main_width, viewport.x)
-	return main_width - insets.x - insets.y - 10.0
+	var side_width := _occupied_sidebar_width(main, viewport.x)
+	return viewport.x - 12.0 - side_width - 2.0 * _conversation_column_pad(viewport.x, side_width)
 
 static func message_card_room(main: Control, viewport: Vector2, card: PanelContainer) -> float:
 	var available := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x)

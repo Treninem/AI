@@ -33,6 +33,23 @@ var file_dialog: FileDialog
 var pending_attachments: Array = []
 var attachment_bar: HFlowContainer
 signal composer_request_state
+signal composer_activity_changed
+
+var _composer_activity_chat := ""
+var _composer_activity_steps: Array[String] = []
+
+func _record_composer_activity(label: String) -> void:
+	if not request_busy or composer_stop_pending() or _composer_activity_chat.is_empty():
+		return
+	if _composer_activity_steps.size() >= 24 or (not _composer_activity_steps.is_empty() and _composer_activity_steps.back() == label):
+		return
+	_composer_activity_steps.append(label)
+	composer_activity_changed.emit()
+
+func _record_web_activity(host: String) -> void:
+	# A validated destination from the transport, not from model output.
+	_record_composer_activity("Открываю сайт: " + host)
+
 
 var _composer_request_cancel: Dictionary = {}
 var request_busy := false:
@@ -43,6 +60,8 @@ var request_busy := false:
 		composer_request_state.emit()
 
 func _begin_composer_request(can_stop: bool) -> void:
+	_composer_activity_chat = chats.active_chat_id
+	_composer_activity_steps.clear()
 	# A synchronous native plugin call exposes no cancellable transport.
 	var native = Engine.get_singleton("AuroraFoxRuntime") if OS.get_name() == "Windows" and Engine.has_singleton("AuroraFoxRuntime") else null
 	var interruptible := OS.get_name() in ["Windows", "Linux"] and (native == null or not native.has_method("chatLocal"))
@@ -69,6 +88,10 @@ func _composer_execution_guard(_stage: String, _details: Dictionary, token: Dict
 	return {"allowed": false, "reason": "cancelled"} if _composer_cancel_check(token) else {"allowed": true}
 
 func _finish_stopped_composer(was_working: bool) -> void:
+	if not _composer_activity_steps.is_empty() and not chats.get_chat(_composer_activity_chat).is_empty():
+		chats.add_message("assistant", "Остановлено вами.", [], {"composer_activity": _composer_activity_steps.duplicate()}, _composer_activity_chat)
+		if chats.active_chat_id == _composer_activity_chat:
+			_render_active_chat()
 	if was_working:
 		AuroraVoice.set_ai_working(false)
 		ai_working_finished.emit()
@@ -845,9 +868,10 @@ func _fit_desktop_card(card: PanelContainer, content: RichTextLabel, maximum: fl
 		if width >= maximum:
 			break
 	var floor := 100.0 if bool(card.get_meta(&"author_is_user", false)) else 160.0
-	var final_width := clampf(ceilf(width) + 35.0, minf(floor, maximum), maximum)
+	var text_inset := float(card.get_meta(&"text_horizontal_inset", 34.0))
+	var final_width := clampf(ceilf(width) + text_inset + 1.0, minf(floor, maximum), maximum)
 	card.custom_minimum_size.x = final_width
-	content.custom_minimum_size.x = maxf(34.0, final_width - 34.0)
+	content.custom_minimum_size.x = maxf(34.0, final_width - text_inset)
 
 func _add_welcome_state() -> void:
 	var center := VBoxContainer.new()
@@ -1317,22 +1341,27 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		await _submit_explicit_ollama(shown.trim_prefix("/ollama").strip_edges(), not attachment_copy.is_empty() or not reply_context.is_empty())
 		return
 	var work_state := "AI_READING" if not attachment_copy.is_empty() else "AI_WORKING"
+	ai_working_started.emit(work_state)
+	AuroraVoice.set_ai_working(true, work_state)
 	if not attachment_copy.is_empty():
 		_set_status("Локально разбираю вложения по вашей команде…")
 		for i in range(attachment_copy.size()):
 			var path := str(attachment_copy[i].get("path", ""))
 			if path.is_empty():
 				continue
+			_record_composer_activity("Читаю файл: " + path.get_file())
 			var analyzed := await attachments.analyze(path, shown, false)
 			if _composer_cancel_check(cancel_token):
-				_finish_stopped_composer(false)
+				_finish_stopped_composer(true)
 				return
 			if bool(analyzed.get("ok", false)):
 				attachment_copy[i] = analyzed
 	_set_status("%s думает…" % Brand.DISPLAY_NAME)
-	ai_working_started.emit(work_state)
-	AuroraVoice.set_ai_working(true, work_state)
-	var web_result := await public_web.process_user_message(shown)
+	var web_result: Dictionary
+	if public_web.has_method("process_user_message_tracked"):
+		web_result = await public_web.call("process_user_message_tracked", shown, _record_web_activity)
+	else:
+		web_result = await public_web.process_user_message(shown)
 	if _composer_cancel_check(cancel_token):
 		_finish_stopped_composer(true)
 		return
@@ -1385,7 +1414,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		"runtime": str(runtime.get("runtime", "AuroraFox Core")),
 		"active_model": str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
 		"app_version": _current_version(),
-		"core_failed": core_failed
+		"core_failed": core_failed,
+		"composer_activity": _composer_activity_steps.duplicate()
 	})
 	_render_active_chat()
 	_refresh_chat_list()

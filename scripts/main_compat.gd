@@ -572,13 +572,16 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		input.clear()
 	_refresh_chat_list()
 	_render_active_chat()
+	ai_working_started.emit("AI_WORKING")
 	var result: Dictionary = await manager.run_inline_text(str(project.get("id", "")), prompt, stop_check)
 	var body := str(result.get("result", "")) if result.get("ok", false) else str(result.get("error", "Не удалось выполнить задачу."))
 	var exported := ""
 	if result.get("ok", false) and not chats.get_chat(origin).is_empty():
+		_record_composer_activity("Сохраняю результат: " + folder.get_file())
 		exported = _copy_inline_result(folder, str(result.get("artifact_path", "")))
 		body += "\n\nРезультат сохранён: " + exported.get_file() if not exported.is_empty() else "\n\nКопию в рабочую папку сохранить не удалось. Результат остался в чате."
-	chats.finish_work_status(origin, status_id, body, {"response_origin": "inline_work", "work_file": exported})
+	chats.finish_work_status(origin, status_id, body, {"response_origin": "inline_work", "work_file": exported, "composer_activity": _composer_activity_steps.duplicate()})
+	ai_working_finished.emit()
 	request_busy = false
 	if chats.active_chat_id == origin:
 		# This updates an existing bubble, so invalidate the append-only renderer.
@@ -754,7 +757,7 @@ func _bubble_width() -> float:
 		# Use the viewport target. Reading the existing ScrollContainer width here
 		# makes wide bubbles keep the compact layout at its previous minimum size.
 		var target := DesktopLayout.message_bubble_budget(self, get_viewport_rect().size)
-		return minf(768.0, maxf(218.0, target * 0.88))
+		return maxf(160.0, target)
 	var available := get_viewport_rect().size.x
 	if message_scroll != null and message_scroll.size.x > 0.0:
 		available = message_scroll.size.x
@@ -862,6 +865,8 @@ func _refresh_empty_composer_balance() -> void:
 	balance.custom_minimum_size.y = height + maxf(0.0, input.custom_minimum_size.y - DesktopLayout.COMPOSER_SINGLE_LINE)
 
 func _add_message_card(message: Dictionary) -> void:
+	if _uses_violet_desktop() and bool(message.get("metadata", {}).get("work_pending", false)):
+		return # The live indicator already represents this pending Work request.
 	super._add_message_card(message)
 	if message_list == null or message_list.get_child_count() == 0:
 		return
@@ -872,15 +877,24 @@ func _add_message_card(message: Dictionary) -> void:
 		var card := row.get_node_or_null("MessageCard") as PanelContainer
 		if card != null:
 			var key := &"user_message" if str(message.get("role", "assistant")) == "user" else &"assistant_message"
-			card.add_theme_stylebox_override(&"panel", VIOLET_THEME.get_stylebox(key, VIOLET_SURFACE))
+			card.add_theme_stylebox_override(&"panel", VIOLET_THEME.get_stylebox(key, VIOLET_SURFACE) if key == &"user_message" else StyleBoxEmpty.new())
+			if key == &"assistant_message":
+				var inset := card.get_child(0) as MarginContainer
+				inset.add_theme_constant_override(&"margin_left", 0)
+				inset.add_theme_constant_override(&"margin_right", 0)
+				card.set_meta(&"text_horizontal_inset", 0.0)
 			var meta := card.find_child("MessageSender", true, false) as Label
 			if meta != null:
 				card.tooltip_text = "" if key == &"user_message" else meta.text
 				meta.hide()
 			var content := card.find_child("MessageContent", true, false) as RichTextLabel
 			if content != null:
-				content.add_theme_font_size_override(&"normal_font_size", 15)
+				content.add_theme_font_size_override(&"normal_font_size", 14)
+				content.add_theme_color_override(&"default_color", Color("#f5efff"))
 			if str(message.get("role", "assistant")) == "assistant":
+				var steps: Array = message.get("metadata", {}).get("composer_activity", [])
+				if not steps.is_empty():
+					_add_desktop_activity(body_for_card(card), steps)
 				_add_desktop_message_actions(row, card, message)
 			elif content != null:
 				_add_desktop_user_tools(row, message)
@@ -1242,6 +1256,27 @@ func _stage_desktop_forward(source_chat_id: String, destination: String, source_
 	_set_desktop_reply(source_text)
 	input.grab_focus()
 
+func body_for_card(card: PanelContainer) -> VBoxContainer:
+	return card.get_child(0).get_child(0) as VBoxContainer
+
+func _add_desktop_activity(parent: VBoxContainer, steps: Array) -> void:
+	var toggle := CheckButton.new()
+	toggle.text = "Ход работы"
+	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	toggle.add_theme_font_size_override(&"font_size", 12)
+	toggle.add_theme_color_override(&"font_color", Color("#d9cfe9"))
+	parent.add_child(toggle)
+	parent.move_child(toggle, 1)
+	var details := Label.new()
+	details.text = "\n".join(steps)
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	details.add_theme_font_size_override(&"font_size", 12)
+	details.add_theme_color_override(&"font_color", Color("#e2d7ee"))
+	parent.add_child(details)
+	parent.move_child(details, 2)
+	details.hide()
+	toggle.toggled.connect(func(open: bool): details.visible = open)
+
 func _install_desktop_thinking() -> void:
 	var margin := find_child("MessagesMargin", true, false) as MarginContainer
 	if margin == null:
@@ -1261,19 +1296,37 @@ func _install_desktop_thinking() -> void:
 	_desktop_thinking.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_desktop_thinking.add_theme_font_size_override(&"font_size", 19)
 	_desktop_thinking.add_theme_color_override(&"font_color", Color("#c478ff"))
-	wrapper.add_child(_desktop_thinking)
+	var lines := VBoxContainer.new()
+	lines.add_theme_constant_override(&"separation", 0)
+	wrapper.add_child(lines)
+	lines.add_child(_desktop_thinking)
+	var activity := Label.new()
+	activity.name = "DesktopThinkingActivity"
+	activity.text = "Думаю…"
+	activity.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	activity.add_theme_font_size_override(&"font_size", 12)
+	activity.add_theme_color_override(&"font_color", Color("#d9cfe9"))
+	lines.add_child(activity)
+	composer_activity_changed.connect(func():
+		if not _composer_activity_steps.is_empty():
+			activity.text = _composer_activity_steps.back()
+			activity.tooltip_text = activity.text
+	)
 	_desktop_thinking.custom_minimum_size.y = ceilf(_desktop_thinking.get_theme_font(&"font").get_height(19))
 	_desktop_thinking_timer = Timer.new()
 	_desktop_thinking_timer.wait_time = 0.32
 	add_child(_desktop_thinking_timer)
 	_desktop_thinking_timer.timeout.connect(func():
-		_desktop_thinking_phase = (_desktop_thinking_phase + 1) % 4
+		wrapper.visible = chats.active_chat_id == _composer_activity_chat
+		_desktop_thinking_phase = _desktop_thinking_phase % 3 + 1
 		_desktop_thinking.text = "•".repeat(_desktop_thinking_phase)
 	)
 	ai_working_started.connect(func(_state: String):
 		_desktop_thinking_phase = 0
-		_desktop_thinking.text = ""
-		wrapper.show()
+		_desktop_thinking.text = "•"
+		activity.text = "Думаю…"
+		activity.tooltip_text = ""
+		wrapper.visible = chats.active_chat_id == _composer_activity_chat
 		call_deferred("_scroll_messages_to_bottom")
 		_desktop_thinking_timer.start()
 	)

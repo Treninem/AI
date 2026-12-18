@@ -7,7 +7,7 @@ class DelayedWork extends AuroraWorkManager:
 		return {"ok": true, "content": "НЕ ДОПИСЫВАТЬ"}
 
 class DelayedWeb extends PublicWebManager:
-	func process_user_message(_text: String) -> Dictionary:
+	func process_user_message_tracked(_text: String, _on_destination: Callable) -> Dictionary:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		return {"handled": false}

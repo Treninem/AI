@@ -341,7 +341,8 @@ func _run() -> void:
 	var mode_capsule := main.find_child("WelcomeModeCapsule", true, false) as Control
 	if not _check(mode_symbol.is_visible_in_tree() and mode_symbol.texture.resource_path.ends_with("work-mode-label.png")
 		and not mode_capsule.is_visible_in_tree() and mode_symbol.accessibility_name == "Работа"
-		and mode_symbol.get_global_rect().position.y >= 26.0 and mode_symbol.get_global_rect().position.y <= 39.0,
+		and mode_symbol.get_global_rect().position.y >= status.get_global_rect().end.y
+		and mode_symbol.get_global_rect().position.y <= 54.0,
 		"Started Work dialogue must show its compact label and symbol rather than the selector"):
 		return
 	var rendered_result := false

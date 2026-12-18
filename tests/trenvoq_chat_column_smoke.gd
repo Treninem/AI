@@ -1,0 +1,102 @@
+extends SceneTree
+
+const Preview = preload("res://scripts/trenvoq_window_chrome_preview.gd")
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	root.get_node("AuroraUpdate").set_auto_check(false)
+	root.content_scale_size = Vector2i.ZERO
+	root.size = Vector2i(1900, 980)
+	var main := (load("res://main.tscn") as PackedScene).instantiate() as Control
+	root.add_child(main)
+	for frame in 4:
+		await process_frame
+	Preview.install(main)
+	var chats := main.get("chats") as ChatStore
+	chats.create_chat("Проверка центральной колонки")
+	chats.add_message("user", "Что изменилось в интерфейсе?")
+	chats.add_message("assistant", "Ответы теперь идут без подложки, а твои сообщения остаются в фиолетовой рамке. Поле ввода и текст выровнены по одной центральной колонке.", [], {"composer_activity": ["Открываю сайт: example.org"]})
+	main.call("_render_active_chat")
+	for frame in 8:
+		await process_frame
+	var field := main.find_child("TrenvoqComposerField", true, false) as Control
+	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
+	var tint := main.find_child("TrenvoqChatPaneTint", true, false) as ColorRect
+	if tint == null or tint.color.a <= 0.0 or tint.color.a >= 1.0 or tint.get_global_rect() != (messages.get_parent() as Control).get_global_rect():
+		push_error("Tint must be translucent and restricted to the chat pane.")
+		quit(1)
+		return
+	var rows := main.get("message_list") as VBoxContainer
+	var cards: Array[PanelContainer] = []
+	for row in rows.get_children():
+		var card := row.get_node_or_null("MessageCard") as PanelContainer
+		if card != null and not row.is_queued_for_deletion():
+			cards.append(card)
+	var status := main.find_child("MainStatus", true, false) as Label
+	var badge := main.find_child("CurrentModeSymbol", true, false) as TextureRect
+	if cards.size() != 2 or not cards[1].get_theme_stylebox(&"panel") is StyleBoxEmpty or cards[0].get_theme_stylebox(&"panel") is StyleBoxEmpty:
+		push_error("Only assistant is transparent.")
+		quit(1)
+		return
+	var user := cards[0].get_global_rect()
+	var ai := cards[1].find_child("MessageContent", true, false) as RichTextLabel
+	var chat_rect := field.get_global_rect()
+	if absf(chat_rect.size.x - 736.0) > 3 or absf(ai.get_global_rect().position.x - chat_rect.position.x) > 3 or absf(user.end.x - chat_rect.end.x) > 20 or ai.get_theme_font_size(&"normal_font_size") != 14:
+		push_error("Layout: %s %s %s %s" % [chat_rect, ai.get_global_rect(), user, messages.get_global_rect()])
+		quit(1)
+		return
+	if badge.get_global_rect().intersects(status.get_global_rect()):
+		push_error("Status and mode overlap: %s %s" % [status.get_global_rect(), badge.get_global_rect()])
+		quit(1)
+		return
+	var sidebar := main.find_child("Sidebar", true, false) as Control
+	var sidebar_toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
+	var open_left := tint.get_global_rect().position.x
+	sidebar_toggle.pressed.emit()
+	for frame in 5:
+		await process_frame
+	if sidebar.visible or tint.get_global_rect().position.x >= open_left or tint.get_global_rect() != (messages.get_parent() as Control).get_global_rect():
+		push_error("Collapsed sidebar must move the tint boundary and give space back to the chat.")
+		quit(1)
+		return
+	sidebar_toggle.pressed.emit()
+	for frame in 5:
+		await process_frame
+	if not sidebar.visible or not is_equal_approx(tint.get_global_rect().position.x, open_left):
+		push_error("Expanded sidebar must restore the tint boundary.")
+		quit(1)
+		return
+	var folder := OS.get_environment("TRENVOQ_COLUMN_CAPTURE_DIR")
+	if not folder.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		var img := root.get_texture().get_image()
+		if img.save_png(folder.path_join("TRENVOQ-центральная-колонка.png")) != OK:
+			quit(1)
+			return
+	main.call("_begin_composer_request", true)
+	main.emit_signal("ai_working_started", "AI_WORKING")
+	var line := main.find_child("DesktopThinkingActivity", true, false) as Label
+	var dots := main.find_child("DesktopThinkingDots", true, false) as Label
+	if not line.is_visible_in_tree() or line.text != "Думаю…" or dots.text.is_empty():
+		push_error("Waiting row and animation not visible")
+		quit(1)
+		return
+	main.call("_record_web_activity", "example.org")
+	if line.text != "Открываю сайт: example.org" or dots.text.is_empty():
+		push_error("Tracked website must replace status, not dots")
+		quit(1)
+		return
+	if not folder.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if root.get_texture().get_image().save_png(folder.path_join("TRENVOQ-ход-работы.png")) != OK:
+			quit(1)
+			return
+	main.emit_signal("ai_working_finished")
+	if line.is_visible_in_tree():
+		push_error("Final response must hide the animation.")
+		quit(1)
+		return
+	print("TRENVOQ_CHAT_COLUMN_PASS field=%s text_x=%s user_right=%s" % [chat_rect, ai.get_global_rect().position.x, user.end.x])
+	quit(0)

@@ -118,8 +118,8 @@ static func install(main: Control) -> bool:
 	main.set_meta(&"preview_raised_mode", true)
 	var mode_badge := main.find_child("CurrentModeBadge", true, false) as MarginContainer
 	if mode_badge != null:
-		mode_badge.add_theme_constant_override(&"margin_top", -19)
-		mode_badge.add_theme_constant_override(&"margin_bottom", 19)
+		mode_badge.add_theme_constant_override(&"margin_top", -2)
+		mode_badge.add_theme_constant_override(&"margin_bottom", 2)
 	var capsule_offset := main.find_child("WelcomeModeOffset", true, false) as MarginContainer
 	if capsule_offset != null:
 		capsule_offset.add_theme_constant_override(&"margin_top", -14)
@@ -230,6 +230,21 @@ static func _use_shared_wave(main: Control, sidebar: ColorRect) -> bool:
 	if sidebar_art != null:
 		sidebar_art.hide()
 	sidebar.color = Color.TRANSPARENT
+	var messages := main.find_child("MessagesMargin", true, false) as Control
+	var chat_pane := messages.get_parent() as Control if messages != null else null
+	if chat_pane != null:
+		var tint := ColorRect.new()
+		tint.name = "TrenvoqChatPaneTint"
+		tint.color = Color(0.013, 0.008, 0.043, 0.22)
+		tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		backdrop.add_child(tint)
+		var fit_tint := func():
+			var rect := chat_pane.get_global_rect()
+			tint.position = rect.position - backdrop.get_global_rect().position
+			tint.size = rect.size
+		chat_pane.item_rect_changed.connect(fit_tint)
+		backdrop.item_rect_changed.connect(fit_tint)
+		fit_tint.call_deferred()
 	return true
 
 static func _install_settings_join(bar: PanelContainer, popup: Window) -> void:
