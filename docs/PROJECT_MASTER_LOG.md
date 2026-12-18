@@ -10764,3 +10764,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: exported Windows native resize/Snap, scaling/DPI and screenshots; extend edge cases only if native evidence calls for it.
 - BLOCKERS: no physical Windows desktop in this check.
 - NEXT: verify native exact package with long wrapped replies, short outgoing and composer enabled; no release or version alteration here.
+
+### ACTIVE CLAIM — DOT-2026-12-18-ASSISTANT-ACTION-ALIGNMENT
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING owner Windows visual feedback
+- ROADMAP_SECTION: desktop chat actions and responsive margins
+- ADR_REFS: none
+- STARTING_HEAD: 4f26e3ae803cfe4780b88aaaae610ed9cb7715a6
+- INTENDED_BUMP: D after verified package
+- OWNED_PATHS: scripts/main_compat.gd action styling, dedicated glyph asset, tests/desktop_message_actions_smoke.gd
+- DEPENDENCIES: existing hover/focus controls and responsive card budget
+- NON_BLOCKERS: no transfer destination or auto-send change, no unrelated icon replacement
+- ACCEPTANCE_GATES: frameless normal/hover/pressed action, centered/same size, near card and reply, still keyboard-accessible and only creates an unsent draft.
+- Forward raster included a baked-in purple frame and an upward-biased glyph; replaced this one use with a centered transparent vector (old PNG untouched). Both hover actions use the same 37×32 bounds, 3 px gaps from card and between controls, and no normal/hover/pressed frame. Keyboard focus retains an accessible outline. Draft-only sending and hover semantics unchanged.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- DONE: Godot 4.8 headless desktop action regression verified both gaps, centerline, frameless states and prior hover/draft behavior. Populated-window resize regression passed. Existing Godot teardown leak warnings remain.
+- REMAINING: verify rendered Windows icon art and packaged screenshot.
+- BLOCKERS: none in source; delivered 1.5.0.3 does not include this patch.
+- NEXT: screenshot with original and new action row at the same scale and verify on next numbered candidate.

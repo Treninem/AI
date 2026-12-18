@@ -428,7 +428,7 @@ const OPEN_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_fo
 const MESSAGE_ACTION_LIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_like.svg")
 const MESSAGE_ACTION_DISLIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_dislike.svg")
 const MESSAGE_ACTION_REPLY: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_reply.svg")
-const MESSAGE_ACTION_FORWARD: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_forward.png")
+const MESSAGE_ACTION_FORWARD: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_forward.svg")
 const MAX_REPLY_QUOTE := 4000
 var _desktop_thinking: Label
 var _desktop_thinking_timer: Timer
@@ -517,6 +517,7 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 	var source_text := str(message.get("content", ""))
 	if source_text.strip_edges().is_empty():
 		return
+	row.add_theme_constant_override(&"separation", 3)
 	var reply := Button.new()
 	reply.name = "ReplyToAssistantMessage"
 	reply.icon = MESSAGE_ACTION_REPLY
@@ -563,8 +564,8 @@ func _add_desktop_forward_action(row: HBoxContainer, source_chat_id: String, sou
 	forward.tooltip_text = "Переслать в черновик другого чата"
 	forward.accessibility_name = forward.tooltip_text
 	forward.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	forward.focus_mode = Control.FOCUS_ALL
-	DesktopLayout.apply_kit_button(forward, MESSAGE_ACTION_FORWARD, Vector2(32, 30))
+	forward.icon = MESSAGE_ACTION_FORWARD
+	_style_desktop_message_action(forward, false)
 	row.add_child(forward)
 	var menu := forward.get_popup()
 	menu.add_item("Нет другого чата")

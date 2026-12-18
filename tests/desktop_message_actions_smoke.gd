@@ -51,8 +51,14 @@ func _run() -> void:
 	var forward := main.find_child("ForwardAssistantMessage", true, false) as MenuButton
 	var dots := main.find_child("DesktopThinkingDots", true, false) as Label
 	var dots_timer := main.get("_desktop_thinking_timer") as Timer
-	passed = _require(forward != null and forward.icon.resource_path.ends_with("/icon_forward.png")
-		and forward.get_global_rect().position.x >= card.get_global_rect().end.x
+	passed = _require(forward != null and forward.icon.resource_path.ends_with("/icon_forward.svg")
+		and absf(reply.get_global_rect().position.x - card.get_global_rect().end.x - 3.0) <= 1.0
+		and absf(forward.get_global_rect().position.x - reply.get_global_rect().end.x - 3.0) <= 1.0
+		and absf(forward.get_global_rect().get_center().y - reply.get_global_rect().get_center().y) <= 1.0
+		and forward.size == reply.size and forward.focus_mode == Control.FOCUS_ALL
+		and forward.get_theme_stylebox(&"normal") is StyleBoxEmpty
+		and forward.get_theme_stylebox(&"hover") is StyleBoxEmpty
+		and forward.get_theme_stylebox(&"pressed") is StyleBoxEmpty
 		and like.get_theme_stylebox(&"normal") is StyleBoxEmpty
 		and dislike.get_theme_stylebox(&"normal") is StyleBoxEmpty
 		and reply.get_theme_stylebox(&"normal") is StyleBoxEmpty,
