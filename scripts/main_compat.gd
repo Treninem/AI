@@ -1338,7 +1338,7 @@ func _install_desktop_thinking() -> void:
 		activity.self_modulate = Color.WHITE
 	var refresh := func():
 		var has_steps := not _composer_activity_steps.is_empty()
-		var next := "Ход работы" if has_steps else "Думаю…"
+		var next := "Ход работы"
 		if activity.text != next or pulse.is_empty():
 			stop_pulse.call()
 			activity.text = next
@@ -1359,9 +1359,17 @@ func _install_desktop_thinking() -> void:
 			(arrow.get_node("ActivityChevron") as Label).text = "⌄" if details_inset.visible else "›"
 			arrow.accessibility_name = "Свернуть ход работы" if details_inset.visible else "Раскрыть ход работы"
 			details.text = "\n".join(_composer_activity_steps)
-	arrow.pressed.connect(func():
+	var toggle_details := func():
+		if _composer_activity_steps.is_empty():
+			return
 		details_inset.visible = not details_inset.visible
 		refresh.call()
+	arrow.pressed.connect(toggle_details)
+	activity.mouse_filter = Control.MOUSE_FILTER_STOP
+	activity.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			toggle_details.call()
+			activity.accept_event()
 	)
 	composer_activity_changed.connect(refresh)
 	_desktop_thinking.custom_minimum_size.y = ceilf(_desktop_thinking.get_theme_font(&"font").get_height(19))
@@ -1375,7 +1383,7 @@ func _install_desktop_thinking() -> void:
 	ai_working_started.connect(func(_state: String):
 		_desktop_thinking_phase = 1
 		_desktop_thinking.text = "•"
-		activity.text = "Думаю…"
+		activity.text = ""
 		details_inset.hide()
 		_desktop_thinking_timer.start()
 		refresh.call()

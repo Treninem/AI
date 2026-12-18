@@ -96,7 +96,7 @@ func _run() -> void:
 	main.emit_signal("ai_working_started", "AI_WORKING")
 	var line := main.find_child("DesktopThinkingActivity", true, false) as Label
 	var dots := main.find_child("DesktopThinkingDots", true, false) as Label
-	if not line.is_visible_in_tree() or line.text != "Думаю…" or dots.text.is_empty():
+	if not line.is_visible_in_tree() or line.text != "Ход работы" or dots.text.is_empty():
 		push_error("Waiting row and animation not visible")
 		quit(1)
 		return
@@ -134,7 +134,10 @@ func _run() -> void:
 	if not motion.is_empty() and not await _capture_motion(motion, 10, 7):
 		quit(1)
 		return
-	disclosure.pressed.emit()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = false
+	line.gui_input.emit(click)
 	if not details.is_visible_in_tree() or (disclosure.get_node("ActivityChevron") as Label).text != "⌄":
 		push_error("Clicking the arrow must reveal the real step.")
 		quit(1)
