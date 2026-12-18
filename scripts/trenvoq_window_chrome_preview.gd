@@ -49,6 +49,7 @@ static func install(main: Control) -> bool:
 		mark.offset_top = 1.0
 		mark.offset_bottom = 1.0
 	var menu_font = preload("res://assets/fonts/settings/Jura-500.ttf")
+	var active_menu_font = preload("res://assets/fonts/settings/Jura-700.ttf")
 	for menu_name in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
 		var menu := row.get_node_or_null(menu_name) as MenuButton
 		if menu != null:
@@ -63,6 +64,10 @@ static func install(main: Control) -> bool:
 				menu_style.set_content_margin(SIDE_BOTTOM, 5.0)
 				menu.add_theme_stylebox_override(state, menu_style)
 			menu.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			var measured_width := maxf(menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
+				active_menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x)
+			menu.custom_minimum_size.x = ceilf(measured_width) + 12.0
+			_style_menu_interaction(menu, menu_font, active_menu_font)
 	var resize_bar := func() -> void:
 		bar.custom_minimum_size.y = 34.0
 		row.add_theme_constant_override(&"separation", 6)
@@ -102,6 +107,24 @@ static func install(main: Control) -> bool:
 	group.add_child(_button("□", "Развернуть или восстановить", func(): _toggle_maximize(window)))
 	group.add_child(_button("×", "Закрыть", func(): window.close_requested.emit()))
 	return true
+
+static func _style_menu_interaction(menu: MenuButton, normal: Font, active: Font) -> void:
+	var popup := menu.get_popup()
+	var pointer := {"inside": false}
+	menu.mouse_entered.connect(func() -> void:
+		pointer.inside = true
+		menu.add_theme_font_override(&"font", active)
+	)
+	menu.mouse_exited.connect(func() -> void:
+		pointer.inside = false
+		if not popup.visible:
+			menu.add_theme_font_override(&"font", normal)
+	)
+	menu.button_down.connect(func() -> void: menu.add_theme_font_override(&"font", active))
+	menu.about_to_popup.connect(func() -> void: menu.add_theme_font_override(&"font", active))
+	popup.popup_hide.connect(func() -> void:
+		menu.add_theme_font_override(&"font", active if pointer.inside else normal)
+	)
 
 static func _toggle_maximize(window: Window) -> void:
 	window.mode = Window.MODE_WINDOWED if window.mode == Window.MODE_MAXIMIZED else Window.MODE_MAXIMIZED

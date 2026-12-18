@@ -46,5 +46,21 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-единая-верхняя-строка.png")) == OK, "Could not capture preview"):
 			return
+	var file_button := row.get_node("DesktopFileMenu") as MenuButton
+	var edit_button := row.get_node("DesktopEditMenu") as MenuButton
+	var edit_x := edit_button.position.x
+	file_button.mouse_entered.emit()
+	await process_frame
+	await process_frame
+	if not _check(file_button.get_theme_font("font").resource_path.ends_with("Jura-700.ttf")
+		and is_equal_approx(edit_button.position.x, edit_x), "Hover font did not switch or shifted the next menu"):
+		return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-верхняя-строка-наведение.png")) == OK, "Could not capture preview hover"):
+			return
+	file_button.mouse_exited.emit()
+	if not _check(file_button.get_theme_font("font").resource_path.ends_with("Jura-500.ttf"), "Menu did not restore its idle font"):
+		return
 	print("TRENVOQ_SINGLE_TITLEBAR_PREVIEW_PASS")
 	quit(0)
