@@ -1138,12 +1138,6 @@ func _build_tools_page(page: VBoxContainer) -> void:
 		computer_button.pressed.connect(func(): _open_surface("ComputerOverlay", "show_computer_panel"))
 		computer.add_child(computer_button)
 
-		var work := _add_card(page, "Работа", "Длинные задачи, проекты и готовые результаты без перегрузки основного чата.")
-		var work_button := Button.new()
-		work_button.text = "Открыть Работу"
-		work_button.pressed.connect(func(): _open_surface("WorkOverlay", "show_work"))
-		work.add_child(work_button)
-
 		var api := _add_card(page, "API и интеграции", "Локальные ключи и подключение приложений к тому же AgentCore и памяти %s." % Brand.DISPLAY_NAME)
 		var api_button := Button.new()
 		api_button.text = "Открыть API и интеграции"

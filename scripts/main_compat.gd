@@ -339,37 +339,130 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	chat_mode.pressed.connect(func():
 		_remember_welcome_work_mode(false)
 		select.call(false)
+		_sync_inline_folder_button()
 		if is_instance_valid(input):
 			input.grab_focus()
 	)
 	work_mode.pressed.connect(func():
 		_remember_welcome_work_mode(true)
 		select.call(true)
+		_sync_inline_folder_button()
 		if is_instance_valid(input):
 			input.grab_focus()
 	)
+	_sync_inline_folder_button()
+
+var _inline_folders: Dictionary = {}
+var _inline_folder_dialog: FileDialog
+var _inline_folder_target := ""
+
+func _inline_work_selected(chat: Dictionary) -> bool:
+	var rows: Array = chat.get("messages", [])
+	return _load_welcome_work_mode() if rows.is_empty() else bool(rows[0].get("metadata", {}).get("inline_work", false))
+
+func _inline_folder(chat: Dictionary) -> String:
+	var id := str(chat.get("id", ""))
+	if _inline_folders.has(id):
+		return str(_inline_folders[id])
+	var rows: Array = chat.get("messages", [])
+	return "" if rows.is_empty() else str(rows[0].get("metadata", {}).get("work_folder", ""))
+
+func _sync_inline_folder_button() -> void:
+	var panel := find_child("MainPanel", true, false) as VBoxContainer
+	if panel == null or chats == null or not _uses_violet_desktop():
+		return
+	var button := panel.get_node_or_null("WorkFolderPicker") as Button
+	if button == null:
+		button = Button.new()
+		button.name = "WorkFolderPicker"
+		button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		button.custom_minimum_size = Vector2(135, 27)
+		button.add_theme_font_size_override(&"font_size", 13)
+		button.pressed.connect(_pick_inline_work_folder)
+		panel.add_child(button)
+		panel.move_child(button, 1)
+	var chat := chats.get_active_chat()
+	var folder := _inline_folder(chat)
+	button.visible = _inline_work_selected(chat)
+	button.text = "Выбрать папку" if folder.is_empty() else "Папка: %s" % folder.get_file()
+	button.tooltip_text = "Сохранить результат в выбранной папке." if folder.is_empty() else folder
+	button.accessibility_name = button.text
+
+func _pick_inline_work_folder() -> void:
+	if _inline_folder_dialog == null:
+		_inline_folder_dialog = FileDialog.new()
+		_inline_folder_dialog.title = "Рабочая папка"
+		_inline_folder_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		_inline_folder_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+		_inline_folder_dialog.use_native_dialog = true
+		_inline_folder_dialog.dir_selected.connect(func(path: String):
+			_set_inline_work_folder(_inline_folder_target, path)
+		)
+		add_child(_inline_folder_dialog)
+	_inline_folder_target = chats.active_chat_id
+	_inline_folder_dialog.popup_centered_ratio(0.65)
+
+func _set_inline_work_folder(chat_id: String, path: String) -> void:
+	if not chats.get_chat(chat_id).is_empty() and DirAccess.dir_exists_absolute(path):
+		_inline_folders[chat_id] = path.simplify_path().trim_suffix("/")
+		_sync_inline_folder_button()
 
 func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
-	var work_mode := find_child("WelcomeWorkButton", true, false) as Button
-	if not _uses_violet_desktop() or not authorized_voice_text.is_empty() or work_mode == null \
-			or not work_mode.is_visible_in_tree() or not _load_welcome_work_mode():
+	if not _uses_violet_desktop() or chats == null or not _inline_work_selected(chats.get_active_chat()):
 		await super._submit_current(authorized_voice_text, voice_origin)
 		return
 	if request_busy or file_processing_busy:
 		_set_status("Дождитесь окончания текущей обработки.")
 		return
 	if not pending_attachments.is_empty():
-		_set_status("В режиме «Работа» добавляйте файлы в проект. Черновик сохранён.")
+		_set_status("В этом варианте «Работы» отправляется только текст. Черновик сохранён.")
 		return
-	var prompt := input.text.strip_edges()
+	var prompt := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else input.text.strip_edges()
 	if prompt.is_empty():
 		return
-	var work := get_node_or_null("WorkOverlay") as AuroraWorkOverlay
-	if work == null or not work.submit_composer_text(prompt):
-		_set_status("Не удалось запустить «Работу». Черновик сохранён.")
+	var chat := chats.get_active_chat()
+	var folder := _inline_folder(chat)
+	if folder.is_empty() or not DirAccess.dir_exists_absolute(folder):
+		_set_status("Сначала выберите рабочую папку. Черновик сохранён.")
 		return
-	input.clear()
-	_set_status("Задача открыта в «Работе».")
+	var manager := get_node_or_null("WorkManager") as AuroraWorkManager
+	if not ComputerClient.master_enabled_from(self) or manager == null or manager.running:
+		_set_status("«Работа» остановлена или занята. Черновик сохранён.")
+		return
+	var origin := str(chat.get("id", ""))
+	var project := manager.store.create_project("Задачи чата", "", "inline-" + origin, false)
+	if project.is_empty():
+		_set_status("Не удалось сохранить задачу. Черновик сохранён.")
+		return
+	request_busy = true
+	AuroraVoice.stop()
+	chats.add_message("user", prompt, [], {"inline_work": true, "work_folder": folder}, origin)
+	var status_id := chats.add_message("assistant", "Выполняю задачу локально…", [], {"work_pending": true}, origin)
+	if authorized_voice_text.is_empty():
+		input.clear()
+	_refresh_chat_list()
+	_render_active_chat()
+	var result: Dictionary = await manager.run_inline_text(str(project.get("id", "")), prompt)
+	var body := str(result.get("result", "")) if result.get("ok", false) else str(result.get("error", "Не удалось выполнить задачу."))
+	var exported := ""
+	if result.get("ok", false) and not chats.get_chat(origin).is_empty():
+		exported = _copy_inline_result(folder, str(result.get("artifact_path", "")))
+		body += "\n\nРезультат сохранён: " + exported.get_file() if not exported.is_empty() else "\n\nКопию в рабочую папку сохранить не удалось. Результат остался в чате."
+	chats.finish_work_status(origin, status_id, body, {"response_origin": "inline_work", "work_file": exported})
+	request_busy = false
+	if chats.active_chat_id == origin:
+		_render_active_chat()
+		_set_status("Работа завершена." if result.get("ok", false) else "Задача не выполнена.")
+	_refresh_chat_list()
+
+func _copy_inline_result(folder: String, artifact: String) -> String:
+	if artifact.is_empty() or not DirAccess.dir_exists_absolute(folder):
+		return ""
+	var name := "TRENVOQ-" + Crypto.new().generate_random_bytes(12).hex_encode() + ".md"
+	var target := folder.path_join(name)
+	if FileAccess.file_exists(target):
+		return ""
+	return target if DirAccess.copy_absolute(ProjectSettings.globalize_path(artifact), target) == OK else ""
 
 func _style_welcome_mode_half(item: Button) -> void:
 	item.custom_minimum_size = Vector2(112, 36)
@@ -552,6 +645,7 @@ func _render_active_chat() -> void:
 		_clear_desktop_reply()
 	super._render_active_chat()
 	_sync_empty_desktop_composer()
+	_sync_inline_folder_button()
 
 func _sync_empty_desktop_composer() -> void:
 	if not _uses_violet_desktop() or chats == null:

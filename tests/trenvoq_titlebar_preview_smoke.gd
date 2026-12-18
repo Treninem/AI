@@ -2,12 +2,12 @@ extends SceneTree
 
 const Chrome = preload("res://scripts/trenvoq_window_chrome_preview.gd")
 
-class WorkFixtureAgent extends AgentCore:
+class InlineWorkFixture extends AuroraWorkManager:
 	var received := ""
-	func run_task(task: String, _context: Array = [], _guard: Callable = Callable()) -> String:
+	func _infer_inline_text(_ai: AIClient, task: String) -> Dictionary:
 		received = task
-		return "Проверочный результат задачи."
-
+		await get_tree().process_frame
+		return {"ok": true, "content": "Проверочный результат задачи."}
 
 func _init() -> void:
 	_run.call_deferred()
@@ -23,6 +23,12 @@ func _run() -> void:
 	root.get_node("AuroraUpdate").set_auto_check(false)
 	root.size = Vector2i(1050, 620)
 	var main := (load("res://main.tscn") as PackedScene).instantiate() as Control
+	var original := main.get_node("WorkManager")
+	main.remove_child(original)
+	original.free()
+	var stub := InlineWorkFixture.new()
+	stub.name = "WorkManager"
+	main.add_child(stub)
 	root.add_child(main)
 	await process_frame
 	await process_frame
@@ -142,33 +148,44 @@ func _run() -> void:
 		and chats.active_chat_id == empty_chat and draft.text == "Черновик не отправляется",
 		"Selecting Work must not open another window or submit a draft before Send"):
 		return
-	var current_agent: AgentCore = main.get("agent")
-	var stub := WorkFixtureAgent.new()
-	main.set("agent", stub)
-	main.get_node("AutonomySettings").set_master_enabled(true)
-	draft.text = "Составь короткий план проверки интерфейса"
-	draft.text_changed.emit()
+	var folder_picker := main.find_child("WorkFolderPicker", true, false) as Button
+	if not _check(folder_picker.is_visible_in_tree(), "Folder selection must be visible only in Work"):
+		return
 	var work_send := main.find_child("SendButton", true, false) as Button
 	work_send.pressed.emit()
 	await process_frame
-	await process_frame
-	var task_project := work.manager.store.get_active_project()
-	var tasks: Array = task_project.get("tasks", [])
-	if not _check(work.popup.visible and chats.active_chat_id == empty_chat
-		and chats.get_active_chat().get("messages", []).is_empty() and draft.text.is_empty()
-		and stub.received.contains("Составь короткий план проверки интерфейса") and not tasks.is_empty()
-		and tasks[0].get("status") == AuroraWorkStore.STATE_COMPLETED
-		and not str(tasks[0].get("artifact_path", "")).is_empty(),
-		"Actual Send in Work mode must persist a task and result, with no ordinary chat message"):
+	if not _check(draft.text == "Черновик не отправляется" and stub.received.is_empty(),
+		"Missing Work folder must preserve the draft and not run"):
 		return
-	main.set("agent", current_agent)
-	stub.free()
-	var close_work := work.popup.find_child("WorkCloseButton", true, false) as Button
-	if not _check(close_work != null, "Work must have a return action"):
+	var folder := ProjectSettings.globalize_path("user://inline-capture-fixture")
+	DirAccess.make_dir_recursive_absolute(folder)
+	main.call("_set_inline_work_folder", empty_chat, folder)
+	work_send.pressed.emit()
+	await process_frame
+	if not _check(draft.text == "Черновик не отправляется" and stub.received.is_empty(),
+		"Master stop must preserve the Work draft and not run"):
 		return
-	close_work.pressed.emit()
-	await process_frame
-	await process_frame
+	main.get_node("AutonomySettings").set_master_enabled(true)
+	draft.text = "Составь короткий план проверки интерфейса"
+	draft.text_changed.emit()
+	work_send.pressed.emit()
+	for i in range(6):
+		await process_frame
+	var inline_rows: Array = chats.get_chat(empty_chat).get("messages", [])
+	var task_projects := stub.store.all_projects()
+	var stored: Array = task_projects[0].get("tasks", []) if not task_projects.is_empty() else []
+	if not _check(not work.popup.visible and chats.active_chat_id == empty_chat and draft.text.is_empty()
+		and stub.received == "Составь короткий план проверки интерфейса" and inline_rows.size() == 2
+		and inline_rows[1].get("content", "").begins_with("Проверочный результат")
+		and FileAccess.file_exists(str(inline_rows[1].get("metadata", {}).get("work_file", "")))
+		and not stored.is_empty() and stored[0].get("status") == AuroraWorkStore.STATE_COMPLETED,
+		"Actual Send in Work mode must save the task and write its result in the originating chat and selected folder"):
+		return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-результат-работы-в-чате.png")) == OK,
+			"Could not capture Inline Work result"):
+			return
 	if not _check(main.call("_load_welcome_work_mode") and chat_mode.icon.resource_path.ends_with("chat-off.png")
 		and mode.icon.resource_path.ends_with("work-on.png"), "Work state must persist after returning to the draft"):
 		return
@@ -189,7 +206,7 @@ func _run() -> void:
 	new_chat.pressed.emit()
 	await process_frame
 	if not _check(not main.call("_load_welcome_work_mode") and chat_mode.icon.resource_path.ends_with("chat-on.png")
-		and mode.icon.resource_path.ends_with("work-off.png"), "New Chat must also retain a later Chat selection"):
+		and mode.icon.resource_path.ends_with("work-off.png") and not folder_picker.is_visible_in_tree(), "Chat selection must be remembered and hide folder selection"):
 		return
 	draft.clear()
 	draft.text_changed.emit()

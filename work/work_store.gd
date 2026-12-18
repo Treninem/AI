@@ -54,7 +54,7 @@ func _ready() -> void:
 	_ensure_directories()
 	_load()
 
-func create_project(title: String, instructions := "", idempotency_key: String = "") -> Dictionary:
+func create_project(title: String, instructions := "", idempotency_key: String = "", select := true) -> Dictionary:
 	if recovery_blocked:
 		return {}
 	var clean_key := idempotency_key.strip_edges()
@@ -74,9 +74,11 @@ func create_project(title: String, instructions := "", idempotency_key: String =
 		"updated_at": now,
 	}
 	projects.push_front(project)
-	active_project_id = str(project["id"])
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(project_dir(active_project_id)))
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(artifact_dir(active_project_id)))
+	var id := str(project["id"])
+	if select:
+		active_project_id = id
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(project_dir(id)))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(artifact_dir(id)))
 	_mark_dirty()
 	return project.duplicate(true)
 
