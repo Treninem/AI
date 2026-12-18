@@ -549,10 +549,11 @@ static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
 	if composer != null:
 		var main_width := viewport.x - 12.0 - side_width
 		var standard_pad := clampi(roundi(viewport.x * 0.013), 12, 24)
-		var max_width := 640.0 if composer.get_parent().name == &"WelcomeState" else 1420.0
+		var welcome := composer.get_parent().name == &"WelcomeState"
+		var max_width := 640.0 if welcome else 1420.0
 		var center_pad := roundi((main_width - max_width) * 0.5)
 		var right_pad := maxi(standard_pad, center_pad)
-		var left_pad := maxi(maxi(6, standard_pad - 8), center_pad) if compact else right_pad
+		var left_pad := maxi(maxi(6, standard_pad - 8), center_pad) if compact and not welcome else right_pad
 		if compact and viewport.x < 600.0:
 			left_pad = 8
 			right_pad = 8

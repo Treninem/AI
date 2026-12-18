@@ -200,6 +200,28 @@ func _run() -> void:
 		and composer_panel.get_theme_stylebox(&"panel") is StyleBoxEmpty and work != null,
 		"Work must be reachable directly above the new-chat composer"):
 		return
+	var chat_area := capsule.get_parent() as Control
+	var open_center := chat_area.get_global_rect().get_center().x
+	if not _check(absf(field.get_global_rect().get_center().x - open_center) <= 2.0
+		and absf(capsule.get_global_rect().get_center().x - open_center) <= 2.0,
+		"Expanded sidebar: welcome composer and mode capsule must share the chat-area center"):
+		return
+	toggle.pressed.emit()
+	for frame in range(4):
+		await process_frame
+	var closed_center := chat_area.get_global_rect().get_center().x
+	if not _check(closed_center < open_center - 20.0
+		and absf(field.get_global_rect().get_center().x - closed_center) <= 2.0
+		and absf(capsule.get_global_rect().get_center().x - closed_center) <= 2.0,
+		"Collapsing the sidebar must recenter the capsule and composer in the wider chat area"):
+		return
+	toggle.pressed.emit()
+	for frame in range(4):
+		await process_frame
+	if not _check(absf(field.get_global_rect().get_center().x - open_center) <= 2.0
+		and absf(capsule.get_global_rect().get_center().x - open_center) <= 2.0,
+		"Reopening the sidebar must restore the shared center"):
+		return
 	var chat_mode := main.find_child("WelcomeChatButton", true, false) as Button
 	chat_mode.pressed.emit()
 	await process_frame
