@@ -66,6 +66,13 @@ func add_message(role: String, content: String, attachments: Array = [], metadat
 	queue_save()
 	return message_id
 
+func set_inline_work_folder(chat_id: String, path: String) -> void:
+	var chat := get_chat(chat_id)
+	if chat.is_empty():
+		return
+	chat["inline_work_folder"] = path
+	queue_save()
+
 func finish_work_status(chat_id: String, message_id: String, text: String, meta: Dictionary) -> bool:
 	var chat := get_chat(chat_id)
 	for entry: Dictionary in chat.get("messages", []):

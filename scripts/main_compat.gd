@@ -352,7 +352,7 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	)
 	_sync_inline_folder_button()
 
-var _inline_folders: Dictionary = {}
+const WORK_FOLDER_MENU_ID := 117
 var _inline_folder_dialog: FileDialog
 var _inline_folder_target := ""
 
@@ -361,34 +361,83 @@ func _inline_work_selected(chat: Dictionary) -> bool:
 	return _load_welcome_work_mode() if rows.is_empty() else bool(rows[0].get("metadata", {}).get("inline_work", false))
 
 func _inline_folder(chat: Dictionary) -> String:
-	var id := str(chat.get("id", ""))
-	if _inline_folders.has(id):
-		return str(_inline_folders[id])
+	if chat.has("inline_work_folder"):
+		return str(chat["inline_work_folder"])
 	var rows: Array = chat.get("messages", [])
 	return "" if rows.is_empty() else str(rows[0].get("metadata", {}).get("work_folder", ""))
 
 func _sync_inline_folder_button() -> void:
-	var panel := find_child("MainPanel", true, false) as VBoxContainer
-	if panel == null or chats == null or not _uses_violet_desktop():
+	if chats == null or not _uses_violet_desktop():
 		return
-	var button := panel.get_node_or_null("WorkFolderPicker") as Button
-	if button == null:
-		button = Button.new()
-		button.name = "WorkFolderPicker"
-		button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		button.custom_minimum_size = Vector2(135, 27)
-		button.add_theme_font_size_override(&"font_size", 13)
-		button.pressed.connect(_pick_inline_work_folder)
-		panel.add_child(button)
-		panel.move_child(button, 1)
+	var actions := find_child("TrenvoqComposerLeftActions", true, false) as HBoxContainer
+	var more := find_child("ComposerMore", true, false) as MenuButton
+	if actions == null or more == null:
+		return
 	var chat := chats.get_active_chat()
+	var is_work := _inline_work_selected(chat)
 	var folder := _inline_folder(chat)
-	button.visible = _inline_work_selected(chat)
-	button.text = "Выбрать папку" if folder.is_empty() else "Папка: %s" % folder.get_file()
-	button.tooltip_text = "Сохранить результат в выбранной папке." if folder.is_empty() else folder
-	button.accessibility_name = button.text
+	var popup := more.get_popup()
+	if not popup.has_meta(&"inline_folder_action"):
+		popup.set_meta(&"inline_folder_action", true)
+		popup.id_pressed.connect(func(id: int):
+			if id == WORK_FOLDER_MENU_ID and _inline_work_selected(chats.get_active_chat()):
+				_pick_inline_work_folder()
+		)
+	var item := popup.get_item_index(WORK_FOLDER_MENU_ID)
+	if is_work and item < 0:
+		popup.add_icon_item(OPEN_FOLDER_ICON, "Выбрать рабочую папку…", WORK_FOLDER_MENU_ID)
+		popup.set_item_icon_max_width(popup.get_item_index(WORK_FOLDER_MENU_ID), 17)
+	elif not is_work and item >= 0:
+		popup.remove_item(item)
+	var chip := actions.get_node_or_null("WorkFolderChip") as PanelContainer
+	if chip == null:
+		chip = PanelContainer.new()
+		chip.name = "WorkFolderChip"
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var frame := StyleBoxFlat.new()
+		frame.bg_color = Color("#261438")
+		frame.set_corner_radius_all(10)
+		frame.set_content_margin_all(2.0)
+		chip.add_theme_stylebox_override(&"panel", frame)
+		actions.add_child(chip)
+		var row := HBoxContainer.new()
+		row.name = "Parts"
+		row.add_theme_constant_override(&"separation", 2)
+		chip.add_child(row)
+		var pick := Button.new()
+		pick.name = "WorkFolderPicker"
+		pick.flat = true
+		pick.icon = OPEN_FOLDER_ICON
+		pick.add_theme_constant_override(&"icon_max_width", 13)
+		pick.add_theme_font_size_override(&"font_size", 12)
+		pick.clip_text = true
+		pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		pick.custom_minimum_size = Vector2(90, 24)
+		pick.pressed.connect(_pick_inline_work_folder)
+		row.add_child(pick)
+		var remove := Button.new()
+		remove.name = "UnlinkFolder"
+		remove.text = "×"
+		remove.flat = true
+		remove.custom_minimum_size = Vector2(21, 24)
+		remove.tooltip_text = "Отвязать папку от чата. Файлы останутся на диске."
+		remove.accessibility_name = "Отвязать папку"
+		remove.pressed.connect(func():
+			if not request_busy:
+				chats.set_inline_work_folder(chats.active_chat_id, "")
+				_sync_inline_folder_button()
+				input.grab_focus()
+		)
+		row.add_child(remove)
+	var pick := chip.get_node("Parts/WorkFolderPicker") as Button
+	pick.text = folder.get_file()
+	pick.accessibility_name = "Рабочая папка: " + pick.text
+	pick.tooltip_text = folder
+	chip.visible = is_work and not folder.is_empty()
 
 func _pick_inline_work_folder() -> void:
+	if request_busy:
+		return
 	if _inline_folder_dialog == null:
 		_inline_folder_dialog = FileDialog.new()
 		_inline_folder_dialog.title = "Рабочая папка"
@@ -404,7 +453,7 @@ func _pick_inline_work_folder() -> void:
 
 func _set_inline_work_folder(chat_id: String, path: String) -> void:
 	if not chats.get_chat(chat_id).is_empty() and DirAccess.dir_exists_absolute(path):
-		_inline_folders[chat_id] = path.simplify_path().trim_suffix("/")
+		chats.set_inline_work_folder(chat_id, path.simplify_path().trim_suffix("/"))
 		_sync_inline_folder_button()
 
 func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:

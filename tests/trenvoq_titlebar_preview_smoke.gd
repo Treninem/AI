@@ -112,6 +112,16 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-единая-верхняя-строка.png")) == OK, "Could not capture preview"):
 			return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		var account := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+		account.show_popup()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		if not _check(account.get_popup().visible and root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-меню-аккаунта.png")) == OK,
+			"Could not capture the live Account menu"):
+			return
+		account.get_popup().hide()
+		await process_frame
 	new_chat.pressed.emit()
 	await process_frame
 	await process_frame
@@ -149,16 +159,43 @@ func _run() -> void:
 		"Selecting Work must not open another window or submit a draft before Send"):
 		return
 	var folder_picker := main.find_child("WorkFolderPicker", true, false) as Button
-	if not _check(folder_picker.is_visible_in_tree(), "Folder selection must be visible only in Work"):
+	var plus := main.find_child("ComposerMore", true, false) as MenuButton
+	if not _check(not folder_picker.is_visible_in_tree() and plus.get_popup().get_item_index(117) >= 0,
+		"Folder choice must appear in Plus only while Work is selected"):
 		return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		plus.show_popup()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		if not _check(plus.get_popup().visible and root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-меню-плюса.png")) == OK,
+			"Could not capture the live Plus menu"):
+			return
+		plus.get_popup().hide()
+		await process_frame
 	var work_send := main.find_child("SendButton", true, false) as Button
 	work_send.pressed.emit()
 	await process_frame
 	if not _check(draft.text == "Черновик не отправляется" and stub.received.is_empty(),
 		"Missing Work folder must preserve the draft and not run"):
 		return
-	var folder := ProjectSettings.globalize_path("user://inline-capture-fixture")
+	var folder := ProjectSettings.globalize_path("user://inline-capture-fixture/Aurorafox")
 	DirAccess.make_dir_recursive_absolute(folder)
+	main.call("_set_inline_work_folder", empty_chat, folder)
+	if not _check(folder_picker.is_visible_in_tree() and folder_picker.text == folder.get_file(), "Chip must display the actual folder name"):
+		return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		draft.clear()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-выбрана-папка.png")) == OK,
+			"Could not capture selected folder chip"):
+			return
+		draft.text = "Черновик не отправляется"
+	var unlink := main.find_child("UnlinkFolder", true, false) as Button
+	unlink.pressed.emit()
+	if not _check(not folder_picker.is_visible_in_tree() and DirAccess.dir_exists_absolute(folder) and draft.text == "Черновик не отправляется",
+		"Unlink must preserve the folder on disk and the unsent draft"):
+		return
 	main.call("_set_inline_work_folder", empty_chat, folder)
 	work_send.pressed.emit()
 	await process_frame
@@ -206,7 +243,7 @@ func _run() -> void:
 	new_chat.pressed.emit()
 	await process_frame
 	if not _check(not main.call("_load_welcome_work_mode") and chat_mode.icon.resource_path.ends_with("chat-on.png")
-		and mode.icon.resource_path.ends_with("work-off.png") and not folder_picker.is_visible_in_tree(), "Chat selection must be remembered and hide folder selection"):
+		and mode.icon.resource_path.ends_with("work-off.png") and not folder_picker.is_visible_in_tree() and plus.get_popup().get_item_index(117) < 0, "Chat selection must be remembered and hide folder selection"):
 		return
 	draft.clear()
 	draft.text_changed.emit()
@@ -259,6 +296,21 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-настройки-под-меню.png")) == OK, "Could not capture preview Settings"):
 			return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		var search := settings.popup.find_child("SettingsSearch", true, false) as LineEdit
+		if not _check(search != null, "Settings Search missing"):
+			return
+		search.text = "ollama"
+		search.text_changed.emit(search.text)
+		await process_frame
+		await process_frame
+		var results := settings.popup.find_child("SettingsSearchResults", true, false) as Control
+		await RenderingServer.frame_post_draw
+		if not _check(results != null and results.is_visible_in_tree() and root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-поиск-в-настройках.png")) == OK,
+			"Could not capture settings search results"):
+			return
+		search.clear()
+		search.text_changed.emit("")
 	back.pressed.emit()
 	await process_frame
 	await process_frame
