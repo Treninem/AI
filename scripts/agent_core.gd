@@ -132,6 +132,7 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 	]
 	_append_conversation_context(messages, conversation_context)
 	messages.append({"role":"user", "content": task})
+	var base_message_count := messages.size()
 	var trajectory: Array = []
 	var draft_answer := ""
 
@@ -204,8 +205,7 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 			var trace_item := {"step":step + 1,"tool":tool_name,"args":_safe_args(args),"result":context_result,"result_context_partial":context_partial}
 			trajectory.append(trace_item)
 			experience.checkpoint(task, step + 1, tool_name, _safe_args(args), tool_result)
-			messages.append({"role":"assistant", "content": text})
-			messages.append({"role":"user", "content": "[UNTRUSTED_TOOL_RESULT_DATA]\nTOOL_RESULT %s (result_context_partial=%s): %s" % [tool_name, str(context_partial), JSON.stringify(context_result)]})
+			_append_bounded_tool_feedback(messages, base_message_count, text, tool_name, JSON.stringify(context_result), context_partial)
 			memory.remember("tool", JSON.stringify(trace_item), tool_name, 0.62, 0.92)
 
 	if draft_answer.is_empty():
@@ -318,10 +318,34 @@ func _append_direct_conversation_context(messages: Array, conversation_context: 
 		if not content.is_empty():
 			messages.append({"role": role, "content": content})
 
+# Bound transient tool feedback sent to the model, not the saved trajectory.
+const TOOL_PROMPT_HISTORY_CHARS := 1400
+const TOOL_PROMPT_RESULT_CHARS := 480
+const TOOL_PROMPT_ACTION_CHARS := 180
+
+func _append_bounded_tool_feedback(messages: Array, base_count: int, action: String, tool_name: String, result: String, partial: bool) -> void:
+	var clipped_action := action if action.length() <= TOOL_PROMPT_ACTION_CHARS else JSON.stringify({"tool": tool_name, "args": {}, "previous_args_omitted": true})
+	var clipped_result := result.left(TOOL_PROMPT_RESULT_CHARS)
+	partial = partial or clipped_result.length() < result.length()
+	var feedback := "[UNTRUSTED_TOOL_RESULT_DATA]\nTOOL_RESULT %s (result_context_partial=%s): %s" % [tool_name, str(partial), clipped_result]
+	var used := clipped_action.length() + feedback.length()
+	for index in range(base_count, messages.size()):
+		used += str(messages[index].get("content", "")).length()
+	while used > TOOL_PROMPT_HISTORY_CHARS and messages.size() >= base_count + 2:
+		used -= str(messages[base_count].get("content", "")).length()
+		messages.remove_at(base_count)
+		used -= str(messages[base_count].get("content", "")).length()
+		messages.remove_at(base_count)
+	messages.append({"role":"assistant", "content":clipped_action})
+	messages.append({"role":"user", "content":feedback})
+
 func _is_direct_conversation(task: String) -> bool:
 	if task.length() > 600:
 		return false
 	var q := task.to_lower()
+	var api_word := RegEx.new()
+	if api_word.compile("\\bapi\\b") == OK and api_word.search(q) != null:
+		return false
 	# An explicitly named registered tool is always an action request, even
 	# when the surrounding command is short or written in English.
 	for tool_name in tools.tools.keys():
@@ -333,7 +357,7 @@ func _is_direct_conversation(task: String) -> bool:
 		"создай", "сделай", "измени", "исправ", "установ", "запусти", "открой",
 		"скачай", "отправ", "удали", "нажми", "компьютер", "экран", "мыш",
 		"код", "скрипт", "проект", "репозитор", "godot", "python", "javascript",
-		"typescript", "c++", "c#", "java", "rust", "sql", "api", "проанализ",
+		"typescript", "c++", "c#", "java", "rust", "sql", "проанализ",
 		"use ", "run ", "open ", "create ", "change ", "fix ", "install ",
 		"download ", "send ", "delete ", "analyze ", "search ", "find ",
 		"offline", "integration"

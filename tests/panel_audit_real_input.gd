@@ -1,0 +1,218 @@
+extends "res://tests/ui_real_input_smoke.gd"
+
+func _click_text(node: Node, title: String) -> bool:
+	var button := _button_by_text(node, title)
+	if not await _ensure_target_in_scroll(button, title):
+		return false
+	return await _real_click(button, title)
+
+func _capture_panel(label: String, size: Vector2i) -> void:
+	var output := OS.get_environment("TRENVOQ_PANEL_SCREENSHOTS")
+	if output.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	if image != null and not image.is_empty():
+		var result := image.save_png(output.path_join("%s-%dx%d.png" % [label, size.x, size.y]))
+		if result != OK:
+			push_warning("Could not save panel preview: " + error_string(result))
+
+func _outside_keeps_open(window: Window, size: Vector2i, label: String) -> bool:
+	var point := Vector2(6.0, size.y * 0.63)
+	if Rect2(Vector2(window.position), Vector2(window.size)).has_point(point):
+		return _fail("Outside test point overlaps the " + label + " window", 30)
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	Input.parse_input_event(motion)
+	await process_frame
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.position = point
+		click.global_position = point
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		click.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		Input.parse_input_event(click)
+		await process_frame
+	await create_timer(0.10).timeout
+	if not window.visible:
+		return _fail("Outside click dismissed " + label, 31)
+	print("TRENVOQ_OUTSIDE_CLICK_PERSISTS %s %dx%d" % [label, size.x, size.y])
+	return true
+
+func _run_size(packed: PackedScene, size: Vector2i) -> bool:
+	var main := await _instantiate(packed, size)
+	var settings := await _open_tools_real(main)
+	if settings == null:
+		return false
+	if not await _outside_keeps_open(settings.popup, size, "Settings"):
+		return false
+	if not await _click_text(settings.popup, "Открыть базу знаний"):
+		return false
+	var knowledge := main.get_node("KnowledgeBase") as KnowledgeBaseOverlay
+	if not await _wait_visible(knowledge.popup, "Knowledge popup"):
+		return false
+	if not await _assert_window_inside(knowledge.popup, size, "Knowledge popup") or not await _outside_keeps_open(knowledge.popup, size, "Knowledge"):
+		return false
+	await process_frame
+	await process_frame
+	await _capture_panel("Knowledge", size)
+	if not await _click_text(knowledge.popup, "Обновить"):
+		return false
+	if not await _click_text(knowledge.popup, "Добавить файлы…"):
+		return false
+	if not await _wait_visible(knowledge.file_picker, "Knowledge file picker"):
+		return false
+	knowledge.file_picker.hide()
+	knowledge.popup.grab_focus()
+	await process_frame
+	await process_frame
+	knowledge.call("_set_import_busy", true)
+	await process_frame
+	await process_frame
+	if not await _click_text(knowledge.popup, "Остановить после текущего файла"):
+		return false
+	var cancelled := knowledge.find_child("KnowledgeCancelImportButton", true, false) as Button
+	if not cancelled.disabled:
+		return _fail("cancel button may be pressed again", 20)
+	knowledge.call("_set_import_busy", false)
+	if not await _real_click(knowledge.find_child("KnowledgeCloseButton", true, false), "Knowledge done"):
+		return false
+	if not await _wait_visible(settings.popup, "Return from Knowledge to Settings"):
+		return false
+	settings = await _open_tools_real(main)
+	if not await _click_text(settings.popup, "Открыть Работу"):
+		return false
+	var work := main.get_node("WorkOverlay")
+	var popup: Window = work.get("popup")
+	if not await _wait_visible(popup, "Work") or not await _outside_keeps_open(popup, size, "Work"):
+		return false
+	if not await _real_click(popup.find_child("WorkNewProjectButton", true, false), "New Work project"):
+		return false
+	var title: LineEdit = work.get("title_edit")
+	var instructions: TextEdit = work.get("instructions_edit")
+	title.text = "UI Test Test Workspace"
+	instructions.text = "Private offline test instructions"
+	if not await _click_text(popup, "Сохранить инструкции"):
+		return false
+	var store = work.get("manager").store
+	if store.get_active_project().get("instructions", "") != instructions.text:
+		return _fail("Work instructions not saved in local store", 21)
+	if not await _click_text(popup, "Добавить файлы"):
+		return false
+	var picker: FileDialog = work.get("file_dialog")
+	if not await _wait_visible(picker, "Work file picker"):
+		return false
+	picker.hide()
+	popup.grab_focus()
+	await process_frame
+	if not popup.visible:
+		return _fail("Work window was hidden when file selection ended", 26)
+	var prompt: TextEdit = work.get("prompt_edit")
+	prompt.text = ""
+	if not await _click_text(popup, "Запустить задачу"):
+		return false
+	var status: Label = work.get("status_label")
+	if status.text != "Сначала опиши задачу":
+		return _fail("Empty Work validation absent", 22)
+	var results: TextEdit = work.get("result_edit")
+	results.text = "Existing project prior result (UI fixture)"
+	if not await _real_click(popup.find_child("WorkNewProjectButton", true, false), "New blank Work project"):
+		return false
+	if not results.text.is_empty():
+		return _fail("Work displayed a previous project result in a new project", 25)
+	await _capture_panel("Work", size)
+	if not await _click_text(popup, "Закрыть"):
+		return false
+	if not await _wait_visible(settings.popup, "Return from Work to Settings"):
+		return false
+	settings = await _open_tools_real(main)
+	for target: Array in [["Настроить компьютерный режим", "ComputerOverlay", "Готово"], ["Открыть API и интеграции", "ApiSettings", "Закрыть"]]:
+		if not await _click_text(settings.popup, target[0]):
+			return false
+		var nested := main.get_node(str(target[1])).get("popup") as Window
+		if not await _wait_visible(nested, target[1]):
+			return false
+		if not await _assert_window_inside(nested, size, target[1]) or not await _outside_keeps_open(nested, size, target[1]):
+			return false
+		await _capture_panel(target[1], size)
+		if not await _click_text(nested, target[2]):
+			return false
+		if not await _wait_visible(settings.popup, "Return from " + str(target[1])):
+			return false
+	for key: String in ["general", "voice", "files", "autonomy", "account", "updates"]:
+		if not await _real_click(settings.popup.find_child("SettingsNav_" + key, true, false), "Settings tab " + key):
+			return false
+		var page := settings.popup.find_child("SettingsPage_" + key, true, false) as Control
+		if not page.is_visible_in_tree() or not await _assert_window_inside(settings.popup, size, "Settings " + key):
+			return _fail("Settings page did not show within window: " + key, 23)
+		await _capture_panel("Settings-" + key, size)
+		if key == "general":
+			if not await _click_text(settings.popup, "Показать ресурсные пределы") or not await _click_text(settings.popup, "Скрыть ресурсные пределы"):
+				return false
+		elif key == "files":
+			var toggle := settings.popup.find_child("SettingsFileLimitsToggle", true, false) as Button
+			var details := settings.popup.find_child("SettingsFileLimitsToggleDetails", true, false) as Control
+			if details == null or details.visible or not await _ensure_target_in_scroll(toggle, "File limits"):
+				return _fail("File limits should start collapsed", 32)
+			if not await _real_click(toggle, "Show File Intelligence limits") or not details.visible:
+				return _fail("File limits did not expand", 33)
+			var exact_limit := false
+			for field in details.find_children("*", "SpinBox", true, false):
+				var row := field.get_parent()
+				if row.get_child(0) is Label and row.get_child(0).text == "Текст по умолчанию, символов":
+					exact_limit = field.value == 160000 and field.custom_arrow_step == 1000
+			if not exact_limit:
+				return _fail("Displayed default file text limit was rounded", 34)
+			if not await _real_click(toggle, "Hide File Intelligence limits") or details.visible:
+				return _fail("File limits did not collapse", 35)
+			if not await _click_text(settings.popup, "Добавить папку"):
+				return false
+			if not await _wait_visible(settings.project_picker, "Settings folder picker"):
+				return false
+			settings.project_picker.hide()
+			await process_frame
+			if not settings.popup.visible:
+				return _fail("Settings must remain open after folder chooser cancels", 29)
+	for toggle_title: String in ["Автоматически проверять обновления", "Автоматически скачивать проверенные обновления", "Автоматически применять проверенные обновления"]:
+		var toggle := _button_by_text(settings.popup, toggle_title) as CheckButton
+		if toggle.button_pressed and not await _click_text(settings.popup, toggle_title):
+			return false
+		if toggle.button_pressed:
+			return _fail("Updater toggle did not change: " + toggle_title, 24)
+	if not await _real_click(settings.popup.find_child("SettingsDoneButton", true, false), "Settings done"):
+		return false
+	if not await _real_click(main.find_child("SettingsButton", true, false), "Re-open Settings"):
+		return false
+	if not await _wait_visible(settings.popup, "Settings before Escape"):
+		return false
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	Input.parse_input_event(escape)
+	await process_frame
+	await create_timer(0.10).timeout
+	if settings.popup.visible:
+		return _fail("Escape did not leave Settings", 28)
+	escape = InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	Input.parse_input_event(escape)
+	main.queue_free()
+	await process_frame
+	return true
+
+func _run() -> void:
+	var updater := root.get_node("AuroraUpdate") as AuroraUpdateManager
+	updater.set_auto_check(false)
+	var packed := load("res://main.tscn") as PackedScene
+	if packed == null:
+		_fail("main.tscn could not be loaded", 16)
+		return
+	if not await _run_size(packed, Vector2i(1440, 900)):
+		return
+	if not await _run_size(packed, Vector2i(960, 640)):
+		return
+	ProjectSettings.set_setting("aurorafox/testing/desktop_preview", false)
+	print("TRENVOQ_PANEL_REAL_INPUT_OK wide_and_compact settings knowledge work update_preferences")
+	quit(0)

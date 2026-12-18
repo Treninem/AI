@@ -204,6 +204,8 @@ func clear_cache() -> Dictionary:
 	return await _json_request("/cache/clear", HTTPClient.METHOD_POST, {})
 
 func _json_request(path: String, method: HTTPClient.Method, payload: Dictionary, timeout := 30.0) -> Dictionary:
+	if OS.get_name() != "Windows":
+		return {"ok": false, "error": "Голосовой модуль пока недоступен на этой платформе.", "reason": "unsupported_platform"}
 	var req := HTTPRequest.new()
 	req.timeout = timeout
 	add_child(req)
@@ -217,8 +219,11 @@ func _json_request(path: String, method: HTTPClient.Method, payload: Dictionary,
 	req.queue_free()
 	var code := int(result[1])
 	var raw := (result[3] as PackedByteArray).get_string_from_utf8()
-	var parsed = JSON.parse_string(raw)
-	if parsed is Dictionary:
+	if int(result[0]) != HTTPRequest.RESULT_SUCCESS:
+		return {"ok": false, "http": code, "error": "Нет ответа от голосового модуля."}
+	var parser := JSON.new()
+	if not raw.is_empty() and parser.parse(raw) == OK and parser.data is Dictionary:
+		var parsed: Dictionary = parser.data
 		if code >= 200 and code < 300: return parsed
 		return {"ok": false, "http": code, "error": str(parsed.get("detail", raw))}
-	return {"ok": false, "http": code, "error": raw}
+	return {"ok": false, "http": code, "error": raw if not raw.is_empty() else "Пустой ответ голосового модуля."}

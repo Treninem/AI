@@ -18,6 +18,10 @@ static func runtime_candidate() -> String:
 		var packaged := windows_packaged_path()
 		if _valid_bundled_file(packaged):
 			return packaged
+	if OS.get_name() == "Linux":
+		var packaged := linux_packaged_path()
+		if _valid_bundled_file(packaged):
+			return packaged
 	# Developer/user models remain supported as bounded fallback candidates.
 	if _valid_gguf(ACTIVE_MODEL):
 		return ACTIVE_MODEL
@@ -31,9 +35,17 @@ static func windows_packaged_path() -> String:
 		return ""
 	return OS.get_executable_path().get_base_dir().path_join(BUNDLED_WINDOWS_RELATIVE)
 
+static func linux_packaged_path() -> String:
+	if OS.get_name() != "Linux":
+		return ""
+	return OS.get_executable_path().get_base_dir().path_join(BUNDLED_WINDOWS_RELATIVE)
+
+
 static func bundled_available() -> bool:
 	if OS.get_name() == "Windows":
 		return _valid_bundled_file(windows_packaged_path())
+	if OS.get_name() == "Linux":
+		return _valid_bundled_file(linux_packaged_path())
 	if OS.get_name() == "Android":
 		return FileAccess.file_exists(BUNDLED_RESOURCE)
 	return false

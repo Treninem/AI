@@ -137,7 +137,7 @@ func _capture_work(main: Control, size: Vector2i, suffix: String) -> bool:
 	var open_work := _button_by_text(settings.popup, "Открыть Работу")
 	if not await _press(open_work, "Инструменты → Открыть Работу"):
 		return false
-	var work_popup := main.find_child("AuroraWorkPopup", true, false) as PopupPanel
+	var work_popup := main.find_child("AuroraWorkPopup", true, false) as Window
 	if not await _wait_visible(work_popup, "AuroraWorkPopup"):
 		return false
 	for action_name in ["WorkNewProjectButton", "WorkCloseButton"]:
@@ -163,7 +163,7 @@ func _capture_computer(main: Control, size: Vector2i, suffix: String) -> bool:
 	var open_computer := _button_by_text(settings.popup, "Настроить компьютерный режим")
 	if not await _press(open_computer, "Инструменты → Настроить компьютерный режим"):
 		return false
-	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as PopupPanel
+	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as Window
 	if not await _wait_visible(computer_popup, "ComputerAgentPopup"):
 		return false
 	var toggle := computer_popup.find_child("ComputerAgentToggle", true, false) as CheckButton

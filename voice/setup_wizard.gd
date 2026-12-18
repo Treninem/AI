@@ -3,7 +3,8 @@ extends Node
 
 const STATE_PATH := "user://aurora_voice_setup_state.json"
 
-var popup: PopupPanel
+const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
+var popup: Window
 var progress: ProgressBar
 var stage_label: Label
 var detail_label: Label
@@ -29,7 +30,7 @@ func _process(delta: float) -> void:
 		startup_wait -= delta
 		if startup_wait <= 0.0 and not _runtime_ready_on_disk():
 			shown = true
-			popup.popup_centered()
+			PersistentDialog.open(popup, get_window(), Vector2i(650, 440))
 	if setup_pid > 0:
 		poll_timer -= delta
 		if poll_timer <= 0.0:
@@ -40,9 +41,8 @@ func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 90
 	add_child(layer)
-	popup = PopupPanel.new()
-	popup.size = Vector2i(650, 440)
-	layer.add_child(popup)
+	var theme := preload("res://ui/themes/AuroraFoxTheme.tres")
+	popup = PersistentDialog.create(layer, "Подготовка голосового модуля", Vector2i(650, 440), theme.get_stylebox(&"panel", &"PopupPanel") as StyleBoxFlat)
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:

@@ -61,3 +61,5 @@ dist/
 addons/AuroraFoxRuntime/bin/*.aar
 addons/AuroraFoxRuntime/bin/debug/
 addons/AuroraFoxRuntime/bin/release/
+
+build/linux/

@@ -81,12 +81,12 @@ corner_radius_bottom_right = 12
 corner_radius_bottom_left = 12
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_popup"]
-bg_color = Color(0.022, 0.026, 0.045, 0.995)
+bg_color = Color(0.063, 0.035, 0.110, 1)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.34, 0.56, 0.88, 0.72)
+border_color = Color(0.55, 0.38, 0.71, 0.86)
 corner_radius_top_left = 18
 corner_radius_top_right = 18
 corner_radius_bottom_right = 18

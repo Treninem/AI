@@ -11,7 +11,8 @@ const PERSONAL_REQUEST_TIMEOUT := 12.0
 const MAX_VISIBLE_MEMORY_ROWS := 30
 
 var manager: AuroraApiGatewayManager
-var popup: PopupPanel
+const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
+var popup: Window
 var status_label: Label
 var url_label: Label
 var enabled_toggle: CheckButton
@@ -209,6 +210,9 @@ func _build_personal_page(page: VBoxContainer) -> void:
 	memory_card.add_child(personal_memory_box)
 
 func _personal_card(parent: VBoxContainer, title_text: String, subtitle_text: String) -> VBoxContainer:
+	var settings := get_parent().get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
+	if settings != null:
+		return settings._add_card(parent, title_text, subtitle_text)
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_theme_stylebox_override("panel", _style(SURFACE, Color(0.25, 0.30, 0.43, 0.54), 16))
@@ -815,10 +819,15 @@ func _build_popup() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 112
 	add_child(layer)
-	popup = PopupPanel.new()
-	popup.size = Vector2i(720, 680)
-	popup.add_theme_stylebox_override("panel", _style(BG, Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.62), 18))
-	layer.add_child(popup)
+	var panel_style := _style(BG, Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.62), 18)
+	if _is_mobile_layout():
+		var mobile := PopupPanel.new()
+		mobile.size = Vector2i(720, 680)
+		mobile.add_theme_stylebox_override("panel", panel_style)
+		layer.add_child(mobile)
+		popup = mobile
+	else:
+		popup = PersistentDialog.create(layer, "API и интеграции", Vector2i(720, 680), panel_style)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -974,7 +983,7 @@ func show_api_settings() -> void:
 	if popup == null:
 		return
 	_refresh()
-	popup.popup_centered()
+	PersistentDialog.open(popup, get_window(), Vector2i(720, 680))
 
 func _refresh() -> void:
 	if manager == null or popup == null:

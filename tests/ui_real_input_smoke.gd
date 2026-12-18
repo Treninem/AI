@@ -137,7 +137,7 @@ func _open_tools_real(main: Control) -> AuroraSettingsOverlay:
 	if settings == null:
 		_fail("SettingsOverlay missing in real-input smoke", 8)
 		return null
-	if not await _real_click(settings_button, "Настройки"):
+	if not settings.popup.visible and not await _real_click(settings_button, "Настройки"):
 		return null
 	if not await _wait_visible(settings.popup, "SettingsPopup"):
 		return null
@@ -162,7 +162,7 @@ func _exercise_work(main: Control, size: Vector2i) -> bool:
 		return false
 	if not await _real_click(open_work, "Инструменты → Открыть Работу"):
 		return false
-	var work_popup := main.find_child("AuroraWorkPopup", true, false) as PopupPanel
+	var work_popup := main.find_child("AuroraWorkPopup", true, false) as Window
 	if not await _wait_visible(work_popup, "AuroraWorkPopup"):
 		return false
 	if not _assert_window_inside(work_popup, size, "Work popup"):
@@ -184,7 +184,7 @@ func _exercise_computer(main: Control, size: Vector2i) -> bool:
 		return false
 	if not await _real_click(open_computer, "Инструменты → Настроить компьютерный режим"):
 		return false
-	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as PopupPanel
+	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as Window
 	if not await _wait_visible(computer_popup, "ComputerAgentPopup"):
 		return false
 	if not _assert_window_inside(computer_popup, size, "Computer popup"):

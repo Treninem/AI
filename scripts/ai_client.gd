@@ -86,6 +86,10 @@ func warmup() -> Dictionary:
 			return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core Engine отсутствует в установленном пакете"}
 		var absolute := ProjectSettings.globalize_path(bundled) if bundled.begins_with("user://") or bundled.begins_with("res://") else bundled
 		return await core_runtime.desktop_runtime.ensure_server(absolute)
+	if OS.get_name() == "Linux":
+		if bundled.is_empty():
+			return {"ok": false, "runtime": "aurora_core_desktop", "error": "Локальная модель AuroraFox не установлена"}
+		return await core_runtime.desktop_runtime.ensure_server(ProjectSettings.globalize_path(bundled))
 	if OS.get_name() == "Android":
 		var caps := core_runtime.android_runtime.capabilities()
 		return {
@@ -226,6 +230,8 @@ func is_available() -> bool:
 				return true
 		var desktop: Dictionary = info.get("desktop", {})
 		return bool(desktop.get("engine_installed", false))
+	if OS.get_name() == "Linux":
+		return core_runtime.desktop_runtime.is_available()
 	return false
 
 func compatibility_available() -> bool:

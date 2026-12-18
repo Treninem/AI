@@ -182,6 +182,8 @@ func _chat_local_model(candidate_path: String, messages: Array, temperature: flo
 					parsed["model_path"] = candidate_path
 					return parsed
 		return await desktop_runtime.chat(candidate_path, messages, {"temperature": temperature})
+	if OS.get_name() == "Linux":
+		return await desktop_runtime.chat(candidate_path, messages, {"temperature": temperature})
 	return {"ok": false, "runtime": "aurora_core", "error": "Локальный Core backend пока не подключён на этой платформе", "platform": OS.get_name(), "model_path": candidate_path}
 
 func _available_model_paths() -> Array[String]:

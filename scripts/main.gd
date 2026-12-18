@@ -116,7 +116,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var available := await ai.is_available()
 	_set_status(
-		"Локальное ядро готово • %s • %d инструментов" % [ai.model, tools.tools.size()] if available
+		"Локальное ядро установлено • %d инструментов" % tools.tools.size() if available
 		else "Встроенный AI недоступен • текстовый интерфейс работает",
 		available
 	)

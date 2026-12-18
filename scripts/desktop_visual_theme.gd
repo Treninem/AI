@@ -182,6 +182,8 @@ func _apply_popup_styles(node: Node) -> void:
 	for child in node.get_children():
 		if child is PopupPanel:
 			(child as PopupPanel).add_theme_stylebox_override(&"panel", DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"))
+		elif child is Panel and child.is_in_group("desktop_popup_background"):
+			(child as Panel).add_theme_stylebox_override(&"panel", DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"))
 		_apply_popup_styles(child)
 
 func _apply_responsive_layout() -> void:

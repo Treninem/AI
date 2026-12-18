@@ -37,7 +37,7 @@ static func install(row: HBoxContainer, main: Control) -> void:
 	file.add_item("Прикрепить файлы…", Action.ATTACH)
 	file.add_separator()
 	file.add_item("Работа", Action.WORK)
-	file.add_item("Настройки…", Action.SETTINGS)
+	file.add_item("Настройки…", Action.SETTINGS, KEY_MASK_CTRL | KEY_COMMA)
 	file.about_to_popup.connect(func() -> void:
 		file.set_item_disabled(file.get_item_index(Action.NEW_CHAT), not main.has_method(&"_new_chat"))
 		file.set_item_disabled(file.get_item_index(Action.ATTACH), not main.has_method(&"_open_file_dialog"))
@@ -67,25 +67,29 @@ static func install(row: HBoxContainer, main: Control) -> void:
 	edit.add_item("Выделить весь текст", Action.SELECT_ALL, KEY_MASK_CTRL | KEY_A)
 	edit.add_separator()
 	edit.add_item("Перейти к вводу", Action.FOCUS_COMPOSER)
-	edit.add_item("Настройки…", Action.SETTINGS, KEY_MASK_CTRL | KEY_COMMA)
 	var context := {"editor": null}
-	main.get_viewport().gui_focus_changed.connect(func(control: Control):
+	var viewport := main.get_viewport()
+	var on_focus_changed := func(control: Control) -> void:
+		if not is_instance_valid(main) or not is_instance_valid(row):
+			return
 		if (control is TextEdit or control is LineEdit) and main.is_ancestor_of(control):
 			context.editor = control
 			# Switching focus from text to the title menu must not erase the selection.
 			control.deselect_on_focus_loss_enabled = false
 		elif control != null and not row.is_ancestor_of(control):
 			context.editor = null
-	)
+	viewport.gui_focus_changed.connect(on_focus_changed)
+	main.tree_exiting.connect(func() -> void:
+		if is_instance_valid(viewport) and viewport.gui_focus_changed.is_connected(on_focus_changed):
+			viewport.gui_focus_changed.disconnect(on_focus_changed)
+	, CONNECT_ONE_SHOT)
 	edit.about_to_popup.connect(func():
 		for action in EDIT_ACTIONS:
 			edit.set_item_disabled(edit.get_item_index(action), not _can_edit(_editor(main, context), action))
 		edit.set_item_disabled(edit.get_item_index(Action.FOCUS_COMPOSER), _composer(main) == null)
 	)
 	edit.id_pressed.connect(func(id: int):
-		if id == Action.SETTINGS:
-			_call_if_present(main, &"_show_tools_info")
-		elif id == Action.FOCUS_COMPOSER:
+		if id == Action.FOCUS_COMPOSER:
 			var composer := _composer(main)
 			if composer != null:
 				composer.call_deferred("grab_focus")

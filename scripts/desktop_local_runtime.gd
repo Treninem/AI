@@ -28,14 +28,16 @@ func _exit_tree() -> void:
 	stop(true)
 
 func is_available() -> bool:
-	return OS.get_name() == "Windows" and not engine_path().is_empty()
+	return not engine_path().is_empty()
 
 func engine_path() -> String:
-	if OS.get_name() != "Windows": return ""
+	var platform := OS.get_name()
+	if platform != "Windows" and platform != "Linux": return ""
+	var executable := "llama-server.exe" if platform == "Windows" else "llama-server"
 	for root in _candidate_roots():
-		var direct := root.path_join("engine/llama-server.exe")
-		if FileAccess.file_exists(direct): return direct
-		var nested := _find_server_recursive(root.path_join("engine"), 2)
+		var direct := root.path_join("engine").path_join(executable)
+		if _valid_engine_file(direct): return direct
+		var nested := _find_server_recursive(root.path_join("engine"), executable, 2)
 		if not nested.is_empty(): return nested
 	return ""
 
@@ -47,7 +49,7 @@ func installer_path() -> String:
 	return ""
 
 func chat(model_path: String, messages: Array, options: Dictionary = {}) -> Dictionary:
-	if OS.get_name() != "Windows": return {"ok": false, "runtime": "aurora_core_desktop", "error": "Desktop Core runtime is Windows-only"}
+	if OS.get_name() not in ["Windows", "Linux"]: return {"ok": false, "runtime": "aurora_core_desktop", "error": "Desktop Core runtime is not supported on this platform"}
 	var absolute_model := ProjectSettings.globalize_path(model_path) if model_path.begins_with("user://") or model_path.begins_with("res://") else model_path
 	if not FileAccess.file_exists(absolute_model): return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core отсутствует или повреждён. Восстановите установку AuroraFox.", "model_path": model_path}
 	var ready := await ensure_server(absolute_model)
@@ -278,7 +280,12 @@ func _candidate_roots() -> Array[String]:
 		ProjectSettings.globalize_path("res://core_runtime")
 	]
 
-func _find_server_recursive(root: String, depth: int) -> String:
+func _valid_engine_file(path: String) -> bool:
+	if not FileAccess.file_exists(path): return false
+	if OS.get_name() != "Linux": return true
+	return (FileAccess.get_unix_permissions(path) & 0x49) != 0
+
+func _find_server_recursive(root: String, executable: String, depth: int) -> String:
 	if depth < 0 or not DirAccess.dir_exists_absolute(root): return ""
 	var dir := DirAccess.open(root)
 	if dir == null: return ""
@@ -289,11 +296,11 @@ func _find_server_recursive(root: String, depth: int) -> String:
 		if name in [".", ".."]: continue
 		var is_dir := dir.current_is_dir()
 		var full := root.path_join(name)
-		if not is_dir and name.to_lower() == "llama-server.exe":
+		if not is_dir and name.to_lower() == executable and _valid_engine_file(full):
 			dir.list_dir_end()
 			return full
 		if is_dir and depth > 0:
-			var found := _find_server_recursive(full, depth - 1)
+			var found := _find_server_recursive(full, executable, depth - 1)
 			if not found.is_empty():
 				dir.list_dir_end()
 				return found

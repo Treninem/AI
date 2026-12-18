@@ -10471,3 +10471,11 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Submitted four messages through the actual Godot composer: scripted greeting succeeds without a model; arithmetic, explanation and advice hit Core-unavailable. The isolated Linux source build has no GGUF and no bundled Linux Core backend. Do not equate this evidence with failure of an installed Windows runtime.
 - The scripted greeting no longer paints the unavailable Core as ready. Update the Windows CI contract to recognize the existing one-call route and still require separately attributed reply context. Local Godot regression and 34 targeted Python assertions pass; native Windows validation is separate.
+
+### 2026-12-18 — TRENVOQ AI: desktop UI acceptance and Linux Core
+
+- Worked from the existing draft integration branch, not from scratch. The desktop click report is [TRENVOQ_DESKTOP_UI_ACCEPTANCE_2026-12-18.md](TRENVOQ_DESKTOP_UI_ACCEPTANCE_2026-12-18.md).
+- Linux x86_64 local export boots the same Godot project and CPU Core protocol; verified a persisted live answer through native keyboard and mouse input in the exported app. The engine is loopback-only, pinned model and runtime payloads are not committed. Separate measured prompts still produced two wrong answers; no latency or Windows parity sign-off.
+- Fixed focus callback lifecycle, oversized Knowledge and collapsed Work windows, stale Work result on project change, and panel dismissal on outside input. Settings links return to the originating tab, desktop choosers remain explicit, and Windows-only Linux controls no longer pretend to launch an installer. Restyled desktop Settings, unified Account cards, grouped advanced controls and fixed coarse numeric step corrupting displayed integer values.
+- The full owner baseline (original log and addendum) remains in scope alongside the 52-section web handoff. Original p95 targets, offline coverage, Knowledge tiers, file evidence and accessibility requirements are not replaced by the handoff's shorter summary.
+- No merge, production release, update installation, live account action, incoming data migration or weight upload was performed.

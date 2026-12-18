@@ -201,7 +201,7 @@ func _open_settings_by_click(main: Control) -> AuroraSettingsOverlay:
 		_fail("SettingsOverlay missing during visual acceptance", 11)
 		return null
 	var settings_button := _button_by_name(main, "SettingsButton")
-	if not await _press(settings_button, "Настройки"):
+	if not settings.popup.visible and not await _press(settings_button, "Настройки"):
 		return null
 	if not await _wait_popup_visible(settings.popup, "SettingsPopup"):
 		return null

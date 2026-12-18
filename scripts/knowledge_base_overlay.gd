@@ -3,7 +3,7 @@ extends Node
 
 const Brand = preload("res://ui/display_brand.gd")
 
-var popup: PopupPanel
+var popup: Window
 var stats_label: Label
 var progress_label: Label
 var sources_box: VBoxContainer
@@ -24,7 +24,12 @@ func _ready() -> void:
 func show_knowledge_base() -> void:
 	_refresh()
 	_fit_popup()
-	popup.popup_centered()
+	if popup is PopupPanel:
+		popup.popup_centered()
+	else:
+		popup.position = (get_window().size - popup.size) / 2
+		popup.show()
+		popup.grab_focus()
 
 func _fit_popup() -> void:
 	var viewport := get_viewport().get_visible_rect().size
@@ -79,11 +84,25 @@ func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 112
 	add_child(layer)
-	popup = PopupPanel.new()
+	popup = PopupPanel.new() if OS.get_name() == "Android" or bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false)) else Window.new()
 	popup.name = "KnowledgeBasePopup"
 	popup.size = Vector2i(900, 760)
-	popup.add_theme_stylebox_override("panel", _panel_style())
+	popup.visible = false
+	if popup is PopupPanel:
+		(popup as PopupPanel).add_theme_stylebox_override("panel", _panel_style())
+	else:
+		popup.title = Brand.KNOWLEDGE_TITLE
+		popup.borderless = true
+		popup.close_requested.connect(func(): popup.hide())
 	layer.add_child(popup)
+	if not popup is PopupPanel:
+		var background := Panel.new()
+		background.name = "KnowledgeWindowBackground"
+		background.add_to_group("desktop_popup_background")
+		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		background.add_theme_stylebox_override("panel", _panel_style())
+		popup.add_child(background)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -188,13 +207,21 @@ func _build_ui() -> void:
 	file_picker.access = FileDialog.ACCESS_FILESYSTEM
 	file_picker.use_native_dialog = true
 	file_picker.files_selected.connect(_on_files_selected)
-	add_child(file_picker)
+	if popup is PopupPanel:
+		add_child(file_picker)
+	else:
+		file_picker.transient = true
+		popup.add_child(file_picker)
 	folder_picker = FileDialog.new()
 	folder_picker.file_mode = FileDialog.FILE_MODE_OPEN_DIR
 	folder_picker.access = FileDialog.ACCESS_FILESYSTEM
 	folder_picker.use_native_dialog = true
 	folder_picker.dir_selected.connect(_on_folder_selected)
-	add_child(folder_picker)
+	if popup is PopupPanel:
+		add_child(folder_picker)
+	else:
+		folder_picker.transient = true
+		popup.add_child(folder_picker)
 
 func _set_import_busy(value: bool) -> void:
 	import_busy = value

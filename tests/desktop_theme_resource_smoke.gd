@@ -1,6 +1,5 @@
 extends SceneTree
 
-const VIOLET_THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const DESKTOP_THEME: Theme = preload("res://ui/themes/AuroraFoxTheme.tres")
 
 func _init() -> void:
@@ -17,7 +16,7 @@ func _run() -> void:
 	for _frame in range(10):
 		await process_frame
 	var chat := main.find_child("NewChatButton", true, false) as Button
-	var knowledge := main.find_child("KnowledgeBasePopup", true, false) as PopupPanel
+	var knowledge := main.find_child("KnowledgeBasePopup", true, false) as Window
 	var settings := main.find_child("SettingsPopup", true, false) as Window
 	var passed := _expect(chat != null and knowledge != null and settings != null,
 		"Could not find production app controls")
@@ -25,15 +24,19 @@ func _run() -> void:
 		quit(1)
 		return
 
+	# The owner-approved sidebar has no permanent outline on the New Chat button.
+	# Its current states are applied by the desktop layout after the general theme.
 	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
-		var preset := VIOLET_THEME.get_stylebox(state, &"AccentButton") as StyleBoxFlat
-		passed = _expect(preset != null and chat.get_theme_stylebox(state) == preset,
-			"Production button does not use editable style: %s" % state) and passed
-		if preset != null:
-			passed = _expect(preset.get_minimum_size().is_equal_approx(Vector2(24, 16))
-				and preset.get_corner_radius(CORNER_TOP_LEFT) == 12,
-				"Style migration changed existing button geometry: %s" % state) and passed
-	passed = _expect(knowledge.get_theme_stylebox(&"panel") == DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"),
+		var preset := chat.get_theme_stylebox(state) as StyleBoxFlat
+		var active: bool = state in [&"hover", &"pressed", &"focus"]
+		passed = _expect(preset != null and preset.draw_center == active
+			and preset.get_border_width_min() == 0
+			and preset.get_content_margin(SIDE_LEFT) == 9.0
+			and preset.get_content_margin(SIDE_RIGHT) == 9.0
+			and (not active or preset.bg_color.is_equal_approx(Color("#211031"))),
+			"New Chat lost the borderless compact style: %s" % state) and passed
+	var knowledge_panel := knowledge.get_node_or_null("KnowledgeWindowBackground") as Panel
+	passed = _expect(knowledge_panel != null and knowledge_panel.get_theme_stylebox(&"panel") == DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"),
 		"Production popup does not use editable preset") and passed
 
 	var checks := settings.find_children("*", "CheckButton", true, false)

@@ -57,7 +57,7 @@ func _assert_personal_surfaces(main: Control) -> bool:
 	return true
 
 func _assert_knowledge_surfaces(main: Control) -> bool:
-	var popup := main.find_child("KnowledgeBasePopup", true, false) as PopupPanel
+	var popup := main.find_child("KnowledgeBasePopup", true, false) as Window
 	var close := main.find_child("KnowledgeCloseButton", true, false) as Button
 	var cancel := main.find_child("KnowledgeCancelImportButton", true, false) as Button
 	var actions := main.find_child("KnowledgeActions", true, false)
@@ -202,7 +202,7 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 
 	var computer_toggle := main.find_child("ComputerAgentToggle", true, false) as CheckButton
 	var computer_auto := main.find_child("ComputerAgentAuto", true, false) as CheckButton
-	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as PopupPanel
+	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as Window
 	if computer_toggle == null or computer_auto == null or computer_popup == null:
 		_fail("Computer Agent settings panel is incomplete", 33)
 		return false
@@ -305,7 +305,7 @@ func _exercise_work_header(main: Control) -> bool:
 	overlay.show_work()
 	await process_frame
 	await process_frame
-	var popup := main.find_child("AuroraWorkPopup", true, false) as PopupPanel
+	var popup := main.find_child("AuroraWorkPopup", true, false) as Window
 	if popup == null or not popup.visible:
 		_fail("Work popup did not open", 91)
 		return false
