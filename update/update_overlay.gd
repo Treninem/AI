@@ -87,6 +87,7 @@ func _build_ui() -> void:
 
 	auto_download_box = CheckBox.new()
 	auto_download_box.text = "Автоматически загружать найденные обновления"
+	auto_download_box.visible = OS.get_name() != "Windows"
 	auto_download_box.toggled.connect(func(v): AuroraUpdate.set_auto_download(v))
 	box.add_child(auto_download_box)
 
@@ -173,6 +174,8 @@ func _on_download_started(info: Dictionary) -> void:
 	apply_button.disabled = true
 
 func _on_update_ready(info: Dictionary, _path: String) -> void:
+	if OS.get_name() == "Windows" and AuroraUpdate.is_sidebar_update_busy():
+		return
 	status_label.text = "Обновление проверено и готово"
 	details_label.text = "Версия %s загружена. Можно установить сейчас." % str(info.get("version", ""))
 	apply_button.disabled = false
@@ -190,7 +193,7 @@ func _on_update_applying(info: Dictionary) -> void:
 
 func _apply_or_download() -> void:
 	if AuroraUpdate.downloaded_path.is_empty():
-		var download_result := await AuroraUpdate.download_update()
+		var download_result := await AuroraUpdate.download_update(true, false)
 		if not download_result.get("ok", false):
 			return
 	var result := AuroraUpdate.apply_downloaded_update()

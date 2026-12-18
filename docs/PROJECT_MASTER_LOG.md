@@ -10461,3 +10461,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Preserve archived journals as historical evidence without treating them as parallel active masters. The canonical archive subtree alone is excluded; similarly named and active paths still fail the contract.
 - On Windows, an unavailable optional benchmark baseline must not leave the discovery step with the prior gh failure status. Hard limits still run; API discovery failures and the real benchmark gate are not waived. Focused Python contract and regression suite: 22 passed locally; remote Windows evidence remains pending.
+
+### 2026-12-18 — Windows update button next to Settings
+
+- Windows background discovery offers only a newer signed stable package and does not download it silently. Add the owner's violet update icon by Settings, including the collapsed rail. A click verifies the download, hands off to the existing Windows restart/rollback helper, and prevents duplicate installs. An up-to-date app has no update icon. Android's signed update path and saved identities remain unchanged.
+- Windows-flow fixtures (including corrupt package, repeat click, and restart on the current version), Godot visual states, and 17 Python compatibility checks passed locally. The published v1.5.0.2 stable manifest verifies with the pinned public key. No production release or actual Windows restart was run.

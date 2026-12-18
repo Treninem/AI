@@ -3,6 +3,8 @@ extends Node
 
 signal update_check_started
 signal update_available(info: Dictionary)
+signal update_offer_changed
+signal sidebar_update_busy_changed(busy: bool)
 signal no_update(version: String)
 signal download_started(info: Dictionary)
 signal update_ready(info: Dictionary, package_path: String)
@@ -39,6 +41,8 @@ var settings: Dictionary = DEFAULT_SETTINGS.duplicate(true)
 var current_version := "0.0.0"
 var latest_info: Dictionary = {}
 var downloaded_path := ""
+var _downloaded_identity := ""
+var _sidebar_update_busy := false
 var checking := false
 var downloading := false
 var _timer := 0.0
@@ -68,8 +72,8 @@ func _initial_check() -> void:
 		await check_for_updates(false)
 
 func check_for_updates(manual := true) -> Dictionary:
-	if checking:
-		return {"ok": false, "error": "update check already running"}
+	if checking or downloading or _sidebar_update_busy:
+		return _fail("Проверка или загрузка обновления уже выполняется", manual)
 	checking = true
 	if manual:
 		update_check_started.emit()
@@ -78,6 +82,7 @@ func check_for_updates(manual := true) -> Dictionary:
 	var code := int(manifest_response.get("code", 0))
 	if code == 404:
 		checking = false
+		_set_selected_update({})
 		settings["last_check_unix"] = Time.get_unix_time_from_system()
 		_save_settings()
 		_log("no published update manifest yet")
@@ -119,6 +124,7 @@ func check_for_updates(manual := true) -> Dictionary:
 		return _fail(str(signature_result.get("error", "Подпись update.json недоступна")), manual)
 	if not _verify_manifest_signature(manifest_bytes, signature_result.get("signature", PackedByteArray())):
 		checking = false
+		_set_selected_update({})
 		return _fail("Криптографическая подпись update.json недействительна. Обновление отклонено.", manual)
 	_log("update manifest RSA-SHA256 signature verified")
 	settings["last_check_unix"] = Time.get_unix_time_from_system()
@@ -131,11 +137,12 @@ func check_for_updates(manual := true) -> Dictionary:
 		return _fail("Некорректный update.json", manual)
 	var info: Dictionary = parsed
 	if str(info.get("channel", "stable")) != str(settings.get("channel", "stable")):
+		_set_selected_update({})
 		if manual: no_update.emit(current_version)
 		return {"ok": true, "available": false, "reason": "different_channel"}
 	var remote := str(info.get("version", "0.0.0"))
 	if _compare_versions(remote, current_version) <= 0:
-		latest_info = info
+		_set_selected_update({})
 		_log("no update current=%s remote=%s" % [current_version, remote])
 		if manual: no_update.emit(current_version)
 		return {"ok": true, "available": false, "version": remote}
@@ -144,20 +151,75 @@ func check_for_updates(manual := true) -> Dictionary:
 		return _fail("Для этой платформы в релизе нет пакета обновления", manual)
 	if str(asset.get("url", "")).is_empty() or str(asset.get("sha256", "")).length() != 64:
 		return _fail("Релиз опубликован без корректного URL или SHA-256", manual)
-	latest_info = info
-	latest_info["selected_asset"] = asset
+	info["selected_asset"] = asset
+	_set_selected_update(info)
 	_log("update available %s -> %s" % [current_version, remote])
 	update_available.emit(latest_info)
 	var response := {"ok": true, "available": true, "info": latest_info}
-	if bool(settings.get("auto_download", true)):
+	if not _uses_windows_update_button() and bool(settings.get("auto_download", true)):
 		response["download"] = await download_update(manual)
 	return response
 
-func download_update(manual := true) -> Dictionary:
+func _uses_windows_update_button() -> bool:
+	return OS.get_name() == "Windows"
+
+
+func _update_identity(info: Dictionary) -> String:
+	var asset: Dictionary = info.get("selected_asset", {})
+	var version := str(info.get("version", ""))
+	var expected := str(asset.get("sha256", "")).to_lower()
+	if version.is_empty() or expected.length() != 64:
+		return ""
+	return version + ":" + expected
+
+
+func _set_selected_update(info: Dictionary) -> void:
+	var previous := _update_identity(latest_info)
+	var next := _update_identity(info)
+	latest_info = info
+	if previous != next:
+		downloaded_path = ""
+		_downloaded_identity = ""
+		update_offer_changed.emit()
+
+
+func has_sidebar_update_offer() -> bool:
+	return not _update_identity(latest_info).is_empty() and _compare_versions(str(latest_info.get("version", "")), current_version) > 0
+
+
+func is_sidebar_update_busy() -> bool:
+	return _sidebar_update_busy
+
+
+func _has_matching_download() -> bool:
+	return (has_sidebar_update_offer() and not downloaded_path.is_empty()
+		and _downloaded_identity == _update_identity(latest_info) and FileAccess.file_exists(downloaded_path))
+
+
+func install_sidebar_update() -> Dictionary:
+	if not _uses_windows_update_button() or not has_sidebar_update_offer():
+		return _fail("Нет нового проверенного обновления Windows", true)
+	if checking or downloading or _sidebar_update_busy:
+		return _fail("Проверка или загрузка обновления уже выполняется", true)
+	_sidebar_update_busy = true
+	sidebar_update_busy_changed.emit(true)
+	var result := {"ok": true}
+	if not _has_matching_download():
+		result = await download_update(true, false)
+	if result.get("ok", false):
+		result = apply_downloaded_update(true)
+	# On success the Windows helper owns restart; keep the button disabled.
+	if not bool(result.get("applying", false)):
+		_sidebar_update_busy = false
+		sidebar_update_busy_changed.emit(false)
+	return result
+
+
+func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 	if downloading:
 		return {"ok": false, "error": "download already running"}
-	if latest_info.is_empty():
-		return {"ok": false, "error": "no update selected"}
+	if not has_sidebar_update_offer():
+		return {"ok": false, "error": "no newer update selected"}
 	var asset: Dictionary = latest_info.get("selected_asset", _platform_asset(latest_info))
 	if asset.is_empty(): return {"ok": false, "error": "no platform asset"}
 	var url := str(asset.get("url", ""))
@@ -185,10 +247,11 @@ func download_update(manual := true) -> Dictionary:
 		DirAccess.remove_absolute(absolute)
 		return _fail("SHA-256 обновления не совпал. Собранный пакет удалён; проверенные части сохранены для повторной сборки.", manual)
 	downloaded_path = absolute
+	_downloaded_identity = _update_identity(latest_info)
 	_log("download verified version=%s sha256=%s resumed_parts=%d" % [version, actual, int(transfer.get("resumed_parts", 0))])
 	update_ready.emit(latest_info, downloaded_path)
 	var response := {"ok": true, "path": downloaded_path, "sha256": actual, "verified": true, "resumed_parts": int(transfer.get("resumed_parts", 0))}
-	if bool(settings.get("auto_apply", true)) and not OS.has_feature("editor"):
+	if allow_auto_apply and not _uses_windows_update_button() and bool(settings.get("auto_apply", true)) and not OS.has_feature("editor"):
 		_log("verified update is configured for automatic apply")
 		response["apply"] = apply_downloaded_update(manual)
 	return response
@@ -398,8 +461,8 @@ func _safe_component(value: String) -> String:
 	return out if not out.is_empty() else "update"
 
 func apply_downloaded_update(manual := true) -> Dictionary:
-	if latest_info.is_empty() or downloaded_path.is_empty() or not FileAccess.file_exists(downloaded_path):
-		return {"ok": false, "error": "verified update package is missing"}
+	if not _has_matching_download():
+		return _fail("Нет файла, соответствующего выбранному подписанному обновлению", manual)
 	update_applying.emit(latest_info)
 	if OS.get_name() == "Windows":
 		return _apply_windows_update(manual)

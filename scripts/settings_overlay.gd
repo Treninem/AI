@@ -954,6 +954,13 @@ func _build_updates_page(page: VBoxContainer) -> void:
 	auto_apply.disabled = updater == null
 	auto_apply.toggled.connect(func(v): _set_update_option("set_auto_apply", v))
 	card.add_child(auto_apply)
+	if OS.get_name() == "Windows":
+		auto_download.hide()
+		auto_apply.hide()
+		var install_hint := Label.new()
+		install_hint.text = "Когда появится подписанное обновление, значок рядом с настройками загрузит его и перезапустит приложение."
+		install_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		card.add_child(install_hint)
 	update_status = Label.new()
 	update_status.text = "Канал: stable" if updater != null else "Модуль обновлений не подключён"
 	update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

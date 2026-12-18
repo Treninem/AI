@@ -54,7 +54,8 @@ func _run() -> void:
 		and gear.accessibility_name == "Настройки" and not gear.pressed.get_connections().is_empty(),
 		"Icon-only Settings must retain accessibility and the real handler") and passed
 	var launcher := main.find_child("EvolutionLauncher", true, false) as Button
-	passed = _require(launcher != null and gear != null and launcher.get_parent() == gear.get_parent()
+	passed = _require(launcher != null and gear != null and (main.find_child("SidebarContent", true, false) as Control).is_ancestor_of(gear)
+		and (main.find_child("SidebarContent", true, false) as Control).is_ancestor_of(launcher)
 		and not launcher.pressed.get_connections().is_empty(),
 		"Evolution launcher must remain accessible without overlaying the composer") and passed
 	var attach := main.find_child("AttachButton", true, false) as Button

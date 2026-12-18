@@ -4,6 +4,7 @@ const WORDMARK: Texture2D = preload("res://assets/ui/trenvoq_desktop_wordmark.pn
 const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
 
+const KIT_UPDATE: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_update.png")
 const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.svg")
 const KIT_LIVE_VOICE: Texture2D = preload("res://assets/ui/trenvoq_kit/voice_assistant.png")
 const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
@@ -212,6 +213,11 @@ static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control
 	tools.add_child(spacer)
 	var profile := _rail_button(tools, "SidebarIconProfile", "Аккаунт и память", KIT_PROFILE)
 	var settings := _rail_button(tools, "SidebarIconSettings", "Настройки", KIT_GEAR)
+	var updater := _sidebar_updater(main)
+	if updater != null:
+		var update := _make_update_button(main, updater, "DesktopRailUpdateButton", Vector2(32, 34))
+		tools.add_child(update)
+		tools.move_child(update, settings.get_index())
 
 	_bind_rail_button(new_chat, main.find_child("NewChatButton", true, false) as Button)
 	_bind_rail_button(profile, main.find_child("DesktopAccountButton", true, false) as Button)
@@ -362,6 +368,65 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 		api.connect("personal_session_changed", update)
 	apply_frameless_icon(gear, KIT_GEAR, Vector2(44, 44))
 	gear.add_theme_constant_override(&"icon_max_width", 36)
+	var updater := _sidebar_updater(main)
+	if updater != null:
+		var footer := HBoxContainer.new()
+		footer.name = "TrenvoqSidebarFooter"
+		footer.add_theme_constant_override(&"separation", 3)
+		var original_index := gear.get_index()
+		sidebar.add_child(footer)
+		sidebar.move_child(footer, original_index)
+		gear.reparent(footer, false)
+		footer.add_child(_make_update_button(main, updater, "DesktopSidebarUpdateButton", Vector2(44, 44)))
+
+
+static func _sidebar_updater(main: Control) -> Node:
+	if OS.get_name() != "Windows" and not bool(ProjectSettings.get_setting("aurorafox/testing/desktop_preview", false)):
+		return null
+	return main.get_node_or_null("/root/AuroraUpdate")
+
+
+static func _make_update_button(main: Control, updater: Node, stable_name: String, footprint: Vector2) -> Button:
+	var button := Button.new()
+	button.name = stable_name
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	apply_frameless_icon(button, KIT_UPDATE, footprint, true)
+	button.add_theme_constant_override(&"icon_max_width", 32)
+	var refresh := func():
+		button.visible = bool(updater.call("has_sidebar_update_offer"))
+		button.disabled = bool(updater.call("is_sidebar_update_busy"))
+		if button.disabled:
+			button.tooltip_text = "Загружаю и устанавливаю обновление"
+		else:
+			var info: Dictionary = updater.get("latest_info")
+			button.tooltip_text = "Установить обновление %s и перезапустить" % str(info.get("version", ""))
+		button.accessibility_name = button.tooltip_text
+	var refresh_busy := func(busy: bool):
+		refresh.call()
+		if busy:
+			main.call("_set_status", "Загружаю и проверяю обновление…")
+	button.pressed.connect(func():
+		var result: Dictionary = await updater.call("install_sidebar_update")
+		if is_instance_valid(main) and not bool(result.get("ok", false)):
+			main.call("_set_status", "Обновление не установлено: " + str(result.get("error", "")), false, true)
+	)
+	refresh.call()
+	# The desktop installs its containers by reparenting the sidebar. Wait
+	# until that is done before subscribing to the long-lived autoload.
+	var subscribe := func():
+		if not is_instance_valid(button) or not button.is_inside_tree() or not is_instance_valid(updater):
+			return
+		updater.connect("update_offer_changed", refresh)
+		updater.connect("sidebar_update_busy_changed", refresh_busy)
+		button.tree_exiting.connect(func():
+			if is_instance_valid(updater):
+				updater.disconnect("update_offer_changed", refresh)
+				updater.disconnect("sidebar_update_busy_changed", refresh_busy)
+		, CONNECT_ONE_SHOT)
+		refresh.call()
+	subscribe.call_deferred()
+	return button
+
 
 static func put_status_last(row: HBoxContainer) -> void:
 	var status := row.get_node_or_null("MainStatus")
