@@ -10456,3 +10456,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 ### 2026-12-18 — Match title dropdowns to the violet UI
 
 - Keep all title-menu commands unchanged. Use an opaque deep-violet surface, brighter selection, thin dividers and distinct checked/unchecked icons for the four dropdowns. The text palette offers about 6.7:1 or better for normal, accelerator, selected and disabled labels against their applicable backgrounds.
+
+### 2026-12-18 — Repair archive contract and Windows Core benchmark bootstrap
+
+- Preserve archived journals as historical evidence without treating them as parallel active masters. The canonical archive subtree alone is excluded; similarly named and active paths still fail the contract.
+- On Windows, an unavailable optional benchmark baseline must not leave the discovery step with the prior gh failure status. Hard limits still run; API discovery failures and the real benchmark gate are not waived. Focused Python contract and regression suite: 22 passed locally; remote Windows evidence remains pending.

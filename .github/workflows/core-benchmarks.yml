@@ -269,6 +269,9 @@ jobs:
             Write-Host "AURORAFOX_CORE_BASELINE_FOUND $baselinePath"
             "path=$baselinePath" >> $env:GITHUB_OUTPUT
           }
+          # A missing optional artifact may leave gh's native exit status at 1.
+          # Complete this step normally so the absolute gate still runs.
+          exit 0
 
       - name: Evaluate quality and performance gates
         id: evaluation
