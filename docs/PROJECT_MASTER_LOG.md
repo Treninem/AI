@@ -10652,3 +10652,15 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: four native fixture cases on the new exact head; full signed application-to-application and standby checks are separate release gates.
 - BLOCKERS: Linux cannot verify native Windows restoration/relaunch; await the new process-contract job.
 - NEXT: inspect the native marker and reasons, then move toward an app-to-app readiness gate; no release version bump here.
+
+### 2026-12-18 — Verify one public Knowledge record in normal chat context
+
+- Exact code tree: [8a48225](https://github.com/Treninem/AI/commit/8a4822563188e099937dde06f379b06f8e14bf19). From the pinned Bot-Knowledge commit `4286695cd47f71b875fc24b350994afce02767d1`, verified SHA-256 `72f646ad213b44d417e8f2f37c854272cfb77c014722c4ffdde43701f61e6345` for `packs/ru/idioms_context_guidance_qa.json`. Reviewed and adapted only question and answer from `bk_idiom_out_of_place`, retaining source metadata, not directives, variants or policies. Nothing was imported into a real profile or published back to the catalog.
+- Three fresh Godot 4.8 headless process starts on an isolated copy: (1) baseline one user message and zero sources; after AIClient import the production chat context builder supplied exactly one matching, source-attributed fact and a data-only warning, and did not add it to an unrelated query; (2) restart retained the same source ID and exact hit, then transactional removal returned to zero sources and the original context shape; (3) another restart confirmed removal persisted. This tested the real context builder used by AIClient.chat, not a model response or GUI. Godot teardown reported two ObjectDB instances. No model present for this test.
+- Independent storage/index and catalog regression set: 14 passed. [Exact code SHA Linux Lite job](https://github.com/Treninem/AI/actions/runs/50273560388/job/155061708705) passed and produced its 58,825,037-byte CI artifact; this is not a new numbered release or a Windows build. No production index, shared sync, model update or weight publication.
+- PROGRESS_COMPLETE: 25%
+- PROGRESS_REMAINING: 75%
+- DONE: one reviewed record through import, attributed chat retrieval, restart and removal; verified catalog and index tests unchanged.
+- REMAINING: multi-record retrieval and judged held-out factual answer tests with pinned model; reviewed pack promotion, privacy controls, live performance and native device acceptance.
+- BLOCKERS: pinned weight not staged for this context test; no user input required.
+- NEXT: stage the existing pinned Core only in a disposable profile and compare the same Russian held-out queries before/after a small reviewed import; use attributable matches and exact expected facts, not file count.
