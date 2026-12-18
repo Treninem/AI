@@ -262,13 +262,16 @@ func _build_ui() -> void:
 	heading_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(heading_box)
 	var title := Label.new()
+	title.name = "SettingsTitle"
 	title.text = "Настройки"
 	title.add_theme_font_size_override("font_size", 22 if not _is_mobile_layout() else 24)
 	title.add_theme_color_override("font_color", WHITE)
 	heading_box.add_child(title)
 	var version := Label.new()
 	version.name = "SettingsProductVersion"
-	version.text = "%s %s • Godot %s" % [Brand.DISPLAY_NAME, ProjectSettings.get_setting("application/config/version", "0.0.0"), Engine.get_version_info().get("string", "4.7.1")]
+	version.text = "%s %s" % [Brand.DISPLAY_NAME, ProjectSettings.get_setting("application/config/version", "0.0.0")]
+	if _is_mobile_layout():
+		version.text += " • Godot %s" % Engine.get_version_info().get("string", "4.7.1")
 	version.add_theme_font_size_override("font_size", 12)
 	version.add_theme_color_override("font_color", MUTED)
 	heading_box.add_child(version)
@@ -287,7 +290,23 @@ func _build_ui() -> void:
 		done.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		done.add_theme_font_size_override("font_size", 13)
 		done.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
-		done.add_theme_stylebox_override("hover", _desktop_nav_style(Color("#241437"), Color("#9568cb")))
+		done.add_theme_stylebox_override("hover", _desktop_nav_style(Color("#241437")))
+
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var balance := Control.new()
+		balance.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		header.add_child(balance)
+		var update_balance := func() -> void:
+			var side_width := done.get_combined_minimum_size().x
+			var heading_width := heading_box.get_combined_minimum_size().x
+			var row_gap := header.get_theme_constant(&"separation")
+			var fits := header.size.x >= side_width * 2.0 + heading_width + row_gap * 2.0
+			balance.custom_minimum_size.x = side_width
+			balance.visible = fits
+		header.resized.connect(update_balance)
+		done.minimum_size_changed.connect(update_balance)
+		update_balance.call_deferred()
 
 	if _is_mobile_layout():
 		_build_mobile_navigation(root)
@@ -438,16 +457,25 @@ func _add_nav_button(parent: Container, key: String, text: String) -> void:
 	_style_nav_button(button, false)
 
 func _style_nav_button(button: Button, selected: bool) -> void:
-	var fill := Color("#321855") if selected else Color("#140c22")
-	var border := Color("#a76af5") if selected else Color("#492f61")
-	button.add_theme_stylebox_override("normal", _desktop_nav_style(fill, border))
-	button.add_theme_stylebox_override("hover", _desktop_nav_style(Color("#241437"), Color("#9568cb")))
-	button.add_theme_stylebox_override("pressed", _desktop_nav_style(Color(0.14, 0.09, 0.23, 1.0), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.90)))
-	button.add_theme_color_override("font_color", WHITE if selected else Color("#ded2ec"))
+	var fill := Color("#a76af53d") if selected else Color.TRANSPARENT
+	button.add_theme_stylebox_override("normal", _desktop_nav_style(fill))
+	button.add_theme_stylebox_override("hover", _desktop_nav_style(fill))
+	button.add_theme_stylebox_override("pressed", _desktop_nav_style(Color("#a76af34a")))
+	var keyboard_focus := _desktop_nav_style(Color.TRANSPARENT)
+	keyboard_focus.bg_color = Color("#a76af525")
+	button.add_theme_stylebox_override("focus", keyboard_focus)
+	var label_color := WHITE if selected else Color("#ded2ecdc")
+	var icon_color := Color.WHITE if selected else Color(1.0, 1.0, 1.0, 0.74)
+	button.add_theme_color_override("font_color", label_color)
+	button.add_theme_color_override("font_hover_color", label_color)
+	button.add_theme_color_override("icon_normal_color", icon_color)
+	button.add_theme_color_override("icon_hover_color", icon_color)
+	button.add_theme_color_override("icon_pressed_color", Color.WHITE)
 	button.add_theme_font_size_override("font_size", 13)
 
-func _desktop_nav_style(fill: Color, border: Color) -> StyleBoxFlat:
-	var style := _style(fill, border, 7)
+func _desktop_nav_style(fill: Color) -> StyleBoxFlat:
+	var style := _style(fill, Color.TRANSPARENT, 7)
+	style.set_border_width_all(0)
 	style.content_margin_left = 7
 	style.content_margin_right = 4
 	style.content_margin_top = 3

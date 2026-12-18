@@ -38,8 +38,22 @@ func _run() -> void:
 		_expect(now == before_windows, "Settings must not add native window")
 		var nav := popup.find_child("SettingsNav_general", true, false) as Button
 		_expect(nav != null and nav.icon != null and nav.custom_minimum_size.y == 31, "Compact navigation with icon is missing")
+		var voice_tab := popup.find_child("SettingsNav_voice", true, false) as Button
+		if nav != null and voice_tab != null:
+			var idle := voice_tab.get_theme_stylebox("normal") as StyleBoxFlat
+			var hover := voice_tab.get_theme_stylebox("hover") as StyleBoxFlat
+			var current := nav.get_theme_stylebox("normal") as StyleBoxFlat
+			_expect(idle.bg_color.a == 0.0 and hover.bg_color == idle.bg_color and idle.border_width_left == 0, "Unselected row must have no hover frame")
+			_expect(current.bg_color.a > 0.0 and current.bg_color.a < 1.0 and current.border_width_left == 0, "Selected row must have only a translucent tint")
 		var back := popup.find_child("SettingsDoneButton", true, false) as Button
 		_expect(back != null and back.text.contains("Вернуться в приложение"), "Back control missing")
+		var title := popup.find_child("SettingsTitle", true, false) as Label
+		var version := popup.find_child("SettingsProductVersion", true, false) as Label
+		_expect(version != null and version.text.begins_with("TRENVOQ AI ") and not version.text.contains("Godot"), "Desktop settings should show only product version")
+		if title != null and viewport_width >= 1280:
+			_expect(absf(title.get_global_rect().get_center().x - float(popup.size.x) / 2.0) <= 1.0, "Settings title is not centered")
+		_expect(title != null and (back == null or back.get_global_rect().end.x <= title.get_global_rect().position.x), "Back overlaps the Settings title")
+
 		if back != null:
 			back.pressed.emit()
 		await process_frame
