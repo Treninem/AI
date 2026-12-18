@@ -321,8 +321,8 @@ func _run() -> void:
 		return
 	var mode_symbol := main.find_child("CurrentModeSymbol", true, false) as TextureRect
 	var mode_capsule := main.find_child("WelcomeModeCapsule", true, false) as Control
-	if not _check(mode_symbol.is_visible_in_tree() and mode_symbol.texture.resource_path.ends_with("work-symbol.png")
-		and not mode_capsule.is_visible_in_tree() and (main.find_child("CurrentModeText", true, false) as Label).text == "Работа",
+	if not _check(mode_symbol.is_visible_in_tree() and mode_symbol.texture.resource_path.ends_with("work-mode-label.png")
+		and not mode_capsule.is_visible_in_tree() and mode_symbol.accessibility_name == "Работа",
 		"Started Work dialogue must show its compact label and symbol rather than the selector"):
 		return
 	var rendered_result := false
@@ -450,6 +450,12 @@ func _run() -> void:
 	if not _check(sent_rows.size() >= 2 and sent_rows[0].get("content", "") == "привет"
 		and main.get("input") == editor and composer.get_global_rect().get_center().y > main.size.y * 0.75,
 		"Sending through the live editor must preserve the editor and move it down once the conversation starts"):
+		return
+	var chat_scroll := main.find_child("MessageScroll", true, false) as ScrollContainer
+	if not _check(mode_symbol.is_visible_in_tree() and mode_symbol.texture.resource_path.ends_with("chat-mode-label.png")
+		and mode_symbol.accessibility_name == "Чат" and not chat_scroll.is_ancestor_of(mode_symbol)
+		and not mode_capsule.is_visible_in_tree(),
+		"Ordinary dialogue must show the owner's intact Chat graphic outside the scrolling message area"):
 		return
 	root.size = Vector2i(890, 560)
 	await process_frame

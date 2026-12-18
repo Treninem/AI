@@ -330,29 +330,19 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	mode_offset.name = "CurrentModeBadge"
 	mode_offset.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mode_offset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mode_offset.z_index = 1  # Fixed chat header, above its scrolling messages.
 	mode_offset.add_theme_constant_override(&"margin_top", -7)
 	mode_offset.add_theme_constant_override(&"margin_bottom", 7)
 	mode_offset.hide()
 	center.add_child(mode_offset)
 	center.move_child(mode_offset, 1)
-	var mode_badge := HBoxContainer.new()
-	mode_badge.name = "ModeContents"
-	mode_badge.add_theme_constant_override(&"separation", 4)
-	mode_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mode_offset.add_child(mode_badge)
 	var mode_symbol := TextureRect.new()
 	mode_symbol.name = "CurrentModeSymbol"
-	mode_symbol.custom_minimum_size = Vector2(22, 22)
+	mode_symbol.custom_minimum_size = Vector2(70, 24)
 	mode_symbol.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	mode_symbol.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	mode_symbol.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mode_badge.add_child(mode_symbol)
-	var mode_text := Label.new()
-	mode_text.name = "CurrentModeText"
-	mode_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	mode_text.add_theme_font_size_override(&"font_size", 12)
-	mode_text.add_theme_color_override(&"font_color", Color("#e8d9f6"))
-	mode_badge.add_child(mode_text)
+	mode_offset.add_child(mode_symbol)
 	var chooser := HBoxContainer.new()
 	chooser.name = "WelcomeModeChooser"
 	chooser.add_theme_constant_override(&"separation", 0)
@@ -810,10 +800,10 @@ func _sync_empty_desktop_composer() -> void:
 		mode_badge.visible = not empty
 		if not empty:
 			var is_work := _inline_work_selected(chats.get_active_chat())
-			var mode_symbol := mode_badge.get_node("ModeContents/CurrentModeSymbol") as TextureRect
-			var mode_text := mode_badge.get_node("ModeContents/CurrentModeText") as Label
-			mode_symbol.texture = preload("res://assets/ui/capsule/work-symbol.png") if is_work else preload("res://assets/ui/capsule/chat-symbol.png")
-			mode_text.text = "Работа" if is_work else "Чат"
+			var mode_symbol := mode_badge.get_node("CurrentModeSymbol") as TextureRect
+			mode_symbol.texture = preload("res://assets/ui/capsule/work-mode-label.png") if is_work else preload("res://assets/ui/capsule/chat-mode-label.png")
+			mode_symbol.custom_minimum_size.x = 82.0 if is_work else 60.0
+			mode_symbol.accessibility_name = "Работа" if is_work else "Чат"
 	var surface := composer.find_child("ComposerPanel", true, false) as PanelContainer
 	if surface != null:
 		if not surface.has_meta(&"dock_panel_style"):
