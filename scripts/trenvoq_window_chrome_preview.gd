@@ -157,6 +157,7 @@ static func install(main: Control) -> bool:
 	group.add_child(_button(CLOSE_ICON, "Закрыть", func(): window.close_requested.emit()))
 	var bar_margin := row.get_parent() as MarginContainer
 	bar_margin.add_theme_constant_override(&"margin_left", 7)
+	bar_margin.add_theme_constant_override(&"margin_right", 9) # Move the caption group right by half a visible glyph.
 	var settings := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
 	if settings != null and settings.popup != null:
 		settings.set_meta(&"preview_caption_bar", bar)
