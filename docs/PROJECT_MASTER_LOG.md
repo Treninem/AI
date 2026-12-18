@@ -10466,3 +10466,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Windows background discovery offers only a newer signed stable package and does not download it silently. Add the owner's violet update icon by Settings, including the collapsed rail. A click verifies the download, hands off to the existing Windows restart/rollback helper, and prevents duplicate installs. An up-to-date app has no update icon. Android's signed update path and saved identities remain unchanged.
 - Windows-flow fixtures (including corrupt package, repeat click, and restart on the current version), Godot visual states, and 17 Python compatibility checks passed locally. The published v1.5.0.2 stable manifest verifies with the pinned public key. No production release or actual Windows restart was run.
+
+### 2026-12-18 — Diagnose local chat generation and correct status
+
+- Submitted four messages through the actual Godot composer: scripted greeting succeeds without a model; arithmetic, explanation and advice hit Core-unavailable. The isolated Linux source build has no GGUF and no bundled Linux Core backend. Do not equate this evidence with failure of an installed Windows runtime.
+- The scripted greeting no longer paints the unavailable Core as ready. Update the Windows CI contract to recognize the existing one-call route and still require separately attributed reply context. Local Godot regression and 34 targeted Python assertions pass; native Windows validation is separate.

@@ -84,6 +84,9 @@ func _test_app() -> bool:
 	if greeting.metadata.response_origin != "deterministic_ui_greeting" or bool(greeting.metadata.core_failed) or capture.spoken != [greeting.content]:
 		push_error("Deterministic greeting no longer reaches speech normally")
 		result = false
+	if not scene.status.text.contains("недоступен"):
+		push_error("Deterministic greeting incorrectly marked unavailable Core as ready")
+		result = false
 	voice.speech_queue = previous_queue
 	voice.settings = settings_snapshot
 	capture.free()

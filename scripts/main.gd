@@ -1155,6 +1155,10 @@ func _submit_current(authorized_voice_text := "") -> void:
 			_set_status("Встроенный AI недоступен • текстовый интерфейс работает")
 		else:
 			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
+	elif response_origin == "deterministic_ui_greeting":
+		# A canned greeting does not establish that the local backend can answer.
+		_set_status("Быстрый системный ответ • локальное ядро не использовалось" if ai.is_available()
+			else "Быстрый системный ответ • встроенный AI недоступен")
 	else:
 		_set_status("Готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
 	assistant_response_ready.emit(answer)

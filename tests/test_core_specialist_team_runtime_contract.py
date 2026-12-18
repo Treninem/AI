@@ -173,7 +173,12 @@ def test_windows_prefers_packaged_core_and_normal_chat_recovers_without_setup() 
     assert "core_runtime.retry_local_now()" in client
     assert 'if answer.begins_with("Ошибка модели:"):' in main
     assert "ai.retry_core_now()" in main
-    assert main.count("await agent.run_task(task)") == 1
+    # Detect even a second call with different arguments or without await.
+    assert main.count("agent.run_task(") == 1
+    assert "await agent.run_task(task, quoted_context)" in main
+    # The quote is prior assistant context, not part of the task sent to routing.
+    assert "var task := shown + attachments.build_context(attachment_copy) + web_context" in main
+    assert 'quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\\n" + reply_context})' in main
     assert "call_deferred(\"_recover_core_background\")" in main
     assert "устанавливать или настраивать ничего не нужно" in main
     # Assistant persistence now carries runtime/model/version metadata after
