@@ -33,7 +33,7 @@ const DESKTOP_NAV_ICONS := {
 	"autonomy": preload("res://assets/ui/trenvoq_kit/sidebar_history.svg"),
 	"tools": preload("res://assets/ui/icon_computer.svg"),
 	"updates": preload("res://assets/ui/trenvoq_kit/sidebar_update_tray.svg"),
-	"developer": preload("res://assets/ui/trenvoq_kit/icon_settings.svg"),
+	"developer": preload("res://assets/ui/trenvoq_kit/icon_developer_code.svg"),
 	"account": preload("res://assets/ui/trenvoq_kit/icon_profile_outline.svg"),
 }
 

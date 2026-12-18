@@ -40,6 +40,7 @@ func _run() -> void:
 		_expect(nav != null and nav.icon != null and nav.custom_minimum_size.y == 31, "Compact navigation with icon is missing")
 		var developer := popup.find_child("SettingsNav_developer", true, false) as Button
 		var spacer := popup.find_child("SettingsDeveloperSpacer", true, false) as Control
+		_expect(developer != null and developer.icon != null and developer.icon.resource_path.ends_with("icon_developer_code.svg"), "The Developer icon must use the code glyph")
 		if viewport_width >= 1280:
 			_expect(developer != null and spacer != null and spacer.size.y > 32.0, "Developer entry did not settle at the bottom")
 		var voice_tab := popup.find_child("SettingsNav_voice", true, false) as Button
