@@ -171,12 +171,19 @@ func _run() -> void:
 		var wide := lane.size.x
 		var initial_icon := toggle.icon
 		var initial_center := toggle.get_global_rect().get_center()
+		var initial_mic := mic.get_global_rect().get_center()
+		var initial_send := send.get_global_rect().get_center()
+		var initial_composer_left_offset := field_frame.get_global_rect().position.x - lane.get_global_rect().end.x
 		field.text = "Несохранённый черновик"
 		toggle.pressed.emit()
 		for frame in range(5):
 			await process_frame
-		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and rail != null and rail.is_visible_in_tree() and lane.size.x <= 50.0
-			and toggle.icon != initial_icon and toggle.get_global_rect().get_center().is_equal_approx(initial_center)
+		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and rail != null and rail.is_visible_in_tree() and lane.size.x == 42.0
+			and toggle.icon != initial_icon
+			and absf(toggle.get_global_rect().get_center().x - rail.get_global_rect().get_center().x) <= 0.5
+			and field_frame.get_global_rect().position.x - lane.get_global_rect().end.x < initial_composer_left_offset
+			and mic.get_global_rect().get_center().x > initial_mic.x
+			and send.get_global_rect().get_center().is_equal_approx(initial_send)
 			and field.text == "Несохранённый черновик" and not sidebar_new.is_visible_in_tree(),
 			"Collapsed sidebar must preserve the draft and show its icon rail") and passed
 		var rail_buttons := rail.find_children("SidebarIcon*", "Button", true, false)
@@ -186,7 +193,8 @@ func _run() -> void:
 			passed = _require(shortcut.is_visible_in_tree() and shortcut.text.is_empty()
 				and shortcut.icon != null and not shortcut.tooltip_text.is_empty()
 				and not shortcut.pressed.get_connections().is_empty()
-				and rail.get_global_rect().encloses(shortcut.get_global_rect()), "Broken rail shortcut") and passed
+				and rail.get_global_rect().encloses(shortcut.get_global_rect())
+				and absf(shortcut.get_global_rect().get_center().x - rail.get_global_rect().get_center().x) <= 0.5, "Broken rail shortcut") and passed
 		var search_shortcut := rail.find_child("SidebarIconSearch", true, false) as Button
 		search_shortcut.pressed.emit()
 		for frame in range(5):

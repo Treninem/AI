@@ -21,7 +21,7 @@ const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_c
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
 const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
 
-const SIDEBAR_RAIL_WIDTH := 48
+const SIDEBAR_RAIL_WIDTH := 42
 const SIDEBAR_HEADER_GAP := 4
 const SIDEBAR_COLLAPSE_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_collapse.svg")
 const SIDEBAR_EXPAND_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_expand.svg")
@@ -156,7 +156,7 @@ static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
 	if margin != null:
 		margin.add_theme_constant_override(&"margin_top", 32)
 	var rail := _install_sidebar_rail(main, lane, sidebar)
-	# This stays outside both states and occupies the same spot in either state.
+	# This stays outside both states; the compact icon lines up with its rail.
 	var toggle := Button.new()
 	toggle.name = "DesktopSidebarToggle"
 	toggle.focus_mode = Control.FOCUS_ALL
@@ -167,6 +167,7 @@ static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
 	toggle.pressed.connect(func(): toggle_sidebar(main, sidebar))
 	var update := func():
 		rail.visible = not sidebar.visible
+		toggle.position.x = 5.0 if sidebar.visible else (SIDEBAR_RAIL_WIDTH - toggle.size.x) * 0.5
 		toggle.icon = SIDEBAR_COLLAPSE_ICON if sidebar.visible else SIDEBAR_EXPAND_ICON
 		toggle.tooltip_text = "Свернуть боковую панель" if sidebar.visible else "Развернуть боковую панель"
 		toggle.accessibility_name = toggle.tooltip_text
@@ -193,7 +194,13 @@ static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control
 	var tools := VBoxContainer.new()
 	tools.add_theme_constant_override(&"separation", 6)
 	rail.add_child(tools)
-	var new_chat := _rail_button(tools, "SidebarIconNewChat", "Новый чат", KIT_PLUS)
+	# The supplied plus is offset inside its bitmap. Balance the transparent
+	# padding in this rail only so its painted centre matches the other glyphs.
+	var centered_plus := AtlasTexture.new()
+	centered_plus.atlas = KIT_PLUS
+	centered_plus.region = Rect2(Vector2.ZERO, KIT_PLUS.get_size())
+	centered_plus.margin = Rect2(0, 0, 12, 0)
+	var new_chat := _rail_button(tools, "SidebarIconNewChat", "Новый чат", centered_plus)
 	var search := _rail_button(tools, "SidebarIconSearch", "Поиск по чатам", SIDEBAR_SEARCH_ICON)
 	var history := _rail_button(tools, "SidebarIconHistory", "История чатов", SIDEBAR_HISTORY_ICON)
 	var spacer := Control.new()
@@ -231,7 +238,7 @@ static func _rail_button(parent: VBoxContainer, stable_name: String, description
 	button.tooltip_text = description
 	button.accessibility_name = description
 	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	apply_frameless_icon(button, icon, Vector2(36, 34))
+	apply_frameless_icon(button, icon, Vector2(32, 34))
 	button.add_theme_constant_override(&"icon_max_width", 32)
 	parent.add_child(button)
 	return button
@@ -361,15 +368,22 @@ static func put_status_last(row: HBoxContainer) -> void:
 static func fit(main: Control, viewport: Vector2) -> void:
 	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
 	var side_width := _occupied_sidebar_width(main, viewport.x)
+	var compact := lane != null and side_width == SIDEBAR_RAIL_WIDTH
 	if lane != null:
 		lane.custom_minimum_size.x = side_width
 	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer
 	if composer != null:
 		var padding := clampi(roundi(viewport.x * 0.013), 12, 24)
-		composer.add_theme_constant_override(&"margin_left", padding)
+		composer.add_theme_constant_override(&"margin_left", maxi(6, padding - 8) if compact else padding)
 		composer.add_theme_constant_override(&"margin_right", padding)
 		composer.add_theme_constant_override(&"margin_bottom", 12)
 		composer.add_theme_constant_override(&"margin_top", 6)
+	var left_actions := main.find_child("TrenvoqComposerLeftActions", true, false) as HBoxContainer
+	if left_actions != null:
+		left_actions.add_theme_constant_override(&"separation", 0 if compact else 2)
+	var right_actions := main.find_child("TrenvoqComposerRightActions", true, false) as HBoxContainer
+	if right_actions != null:
+		right_actions.add_theme_constant_override(&"separation", 0 if compact else 6)
 	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
 	if messages != null:
 		var main_width := viewport.x - side_width
@@ -546,8 +560,12 @@ static func _fit_composer(main: Control) -> void:
 	content.add_child(left_actions)
 	attach.reparent(left_actions, false)
 	entry.reparent(content, false)
-	dock.reparent(content, false)
-	send.reparent(content, false)
+	var right_actions := HBoxContainer.new()
+	right_actions.name = "TrenvoqComposerRightActions"
+	right_actions.size_flags_vertical = Control.SIZE_SHRINK_END
+	content.add_child(right_actions)
+	dock.reparent(right_actions, false)
+	send.reparent(right_actions, false)
 	entry.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
 	entry.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
 	entry.focus_entered.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface(true)))
