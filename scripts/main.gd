@@ -536,6 +536,7 @@ func _build_ui() -> void:
 	feedback_theme.set_stylebox("panel", "AcceptDialog", _style(Color("#171024"), Color("#654698"), 16))
 	feedback_theme.set_constant("margin", "AcceptDialog", 12)
 	feedback_theme.set_constant("buttons_separation", "AcceptDialog", 8)
+	feedback_theme.set_constant("buttons_min_width", "AcceptDialog", 96)
 	feedback_dialog.theme = feedback_theme
 	feedback_dialog.confirmed.connect(_confirm_feedback_learning)
 	feedback_dialog.canceled.connect(_decline_feedback_learning)
@@ -543,9 +544,13 @@ func _build_ui() -> void:
 	feedback_dialog.get_label().hide()
 	_apply_button(feedback_dialog.get_ok_button(), true, false, true)
 	_apply_button(feedback_dialog.get_cancel_button(), false, false, true)
-	var feedback_content := VBoxContainer.new()
+	# The shared compact button style clips text and consequently measures only padding.
+	feedback_dialog.get_ok_button().clip_text = false
+	feedback_dialog.get_cancel_button().clip_text = false
+	# The dialog owns the footer. Its content must not propagate the review's text height.
+	var feedback_content := Control.new()
 	feedback_content.name = "FeedbackReviewContent"
-	feedback_content.add_theme_constant_override(&"separation", 10)
+	feedback_content.clip_contents = true
 	feedback_dialog.add_child(feedback_content)
 	var feedback_heading := Label.new()
 	feedback_heading.text = "Разбор оценки ответа"
@@ -553,12 +558,13 @@ func _build_ui() -> void:
 	feedback_heading.add_theme_color_override("font_color", WHITE)
 	feedback_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	feedback_content.add_child(feedback_heading)
+	feedback_heading.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	var feedback_scroll := ScrollContainer.new()
 	feedback_scroll.name = "FeedbackReviewScroll"
-	feedback_scroll.custom_minimum_size.y = 82
 	feedback_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	feedback_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	feedback_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	feedback_content.add_child(feedback_scroll)
+	feedback_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	feedback_review_text = Label.new()
 	feedback_review_text.add_theme_font_size_override("font_size", 14)
 	feedback_review_text.add_theme_color_override("font_color", WHITE)
@@ -570,14 +576,32 @@ func _build_ui() -> void:
 	correction_hint.add_theme_font_size_override("font_size", 12)
 	correction_hint.add_theme_color_override("font_color", Color("#c7b5da"))
 	correction_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	feedback_content.add_child(correction_hint)
+	var correction_area := VBoxContainer.new()
+	correction_area.add_theme_constant_override(&"separation", 4)
+	feedback_content.add_child(correction_area)
+	correction_area.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	correction_area.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	correction_area.add_child(correction_hint)
 	feedback_owner_correction = LineEdit.new()
 	feedback_owner_correction.name = "FeedbackOwnerCorrection"
 	feedback_owner_correction.placeholder_text = "Уточнить, что неверно (необязательно)"
 	feedback_owner_correction.accessibility_name = "Что не так в разборе?"
 	feedback_owner_correction.max_length = 500
 	_apply_input_style(feedback_owner_correction)
-	feedback_content.add_child(feedback_owner_correction)
+	correction_area.add_child(feedback_owner_correction)
+	# Reserve space for the heading and correction even after the hint wraps on resize.
+	var fit_feedback_content := func() -> void:
+		if feedback_content.size.x < 1.0:
+			return
+		var heading_height := feedback_heading.get_combined_minimum_size().y
+		var correction_height := correction_area.get_combined_minimum_size().y
+		feedback_heading.offset_bottom = heading_height
+		feedback_scroll.offset_top = heading_height + 8.0
+		correction_area.offset_top = -correction_height
+		feedback_scroll.offset_bottom = -correction_height - 8.0
+	feedback_content.resized.connect(fit_feedback_content, CONNECT_DEFERRED)
+	correction_area.minimum_size_changed.connect(fit_feedback_content, CONNECT_DEFERRED)
+	fit_feedback_content.call_deferred()
 
 	security_review_dialog = ConfirmationDialog.new()
 	security_review_dialog.name = "SecurityOwnerReviewDialog"

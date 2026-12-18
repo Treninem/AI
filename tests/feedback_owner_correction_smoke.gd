@@ -26,6 +26,9 @@ func _review(main: Control, chats: ChatStore, id: String, allowed: bool) -> void
 func _run() -> void:
 	root.gui_embed_subwindows = true
 	root.size = Vector2i(1280, 820)
+	root.content_scale_size = Vector2i(1280, 820)
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	root.get_node("AuroraUpdate").set_auto_check(false)
 	var main := (load("res://main.tscn") as PackedScene).instantiate() as Control
 	root.add_child(main)
@@ -46,22 +49,36 @@ func _run() -> void:
 	main.get("feedback_review_text").text = "Развёрнутый тестовый разбор, который проверяет перенос и прокрутку. ".repeat(120)
 	for target in [Vector2i(1280, 820), Vector2i(420, 400)]:
 		root.size = target
+		root.content_scale_size = target
+		await process_frame
 		await process_frame
 		await process_frame
 		var dialog_bounds := Rect2i(dialog.position, dialog.size)
 		var parent_bounds := Rect2i(root.get_visible_rect())
 		var scroll := dialog.find_child("FeedbackReviewScroll", true, false) as ScrollContainer
-		if not _require(parent_bounds.encloses(dialog_bounds) and dialog.size.x <= 550 and dialog.size.y <= 354
+		if not _require(parent_bounds.size == target and parent_bounds.encloses(dialog_bounds) and dialog.size.x <= 550 and dialog.size.y <= 354
 			and (dialog_bounds.get_center() - parent_bounds.get_center()).length() <= 2.0,
 			"Review dialog is not compact and centered at " + str(target) + ": " + str(dialog_bounds) + " within " + str(parent_bounds)):
 			return
 		var inside := Rect2(Vector2.ZERO, Vector2(dialog.size))
+		var scroll_rect := scroll.get_global_rect()
+		var field_rect := field.get_global_rect()
+		var ok_rect := dialog.get_ok_button().get_global_rect()
+		var cancel_rect := dialog.get_cancel_button().get_global_rect()
 		if not _require(scroll.get_v_scroll_bar().max_value > scroll.get_v_scroll_bar().page
-			and inside.encloses(dialog.get_ok_button().get_global_rect())
-			and inside.encloses(dialog.get_cancel_button().get_global_rect())
-			and not dialog.get_ok_button().get_global_rect().intersects(dialog.get_cancel_button().get_global_rect()),
-			"Long review did not scroll independently of consent at " + str(target)):
+			and scroll_rect.size.y >= 72.0 and inside.encloses(scroll_rect) and inside.encloses(field_rect)
+			and inside.encloses(ok_rect) and inside.encloses(cancel_rect)
+			and scroll_rect.end.y < field_rect.position.y and field_rect.end.y <= minf(ok_rect.position.y, cancel_rect.position.y)
+			and not ok_rect.intersects(cancel_rect),
+			"Long review exceeded its scroll area or hid correction/consent at %s: %s %s %s %s" % [target, scroll_rect, field_rect, ok_rect, cancel_rect]):
 			return
+		for button: Button in [dialog.get_ok_button(), dialog.get_cancel_button()]:
+			var font := button.get_theme_font(&"font")
+			var text_width := font.get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, button.get_theme_font_size(&"font_size")).x
+			var style := button.get_theme_stylebox(&"normal")
+			var margins := style.get_margin(SIDE_LEFT) + style.get_margin(SIDE_RIGHT)
+			if not _require(not button.clip_text and button.size.x + 0.5 >= text_width + margins, "Clipped review action at %s: %s" % [target, button.text]):
+				return
 		var output_directory := OS.get_environment("TRENVOQ_FEEDBACK_CAPTURE_DIR")
 		if not output_directory.is_empty() and DisplayServer.get_name() != "headless":
 			await RenderingServer.frame_post_draw
