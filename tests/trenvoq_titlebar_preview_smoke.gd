@@ -32,7 +32,7 @@ func _run() -> void:
 		return
 	for menu in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
 		var node := row.get_node_or_null(menu) as MenuButton
-		if not _check(node != null and node.get_theme_font("font").get_font_name().begins_with("Sofia Sans Condensed") and node.get_global_rect().position.y <= row.get_global_rect().position.y + 1.0, "Menu name/font/alignment missing " + menu):
+		if not _check(node != null and node.get_theme_font("font").get_font_name().begins_with("Jura") and node.get_global_rect().position.y <= row.get_global_rect().position.y + 1.0, "Menu name/font/alignment missing " + menu):
 			return
 	if not _check(status.get_index() == group.get_index() - 1 and side.get_global_rect().position.y >= bar.get_global_rect().end.y and side.get_global_rect().position.y - bar.get_global_rect().end.y < 12.0, "Status or sidebar did not move into the expected layout"):
 		return

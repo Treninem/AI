@@ -48,7 +48,7 @@ static func install(main: Control) -> bool:
 		mark.offset_right = -15.0
 		mark.offset_top = 1.0
 		mark.offset_bottom = 1.0
-	var menu_font = preload("res://assets/fonts/settings/SofiaSansCondensed-700.ttf")
+	var menu_font = preload("res://assets/fonts/settings/Jura-500.ttf")
 	for menu_name in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
 		var menu := row.get_node_or_null(menu_name) as MenuButton
 		if menu != null:
