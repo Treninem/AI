@@ -10561,3 +10561,18 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - Exact baseline 557f4e0: [Integration Gate](https://github.com/Treninem/AI/actions/runs/50216807197), [Core/Voice](https://github.com/Treninem/AI/actions/runs/50216806950), [Visual UI](https://github.com/Treninem/AI/actions/runs/50216807227) and [Evolution](https://github.com/Treninem/AI/actions/runs/50216806977) succeeded. [Knowledge stress](https://github.com/Treninem/AI/actions/runs/50216806938) passed a generated 1 GiB JSONL import and restart under the CI's 1.5 GiB process RSS cap without Ollama or another runtime; not proof of a curated 1 GiB release corpus or a 4 GiB device acceptance.
 - [Linux Lite preview](https://github.com/Treninem/AI/actions/runs/50216806956#artifacts) published an unexpired exact-SHA artifact (archive SHA-256 `9ad3e3b355f2b20fc9163ac8d7d47bdd9d5ac846f6b86dd72b63f4918e489935`). [Windows](https://github.com/Treninem/AI/actions/runs/50216806970) was building at this checkpoint; standalone process contract passed, no installer or stable feed change observed.
 - CHECKPOINT COMPLETE (tests only; owned paths released): the original Linux/Xorg Godot 4.7.1 menu/input test passed at 1280×900. Added an outside-dialog pointer press/release that leaves the Evolution panel open and verified explicit «Закрыть» dismisses it. Rendered repeat passed menu, stage, cancel, confirm, return to Level 0 and no jobs marker. Existing teardown graphics warnings remain. No production code, workflow, version or release mutation. Next: verify separate narrow-window and native installed Windows behavior, then add rendered coverage to the visual CI if portable.
+
+### ACTIVE CLAIM — DOT-2026-12-18-OFFLINE-INDEX-UNICODE-PARITY
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization, isolated experiment only
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING
+- ROADMAP_SECTION: Knowledge retrieval performance and fallback; chat storage queue
+- ADR_REFS: none (no product architecture change)
+- STARTING_HEAD: 8e43c17ecf71c53b043c5180b9ec2d5e7b15800e
+- INTENDED_BUMP: NONE
+- OWNED_PATHS: tools/storage/knowledge_fts5_prototype.py, tests/test_storage_fts5_prototype.py
+- DEPENDENCIES: existing JSONL source and Godot scorer remain authoritative
+- NON_BLOCKERS: current Windows installer, native Windows benchmarks
+- ACCEPTANCE_GATES: reproduce real scorer differences on isolated non-private data, recover exact ordered results, verify source remains unchanged and quantify disk/latency; never enable live use here.
+- CHECKPOINT COMPLETE (offline experiment; owned paths released): the original trigram shortlist missed Greek final sigma and Turkish dotted capital I in 4 of 42 ordered comparisons (21 queries × limits 1 and 6) through Godot 4.7.1. In v2, uncertain rows are retained and unsupported queries use the scan; 42/42 matched with source bytes unchanged. Two Python regressions passed. Stale and damaged indexes still fall back. The live app was not modified.
+- On 30,000 synthetic rows, selective Python median 1.72–2.13 ms vs. 226.61–268.17 ms; a broad query was slower at 304.73 vs. 239.48 ms. The 35,239,889-byte JSONL needed a 19,030,016-byte sidecar (54% extra space); sparse public sample needed 102,400 bytes for 47,014 bytes of input. The Python timing is not app latency. Next: bound broad matching cost on a copy, then test whole retrieval, memory and storage on Windows before enabling anything. No weights or user profiles touched.

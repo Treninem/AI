@@ -11,7 +11,12 @@ import tempfile
 
 LINE_MAX = 4 * 1024 * 1024
 FIELDS = ("text", "source", "kind")
-SCHEMA = "trenvoq-fts5-shortlist-v1"
+SCHEMA = "trenvoq-fts5-shortlist-v2"
+MATCH_SAFE = frozenset(
+    "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
+    "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+    "«»—–…№"
+)
 
 class NeedScan(Exception):
     pass
@@ -44,6 +49,12 @@ def fields(row):
         raise NeedScan("noncanonical scored field")
     return tuple(x.lower() for x in values)
 
+def match_safe(value):
+    # Python and Godot do not have identical Unicode lowercase semantics.
+    # Only use trigram exclusion for characters shared by the tested
+    # normalization contract, not for arbitrary Unicode or whole graphemes.
+    return value.isascii() or all(ch.isascii() or ch in MATCH_SAFE for ch in value)
+
 def build(source, sidecar):
     source, sidecar = Path(source), Path(sidecar)
     if source.resolve() == sidecar.resolve() or sidecar.exists() or sidecar.is_symlink():
@@ -56,6 +67,7 @@ def build(source, sidecar):
             db.executescript("""
               CREATE VIRTUAL TABLE idx USING fts5(text, source, kind, content='', tokenize='trigram case_sensitive 1');
               CREATE TABLE offsets(id INTEGER PRIMARY KEY, off INTEGER NOT NULL);
+              CREATE TABLE always_include(id INTEGER PRIMARY KEY);
               CREATE TABLE provenance(json TEXT NOT NULL);
             """)
             digest = hashlib.sha256()
@@ -69,7 +81,11 @@ def build(source, sidecar):
                             raise NeedScan("nonobject canonical line")
                         continue
                     count += 1
-                    db.execute("INSERT INTO idx(rowid,text,source,kind) VALUES (?,?,?,?)", (count,*fields(row)))
+                    values = fields(row)
+                    if all(match_safe(row.get(key, "")) for key in FIELDS):
+                        db.execute("INSERT INTO idx(rowid,text,source,kind) VALUES (?,?,?,?)", (count,*values))
+                    else:
+                        db.execute("INSERT INTO always_include VALUES (?)", (count,))
                     db.execute("INSERT INTO offsets VALUES (?,?)", (count,off))
                 if signature(os.fstat(stream.fileno())) != sig or signature(source.stat()) != sig:
                     raise NeedScan("source changed during build")
@@ -133,15 +149,21 @@ def indexed_offsets(db, terms, query, phrase):
     needles = set(terms) | {query}
     if phrase:
         needles.add(phrase)
-    if len(needles) > 48 or any(len(x)<3 or len(x)>256 or any(ord(c)<32 for c in x) for x in needles):
+    if len(needles) > 48 or any(len(x)<3 or len(x)>256 or not match_safe(x) or any(ord(c)<32 for c in x) for x in needles):
         raise NeedScan("query outside exact trigram coverage")
     encoded = " OR ".join(match_quote(x) for x in sorted(needles))
     yield from db.execute("""
-        SELECT offsets.off FROM idx JOIN offsets ON offsets.id=idx.rowid
-        WHERE idx MATCH ? ORDER BY idx.rowid
+        SELECT offsets.off FROM offsets JOIN (
+            SELECT rowid AS id FROM idx WHERE idx MATCH ?
+            UNION ALL
+            SELECT id FROM always_include
+        ) AS matches USING(id)
+        ORDER BY offsets.id
     """,(encoded,))
 
 def search(source, query, limit=6, phrase="", sidecar=None):
+    if not match_safe(query) or not match_safe(phrase):
+        sidecar = None
     query, phrase = query.lower().strip(), phrase.lower().strip()
     if not query or limit==0 or limit < -1:
         return [],{"mode":"empty","rows_examined":0}

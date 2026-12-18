@@ -20,3 +20,9 @@ On the public 40-card Bot-Knowledge reviewed sample (4286695), the helper produc
 Measured on one Linux host: on 30,000 synthetic rows (35.24 MB of JSONL), the separate index was approximately 19 MB and built in 0.76 s. Selective, already-cached Python queries were 0.8–2.2 ms with the index vs. 219–282 ms with scanning; not a native application comparison. Ascending shortlist offsets through the current Godot scorer reproduced all seven public-corpus test result arrays (five indexed and two fallback). No evidence yet on Windows, a full production corpus, or the end-to-end time to answer.
 
 Decision before rollout: compare index+source total disk, concurrent memory, import and rebuild cost, I/O on ordinary queries, stale/unavailable fallback, exact result parity and recovery on Windows with data unchanged. The production database stays on its current format until that passes.
+
+### Multilingual parity guard (index schema v2)
+
+A mixed 46-card fixture exposed misses in v1 when Python and Godot lowercased Greek final sigma and Turkish dotted I differently. V2 uses trigram elimination only for an explicitly bounded character set: ASCII, Russian and a few neutral punctuation marks. Rows outside that set are included for native scoring in source order; unsupported queries trigger a scan. Old sidecars are ignored rather than migrated in place. The Godot scorer remains authoritative. This is still an offline experiment and does not change installed app behavior.
+
+On the 46-row parity fixture, v1 matched 38 of 42 ordered native Godot comparisons; v2 matched 42 of 42. A separate 30,000-row warmed Python measurement found selective medians of 1.72–2.13 ms vs. 226.61–268.17 ms scanning, but an all-rows query was slower (304.73 vs. 239.48 ms). The index added 19,030,016 bytes to 35,239,889 bytes of JSONL. Do not enable by default: wide-query candidate bounds, native application latency, memory and disk budgets are not proven.
