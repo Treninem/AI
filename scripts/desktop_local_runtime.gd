@@ -30,8 +30,56 @@ static func memory_profile(physical_bytes: int) -> Dictionary:
 		"prompt_cache_ram_mib": 0 if light else null
 	}
 
+static func effective_memory_bytes(physical_bytes: int, scoped_limits: Array[String]) -> int:
+	var effective := physical_bytes
+	for entry in scoped_limits:
+		var limit := entry.strip_edges()
+		if not limit.is_valid_int():
+			continue
+		var bytes := int(limit)
+		if bytes > 0 and (effective <= 0 or bytes < effective):
+			effective = bytes
+	return effective
+
+static func _linux_memory_limits() -> Array[String]:
+	var limits: Array[String] = []
+	var membership := FileAccess.open("/proc/self/cgroup", FileAccess.READ)
+	if membership == null:
+		return limits
+	while not membership.eof_reached():
+		var fields := membership.get_line().split(":", true, 2)
+		if fields.size() != 3:
+			continue
+		var mount := ""
+		var limit_file := ""
+		if fields[0] == "0" and fields[1].is_empty():
+			mount = "/sys/fs/cgroup"
+			limit_file = "memory.max"
+		elif "memory" in fields[1].split(","):
+			mount = "/sys/fs/cgroup/memory"
+			limit_file = "memory.limit_in_bytes"
+		else:
+			continue
+		var path := fields[2].simplify_path()
+		if not path.begins_with("/"):
+			continue
+		# A parent cgroup can impose a stricter ceiling than this process group.
+		while true:
+			var candidate := mount.path_join(path.trim_prefix("/")).path_join(limit_file)
+			var limit := FileAccess.open(candidate, FileAccess.READ)
+			if limit != null:
+				limits.append(limit.get_line())
+				limit.close()
+			if path == "/":
+				break
+			path = path.get_base_dir()
+	membership.close()
+	return limits
+
 static func current_memory_profile() -> Dictionary:
-	return memory_profile(int(OS.get_memory_info().get("physical", 0)))
+	var physical := int(OS.get_memory_info().get("physical", 0))
+	var effective := effective_memory_bytes(physical, _linux_memory_limits()) if OS.get_name() == "Linux" else physical
+	return memory_profile(effective)
 
 var server_pid := 0
 var active_model := ""

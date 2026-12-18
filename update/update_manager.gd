@@ -34,7 +34,8 @@ const DEFAULT_SETTINGS := {
 	"auto_apply": true,
 	"channel": "stable",
 	"check_interval_hours": 1,
-	"last_check_unix": 0.0
+	"last_check_unix": 0.0,
+	"last_windows_auto_attempt": ""
 }
 
 var settings: Dictionary = DEFAULT_SETTINGS.duplicate(true)
@@ -43,6 +44,8 @@ var latest_info: Dictionary = {}
 var downloaded_path := ""
 var _downloaded_identity := ""
 var _sidebar_update_busy := false
+var _windows_auto_apply_pending := false
+var _windows_auto_apply_poll := 0.0
 var checking := false
 var downloading := false
 var _timer := 0.0
@@ -57,6 +60,11 @@ func _ready() -> void:
 	call_deferred("_initial_check")
 
 func _process(delta: float) -> void:
+	if _windows_auto_apply_pending:
+		_windows_auto_apply_poll += delta
+		if _windows_auto_apply_poll >= 1.0:
+			_windows_auto_apply_poll = 0.0
+			_try_windows_auto_apply()
 	if not bool(settings.get("auto_check", true)): return
 	_timer += delta
 	if _timer < 60.0: return
@@ -156,8 +164,14 @@ func check_for_updates(manual := true) -> Dictionary:
 	_log("update available %s -> %s" % [current_version, remote])
 	update_available.emit(latest_info)
 	var response := {"ok": true, "available": true, "info": latest_info}
-	if not _uses_windows_update_button() and bool(settings.get("auto_download", true)):
-		response["download"] = await download_update(manual)
+	if bool(settings.get("auto_download", true)):
+		if _uses_windows_update_button() and _has_matching_download():
+			if not manual:
+				_arm_windows_auto_apply()
+		elif _uses_windows_update_button():
+			response["download"] = await download_update(manual, not manual)
+		else:
+			response["download"] = await download_update(manual)
 	return response
 
 func _uses_windows_update_button() -> bool:
@@ -178,6 +192,7 @@ func _set_selected_update(info: Dictionary) -> void:
 	var next := _update_identity(info)
 	latest_info = info
 	if previous != next:
+		_windows_auto_apply_pending = false
 		downloaded_path = ""
 		_downloaded_identity = ""
 		update_offer_changed.emit()
@@ -251,10 +266,51 @@ func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 	_log("download verified version=%s sha256=%s resumed_parts=%d" % [version, actual, int(transfer.get("resumed_parts", 0))])
 	update_ready.emit(latest_info, downloaded_path)
 	var response := {"ok": true, "path": downloaded_path, "sha256": actual, "verified": true, "resumed_parts": int(transfer.get("resumed_parts", 0))}
-	if allow_auto_apply and not _uses_windows_update_button() and bool(settings.get("auto_apply", true)) and not OS.has_feature("editor"):
-		_log("verified update is configured for automatic apply")
-		response["apply"] = apply_downloaded_update(manual)
+	if allow_auto_apply and bool(settings.get("auto_apply", true)):
+		if _uses_windows_update_button():
+			_arm_windows_auto_apply()
+		elif not OS.has_feature("editor"):
+			_log("verified update is configured for automatic apply")
+			response["apply"] = apply_downloaded_update(manual)
 	return response
+
+func _arm_windows_auto_apply() -> void:
+	_windows_auto_apply_pending = (_uses_windows_update_button() and bool(settings.get("auto_apply", true))
+		and _has_matching_download() and str(settings.get("last_windows_auto_attempt", "")) != _downloaded_identity)
+	_windows_auto_apply_poll = 0.0
+
+func _windows_auto_apply_allowed_now() -> bool:
+	if OS.has_feature("editor") or not is_inside_tree():
+		return false
+	var scene := get_tree().current_scene
+	return scene != null and scene.has_method("can_auto_apply_update") and bool(scene.call("can_auto_apply_update"))
+
+func _try_windows_auto_apply() -> void:
+	if not _windows_auto_apply_pending:
+		return
+	if not bool(settings.get("auto_apply", true)) or not _has_matching_download():
+		_windows_auto_apply_pending = false
+		return
+	if checking or downloading or _sidebar_update_busy or not _windows_auto_apply_allowed_now():
+		return
+	_windows_auto_apply_pending = false
+	_sidebar_update_busy = true
+	sidebar_update_busy_changed.emit(true)
+	# A broken candidate can roll back and restart this same version. Never
+	# auto-loop the same package; the user can still retry it from the button.
+	var previous_attempt := str(settings.get("last_windows_auto_attempt", ""))
+	settings["last_windows_auto_attempt"] = _downloaded_identity
+	if not _save_settings():
+		settings["last_windows_auto_attempt"] = previous_attempt
+		_sidebar_update_busy = false
+		sidebar_update_busy_changed.emit(false)
+		_fail("Не удалось сохранить состояние автообновления; доступна ручная установка", false)
+		return
+	_log("Windows automatic update verified and idle; handing off")
+	var result := apply_downloaded_update(false)
+	if not bool(result.get("applying", false)):
+		_sidebar_update_busy = false
+		sidebar_update_busy_changed.emit(false)
 
 func _download_legacy_asset(url: String, size_bytes: int, absolute: String) -> Dictionary:
 	# Compatibility path for already published signed manifests. V1.5+ releases
@@ -368,40 +424,110 @@ func _download_part_once(url: String, size_bytes: int, target: String) -> Dictio
 	if offset < 0 or offset >= size_bytes:
 		DirAccess.remove_absolute(target)
 		offset = 0
-	var req := HTTPRequest.new()
-	req.timeout = _part_timeout_seconds(size_bytes)
-	add_child(req)
-	var headers := PackedStringArray(["User-Agent: AuroraFox-Updater/%s" % current_version])
+	var headers := PackedStringArray(["User-Agent: AuroraFox-Updater/%s" % current_version, "Accept-Encoding: identity"])
 	if offset > 0:
 		headers.append("Range: bytes=%d-" % offset)
-	var start_error := req.request(url, headers, HTTPClient.METHOD_GET)
-	if start_error != OK:
-		req.queue_free()
-		return {"ok": false, "error": "запрос части не запущен: %s" % error_string(start_error)}
-	var result: Array = await req.request_completed
-	req.queue_free()
-	var transport := int(result[0])
-	var code := int(result[1])
-	var response_headers: PackedStringArray = result[2]
-	var body: PackedByteArray = result[3]
-	if code not in [200, 206]:
-		return {"ok": false, "error": _request_failure(transport, code)}
-	var append := offset > 0 and code == 206
-	if append:
-		var content_range := _header_value(response_headers, "content-range")
-		if not content_range.to_lower().begins_with("bytes %d-" % offset):
-			return {"ok": false, "error": "сервер вернул неверный Content-Range для продолжения части"}
-	var mode := FileAccess.READ_WRITE if append else FileAccess.WRITE
-	var file := FileAccess.open(target, mode)
-	if file == null:
-		return {"ok": false, "error": "не удалось сохранить байты части обновления"}
-	if append:
-		file.seek_end()
-	file.store_buffer(body)
-	file.close()
-	if transport != HTTPRequest.RESULT_SUCCESS:
-		return {"ok": false, "error": "%s; полученные байты сохранены для Range-продолжения" % _request_failure(transport, code)}
-	return {"ok": true, "resumed_from": offset if append else 0, "bytes": body.size()}
+	var current_url := url
+	var parser := RegEx.create_from_string("^(https?)://([A-Za-z0-9.-]+)(?::([0-9]+))?(/[^#\\r\\n]*)?$")
+	var timeout_ms := int(_part_timeout_seconds(size_bytes) * 1000)
+	for _hop in range(6):
+		var parsed := parser.search(current_url)
+		if parsed == null or not _update_part_url_allowed(current_url):
+			return {"ok": false, "error": "недопустимый URL загрузки части"}
+		var scheme := parsed.get_string(1)
+		var host := parsed.get_string(2)
+		var port_text := parsed.get_string(3)
+		var port := int(port_text) if not port_text.is_empty() else (443 if scheme == "https" else 80)
+		var request_path := parsed.get_string(4)
+		var client := HTTPClient.new()
+		if port < 1 or port > 65535 or client.connect_to_host(host, port, TLSOptions.client() if scheme == "https" else null) != OK:
+			return {"ok": false, "error": "не удалось открыть соединение для части"}
+		var deadline := Time.get_ticks_msec() + timeout_ms
+		while client.get_status() in [HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING]:
+			if client.poll() != OK or Time.get_ticks_msec() >= deadline:
+				client.close()
+				return {"ok": false, "error": "ошибка соединения при загрузке части"}
+			await get_tree().process_frame
+		if client.get_status() != HTTPClient.STATUS_CONNECTED or client.request(HTTPClient.METHOD_GET, request_path if not request_path.is_empty() else "/", headers) != OK:
+			client.close()
+			return {"ok": false, "error": "запрос части не запущен"}
+		deadline = Time.get_ticks_msec() + timeout_ms
+		while client.get_status() == HTTPClient.STATUS_REQUESTING:
+			if client.poll() != OK or Time.get_ticks_msec() >= deadline:
+				client.close()
+				return {"ok": false, "error": "не получены заголовки части"}
+			if client.get_status() == HTTPClient.STATUS_REQUESTING:
+				await get_tree().process_frame
+		if not client.has_response():
+			client.close()
+			return {"ok": false, "error": "сервер не ответил на запрос части"}
+		var code := client.get_response_code()
+		var response_headers := client.get_response_headers()
+		if code in [301, 302, 303, 307, 308]:
+			var location := _header_value(response_headers, "location")
+			client.close()
+			if location.begins_with("//"):
+				current_url = scheme + ":" + location
+			elif location.begins_with("/"):
+				current_url = scheme + "://" + host + (":" + port_text if not port_text.is_empty() else "") + location
+			else:
+				current_url = location
+			continue
+		if code not in [200, 206]:
+			client.close()
+			return {"ok": false, "error": _request_failure(HTTPRequest.RESULT_SUCCESS, code)}
+		var append := offset > 0 and code == 206
+		if code == 206:
+			var content_range := _header_value(response_headers, "content-range").to_lower()
+			if not append or content_range != "bytes %d-%d/%d" % [offset, size_bytes - 1, size_bytes]:
+				client.close()
+				return {"ok": false, "error": "сервер вернул неверный Content-Range для продолжения части"}
+		var start := offset if append else 0
+		var content_length := client.get_response_body_length()
+		var encoding := _header_value(response_headers, "content-encoding").to_lower()
+		if (content_length >= 0 and content_length != size_bytes - start) or encoding not in ["", "identity"]:
+			client.close()
+			return {"ok": false, "error": "сервер вернул неожиданный размер или кодировку части"}
+		var file := FileAccess.open(target, FileAccess.READ_WRITE if append else FileAccess.WRITE)
+		if file == null:
+			client.close()
+			return {"ok": false, "error": "не удалось сохранить байты части обновления"}
+		if append:
+			file.seek_end()
+		var received := 0
+		deadline = Time.get_ticks_msec() + timeout_ms
+		while client.get_status() == HTTPClient.STATUS_BODY and Time.get_ticks_msec() < deadline:
+			var progressed := false
+			# Bound frame work and buffer size; persist already-read bytes even if
+			# the socket closes before the promised Content-Length is delivered.
+			for _read in range(16):
+				if client.get_status() != HTTPClient.STATUS_BODY:
+					break
+				var chunk := client.read_response_body_chunk()
+				if chunk.is_empty():
+					break
+				if received + chunk.size() > size_bytes - start or not file.store_buffer(chunk):
+					file.close()
+					client.close()
+					return {"ok": false, "error": "не удалось безопасно сохранить часть обновления"}
+				progressed = true
+				received += chunk.size()
+			if progressed:
+				deadline = Time.get_ticks_msec() + timeout_ms
+			if client.get_status() != HTTPClient.STATUS_BODY:
+				break
+			if client.poll() != OK:
+				break
+			await get_tree().process_frame
+		file.close()
+		client.close()
+		if received != size_bytes - start:
+			return {"ok": false, "error": "загрузка прервана; полученные байты сохранены для продолжения", "bytes": received}
+		return {"ok": true, "resumed_from": start, "bytes": received}
+	return {"ok": false, "error": "слишком много перенаправлений при загрузке части"}
+
+func _update_part_url_allowed(url: String) -> bool:
+	return url.begins_with("https://")
 
 func _header_value(headers: PackedStringArray, wanted: String) -> String:
 	var prefix := wanted.to_lower() + ":"
@@ -480,6 +606,8 @@ func set_auto_download(value: bool) -> void:
 
 func set_auto_apply(value: bool) -> void:
 	settings["auto_apply"] = value
+	if _uses_windows_update_button():
+		_arm_windows_auto_apply()
 	_save_settings()
 
 func set_check_interval_hours(value: int) -> void:
@@ -709,12 +837,16 @@ func _load_settings() -> void:
 		for key in DEFAULT_SETTINGS.keys():
 			if parsed.has(key): settings[key] = parsed[key]
 
-func _save_settings() -> void:
+func _save_settings() -> bool:
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	var ok := false
 	if f != null:
-		f.store_string(JSON.stringify(settings, "  "))
+		ok = f.store_string(JSON.stringify(settings, "  "))
+		f.flush()
+		ok = ok and f.get_error() == OK
 		f.close()
 	settings_changed.emit(settings.duplicate(true))
+	return ok
 
 func _fail(message: String, visible: bool) -> Dictionary:
 	_log("ERROR " + message)

@@ -7,9 +7,14 @@ class FixtureUpdater extends AuroraUpdateManager:
 	var corrupt_transfer := false
 	var downloads := 0
 	var helper_launches := 0
+	var can_restart := false
+	var automatic_launches := 0
 
 	func _uses_windows_update_button() -> bool:
 		return true
+
+	func _windows_auto_apply_allowed_now() -> bool:
+		return can_restart
 
 	func _platform_asset(info: Dictionary) -> Dictionary:
 		return info.get("assets", {}).get("windows", {})
@@ -36,10 +41,12 @@ class FixtureUpdater extends AuroraUpdateManager:
 		file.close()
 		return {"ok": true}
 
-	func apply_downloaded_update(_manual := true) -> Dictionary:
+	func apply_downloaded_update(manual := true) -> Dictionary:
 		if not _has_matching_download():
 			return {"ok": false}
 		helper_launches += 1  # Test seam; never starts PowerShell or restarts Godot.
+		if not manual:
+			automatic_launches += 1
 		return {"ok": true, "applying": true}
 
 
@@ -56,6 +63,8 @@ func _require(condition: bool, message: String) -> bool:
 func _run() -> void:
 	var fixture := FixtureUpdater.new()
 	fixture.current_version = "89.0.0"
+	fixture.settings["auto_download"] = false
+	fixture.settings["auto_apply"] = false
 	var ok := true
 	var notifications := {"offers": 0}
 	fixture.update_offer_changed.connect(func(): notifications.offers += 1)
@@ -65,7 +74,7 @@ func _run() -> void:
 	fixture.signature_ok = true
 	result = await fixture.check_for_updates(false)
 	ok = _require(result.get("available", false) and fixture.has_sidebar_update_offer() and fixture.downloads == 0
-		and notifications.offers == 1, "Windows background check must offer, never download") and ok
+		and notifications.offers == 1, "With auto-download disabled, Windows must offer without downloading") and ok
 	fixture.corrupt_transfer = true
 	result = await fixture.install_sidebar_update()
 	ok = _require(not result.get("ok", true) and fixture.helper_launches == 0
@@ -79,6 +88,42 @@ func _run() -> void:
 	if not fixture.downloaded_path.is_empty():
 		DirAccess.remove_absolute(fixture.downloaded_path)
 	fixture.free()
+
+	var automatic := FixtureUpdater.new()
+	automatic.current_version = "89.0.0"
+	automatic.settings["auto_download"] = true
+	automatic.settings["auto_apply"] = true
+	automatic.corrupt_transfer = true
+	result = await automatic.check_for_updates(false)
+	automatic._process(2.0)
+	ok = _require(automatic.downloads == 1 and automatic.helper_launches == 0, "Corrupt background package must not apply") and ok
+	automatic.corrupt_transfer = false
+	result = await automatic.check_for_updates(false)
+	automatic._process(2.0)
+	ok = _require(result.get("download", {}).get("verified", false) and automatic.downloads == 2 and automatic.helper_launches == 0, "Background package must verify, but never interrupt a busy UI") and ok
+	automatic.set_auto_apply(false)
+	automatic.can_restart = true
+	automatic._process(2.0)
+	ok = _require(automatic.helper_launches == 0, "A waiting update must respect disable before apply") and ok
+	automatic.set_auto_apply(true)
+	result = await automatic.check_for_updates(false)
+	automatic._process(2.0)
+	automatic._process(2.0)
+	ok = _require(automatic.downloads == 2 and automatic.helper_launches == 1 and automatic.automatic_launches == 1
+		and automatic.is_sidebar_update_busy(), "Auto apply must reuse verified files and hand off only once when idle") and ok
+	var rolled_back := FixtureUpdater.new()
+	rolled_back.current_version = "89.0.0"
+	rolled_back.can_restart = true
+	rolled_back._load_settings()
+	result = await rolled_back.check_for_updates(false)
+	rolled_back._process(2.0)
+	ok = _require(result.get("available", false) and rolled_back.helper_launches == 0,
+		"After rollback the same signed package must not auto-install again") and ok
+	rolled_back.free()
+
+	if not automatic.downloaded_path.is_empty():
+		DirAccess.remove_absolute(automatic.downloaded_path)
+	automatic.free()
 
 	# Simulate a fresh app run after a successful Windows helper restart.
 	var restarted := FixtureUpdater.new()

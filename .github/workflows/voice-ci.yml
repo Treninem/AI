@@ -45,6 +45,11 @@ on:
       - 'tests/self_improver_smoke.gd'
       - 'tests/runtime_extension_smoke.gd'
       - 'tests/update_smoke.gd'
+      - 'tests/updater_network_resume_smoke.gd'
+      - 'tests/windows_sidebar_update_smoke.gd'
+      - 'tests/main_update_idle_gate_smoke.gd'
+      - 'tests/run_updater_network_resume_smoke.py'
+      - 'tests/test_release_branding_contract.py'
       - 'tests/autonomy_learning_smoke.gd'
       - 'tests/knowledge_registry_smoke.gd'
       - 'tests/knowledge_exact_definition_smoke.gd'
@@ -108,6 +113,11 @@ on:
       - 'tests/self_improver_smoke.gd'
       - 'tests/runtime_extension_smoke.gd'
       - 'tests/update_smoke.gd'
+      - 'tests/updater_network_resume_smoke.gd'
+      - 'tests/windows_sidebar_update_smoke.gd'
+      - 'tests/main_update_idle_gate_smoke.gd'
+      - 'tests/run_updater_network_resume_smoke.py'
+      - 'tests/test_release_branding_contract.py'
       - 'tests/autonomy_learning_smoke.gd'
       - 'tests/knowledge_registry_smoke.gd'
       - 'tests/knowledge_exact_definition_smoke.gd'
@@ -174,6 +184,8 @@ jobs:
           tests/test_standalone_core_contract.py
           tests/test_storage_archive_copy.py
           tests/test_storage_fts5_prototype.py
+          tests/test_release_branding_contract.py
+          tests/test_resumable_update_contract.py
 
   file-intelligence:
     runs-on: ubuntu-latest
@@ -243,6 +255,12 @@ jobs:
         run: timeout 30s ./godot --headless --path . --script tests/runtime_extension_smoke.gd
       - name: Run updater GDScript smoke test
         run: timeout 30s ./godot --headless --path . --script tests/update_smoke.gd
+      - name: Interrupt the updater twice and verify HTTP Range and SHA-256
+        run: python3 tests/run_updater_network_resume_smoke.py --godot ./godot
+      - name: Verify Windows update selection, idle hand-off and rollback loop prevention
+        run: XDG_DATA_HOME="$(mktemp -d)" timeout 40s ./godot --headless --path . --script tests/windows_sidebar_update_smoke.gd
+      - name: Verify that the main scene protects drafts and active work before restart
+        run: XDG_DATA_HOME="$(mktemp -d)" timeout 40s ./godot --headless --path . --script tests/main_update_idle_gate_smoke.gd
       - name: Run autonomy, learning and core rewrite safety smoke test
         run: timeout 30s ./godot --headless --path . --script tests/autonomy_learning_smoke.gd
       - name: Run fingerprinted knowledge registry and rich document smoke test

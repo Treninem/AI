@@ -1,5 +1,9 @@
 # AuroraFox Changelog
 
+## V1.5.0.3 - 2026-12-18 (Windows preview candidate)
+
+- Windows preview candidate: TRENVOQ visual and installer icon, Knowledge deduplication, idle resource improvements, resumable downloads and guarded automatic-update hand-off. Not a signed stable release.
+
 ## V1.5.0.2 - 2026-10-12
 
 - Fixed the Windows updater install-directory lock and bounded retry (PR #117).

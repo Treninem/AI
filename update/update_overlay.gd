@@ -87,7 +87,6 @@ func _build_ui() -> void:
 
 	auto_download_box = CheckBox.new()
 	auto_download_box.text = "Автоматически загружать найденные обновления"
-	auto_download_box.visible = OS.get_name() != "Windows"
 	auto_download_box.toggled.connect(func(v): AuroraUpdate.set_auto_download(v))
 	box.add_child(auto_download_box)
 

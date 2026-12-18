@@ -59,6 +59,16 @@ def test_trenvoq_app_icon_keeps_stable_platform_identity() -> None:
         assert _git_blob_sha(path) == expected, f"platform branding asset changed byte-for-byte: {relative}"
 
 
+def test_windows_setup_uses_the_same_approved_ico_as_the_export() -> None:
+    script = ROOT / "build/AuroraFox.iss"
+    setup = script.read_text(encoding="utf-8").split("[Setup]", 1)[1].split("[Languages]", 1)[0]
+    icon_paths = [line.partition("=")[2].strip() for line in setup.splitlines() if line.startswith("SetupIconFile=")]
+    assert icon_paths == [r"..\assets\ui\trenvoq_windows.ico"]
+    source_icon = (script.parent / icon_paths[0].replace("\\", "/")).resolve()
+    assert source_icon == ROOT / "assets/ui/trenvoq_windows.ico"
+    assert _git_blob_sha(source_icon) == EXPECTED_PLATFORM_BLOBS["assets/ui/trenvoq_windows.ico"]
+
+
 def test_active_runtime_compat_layer_uses_owner_approved_branding() -> None:
     scene = (ROOT / "main.tscn").read_text(encoding="utf-8")
     compat = (ROOT / "scripts/main_compat.gd").read_text(encoding="utf-8")

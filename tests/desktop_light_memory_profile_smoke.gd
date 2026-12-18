@@ -16,5 +16,17 @@ func _init() -> void:
 		push_error("Do not shrink the accepted prompt length or start parallel models on 4 GiB.")
 		quit(1)
 		return
+	const GIB := 1024 * 1024 * 1024
+	var restricted := DesktopLocalRuntime.effective_memory_bytes(16 * GIB, ["max", str(8 * GIB), str(4 * GIB)])
+	var unlimited := DesktopLocalRuntime.effective_memory_bytes(8 * GIB, ["max", "9223372036854771712", "", "invalid"])
+	var unknown_host := DesktopLocalRuntime.effective_memory_bytes(0, ["max", str(3 * GIB)])
+	if restricted != 4 * GIB or unlimited != 8 * GIB or unknown_host != 3 * GIB:
+		push_error("Effective memory must honor the tightest real numeric ceiling, not the host or unlimited sentinel.")
+		quit(1)
+		return
+	if not DesktopLocalRuntime.memory_profile(restricted).light_memory or DesktopLocalRuntime.memory_profile(unlimited).light_memory:
+		push_error("A Linux cgroup memory cap must select the same conservative profile as equivalent physical RAM.")
+		quit(1)
+		return
 	print("TRENVOQ_LIGHT_MEMORY_PROFILE_OK")
 	quit()

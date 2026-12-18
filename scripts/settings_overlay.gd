@@ -1108,10 +1108,8 @@ func _build_updates_page(page: VBoxContainer) -> void:
 	auto_apply.toggled.connect(func(v): _set_update_option("set_auto_apply", v))
 	card.add_child(auto_apply)
 	if OS.get_name() == "Windows":
-		auto_download.hide()
-		auto_apply.hide()
 		var install_hint := Label.new()
-		install_hint.text = "Когда появится подписанное обновление, значок рядом с настройками загрузит его и перезапустит приложение."
+		install_hint.text = "При включённой автоустановке TRENVOQ AI скачает подписанное обновление и перезапустится, когда не занят и нет черновика. Значок также позволяет запустить установку вручную."
 		install_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		card.add_child(install_hint)
 	update_status = Label.new()

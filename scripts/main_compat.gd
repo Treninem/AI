@@ -633,6 +633,36 @@ func _set_desktop_pointer_actions(actions: Array, shown: bool) -> void:
 		# an invisible button eat pointer events.
 		action.mouse_filter = Control.MOUSE_FILTER_STOP if shown else Control.MOUSE_FILTER_IGNORE
 
+# Automatic Windows restarts must not discard unsent chat state or interrupt
+# operations that are still using the existing application instance.
+func can_auto_apply_update() -> bool:
+	if not is_node_ready() or input == null:
+		return false
+	if not input.text.is_empty() or not pending_attachments.is_empty() or not _desktop_reply_quote.is_empty():
+		return false
+	if request_busy or file_processing_busy or core_recovery_busy or feedback_review_busy:
+		return false
+	var work := get_node_or_null("WorkManager") as AuroraWorkManager
+	var knowledge := get_node_or_null("KnowledgeBase") as KnowledgeBaseOverlay
+	var improvement := get_node_or_null("SelfImprovementCenter") as SelfImprovementOverlay
+	var computer := get_node_or_null("ComputerOverlay")
+	var autonomy := get_node_or_null("AutonomousCoordinator") as AuroraAutonomousCoordinator
+	var pipeline := get_node_or_null("CoreImprovementPipeline") as CoreImprovementPipeline
+	var evolution := get_node_or_null("EvolutionRuntime") as AuroraEvolutionRuntime
+	if (work != null and work.running) or (knowledge != null and knowledge.import_busy):
+		return false
+	if (improvement != null and improvement.busy) or (computer != null and bool(computer.get("setup_busy"))):
+		return false
+	if (autonomy != null and autonomy._cycle_running) or (pipeline != null and pipeline._running):
+		return false
+	if evolution != null and (evolution.controller._cycle_running or evolution.community_learning._running):
+		return false
+	var voice := get_node_or_null("/root/AuroraVoice") as AuroraVoiceManager
+	# A configured continuous mic mode alone is not a finite listening window.
+	if voice != null and (voice.speech_queue.running or voice.wake._window_left > 0.0):
+		return false
+	return true
+
 func _desktop_can_forward(source_chat_id: String) -> bool:
 	return _uses_violet_desktop() and not request_busy and not file_processing_busy \
 		and chats.active_chat_id == source_chat_id and input != null and input.text.is_empty() \
