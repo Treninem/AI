@@ -192,8 +192,9 @@ static func _install_settings_join(bar: PanelContainer, popup: Window) -> void:
 	ramp.height = 96
 	ramp.fill_from = Vector2.ZERO
 	ramp.fill_to = Vector2.DOWN
-	# A Node child keeps the band out of the PanelContainer's layout pass.
-	var paint := Node.new()
+	# Node2D keeps the band out of container layout; draw its entire subtree behind the title bar.
+	var paint := Node2D.new()
+	paint.show_behind_parent = true
 	paint.name = "PreviewSettingsHeaderPaint"
 	bar.add_child(paint)
 	var fade := TextureRect.new()
@@ -201,7 +202,6 @@ static func _install_settings_join(bar: PanelContainer, popup: Window) -> void:
 	fade.texture = ramp
 	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	fade.show_behind_parent = true
 	paint.add_child(fade)
 	var fit := func() -> void:
 		var r := bar.get_global_rect()

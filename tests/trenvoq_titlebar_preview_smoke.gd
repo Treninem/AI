@@ -78,16 +78,6 @@ func _run() -> void:
 	await process_frame
 	if not _check(logo.is_visible_in_tree(), "Reopening sidebar must restore its logo"):
 		return
-	root.size = Vector2i(890, 560)
-	await process_frame
-	await process_frame
-	if not _check(chat_wave.texture == wave_texture and chat_wave.get_global_rect() == main.get_global_rect()
-		and not sidebar_art.visible and is_zero_approx(sidebar_surface.color.a),
-		"Resize and sidebar toggles must not restore a separate wave segment"):
-		return
-	root.size = Vector2i(1050, 620)
-	await process_frame
-	await process_frame
 	var dir := OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR")
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
@@ -119,7 +109,7 @@ func _run() -> void:
 	var surface := backdrop.get_theme_stylebox("panel") as StyleBoxFlat
 	var fade := bar.find_child("PreviewSettingsHeaderFade", true, false) as TextureRect
 	var ramp := fade.texture as GradientTexture2D
-	if not _check(fade.visible and is_equal_approx(fade.size.x, root.get_visible_rect().size.x)
+	if not _check(fade.visible and fade.get_parent().show_behind_parent and is_equal_approx(fade.size.x, root.get_visible_rect().size.x)
 		and is_equal_approx(fade.size.y, bar.size.y) and ramp.gradient.sample(0.0).a == 0.0
 		and ramp.gradient.sample(1.0) == surface.bg_color,
 		"Settings fade must join the exact solid page fill across the whole title row"):
@@ -141,5 +131,15 @@ func _run() -> void:
 	await process_frame
 	if not _check(not settings.popup.visible and not fade.visible and is_equal_approx(file_button.get_global_rect().position.x, menu_x), "Menu did not return to its chat position"):
 		return
+	root.size = Vector2i(890, 560)
+	await process_frame
+	await process_frame
+	if not _check(chat_wave.texture == wave_texture and chat_wave.get_global_rect() == main.get_global_rect()
+		and not sidebar_art.visible and is_zero_approx(sidebar_surface.color.a),
+		"Resize and sidebar toggles must not restore a separate wave segment"):
+		return
+	root.size = Vector2i(1050, 620)
+	await process_frame
+	await process_frame
 	print("TRENVOQ_SINGLE_TITLEBAR_PREVIEW_PASS")
 	quit(0)
