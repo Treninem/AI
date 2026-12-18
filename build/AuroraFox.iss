@@ -1,8 +1,8 @@
-#define MyAppName "AuroraFox"
+#define MyAppName "TRENVOQ AI"
 #ifndef MyAppVersion
   #define MyAppVersion "1.0.0.0"
 #endif
-#define MyAppPublisher "AuroraFox"
+#define MyAppPublisher "TRENVOQ AI"
 #define MyAppExeName "AuroraFox.exe"
 
 [Setup]
@@ -11,7 +11,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\AuroraFox
-DefaultGroupName=AuroraFox
+DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=release
@@ -41,11 +41,11 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 Source: "windows\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "api\.venv\*"
 
 [Icons]
-Name: "{autoprograms}\AuroraFox"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
-Name: "{autodesktop}\AuroraFox"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Запустить AuroraFox"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Запустить {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [InstallDelete]
 ; Only known installation-directory leftovers are removed. Godot user:// data lives

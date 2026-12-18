@@ -324,8 +324,8 @@ jobs:
           if ($text -notmatch 'config/version="([0-9.]+)"') { throw 'application/config/version missing' }
           $version = $Matches[1]
           New-Item -ItemType Directory -Force dist | Out-Null
-          $portable = "dist\AuroraFox-V$version-Windows-Portable.zip"
-          $setup = "dist\AuroraFox-V$version-Setup-Windows.exe"
+          $portable = "dist\TRENVOQ-AI-V$version-Windows-Portable.zip"
+          $setup = "dist\TRENVOQ-AI-V$version-Setup-Windows.exe"
           & 'C:\Program Files\7-Zip\7z.exe' a -tzip $portable '.\build\windows\*'
           if ($LASTEXITCODE -ne 0) { throw 'ZIP64 portable package creation failed' }
           Copy-Item build\release\AuroraFox_Setup_Windows.exe $setup -Force
@@ -346,10 +346,10 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AuroraFox-Windows
+          name: TRENVOQ-AI-Windows
           path: |
-            dist/AuroraFox-V*-Setup-Windows.exe
-            dist/AuroraFox-V*-Windows-Portable.zip
+            dist/TRENVOQ-AI-V*-Setup-Windows.exe
+            dist/TRENVOQ-AI-V*-Windows-Portable.zip
             dist/SHA256SUMS.txt
             artifacts/windows-offline-voice/**
             artifacts/windows-offline-services/**

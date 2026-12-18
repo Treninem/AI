@@ -23,7 +23,7 @@ jobs:
       - name: Download Windows package artifact from source run
         uses: actions/download-artifact@v4
         with:
-          name: AuroraFox-Windows
+          name: TRENVOQ-AI-Windows
           path: dist
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
@@ -32,7 +32,7 @@ jobs:
         shell: pwsh
         run: |
           $version = [string]((Get-Content project\version.json -Raw | ConvertFrom-Json).numeric)
-          $portable = @(Get-ChildItem dist -Recurse -File -Filter "AuroraFox-V$version-Windows-Portable.zip")
+          $portable = @(Get-ChildItem dist -Recurse -File -Filter "TRENVOQ-AI-V$version-Windows-Portable.zip")
           if ($portable.Count -ne 1) { throw "Expected one Windows portable artifact for V$version; found $($portable.Count)" }
           Remove-Item build\windows -Recurse -Force -ErrorAction SilentlyContinue
           Expand-Archive $portable[0].FullName build\windows -Force
@@ -66,7 +66,7 @@ jobs:
         run: |
           $state = Get-Content project\version.json -Raw | ConvertFrom-Json
           $current = [string]$state.numeric
-          $setup = @(Get-ChildItem dist -Recurse -File -Filter "AuroraFox-V$current-Setup-Windows.exe")
+          $setup = @(Get-ChildItem dist -Recurse -File -Filter "TRENVOQ-AI-V$current-Setup-Windows.exe")
           if ($setup.Count -ne 1) { throw "Expected one current Windows setup artifact for V$current; found $($setup.Count)" }
           .\tests\windows_v12_bridge_smoke.ps1 -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' -CurrentInstaller $setup[0].FullName
           .\tests\windows_v13_bridge_smoke.ps1 -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' -CandidateVersion $current -CurrentInstaller $setup[0].FullName
@@ -84,7 +84,7 @@ jobs:
       - name: Download verified Windows package artifact
         uses: actions/download-artifact@v4
         with:
-          name: AuroraFox-Windows
+          name: TRENVOQ-AI-Windows
           path: dist
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
@@ -139,7 +139,7 @@ jobs:
           set -euo pipefail
           version='${{ steps.floor.outputs.current }}'
           floor='${{ steps.floor.outputs.floor }}'
-          mapfile -d '' setups < <(find dist -type f -name "AuroraFox-V${version}-Setup-Windows.exe" -print0)
+          mapfile -d '' setups < <(find dist -type f -name "TRENVOQ-AI-V${version}-Setup-Windows.exe" -print0)
           test "${#setups[@]}" -eq 1 || { echo "Expected one current Windows setup artifact for V${version}; found ${#setups[@]}" >&2; exit 1; }
           source="${setups[0]}"
           test -s "$source"

@@ -93,7 +93,7 @@ def test_repair_assets_publish_only_from_signed_v14_or_newer_floor() -> None:
     assert "eligible = ver(current) >= ver(floor) and ver(current) > ver(legacy)" in workflow
     assert "if: steps.floor.outputs.eligible == 'true'" in workflow
     assert 'for old in 1.2 1.3' in workflow
-    assert 'find dist -type f -name "AuroraFox-V${version}-Setup-Windows.exe" -print0' in workflow
+    assert 'find dist -type f -name "TRENVOQ-AI-V${version}-Setup-Windows.exe" -print0' in workflow
     assert 'test "${#setups[@]}" -eq 1' in workflow
     assert 'source="${setups[0]}"' in workflow
     assert '-CandidateVersion $current -CurrentInstaller $setup[0].FullName' in workflow
@@ -189,3 +189,19 @@ def test_documentation_names_v12_v13_repair_and_v14_floor() -> None:
     assert "V1.2/V1.3" in docs or ("V1.2" in docs and "V1.3" in docs)
     assert "V1.4.0.0" in docs
     assert re.search(r"repair|bridge", docs, re.IGNORECASE)
+
+
+def test_preview_download_brand_preserves_installed_identity():
+    producer = (ROOT / ".github/workflows/windows-package-ci.yml").read_text(encoding="utf-8")
+    repair = (ROOT / ".github/workflows/updater-repair-validation.yml").read_text(encoding="utf-8")
+    setup = (ROOT / "build/AuroraFox.iss").read_text(encoding="utf-8")
+    assert producer.count("name: TRENVOQ-AI-Windows\n") == 1
+    assert repair.count("name: TRENVOQ-AI-Windows\n") == 2
+    for suffix in ("Windows-Portable.zip", "Setup-Windows.exe"):
+        assert f"TRENVOQ-AI-V*-{suffix}" in producer
+        assert f"-{suffix}" in repair
+    assert '#define MyAppName "TRENVOQ AI"' in setup
+    assert '#define MyAppExeName "AuroraFox.exe"' in setup
+    assert r"DefaultDirName={localappdata}\Programs\AuroraFox" in setup
+    assert "AppId={{8C21F024-53DE-4FA3-A150-78C80829B6BF}" in setup
+    assert "OutputBaseFilename=AuroraFox_Setup_Windows" in setup

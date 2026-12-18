@@ -10664,3 +10664,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: multi-record retrieval and judged held-out factual answer tests with pinned model; reviewed pack promotion, privacy controls, live performance and native device acceptance.
 - BLOCKERS: pinned weight not staged for this context test; no user input required.
 - NEXT: stage the existing pinned Core only in a disposable profile and compare the same Russian held-out queries before/after a small reviewed import; use attributable matches and exact expected facts, not file count.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-DOWNLOAD-BRAND
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING, owner-approved visible branding correction
+- ROADMAP_SECTION: adaptive desktop UI and Windows packaging
+- ADR_REFS: none; preserve installed identity and signed-update compatibility
+- STARTING_HEAD: 0b860fcf4cfc8bb7e8f92f7ff50762a5750d17fa
+- INTENDED_BUMP: D after native package acceptance; no version change in this batch
+- OWNED_PATHS: build/AuroraFox.iss, Windows Package and updater-repair-validation workflows, tests/test_update_backward_compat.py
+- DEPENDENCIES: installer producer and downstream selectors must agree
+- NON_BLOCKERS: old immutable GitHub artifact names, installed storage and signed-release paths
+- ACCEPTANCE_GATES: visible installer, new shortcuts and CI downloads use TRENVOQ AI; preserve AppId, native executable, install directory and release protocol; pass compatibility tests and exact Windows packaging.
+- Candidate renames the visible setup labels, install prompts, newly created shortcuts and versioned CI downloads to TRENVOQ AI; matched repair workflow selectors updated. The installed EXE, application directory, uninstaller AppId and signed stable asset contracts are unchanged. Existing artifacts and shortcuts are not renamed in place. Legacy shortcut migration requires an isolated installation test, not broad deletion.
+- PROGRESS_COMPLETE: 65%
+- PROGRESS_REMAINING: 35%
+- DONE: 25 backward-compatibility and release-identity contract tests passed; both YAML workflows parsed.
+- REMAINING: native Inno installer, exact artifact names and historical migration CI; check installer/shortcut display on a clean Windows profile.
+- BLOCKERS: none pending native CI; no public installer delivery on an already delivered version.
+- NEXT: read exact Windows Package result and do not alter stable or the earlier preview link.
