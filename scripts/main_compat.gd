@@ -737,22 +737,35 @@ func _sync_empty_desktop_composer() -> void:
 			surface.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 		else:
 			surface.add_theme_stylebox_override(&"panel", surface.get_meta(&"dock_panel_style"))
-	if empty and move_composer:
+	if move_composer:
+		DesktopLayout.fit_composer_margins(self, get_viewport_rect().size)
+	if empty:
 		var balance := _desktop_empty_welcome.get_node_or_null("WelcomeCenterBalance") as Control
 		if balance == null:
 			balance = Control.new()
 			balance.name = "WelcomeCenterBalance"
 			balance.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_desktop_empty_welcome.add_child(balance)
+			input.minimum_size_changed.connect(_refresh_empty_composer_balance, CONNECT_DEFERRED)
 		_desktop_empty_welcome.move_child(balance, _desktop_empty_welcome.get_child_count() - 1)
-		var height := 0.0
-		for heading: Control in [_desktop_empty_welcome.get_node("WelcomeProductLabel"),
-			_desktop_empty_welcome.get_node("WelcomePrompt"), _desktop_empty_welcome.get_node("WelcomeSubtitle")]:
-			height += heading.get_combined_minimum_size().y + _desktop_empty_welcome.get_theme_constant(&"separation")
-		balance.custom_minimum_size.y = height + 36.0 - _desktop_empty_welcome.get_theme_constant(&"separation")
+		_refresh_empty_composer_balance()
 	messages.visible = not empty
 	if restore_focus:
 		input.grab_focus.call_deferred()
+
+func _refresh_empty_composer_balance() -> void:
+	if not is_instance_valid(_desktop_empty_welcome) or input == null:
+		return
+	var balance := _desktop_empty_welcome.get_node_or_null("WelcomeCenterBalance") as Control
+	if balance == null:
+		return
+	var separation := _desktop_empty_welcome.get_theme_constant(&"separation")
+	var height := 36.0 - separation
+	for heading: Control in [_desktop_empty_welcome.get_node("WelcomeProductLabel"),
+		_desktop_empty_welcome.get_node("WelcomePrompt"), _desktop_empty_welcome.get_node("WelcomeSubtitle")]:
+		height += heading.get_combined_minimum_size().y + separation
+	# Match the growth above with a spacer below so the bottom edge does not move.
+	balance.custom_minimum_size.y = height + maxf(0.0, input.custom_minimum_size.y - DesktopLayout.COMPOSER_SINGLE_LINE)
 
 func _add_message_card(message: Dictionary) -> void:
 	super._add_message_card(message)
@@ -796,6 +809,7 @@ func _add_message_card(message: Dictionary) -> void:
 			child.queue_free()
 
 func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, message: Dictionary) -> void:
+	var source_text := str(message.get("content", ""))
 	var feedback := card.find_child("FeedbackControls", true, false) as HBoxContainer
 	if feedback != null:
 		# Keep the original connected buttons and feedback state label. A sibling
@@ -811,17 +825,8 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 		feedback.add_theme_constant_override(&"separation", 1)
 		feedback.alignment = BoxContainer.ALIGNMENT_BEGIN
 		var score := int(message.get("feedback", {}).get("score", 0))
-		for action in [&"FeedbackPositive", &"FeedbackNegative"]:
-			var button := feedback.get_node_or_null(NodePath(action)) as Button
-			if button == null:
-				continue
-			var positive: bool = action == &"FeedbackPositive"
-			button.text = ""
-			button.icon = MESSAGE_ACTION_LIKE if positive else MESSAGE_ACTION_DISLIKE
-			_style_desktop_message_action(button, score == (1 if positive else -1))
-			button.custom_minimum_size.x = 32
+		_add_desktop_answer_tools(feedback, score, source_text)
 
-	var source_text := str(message.get("content", ""))
 	if source_text.strip_edges().is_empty():
 		return
 	row.add_theme_constant_override(&"separation", 3)
@@ -845,6 +850,62 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 		action.focus_entered.connect(_queue_desktop_message_hover)
 		action.focus_exited.connect(_queue_desktop_message_hover)
 	forward.get_popup().popup_hide.connect(_queue_desktop_message_hover)
+
+func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text: String) -> void:
+	var positive := feedback.get_node_or_null("FeedbackPositive") as Button
+	var negative := feedback.get_node_or_null("FeedbackNegative") as Button
+	if positive == null or negative == null:
+		return
+	positive.hide()
+	negative.hide()
+	var rating := MenuButton.new()
+	rating.name = "AssistantRatingMenu"
+	_configure_answer_tool(rating, preload("res://assets/ui/trenvoq_kit/icon_rating.png"), "Оценить ответ")
+	if score != 0:
+		rating.add_theme_color_override(&"icon_normal_color", Color("#d6a5ff"))
+	feedback.add_child(rating)
+	feedback.move_child(rating, 0)
+	var vote := rating.get_popup()
+	vote.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
+	vote.add_radio_check_item("Хороший ответ", 1)
+	vote.add_radio_check_item("Плохой ответ", 2)
+	vote.set_item_checked(0, score == 1)
+	vote.set_item_checked(1, score == -1)
+	vote.id_pressed.connect(func(choice: int):
+		var target := positive if choice == 1 else negative if choice == 2 else null
+		if is_instance_valid(target) and not target.disabled:
+			target.pressed.emit()
+	)
+	var copy := Button.new()
+	copy.name = "AssistantCopyAnswer"
+	_configure_answer_tool(copy, preload("res://assets/ui/trenvoq_kit/icon_copy.svg"), "Скопировать ответ")
+	feedback.add_child(copy)
+	feedback.move_child(copy, 1)
+	copy.disabled = source_text.strip_edges().is_empty()
+	copy.pressed.connect(func(): DisplayServer.clipboard_set(source_text))
+	var speak := Button.new()
+	speak.name = "AssistantSpeakAnswer"
+	_configure_answer_tool(speak, preload("res://assets/ui/icon_speaker.svg"), "Озвучить ответ")
+	feedback.add_child(speak)
+	feedback.move_child(speak, 2)
+	speak.disabled = copy.disabled
+	speak.pressed.connect(func():
+		if not AuroraVoice.say_explicit(source_text):
+			_set_status("Озвучка выключена в настройках")
+	)
+
+func _configure_answer_tool(button: Button, icon: Texture2D, caption: String) -> void:
+	DesktopLayout.apply_frameless_icon(button, icon, Vector2(30, 28))
+	button.add_theme_constant_override(&"icon_max_width", 17)
+	button.tooltip_text = caption
+	button.accessibility_name = caption
+	button.focus_mode = Control.FOCUS_ALL
+	var focus := StyleBoxFlat.new()
+	focus.draw_center = false
+	focus.border_color = Color("#d29eff")
+	focus.set_border_width_all(1)
+	focus.set_corner_radius_all(7)
+	button.add_theme_stylebox_override(&"focus", focus)
 
 func _style_desktop_message_action(button: Button, selected: bool) -> void:
 	button.expand_icon = true

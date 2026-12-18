@@ -502,20 +502,7 @@ static func fit(main: Control, viewport: Vector2) -> void:
 	var compact := lane != null and side_width == SIDEBAR_COLLAPSED_LANE_WIDTH
 	if lane != null:
 		lane.custom_minimum_size.x = side_width
-	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer
-	if composer != null:
-		var main_width := viewport.x - 12.0 - side_width
-		var standard_pad := clampi(roundi(viewport.x * 0.013), 12, 24)
-		var center_pad := roundi((main_width - 1420.0) * 0.5)
-		var right_pad := maxi(standard_pad, center_pad)
-		var left_pad := maxi(maxi(6, standard_pad - 8), center_pad) if compact else right_pad
-		if compact and viewport.x < 600.0:
-			left_pad = 8
-			right_pad = 8
-		composer.add_theme_constant_override(&"margin_left", left_pad)
-		composer.add_theme_constant_override(&"margin_right", right_pad)
-		composer.add_theme_constant_override(&"margin_bottom", 12)
-		composer.add_theme_constant_override(&"margin_top", 6)
+	fit_composer_margins(main, viewport)
 	var left_actions := main.find_child("TrenvoqComposerLeftActions", true, false) as HBoxContainer
 	if left_actions != null:
 		left_actions.add_theme_constant_override(&"separation", 0 if compact else 2)
@@ -554,6 +541,25 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		if status != null:
 			status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			status.visible = not tiny
+
+static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
+	var side_width := _occupied_sidebar_width(main, viewport.x)
+	var compact := side_width == SIDEBAR_COLLAPSED_LANE_WIDTH
+	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer
+	if composer != null:
+		var main_width := viewport.x - 12.0 - side_width
+		var standard_pad := clampi(roundi(viewport.x * 0.013), 12, 24)
+		var max_width := 640.0 if composer.get_parent().name == &"WelcomeState" else 1420.0
+		var center_pad := roundi((main_width - max_width) * 0.5)
+		var right_pad := maxi(standard_pad, center_pad)
+		var left_pad := maxi(maxi(6, standard_pad - 8), center_pad) if compact else right_pad
+		if compact and viewport.x < 600.0:
+			left_pad = 8
+			right_pad = 8
+		composer.add_theme_constant_override(&"margin_left", left_pad)
+		composer.add_theme_constant_override(&"margin_right", right_pad)
+		composer.add_theme_constant_override(&"margin_bottom", 12)
+		composer.add_theme_constant_override(&"margin_top", 6)
 
 static func welcome_subtitle_width(main: Control, viewport: Vector2) -> float:
 	var room := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x) - 60.0
@@ -910,6 +916,6 @@ static func _composer_surface(focused := false) -> StyleBoxFlat:
 	box.shadow_size = 5
 	box.content_margin_left = 4.0
 	box.content_margin_right = 14.0
-	box.content_margin_top = 5.0
-	box.content_margin_bottom = 5.0
+	box.content_margin_top = 3.0
+	box.content_margin_bottom = 3.0
 	return box

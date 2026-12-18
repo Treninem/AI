@@ -116,6 +116,33 @@ func _run() -> void:
 	if not _check(composer.get_global_rect().get_center().y > main.size.y * 0.75,
 		"Composer for an existing conversation must stay at the bottom"):
 		return
+	var field := main.find_child("TrenvoqComposerField", true, false) as PanelContainer
+	var editor_field := main.get("input") as TextEdit
+	var docked := field.get_global_rect()
+	editor_field.text = "Строка один\nСтрока два\nСтрока три"
+	editor_field.text_changed.emit()
+	for i in range(4):
+		await process_frame
+	if not _check(docked.size.y <= 40 and field.size.y > docked.size.y
+		and absf(field.get_global_rect().end.y - docked.end.y) <= 1.0,
+		"Existing chat input must be slim and grow upward with a fixed bottom edge"):
+		return
+	editor_field.clear()
+	editor_field.text_changed.emit()
+	await process_frame
+	await process_frame
+	var rating := main.find_child("AssistantRatingMenu", true, false) as MenuButton
+	var copy := main.find_child("AssistantCopyAnswer", true, false) as Button
+	var speak := main.find_child("AssistantSpeakAnswer", true, false) as Button
+	var old_good := main.find_child("FeedbackPositive", true, false) as Button
+	var old_bad := main.find_child("FeedbackNegative", true, false) as Button
+	if not _check(rating != null and copy != null and speak != null and not old_good.visible and not old_bad.visible
+		and rating.get_global_rect().end.x < copy.get_global_rect().position.x + 0.1
+		and copy.get_global_rect().end.x < speak.get_global_rect().position.x + 0.1
+		and rating.get_popup().item_count == 2 and rating.get_popup().get_item_text(0) == "Хороший ответ"
+		and rating.get_popup().get_item_text(1) == "Плохой ответ",
+		"Assistant must have one rating menu and separate copy/speech without overlap"):
+		return
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-единая-верхняя-строка.png")) == OK, "Could not capture preview"):
@@ -130,6 +157,15 @@ func _run() -> void:
 			return
 		account.get_popup().hide()
 		await process_frame
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		rating.show_popup()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		if not _check(rating.get_popup().visible and root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-меню-оценки-ответа.png")) == OK,
+			"Could not capture the live rating menu"):
+			return
+		rating.get_popup().hide()
+		await process_frame
 	new_chat.pressed.emit()
 	await process_frame
 	await process_frame
@@ -137,6 +173,19 @@ func _run() -> void:
 		and composer.get_global_rect().get_center().y <= main.size.y * 0.57,
 		"New Chat must center the same composer instead of leaving it at the bottom"):
 		return
+	var centered := field.get_global_rect()
+	editor_field.text = "Строка один\nСтрока два\nСтрока три"
+	editor_field.text_changed.emit()
+	for i in range(6):
+		await process_frame
+	if not _check(centered.size.x <= 660 and centered.size.y <= 40 and field.size.y > centered.size.y
+		and absf(field.get_global_rect().end.y - centered.end.y) <= 2.0,
+		"New chat input must be narrower and grow upward without moving its bottom edge"):
+		return
+	editor_field.clear()
+	editor_field.text_changed.emit()
+	await process_frame
+	await process_frame
 	var mode := main.find_child("WelcomeWorkButton", true, false) as Button
 	var capsule := main.find_child("WelcomeModeCapsule", true, false) as Control
 	var prompt := main.find_child("WelcomePrompt", true, false) as Control
