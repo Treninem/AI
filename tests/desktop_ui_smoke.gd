@@ -419,7 +419,7 @@ func _verify_settings_navigation(main: Control) -> bool:
 		return false
 	for child in nav.get_children():
 		var button := child as Button
-		if not is_equal_approx(button.size.y, 40.0) or not is_equal_approx(button.size.x, nav.size.x) or button.size.x < button.get_combined_minimum_size().x or button.alignment != HORIZONTAL_ALIGNMENT_LEFT:
+		if button.size.y < 31.0 or button.size.y > 36.0 or not is_equal_approx(button.size.x, nav.size.x) or button.size.x < button.get_combined_minimum_size().x or button.alignment != HORIZONTAL_ALIGNMENT_LEFT:
 			_fail("Desktop settings nav row clipped or geometry regressed: " + button.name, 92)
 			return false
 	var shown := nav.get_combined_minimum_size().y
@@ -433,7 +433,7 @@ func _verify_settings_navigation(main: Control) -> bool:
 		return false
 	developer.show()
 	settings.popup.hide()
-	print("TRENVOQ_SETTINGS_NAV_40PX_OK width=", panel.custom_minimum_size.x, " hidden_drop=", expected_drop)
+	print("TRENVOQ_SETTINGS_NAV_COMPACT_OK width=", panel.custom_minimum_size.x, " hidden_drop=", expected_drop)
 	return true
 
 func _run_desktop(packed: PackedScene) -> bool:

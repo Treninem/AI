@@ -134,6 +134,31 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Record settings open and return in the running Linux app
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
+          mkdir -p artifacts/settings-motion
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          xvfb-run -a -s '-screen 0 1100x680x24' bash -euo pipefail -c '
+            ffmpeg -y -hide_banner -loglevel error -f x11grab -framerate 30 -video_size 1100x680 -i "${DISPLAY}.0+0,0" -t 9 -an -c:v libx264 -preset ultrafast -crf 20 -pix_fmt yuv420p -movflags +faststart artifacts/settings-motion/TRENVOQ-settings-motion.mp4 &
+            recorder=$!
+            trap "kill $recorder 2>/dev/null || true" EXIT
+            timeout 30s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/settings_open_close_capture.gd
+            wait "$recorder"
+          '
+
+      - name: Upload real settings transition video
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-settings-motion-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/settings-motion/TRENVOQ-settings-motion.mp4
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Structural desktop and Android portrait UI gate
         shell: bash
         run: timeout 45s ./godot --headless --path . --script tests/desktop_ui_smoke.gd

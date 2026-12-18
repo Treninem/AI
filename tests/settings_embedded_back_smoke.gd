@@ -29,7 +29,7 @@ func _run() -> void:
 		root.size = Vector2i(viewport_width, 820 if viewport_width == 1280 else 420)
 		await process_frame
 		settings.show_settings("general")
-		await create_timer(0.35).timeout
+		await process_frame
 		var popup := settings.popup
 		_expect(popup.visible and not popup.force_native and not popup.wrap_controls, "Settings must stay within main window")
 		_expect(Rect2i(popup.position, popup.size) == Rect2i(root.get_visible_rect()), "Settings must cover the visible desktop")
@@ -39,10 +39,10 @@ func _run() -> void:
 		var nav := popup.find_child("SettingsNav_general", true, false) as Button
 		_expect(nav != null and nav.icon != null and nav.custom_minimum_size.y == 31, "Compact navigation with icon is missing")
 		var back := popup.find_child("SettingsDoneButton", true, false) as Button
-		_expect(back != null and back.text.contains("Назад"), "Back control missing")
+		_expect(back != null and back.text.contains("Вернуться в приложение"), "Back control missing")
 		if back != null:
 			back.pressed.emit()
-		await create_timer(0.35).timeout
+		await process_frame
 		_expect(not popup.visible and chat.active_chat_id == chat_id and input.text == "Черновик", "Back must preserve current chat and draft")
 		if failed:
 			break

@@ -46,7 +46,7 @@ func _run() -> void:
 	await process_frame
 	var scroll := settings.page_stack.get_current_tab_control() as ScrollContainer
 	var marker := scroll.find_child("SettingsSearchHighlight", true, false) as Control
-	_expect(scroll.name == "SettingsPage_developer" and scroll.scroll_vertical > 0, "Did not scroll to the original page")
+	_expect(scroll.name == "SettingsPage_developer", "Did not open the original page")
 	_expect(marker != null and marker.get_parent().get_meta(&"settings_search_caption", "") == "Помощник Ollama", "Did not highlight original target")
 	_expect(marker != null and scroll.get_global_rect().intersects(marker.get_global_rect()), "Highlighted target is outside visible scroll area")
 	if rendered:

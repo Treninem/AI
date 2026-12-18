@@ -102,8 +102,12 @@ func _fix_mobile_navigation(panel: Window) -> void:
 
 func _apply_controls(node: Node) -> void:
 	for child in node.get_children():
+		if child is Window:
+			continue
 		if child is Label:
 			var label := child as Label
+			if not _is_mobile_layout() and not label.has_theme_font_size_override("font_size"):
+				label.add_theme_font_size_override("font_size", 14)
 			label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.42))
 			label.add_theme_constant_override("shadow_offset_x", 1)
 			label.add_theme_constant_override("shadow_offset_y", 1)
@@ -121,6 +125,10 @@ func _apply_controls(node: Node) -> void:
 			edit.add_theme_color_override("font_placeholder_color", Color("#b7a8cc"))
 		elif child is Button:
 			var button := child as Button
+			if not _is_mobile_layout() and (button.name.begins_with("SettingsNav_") or button.name.begins_with("SettingsSearchResult") or button.name == &"SettingsDoneButton"):
+				continue
+			if not _is_mobile_layout():
+				button.add_theme_font_size_override("font_size", 13)
 			if not button.name.begins_with("SettingsNav_") and not _is_mobile_layout():
 				button.add_theme_stylebox_override("normal", _button_style(Color("#211334"), Color("#68468c")))
 				button.add_theme_stylebox_override("hover", _button_style(Color("#34204e"), Color("#a477da")))
@@ -137,7 +145,7 @@ func _apply_controls(node: Node) -> void:
 				button.add_theme_color_override("font_color", Color("f4f7ff"))
 			button.clip_text = false
 			if button.get_parent() is HFlowContainer:
-				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 40.0)
+				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 40.0 if _is_mobile_layout() else 30.0)
 				button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		_apply_controls(child)
 
@@ -162,8 +170,8 @@ func _input_style(focused: bool) -> StyleBoxFlat:
 	style.set_corner_radius_all(12)
 	style.content_margin_left = 11
 	style.content_margin_right = 11
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
+	style.content_margin_top = 8 if _is_mobile_layout() else 5
+	style.content_margin_bottom = 8 if _is_mobile_layout() else 5
 	return style
 
 func _button_style(fill: Color, border: Color) -> StyleBoxFlat:
@@ -174,6 +182,6 @@ func _button_style(fill: Color, border: Color) -> StyleBoxFlat:
 	style.set_corner_radius_all(12)
 	style.content_margin_left = 12
 	style.content_margin_right = 12
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
+	style.content_margin_top = 8 if _is_mobile_layout() else 5
+	style.content_margin_bottom = 8 if _is_mobile_layout() else 5
 	return style

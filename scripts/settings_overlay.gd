@@ -25,8 +25,6 @@ const DESKTOP_NAV_ICONS := {
 }
 
 var popup: Window
-var _desktop_slide := 0.0
-var _desktop_transition: Tween
 var _settings_search: LineEdit
 var _settings_search_results: VBoxContainer
 var _settings_search_nav: VBoxContainer
@@ -150,7 +148,6 @@ func show_settings(initial_page := "general") -> void:
 			return
 		popup.show()
 		popup.grab_focus()
-		_animate_desktop_settings(1.0)
 	# Health probes can involve a slow local Core or file runtime. Paint the
 	# window first and refresh its status without blocking the opening action.
 	call_deferred("_sync_status")
@@ -171,48 +168,20 @@ func _fit_popup() -> void:
 	else:
 		var bounds := Rect2i(get_viewport().get_visible_rect())
 		popup.size = bounds.size.max(Vector2i.ONE)
-		popup.position = bounds.position + Vector2i(roundi((_desktop_slide - 1.0) * bounds.size.x), 0)
+		popup.position = bounds.position
 		var nav_panel := popup.find_child("SettingsNavigationPanel", true, false) as Control
 		if nav_panel != null:
-			nav_panel.custom_minimum_size.x = 128.0 if bounds.size.x < 660 else 185.0
+			nav_panel.custom_minimum_size.x = 166.0 if bounds.size.x < 660 else 212.0
 
-
-func _set_desktop_slide(value: float) -> void:
-	_desktop_slide = value
-	_fit_popup()
-
-func _finish_desktop_settings(target: float) -> void:
-	_desktop_transition = null
-	_set_desktop_slide(target)
-	if target == 0.0:
-		popup.hide()
-
-func _animate_desktop_settings(target: float) -> void:
-	if _desktop_transition != null:
-		_desktop_transition.kill()
-		_desktop_transition = null
-	if is_equal_approx(_desktop_slide, target):
-		_finish_desktop_settings(target)
-		return
-	_desktop_transition = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	_desktop_transition.tween_method(_set_desktop_slide, _desktop_slide, target, 0.18)
-	_desktop_transition.tween_callback(_finish_desktop_settings.bind(target))
 
 func _desktop_visibility_changed() -> void:
 	if popup.visible:
 		return
 	_settings_search_epoch += 1
 	_clear_settings_search_flash()
-	if _desktop_transition != null:
-		_desktop_transition.kill()
-		_desktop_transition = null
-	_desktop_slide = 0.0
 
 func _close_settings() -> void:
-	if _is_mobile_layout():
-		popup.hide()
-	else:
-		_animate_desktop_settings(0.0)
+	popup.hide()
 
 
 func _style(fill: Color, border := BORDER, radius := 14) -> StyleBoxFlat:
@@ -294,7 +263,7 @@ func _build_ui() -> void:
 	header.add_child(heading_box)
 	var title := Label.new()
 	title.text = "Настройки"
-	title.add_theme_font_size_override("font_size", 28 if not _is_mobile_layout() else 24)
+	title.add_theme_font_size_override("font_size", 22 if not _is_mobile_layout() else 24)
 	title.add_theme_color_override("font_color", WHITE)
 	heading_box.add_child(title)
 	var version := Label.new()
@@ -306,7 +275,7 @@ func _build_ui() -> void:
 
 	var done := Button.new()
 	done.name = "SettingsDoneButton"
-	done.text = "Готово" if _is_mobile_layout() else "← Назад"
+	done.text = "Готово" if _is_mobile_layout() else "← Вернуться в приложение"
 	done.custom_minimum_size = Vector2(96, 42)
 	done.pressed.connect(_close_settings)
 	done.add_theme_stylebox_override("normal", _style(Color(0.11, 0.075, 0.18, 0.98), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.72), 12))
@@ -314,6 +283,11 @@ func _build_ui() -> void:
 	header.add_child(done)
 	if not _is_mobile_layout():
 		header.move_child(done, 0)
+		done.custom_minimum_size = Vector2(0, 30)
+		done.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		done.add_theme_font_size_override("font_size", 13)
+		done.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		done.add_theme_stylebox_override("hover", _desktop_nav_style(Color("#241437"), Color("#9568cb")))
 
 	if _is_mobile_layout():
 		_build_mobile_navigation(root)
@@ -347,27 +321,31 @@ func _build_desktop_navigation(root: VBoxContainer) -> void:
 	var body := HBoxContainer.new()
 	body.name = "SettingsBody"
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 16)
+	body.add_theme_constant_override("separation", 12)
 	root.add_child(body)
 
 	var nav_panel := PanelContainer.new()
 	nav_panel.name = "SettingsNavigationPanel"
 	nav_panel.custom_minimum_size.x = 212
-	nav_panel.add_theme_stylebox_override("panel", _style(Color("#140c22"), Color("#492f61"), 14))
+	var nav_surface := _style(Color("#140c22"), Color("#492f61"), 10)
+	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+		nav_surface.set_content_margin(side, 0)
+	nav_panel.add_theme_stylebox_override("panel", nav_surface)
 	body.add_child(nav_panel)
 	var nav_margin := MarginContainer.new()
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		nav_margin.add_theme_constant_override(side, 10)
+		nav_margin.add_theme_constant_override(side, 7)
 	nav_panel.add_child(nav_margin)
 	var nav_column := VBoxContainer.new()
 	nav_column.add_theme_constant_override("separation", 6)
 	nav_margin.add_child(nav_column)
 	_settings_search = LineEdit.new()
 	_settings_search.name = "SettingsSearch"
-	_settings_search.placeholder_text = "Поиск настроек"
+	_settings_search.placeholder_text = "Поиск"
 	_settings_search.right_icon = preload("res://assets/ui/icon_search.svg")
 	_settings_search.clear_button_enabled = true
-	_settings_search.custom_minimum_size.y = 25
+	_settings_search.custom_minimum_size.y = 31
+	_settings_search.icon_expand_mode = LineEdit.EXPAND_MODE_FIT_TO_TEXT
 	_settings_search.add_theme_font_size_override(&"font_size", 12)
 	_settings_search.text_changed.connect(_refresh_settings_search)
 	nav_column.add_child(_settings_search)
@@ -446,7 +424,8 @@ func _add_nav_button(parent: Container, key: String, text: String) -> void:
 	button.add_theme_constant_override(&"icon_max_width", 14)
 	button.add_theme_constant_override(&"h_separation", 7)
 	button.clip_text = true
-	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	button.tooltip_text = text
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.pressed.connect(func(): _select_page(key))
@@ -465,7 +444,7 @@ func _style_nav_button(button: Button, selected: bool) -> void:
 	button.add_theme_stylebox_override("hover", _desktop_nav_style(Color("#241437"), Color("#9568cb")))
 	button.add_theme_stylebox_override("pressed", _desktop_nav_style(Color(0.14, 0.09, 0.23, 1.0), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.90)))
 	button.add_theme_color_override("font_color", WHITE if selected else Color("#ded2ec"))
-	button.add_theme_font_size_override("font_size", 14)
+	button.add_theme_font_size_override("font_size", 13)
 
 func _desktop_nav_style(fill: Color, border: Color) -> StyleBoxFlat:
 	var style := _style(fill, border, 7)
@@ -517,12 +496,12 @@ func _page(key: String, title_text: String, subtitle_text: String) -> VBoxContai
 	scroll.add_child(margin)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 12)
+	box.add_theme_constant_override("separation", 12 if _is_mobile_layout() else 8)
 	margin.add_child(box)
 
 	var title := Label.new()
 	title.text = title_text
-	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_font_size_override("font_size", 24 if _is_mobile_layout() else 20)
 	title.add_theme_color_override("font_color", WHITE)
 	box.add_child(title)
 	var subtitle := Label.new()
@@ -568,7 +547,8 @@ func _refresh_settings_search(query_text: String) -> void:
 			result.tooltip_text = caption
 			result.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			result.clip_text = true
-			result.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			result.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			result.custom_minimum_size.y = 28
 			_style_nav_button(result, false)
 			result.pressed.connect(_open_settings_search_hit.bind(str(key), scroller, control))
@@ -646,19 +626,26 @@ func _add_card(parent: VBoxContainer, title_text: String, subtitle_text := "") -
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.set_meta(&"settings_search_caption", title_text)
-	panel.add_theme_stylebox_override("panel", _style(SURFACE, Color(0.25, 0.30, 0.43, 0.54), 16) if _is_mobile_layout() else _style(Color("#180f27"), Color("#4e3567"), 14))
+	var card_style := _style(SURFACE, Color(0.25, 0.30, 0.43, 0.54), 16)
+	if not _is_mobile_layout():
+		card_style = _style(Color("#150e22"), Color("#3b294f"), 0)
+		card_style.set_border_width_all(0)
+		card_style.border_width_bottom = 1
+		for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+			card_style.set_content_margin(side, 0)
+	panel.add_theme_stylebox_override("panel", card_style)
 	parent.add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 14)
+		margin.add_theme_constant_override(side, 14 if _is_mobile_layout() else 9)
 	panel.add_child(margin)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 9)
+	box.add_theme_constant_override("separation", 9 if _is_mobile_layout() else 5)
 	margin.add_child(box)
 	var title := Label.new()
 	title.text = title_text
-	title.add_theme_font_size_override("font_size", 17)
+	title.add_theme_font_size_override("font_size", 17 if _is_mobile_layout() else 15)
 	title.add_theme_color_override("font_color", WHITE)
 	box.add_child(title)
 	if not subtitle_text.is_empty():
