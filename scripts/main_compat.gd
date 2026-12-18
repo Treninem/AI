@@ -1321,24 +1321,35 @@ func _install_desktop_thinking() -> void:
 	_desktop_thinking.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_desktop_thinking.add_theme_font_size_override(&"font_size", 19)
 	_desktop_thinking.add_theme_color_override(&"font_color", Color("#c478ff"))
-	_desktop_thinking_block.add_child(_desktop_thinking)
+	var row := HBoxContainer.new()
+	row.name = "DesktopThinkingLine"
+	row.add_theme_constant_override(&"separation", 6)
+	_desktop_thinking_block.add_child(row)
+	_desktop_thinking.custom_minimum_size.x = 34.0
+	row.add_child(_desktop_thinking)
 	var activity := _activity_text()
 	activity.name = "DesktopThinkingActivity"
-	_desktop_thinking_block.add_child(activity)
+	activity.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(activity)
 	var arrow := _activity_disclosure("DesktopThinkingDisclosure")
-	_desktop_thinking_block.add_child(arrow)
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(arrow)
 	var details := _activity_text()
-	_desktop_thinking_block.add_child(details)
+	var details_inset := MarginContainer.new()
+	details_inset.add_theme_constant_override(&"margin_left", 40)
+	details_inset.add_child(details)
+	_desktop_thinking_block.add_child(details_inset)
+	details_inset.hide()
 	var refresh := func():
 		var has_steps := not _composer_activity_steps.is_empty()
 		activity.visible = not has_steps
 		arrow.visible = has_steps
 		if has_steps:
-			arrow.text = str(_composer_activity_steps.back()) + (" ⌄" if details.visible else " ›")
-			arrow.accessibility_name = "Свернуть ход работы" if details.visible else "Раскрыть ход работы"
+			arrow.text = str(_composer_activity_steps.back()) + (" ⌄" if details_inset.visible else " ›")
+			arrow.accessibility_name = "Свернуть ход работы" if details_inset.visible else "Раскрыть ход работы"
 			details.text = "\n".join(_composer_activity_steps)
 	arrow.pressed.connect(func():
-		details.visible = not details.visible
+		details_inset.visible = not details_inset.visible
 		refresh.call()
 	)
 	composer_activity_changed.connect(refresh)
@@ -1354,7 +1365,7 @@ func _install_desktop_thinking() -> void:
 		_desktop_thinking_phase = 1
 		_desktop_thinking.text = "•"
 		activity.text = "Думаю…"
-		details.hide()
+		details_inset.hide()
 		refresh.call()
 		_desktop_thinking_timer.start()
 		_place_desktop_thinking()
