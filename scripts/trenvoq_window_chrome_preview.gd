@@ -203,6 +203,10 @@ static func _style_preview_account(main: Control) -> void:
 		return
 	shell.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	label.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
+	# Keep the visual baseline while trimming the transparent vertical targets.
+	shell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	label.custom_minimum_size.y = 24.0
+	arrow.custom_minimum_size.y = 24.0
 	label.icon = preload("res://assets/ui/caption/account-owner-clear.png")
 	label.add_theme_constant_override(&"icon_max_width", 22)
 	row.add_theme_constant_override(&"separation", 1)
