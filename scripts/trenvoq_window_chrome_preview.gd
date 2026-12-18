@@ -31,6 +31,7 @@ static func install(main: Control) -> bool:
 		return false
 	var window := main.get_window()
 	window.borderless = true
+	row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	bar.add_theme_stylebox_override(&"panel", _background(Color.TRANSPARENT))
 	var mark := row.get_node_or_null("TrenvoqWordmark") as TextureRect
 	var mark_slot := Control.new()
@@ -58,6 +59,8 @@ static func install(main: Control) -> bool:
 				var menu_style := menu.get_theme_stylebox(state).duplicate() as StyleBox
 				menu_style.set_content_margin(SIDE_LEFT, 6.0)
 				menu_style.set_content_margin(SIDE_RIGHT, 6.0)
+				menu_style.set_content_margin(SIDE_TOP, 5.0)
+				menu_style.set_content_margin(SIDE_BOTTOM, 5.0)
 				menu.add_theme_stylebox_override(state, menu_style)
 			menu.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	var resize_bar := func() -> void:
@@ -87,8 +90,12 @@ static func install(main: Control) -> bool:
 	var status := row.get_node_or_null("MainStatus") as Label
 	if status != null:
 		status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		status.custom_minimum_size.y = 30.0
+		status.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var group := HBoxContainer.new()
 	group.name = "PreviewCaptionControls"
+	group.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	group.add_theme_constant_override(&"separation", 0)
 	row.add_child(group)
 	group.add_child(_button("−", "Свернуть", func(): window.mode = Window.MODE_MINIMIZED))

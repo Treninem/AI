@@ -36,6 +36,11 @@ func _run() -> void:
 			return
 	if not _check(status.get_index() == group.get_index() - 1 and side.get_global_rect().position.y >= bar.get_global_rect().end.y and side.get_global_rect().position.y - bar.get_global_rect().end.y < 12.0, "Status or sidebar did not move into the expected layout"):
 		return
+	var menu_center := (row.get_node("DesktopFileMenu") as Control).get_global_rect().get_center().y
+	var mark_center := (row.get_node("PreviewWordmarkSlot/TrenvoqWordmark") as Control).get_global_rect().get_center().y
+	print("HEADER_CENTERS ", menu_center, " ", status.get_global_rect().get_center().y, " ", group.get_global_rect().get_center().y, " ", mark_center)
+	if not _check(absf(status.get_global_rect().get_center().y - menu_center) <= 1.0 and absf(group.get_global_rect().get_center().y - menu_center) <= 1.0 and absf(mark_center - menu_center) <= 1.0, "Header items must share the same vertical center"):
+		return
 	var dir := OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR")
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
