@@ -132,7 +132,7 @@ static func install(main: Control) -> bool:
 		row.move_child(status_gap, status.get_index() + 1)
 	var fit_status_gap := func() -> void:
 		status_gap.visible = status != null and status.visible and window.size.x > 600
-		status_gap.custom_minimum_size.x = roundf(71.0 * clampf((window.size.x - 600.0) / 300.0, 0.0, 1.0))
+		status_gap.custom_minimum_size.x = roundf(52.0 * clampf((window.size.x - 600.0) / 300.0, 0.0, 1.0))
 	if status != null:
 		status.visibility_changed.connect(fit_status_gap)
 	var resize_bar := func() -> void:
