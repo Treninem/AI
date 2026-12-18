@@ -935,7 +935,9 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	negative.hide()
 	var rating := MenuButton.new()
 	rating.name = "AssistantRatingMenu"
-	_configure_answer_tool(rating, preload("res://assets/ui/trenvoq_kit/icon_like.svg"), "Оценить ответ")
+	var thumbs_up := _answer_rating_glyph(preload("res://assets/ui/trenvoq_kit/icon_like.svg"))
+	var thumbs_down := _answer_rating_glyph(preload("res://assets/ui/trenvoq_kit/icon_dislike.svg"))
+	_configure_answer_tool(rating, thumbs_up, "Оценить ответ")
 	if score != 0:
 		rating.add_theme_color_override(&"icon_normal_color", Color("#d6a5ff"))
 	feedback.add_child(rating)
@@ -944,6 +946,10 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	vote.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 	vote.add_radio_check_item("Хороший ответ", 1)
 	vote.add_radio_check_item("Плохой ответ", 2)
+	vote.set_item_icon(0, thumbs_up)
+	vote.set_item_icon(1, thumbs_down)
+	vote.set_item_icon_max_width(0, 17)
+	vote.set_item_icon_max_width(1, 17)
 	vote.set_item_checked(0, score == 1)
 	vote.set_item_checked(1, score == -1)
 	vote.id_pressed.connect(func(choice: int):
@@ -969,6 +975,13 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 		if not AuroraVoice.say_explicit(source_text):
 			_set_status("Озвучка выключена в настройках")
 	)
+
+func _answer_rating_glyph(icon: Texture2D) -> AtlasTexture:
+	var glyph := AtlasTexture.new()
+	glyph.atlas = icon
+	glyph.region = Rect2(14, 14, 36, 36)
+	glyph.filter_clip = true
+	return glyph
 
 func _configure_answer_tool(button: Button, icon: Texture2D, caption: String) -> void:
 	DesktopLayout.apply_frameless_icon(button, icon, Vector2(26, 28))

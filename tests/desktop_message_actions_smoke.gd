@@ -49,7 +49,11 @@ func _run() -> void:
 		and speak.get_global_rect().position.x >= rating.get_global_rect().end.x
 		and reply.get_global_rect().position.x >= card.get_global_rect().end.x,
 		"Desktop layout must put answer tools below the card and reply outside right")
-	passed = _require(rating.icon.resource_path.ends_with("/icon_like.svg")
+	passed = _require(rating.icon is AtlasTexture
+		and (rating.icon as AtlasTexture).atlas.resource_path.ends_with("/icon_like.svg")
+		and rating.get_popup().get_item_icon(0) is AtlasTexture
+		and rating.get_popup().get_item_icon(1) is AtlasTexture
+		and (rating.get_popup().get_item_icon(1) as AtlasTexture).atlas.resource_path.ends_with("/icon_dislike.svg")
 		and copy.icon.resource_path.ends_with("/icon_copy.svg")
 		and speak.icon.resource_path.ends_with("/icon_speaker.svg")
 		and reply.icon.resource_path.ends_with("/icon_reply.svg"),
