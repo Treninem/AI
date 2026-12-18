@@ -28,7 +28,7 @@ func _run() -> void:
 	var group := row.get_node("PreviewCaptionControls") as HBoxContainer
 	var status := row.get_node("MainStatus") as Label
 	var side := main.find_child("TrenvoqSidebarLane", true, false) as Control
-	if not _check((DisplayServer.get_name() == "headless" or root.borderless) and group.get_child_count() == 3 and row.get_node("PreviewWordmarkSlot").get_index() == 0 and row.get_node("PreviewWordmarkSlot/TrenvoqWordmark").get_global_rect().position.x < 12.0, "One title row must contain the brand and controls"):
+	if not _check((DisplayServer.get_name() == "headless" or root.borderless) and group.get_child_count() == 3 and row.get_node("DesktopSidebarToggle").get_index() == 0, "One title row must contain the brand and controls"):
 		return
 	for menu in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
 		var node := row.get_node_or_null(menu) as MenuButton
@@ -41,9 +41,19 @@ func _run() -> void:
 	if not _check(interior != null and interior.region.position.x > 0 and interior.region.end.x < interior.atlas.get_width(), "Sidebar should use only the original artwork interior"):
 		return
 	var menu_center := (row.get_node("DesktopFileMenu") as Control).get_global_rect().get_center().y
-	var mark_center := (row.get_node("PreviewWordmarkSlot/TrenvoqWordmark") as Control).get_global_rect().get_center().y
-	print("HEADER_CENTERS ", menu_center, " ", status.get_global_rect().get_center().y, " ", group.get_global_rect().get_center().y, " ", mark_center)
-	if not _check(absf(status.get_global_rect().get_center().y - menu_center) <= 1.0 and absf(group.get_global_rect().get_center().y - menu_center) <= 1.0 and absf(mark_center - menu_center) <= 1.0, "Header items must share the same vertical center"):
+	var logo := side.find_child("TrenvoqWordmark", true, false) as TextureRect
+	var toggle := row.get_node("DesktopSidebarToggle") as Button
+	if not _check(logo != null and logo.is_visible_in_tree() and absf(toggle.get_global_rect().get_center().y - menu_center) <= 1.0 and absf(status.get_global_rect().get_center().y - menu_center) <= 1.0 and absf(group.get_global_rect().get_center().y - menu_center) <= 1.0, "Sidebar brand and title controls must align"):
+		return
+	toggle.pressed.emit()
+	await process_frame
+	await process_frame
+	if not _check(not logo.is_visible_in_tree() and toggle.is_visible_in_tree(), "Collapsed sidebar must hide its logo, not its toggle"):
+		return
+	toggle.pressed.emit()
+	await process_frame
+	await process_frame
+	if not _check(logo.is_visible_in_tree(), "Reopening sidebar must restore its logo"):
 		return
 	var dir := OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR")
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":

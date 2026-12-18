@@ -42,21 +42,31 @@ static func install(main: Control) -> bool:
 		inside_art.region = Rect2(25, 50, 602, 1940)
 		inside_art.filter_clip = true
 		sidebar_art.texture = inside_art
+	var sidebar := main.find_child("Sidebar", true, false) as Control
+	var sidebar_body := main.find_child("SidebarContent", true, false) as VBoxContainer
+	var sidebar_margin := main.find_child("SidebarMargin", true, false) as MarginContainer
+	var sidebar_toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
 	var mark := row.get_node_or_null("TrenvoqWordmark") as TextureRect
-	var mark_slot := Control.new()
-	mark_slot.name = "PreviewWordmarkSlot"
-	mark_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mark_slot.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	row.add_child(mark_slot)
-	row.move_child(mark_slot, 0)
-	if mark != null:
-		mark.reparent(mark_slot, false)
-		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		mark.offset_left = -15.0
-		mark.offset_right = -15.0
-		mark.offset_top = 1.0
-		mark.offset_bottom = 1.0
+	if sidebar == null or sidebar_body == null or sidebar_toggle == null or mark == null:
+		return false
+	mark.reparent(sidebar_body, false)
+	sidebar_body.move_child(mark, 0)
+	mark.custom_minimum_size = Vector2(102, 27)
+	mark.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if sidebar_margin != null:
+		sidebar_margin.add_theme_constant_override(&"margin_top", 6)
+	sidebar_toggle.reparent(row, false)
+	row.move_child(sidebar_toggle, 0)
+	sidebar_toggle.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	sidebar_toggle.custom_minimum_size = Vector2(30, 30)
+	sidebar.visibility_changed.connect(func(): row.queue_sort())
+	var rail := main.find_child("TrenvoqSidebarIconRail", true, false) as PanelContainer
+	if rail != null:
+		var frame := rail.get_theme_stylebox(&"panel").duplicate() as StyleBoxFlat
+		if frame != null:
+			frame.set_border_width_all(0)
+			rail.add_theme_stylebox_override(&"panel", frame)
 	var menu_font = preload("res://assets/fonts/settings/Jura-500.ttf")
 	var active_menu_font = preload("res://assets/fonts/settings/Jura-700.ttf")
 	for menu_name in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
@@ -80,10 +90,7 @@ static func install(main: Control) -> bool:
 	var resize_bar := func() -> void:
 		bar.custom_minimum_size.y = 34.0
 		row.add_theme_constant_override(&"separation", 6)
-		var mark_width := 70.0 if window.size.x < 600 else 134.0
-		mark_slot.custom_minimum_size = Vector2(mark_width, 27.0)
-		if mark != null:
-			mark.custom_minimum_size = Vector2(mark_width, 27.0)
+		mark.custom_minimum_size = Vector2(92 if window.size.x < 600 else 112, 27)
 	window.size_changed.connect(resize_bar)
 	resize_bar.call()
 	main.tree_exiting.connect(func():
@@ -120,7 +127,6 @@ static func install(main: Control) -> bool:
 		settings.set_meta(&"preview_caption_bar", bar)
 		var bar_margin := row.get_parent() as MarginContainer
 		settings.popup.visibility_changed.connect(func() -> void:
-			mark_slot.visible = not settings.popup.visible
 			bar_margin.add_theme_constant_override(&"margin_left", 8 if settings.popup.visible else 16)
 		)
 	return true
