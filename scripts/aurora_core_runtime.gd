@@ -298,10 +298,17 @@ func _model_health_snapshot(paths: Array[String]) -> Array:
 	return out
 
 func _chat_ollama(messages: Array, temperature: float) -> Dictionary:
+	return await _request_ollama_chat(messages, temperature, false)
+
+func _request_ollama_chat(messages: Array, temperature: float, release_after: bool) -> Dictionary:
 	var request_node := HTTPRequest.new()
 	request_node.timeout = OLLAMA_TIMEOUT_SECONDS
+	request_node.max_redirects = 0
+	request_node.body_size_limit = 1024 * 1024
 	add_child(request_node)
 	var payload := {"model": ollama_model, "messages": messages, "stream": false, "options": {"temperature": temperature}}
+	if release_after:
+		payload["keep_alive"] = 0
 	var err := request_node.request(ollama_base_url + "/api/chat", PackedStringArray(["Content-Type: application/json"]), HTTPClient.METHOD_POST, JSON.stringify(payload))
 	if err != OK:
 		request_node.queue_free()
@@ -311,9 +318,12 @@ func _chat_ollama(messages: Array, temperature: float) -> Dictionary:
 	if int(result[1]) < 200 or int(result[1]) >= 300:
 		return {"ok": false, "runtime": "ollama_legacy", "error": "compatibility adapter HTTP %d" % int(result[1])}
 	var data = JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())
-	if not data is Dictionary:
+	if not data is Dictionary or not data.get("message") is Dictionary:
 		return {"ok": false, "runtime": "ollama_legacy", "error": "invalid compatibility adapter response"}
-	return {"ok": true, "content": str((data.get("message", {}) as Dictionary).get("content", "")), "raw": data, "runtime": "ollama_legacy", "model": ollama_model}
+	var content := str(data.message.get("content", "")).strip_edges()
+	if content.is_empty():
+		return {"ok": false, "runtime": "ollama_legacy", "error": "empty compatibility adapter response"}
+	return {"ok": true, "content": content, "raw": data, "runtime": "ollama_legacy", "model": ollama_model}
 
 func _record_ollama_failure(message: String) -> void:
 	_ollama_failures += 1

@@ -564,7 +564,7 @@ func _load_core_settings() -> void:
 	var parsed = JSON.parse_string(file.get_as_text())
 	file.close()
 	if parsed is Dictionary:
-		_legacy_semantic_compat_enabled = bool(parsed.get("ollama_fallback", false))
+		_legacy_semantic_compat_enabled = bool(parsed.get("legacy_semantic_ollama_explicit", false))
 
 func _load_array(path: String) -> Array:
 	if not FileAccess.file_exists(path):

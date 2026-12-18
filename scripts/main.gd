@@ -1083,12 +1083,19 @@ func _submit_current(authorized_voice_text := "") -> void:
 	var attachment_copy := pending_attachments.duplicate(true)
 	var reply_context := _take_desktop_reply_context()
 	var submitted_metadata: Dictionary = {} if reply_context.is_empty() else {"reply_quote": reply_context}
+	var explicit_helper := authorized_voice_text.is_empty() and (shown == "/ollama" or shown.begins_with("/ollama "))
+	if explicit_helper:
+		submitted_metadata["response_origin"] = "optional_local_ollama_prompt"
 	chats.add_message("user", shown, attachment_copy, submitted_metadata)
 	user_message_submitted.emit(shown)
 	pending_attachments.clear()
 	_refresh_attachment_bar()
 	_refresh_chat_list()
 	_render_active_chat()
+	# An explicit text command does not pass through web, agents or memory.
+	if explicit_helper:
+		await _submit_explicit_ollama(shown.trim_prefix("/ollama").strip_edges(), not attachment_copy.is_empty() or not reply_context.is_empty())
+		return
 	var work_state := "AI_READING" if not attachment_copy.is_empty() else "AI_WORKING"
 	if not attachment_copy.is_empty():
 		_set_status("Локально разбираю вложения по вашей команде…")
@@ -1167,6 +1174,26 @@ func _submit_current(authorized_voice_text := "") -> void:
 		and bool(voice_overlay.call("is_live_voice_active")))
 	if not core_failed and (authorized_voice_text.is_empty() or live_still_active):
 		AuroraVoice.say(answer)
+	request_busy = false
+	if not queued_voice_text.is_empty():
+		call_deferred("_submit_queued_voice")
+
+func _submit_explicit_ollama(question: String, has_extra_context: bool) -> void:
+	_set_status("Проверяю дополнительную локальную модель Ollama…")
+	var result := {"ok": false, "error": "Команда /ollama не принимает вложения или цитаты."} if has_extra_context else await ai.request_explicit_ollama_chat(question)
+	var ok := bool(result.get("ok", false))
+	var answer := str(result.get("content", "")) if ok else str(result.get("error", "Локальная Ollama недоступна."))
+	chats.add_message("assistant", answer, [], {
+		"response_origin": "optional_local_ollama" if ok else "optional_local_ollama_unavailable",
+		"runtime": "Ollama (локально)",
+		"active_model": str(result.get("model", "")),
+		"app_version": _current_version(),
+		"core_failed": not ok
+	})
+	_render_active_chat()
+	_refresh_chat_list()
+	_set_status("Ответ получен от дополнительной локальной модели Ollama" if ok else "Запрос к локальной Ollama не выполнен", ok)
+	assistant_response_ready.emit(answer)
 	request_busy = false
 	if not queued_voice_text.is_empty():
 		call_deferred("_submit_queued_voice")

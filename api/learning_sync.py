@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from api.learning_store import LearningStore
-from api.runtime_bridge import AuroraRuntimeBridge
+if TYPE_CHECKING:
+    from api.runtime_bridge import AuroraRuntimeBridge
 
 
 class LearningSynchronizer:
@@ -24,7 +25,7 @@ class LearningSynchronizer:
         if kind != "api_interaction":
             return True
         metadata = payload.get("metadata", {})
-        return isinstance(metadata, dict) and bool(metadata.get("share_for_learning", False))
+        return isinstance(metadata, dict) and metadata.get("share_for_learning", False) is True
 
     def record(self, kind: str, payload: dict[str, Any], try_sync: bool = True) -> dict[str, Any]:
         # Ordinary chat is private by default. The API server may call record()
@@ -105,11 +106,18 @@ class LearningSynchronizer:
             if not events:
                 return {"ok": True, "pending": 0, "synced": 0, "attempted": 0, "failed": 0}
             synced_ids: set[str] = set()
+            skipped_ids: set[str] = set()
             failed = 0
             for event in events:
                 try:
                     payload = event.get("payload", {}) if isinstance(event.get("payload"), dict) else {}
-                    if str(event.get("kind", "")) == "feedback":
+                    kind = str(event.get("kind", ""))
+                    # A queued interaction from an older client must meet the
+                    # same explicit opt-in as a newly submitted interaction.
+                    if not self._implicit_interaction_can_learn(kind, payload):
+                        skipped_ids.add(str(event["id"]))
+                        continue
+                    if kind == "feedback":
                         result = self.bridge.feedback(payload)
                     else:
                         result = self.bridge.learn(payload)
@@ -121,11 +129,13 @@ class LearningSynchronizer:
                     failed += 1
                     break
             changed = self.store.mark_synced(synced_ids)
+            retired_private = self.store.mark_synced(skipped_ids)
             remaining = int(self.store.status().get("pending", 0))
             return {
                 "ok": failed == 0,
                 "attempted": len(events),
                 "synced": changed,
+                "skipped_private": retired_private,
                 "failed": failed,
                 "pending": remaining,
             }

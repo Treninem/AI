@@ -861,6 +861,60 @@ func _build_tools_page(page: VBoxContainer) -> void:
 		note.add_theme_color_override("font_color", MUTED)
 		mobile_note.add_child(note)
 
+func _add_optional_ollama_card(page: VBoxContainer) -> void:
+	var main := get_parent()
+	var ai := main.get("ai") as AIClient if main != null else null
+	var card := _add_card(page, "Помощник Ollama", "Необязательно. Обычный чат использует встроенный ИИ. Команда /ollama и вопрос передают локальной Ollama только этот вопрос, без истории и вложений.")
+	if ai == null:
+		var unavailable := Label.new()
+		unavailable.text = "Помощник не подключён."
+		card.add_child(unavailable)
+		return
+	var current_model := Label.new()
+	current_model.text = "Ожидаемая модель: %s" % ai.compatibility_model
+	card.add_child(current_model)
+	var switch := CheckButton.new()
+	switch.name = "SettingsOptionalOllama"
+	switch.text = "Разрешить отдельные запросы Ollama"
+	switch.button_pressed = ai.ollama_fallback_enabled()
+	var light: bool = bool(DesktopLocalRuntime.current_memory_profile().light_memory)
+	switch.disabled = light
+	if light:
+		switch.set_pressed_no_signal(false)
+		switch.tooltip_text = "В режиме малой памяти используется только встроенное ядро."
+	card.add_child(switch)
+	var state := Label.new()
+	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	state.text = "Режим экономии памяти: встроенное ядро работает без Ollama." if light else ("Разрешено. Проверьте установку перед запросом." if switch.button_pressed else "Выключено.")
+	card.add_child(state)
+	var check := Button.new()
+	check.name = "SettingsCheckOptionalOllama"
+	check.text = "Проверить локальную модель"
+	check.disabled = not switch.button_pressed or light
+	card.add_child(check)
+	switch.toggled.connect(func(enabled: bool) -> void:
+		ai.set_ollama_fallback(enabled)
+		check.disabled = not enabled
+		state.text = "Разрешено. Проверьте установку перед запросом." if enabled else "Выключено."
+	)
+	check.pressed.connect(func() -> void:
+		check.disabled = true
+		var result := await ai.ollama_status()
+		if not is_instance_valid(check):
+			return
+		check.disabled = not switch.button_pressed
+		if not switch.button_pressed:
+			state.text = "Выключено."
+		elif bool(result.get("ok", false)):
+			state.text = "Модель найдена в локальной Ollama. Проверка не выполняла генерацию."
+		elif bool(result.get("model_installed", false)):
+			state.text = "Тег найден, но размер или контрольная сумма модели не прошли проверку."
+		elif bool(result.get("server", false)):
+			state.text = "Локальная Ollama ответила, но ожидаемая модель не найдена."
+		else:
+			state.text = "Подтверждённая локальная Ollama недоступна. Встроенный ИИ не зависит от неё."
+	)
+
 func _build_developer_page(page: VBoxContainer) -> void:
 	# The test build intentionally shows this tab. A hidden tab or chat
 	# keyword must not be used as authorization in a public release.
@@ -869,6 +923,7 @@ func _build_developer_page(page: VBoxContainer) -> void:
 	if _desktop_features():
 		_build_core_wait_limits(page)
 		_build_file_intelligence_limits(page)
+		_add_optional_ollama_card(page)
 		if OS.has_feature("editor"):
 			var autonomy := _autonomy_settings()
 			var development := _add_card(page, "Локальная разработка", "Параметры рабочего дерева проекта. Не применяются в пользовательской сборке.")

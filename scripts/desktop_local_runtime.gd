@@ -15,6 +15,23 @@ const DEFAULT_PARALLEL_SLOTS := 1
 const DEFAULT_THREADS := 4
 const DEFAULT_BATCH_SIZE := 64
 const DEFAULT_UBATCH_SIZE := 32
+# Windows and Linux report byte counts; allow for usable RAM below the hardware label.
+const LIGHT_MEMORY_CEILING := 4608 * 1024 * 1024
+
+static func memory_profile(physical_bytes: int) -> Dictionary:
+	var light := physical_bytes > 0 and physical_bytes <= LIGHT_MEMORY_CEILING
+	return {
+		"light_memory": light,
+		"context_size": DEFAULT_CONTEXT_SIZE,
+		"parallel_slots": DEFAULT_PARALLEL_SLOTS,
+		"threads": 2 if light else DEFAULT_THREADS,
+		"batch_size": 32 if light else DEFAULT_BATCH_SIZE,
+		"ubatch_size": 16 if light else DEFAULT_UBATCH_SIZE,
+		"prompt_cache_ram_mib": 0 if light else null
+	}
+
+static func current_memory_profile() -> Dictionary:
+	return memory_profile(int(OS.get_memory_info().get("physical", 0)))
 
 var server_pid := 0
 var active_model := ""
@@ -116,19 +133,24 @@ func ensure_server(model_absolute_path: String) -> Dictionary:
 
 	starting = true
 	var exe := engine_path()
+	var profile := current_memory_profile()
 	var args := PackedStringArray([
 		"-m", model_absolute_path,
 		"--host", HOST,
 		"--port", str(PORT),
-		"--ctx-size", str(DEFAULT_CONTEXT_SIZE),
-		"--parallel", str(DEFAULT_PARALLEL_SLOTS),
-		"--threads", str(DEFAULT_THREADS),
-		"--threads-batch", str(DEFAULT_THREADS),
-		"--batch-size", str(DEFAULT_BATCH_SIZE),
-		"--ubatch-size", str(DEFAULT_UBATCH_SIZE),
+		"--ctx-size", str(profile.context_size),
+		"--parallel", str(profile.parallel_slots),
+		"--threads", str(profile.threads),
+		"--threads-batch", str(profile.threads),
+		"--batch-size", str(profile.batch_size),
+		"--ubatch-size", str(profile.ubatch_size),
 		"--alias", MODEL_ALIAS,
 		"--jinja"
 	])
+	# On small machines don't keep extra prompt snapshots in RAM. The active
+	# conversation's KV and the mmap'd weights still belong to llama.cpp.
+	if bool(profile.light_memory):
+		args.append_array(PackedStringArray(["--cache-ram", str(profile.prompt_cache_ram_mib)]))
 	# Opt-in CI synthetic benchmark log; normal private chat enables no file log.
 	var benchmark_log := OS.get_environment("AURORAFOX_BENCHMARK_CORE_LOG_PATH")
 	if not benchmark_log.is_empty():
@@ -207,12 +229,8 @@ func runtime_info() -> Dictionary:
 		"request_wait_policy": "confirmed_progress",
 		"owner_wait_limits": CoreWaitPolicy.limits(),
 		"owner_generation_tokens": {"chat": OwnerResourcePolicy.value("chat_max_tokens"), "terse": OwnerResourcePolicy.value("terse_max_tokens")},
-		"context_size": DEFAULT_CONTEXT_SIZE,
-		"parallel_slots": DEFAULT_PARALLEL_SLOTS,
-		"threads": DEFAULT_THREADS,
-		"batch_size": DEFAULT_BATCH_SIZE,
-		"ubatch_size": DEFAULT_UBATCH_SIZE
-	}
+	}.merged(current_memory_profile())
+
 
 func _is_explicit_terse_request(messages: Array) -> bool:
 	var prompt := ""

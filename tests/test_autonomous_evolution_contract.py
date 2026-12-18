@@ -57,7 +57,9 @@ def test_coordinator_keeps_evolution_available_but_requires_explicit_opt_in():
     assert "mutation_population_size := 5" in text
     assert 'call_deferred("_run_initial_cycle")' in text
     assert "await run_autonomous_cycle()" in text
-    assert "await research.collect(selected_goal)" in text
+    assert "await research.collect(selected_goal, func():" in text
+    assert "master_ticket_valid(master) and autonomous_research_enabled" in text
+    assert "research_ticket == _research_permission_generation" in text
     assert "await improver.run_mutation_tournament(selected_goal, population_size)" in text
     assert "extensions.activate_staged" in text
 
@@ -149,8 +151,8 @@ def test_p0_runtime_limits_and_lazy_startup_are_contractual():
     assert "const DEFAULT_CHAT_MAX_TOKENS := 768" in runtime
     assert "const DEFAULT_CONTEXT_SIZE := 4096" in runtime
     assert "const DEFAULT_THREADS := 4" in runtime
-    assert '"--threads", str(DEFAULT_THREADS)' in runtime
-    assert '"--batch-size", str(DEFAULT_BATCH_SIZE)' in runtime
+    assert '"--threads", str(profile.threads)' in runtime
+    assert '"--batch-size", str(profile.batch_size)' in runtime
     assert 'call_deferred("_warm_core"' not in startup
 
 

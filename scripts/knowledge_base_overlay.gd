@@ -1,6 +1,7 @@
 class_name KnowledgeBaseOverlay
 extends Node
 
+const HelperReviewDraft = preload("res://scripts/helper_review_draft.gd")
 const Brand = preload("res://ui/display_brand.gd")
 
 var popup: Window
@@ -154,6 +155,16 @@ func _build_ui() -> void:
 	add_files_button.pressed.connect(func(): file_picker.popup_centered_ratio(0.78))
 	_apply_main_button(add_files_button)
 	actions.add_child(add_files_button)
+	if OS.get_name() != "Android" and not bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false)):
+		var review_draft := HelperReviewDraft.new()
+		add_child(review_draft)
+		var review_button := Button.new()
+		review_button.name = "OpenHelperReviewDraft"
+		review_button.text = "Черновик из помощника…"
+		review_button.tooltip_text = "Сохранить проверенную заметку отдельно. Без импорта и отправки."
+		review_button.pressed.connect(review_draft.show_draft)
+		_apply_main_button(review_button)
+		actions.add_child(review_button)
 	add_folder_button = Button.new()
 	add_folder_button.text = "Добавить папку…"
 	add_folder_button.visible = OS.get_name() == "Windows"

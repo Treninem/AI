@@ -490,7 +490,14 @@ func _active_chat_context() -> Array:
 	if not history.is_empty():
 		var last = history[history.size() - 1]
 		if last is Dictionary and str(last.get("role", "")) == "user": history.pop_back()
-	return history
+	return history.filter(func(item: Variant) -> bool:
+		if not item is Dictionary:
+			return false
+		var metadata = item.get("metadata", {})
+		# A helper exchange is a reviewable source only, not trusted assistant
+		# context (or a route to pass it to agents) on subsequent Core turns.
+		return not (metadata is Dictionary and str(metadata.get("response_origin", "")).begins_with("optional_local_ollama"))
+	)
 
 func _system_prompt(task: String, useful_skills: Array, plan: Dictionary, failures: Array, specialist_context: Dictionary, retrieved_context: Array, tool_catalog: Array = []) -> String:
 	var recent := memory.recent(OwnerResourcePolicy.count(memory.memory.size(), "agent_recent_items"))
