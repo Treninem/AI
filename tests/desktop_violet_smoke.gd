@@ -142,6 +142,33 @@ func _run() -> void:
 	var day := main.find_child("TrenvoqDaySeparator", true, false) as Control
 	passed = _require(day != null and message_list != null and day.get_parent() == message_list,
 		"Date separator must be part of the scrolling transcript") and passed
+	var drawer := main.find_child("Sidebar", true, false) as Control
+	var toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
+	var title_bar := main.find_child("TrenvoqTitleBar", true, false) as Control
+	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
+	passed = _require(drawer != null and toggle != null and title_bar != null and lane != null
+		and drawer.get_global_rect().position.y >= title_bar.get_global_rect().end.y + 3.0
+		and toggle.get_global_rect().end.y <= sidebar_new.get_global_rect().position.y,
+		"Sidebar frame must clear the title divider; new chat must sit below the toggle") and passed
+	if toggle != null and drawer != null:
+		var wide := lane.size.x
+		var initial_icon := toggle.icon
+		var initial_center := toggle.get_global_rect().get_center()
+		field.text = "Несохранённый черновик"
+		toggle.pressed.emit()
+		for frame in range(5):
+			await process_frame
+		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and lane.size.x <= 64.0
+			and toggle.icon != initial_icon and toggle.get_global_rect().get_center().is_equal_approx(initial_center)
+			and field.text == "Несохранённый черновик" and not sidebar_new.is_visible_in_tree(),
+			"Collapsed sidebar must leave only its original toggle and preserve the draft") and passed
+		toggle.pressed.emit()
+		for frame in range(5):
+			await process_frame
+		passed = _require(drawer.visible and lane.size.x == wide and sidebar_new.is_visible_in_tree()
+			and toggle.icon == initial_icon and toggle.get_global_rect().get_center().is_equal_approx(initial_center),
+			"The same button must reopen the sidebar at its original width") and passed
+		field.clear()
 	var title_row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
 	var file_menu := main.find_child("DesktopFileMenu", true, false) as MenuButton
 	var view_menu := main.find_child("DesktopViewMenu", true, false) as MenuButton

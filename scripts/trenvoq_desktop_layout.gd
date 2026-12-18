@@ -14,6 +14,11 @@ const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_c
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
 const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
 
+const SIDEBAR_RAIL_WIDTH := 62
+const SIDEBAR_HEADER_GAP := 4
+const SIDEBAR_COLLAPSE_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_collapse.svg")
+const SIDEBAR_EXPAND_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_expand.svg")
+
 static func install(main: Control) -> HBoxContainer:
 	var body := main.find_child("RootLayout", false, false) as HBoxContainer
 	if body == null:
@@ -119,9 +124,56 @@ static func install(main: Control) -> HBoxContainer:
 		messages.alignment = BoxContainer.ALIGNMENT_END
 		messages.add_theme_constant_override(&"separation", 10)
 
+	_install_sidebar_toggle(main, body)
 	_fit_composer(main)
 	fit(main, main.get_viewport_rect().size)
 	return row
+
+static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
+	var sidebar := body.get_node_or_null("Sidebar") as Control
+	if sidebar == null:
+		return
+	var index := sidebar.get_index()
+	var lane := Control.new()
+	lane.name = "TrenvoqSidebarLane"
+	lane.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(lane)
+	body.move_child(lane, index)
+	sidebar.reparent(lane, false)
+	sidebar.custom_minimum_size.x = 0
+	sidebar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sidebar.offset_top = SIDEBAR_HEADER_GAP
+	var margin := sidebar.get_node_or_null("SidebarMargin") as MarginContainer
+	if margin != null:
+		margin.add_theme_constant_override(&"margin_top", 32)
+	# This stays outside the hideable panel and occupies the same spot in either state.
+	var toggle := Button.new()
+	toggle.name = "DesktopSidebarToggle"
+	toggle.focus_mode = Control.FOCUS_ALL
+	apply_frameless_icon(toggle, SIDEBAR_COLLAPSE_ICON, Vector2(36, 27))
+	toggle.position = Vector2(18, 5)
+	toggle.size = Vector2(36, 27)
+	lane.add_child(toggle)
+	toggle.pressed.connect(func(): toggle_sidebar(main, sidebar))
+	var update := func():
+		toggle.icon = SIDEBAR_COLLAPSE_ICON if sidebar.visible else SIDEBAR_EXPAND_ICON
+		toggle.tooltip_text = "Скрыть боковую панель" if sidebar.visible else "Развернуть боковую панель"
+		toggle.accessibility_name = toggle.tooltip_text
+	sidebar.visibility_changed.connect(update)
+	update.call()
+
+
+static func toggle_sidebar(main: Control, sidebar: Control) -> void:
+	sidebar.visible = not sidebar.visible
+	main.call_deferred("_on_viewport_resized")
+
+
+static func _occupied_sidebar_width(main: Control, viewport_width: float) -> int:
+	var sidebar := main.find_child("Sidebar", true, false) as Control
+	if sidebar != null and sidebar.visible:
+		return _sidebar_width(viewport_width)
+	return SIDEBAR_RAIL_WIDTH if main.find_child("TrenvoqSidebarLane", true, false) != null else 0
+
 
 static func _fit_sidebar_search(search: LineEdit) -> void:
 	var inner := search.get_parent() as HBoxContainer
@@ -223,10 +275,10 @@ static func put_status_last(row: HBoxContainer) -> void:
 		row.move_child(status, row.get_child_count() - 1)
 
 static func fit(main: Control, viewport: Vector2) -> void:
-	var sidebar := main.find_child("Sidebar", true, false) as Control
-	var side_width := _sidebar_width(viewport.x)
-	if sidebar != null:
-		sidebar.custom_minimum_size.x = side_width
+	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
+	var side_width := _occupied_sidebar_width(main, viewport.x)
+	if lane != null:
+		lane.custom_minimum_size.x = side_width
 	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer
 	if composer != null:
 		var padding := clampi(roundi(viewport.x * 0.013), 12, 24)
@@ -236,7 +288,7 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		composer.add_theme_constant_override(&"margin_top", 6)
 	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
 	if messages != null:
-		var main_width := viewport.x - (side_width if sidebar != null and sidebar.visible else 0)
+		var main_width := viewport.x - side_width
 		var insets := Vector2i(maxi(18, roundi(main_width * 0.047)), maxi(18, roundi(main_width * 0.051)))
 		messages.add_theme_constant_override(&"margin_left", insets.x)
 		messages.add_theme_constant_override(&"margin_right", insets.y)
@@ -260,8 +312,7 @@ static func _message_width_reference_insets(main_width: float, viewport_width: f
 	)
 
 static func message_bubble_budget(main: Control, viewport: Vector2) -> float:
-	var sidebar := main.find_child("Sidebar", true, false) as Control
-	var main_width := viewport.x - 12.0 - (_sidebar_width(viewport.x) if sidebar != null and sidebar.visible else 0)
+	var main_width := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x)
 	var insets := _message_width_reference_insets(main_width, viewport.x)
 	return main_width - insets.x - insets.y - 10.0
 

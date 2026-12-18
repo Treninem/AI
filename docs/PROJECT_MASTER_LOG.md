@@ -10421,3 +10421,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Restore desktop search, recent-chat and account widths; keep each chat title on a single compact line, with ellipsis for overflow and no added outline. Replace the asymmetric settings outline with a clean frameless gear.
 - Move the attachment button inside the composer before the plus, preserving its file-dialog action, and nudge only the microphone glyph to the right while keeping send centered at its prior position. No changes to the background, chat content, mobile layout or voice backend.
+
+### 2026-12-18 — Collapsible desktop sidebar
+
+- Lower the sidebar artwork four pixels below the title divider. Add one accessible desktop toggle above New Chat, and share its behavior with the View menu. When collapsed, the sidebar leaves a 62 px rail with just that toggle; when reopened, it returns to the original width.
+- Verified by clicking twice in the Godot source build: the same toggle stays in place, the chat expands into the freed space, and the draft and reply quote remain intact. Mobile behavior, background art and chat operations are unchanged.

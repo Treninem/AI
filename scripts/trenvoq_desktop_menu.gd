@@ -2,6 +2,7 @@ extends RefCounted
 ## Desktop menus. The host owns the title-row layout and the native window frame.
 
 const Brand = preload("res://ui/display_brand.gd")
+const DesktopLayout = preload("res://scripts/trenvoq_desktop_layout.gd")
 
 enum Action { NEW_CHAT, ATTACH, WORK, SETTINGS, FOCUS_COMPOSER, SELECT_ALL, SIDEBAR, EVOLUTION, ABOUT }
 
@@ -69,8 +70,7 @@ static func install(row: HBoxContainer, main: Control) -> void:
 			Action.SIDEBAR:
 				var sidebar := _sidebar(row, main)
 				if sidebar != null:
-					sidebar.visible = not sidebar.visible
-					main.call_deferred("_on_viewport_resized")
+					DesktopLayout.toggle_sidebar(main, sidebar)
 			Action.EVOLUTION:
 				_open_launcher(main, "EvolutionLauncher")
 	)
