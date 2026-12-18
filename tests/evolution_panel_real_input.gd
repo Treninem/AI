@@ -16,6 +16,22 @@ func _key(code: Key) -> void:
 	Input.parse_input_event(event)
 	await process_frame
 
+func _click_outside(window: Window) -> bool:
+	var position := Vector2(16.0, 60.0)
+	if not _check(not Rect2(Vector2(window.position), Vector2(window.size)).has_point(position), "Outside-click probe is inside Evolution Engine"):
+		return false
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		event.position = position
+		event.global_position = position
+		event.pressed = pressed
+		Input.parse_input_event(event)
+		await process_frame
+	await create_timer(0.10).timeout
+	return _check(window.visible, "Outside click dismissed Evolution Engine")
+
 func _run() -> void:
 	root.get_node("AuroraUpdate").set_auto_check(false)
 	var packed := load("res://main.tscn") as PackedScene
@@ -40,6 +56,8 @@ func _run() -> void:
 	print("EVOLUTION_REAL_GEOMETRY ", surface._popup.size)
 	if not _assert_window_inside(surface._popup, Vector2i(1280, 900), "Evolution Engine"):
 		return
+	if not await _click_outside(surface._popup):
+		return
 	var state := runtime.call("status") as Dictionary
 	if not _check(state.get("bound", false) and state.get("session_permission_level", -1) == 0 and surface._run_button.disabled, "Initial panel is not Level 0/read-only"):
 		return
@@ -62,5 +80,10 @@ func _run() -> void:
 		return
 	if not _check(runtime.status().get("session_permission_level", -1) == 0 and surface._run_button.disabled and not runtime.status().get("release_authority", true), "Ending session did not restore Level 0"):
 		return
-	print("TRENVOQ_EVOLUTION_PANEL_REAL_INPUT_OK menu=true staged=true cancelled=true confirmed=true level0=true no_jobs=true")
+	var close := _button_by_text(surface._popup, "Закрыть")
+	if not await _ensure_target_in_scroll(close, "Evolution Engine → Закрыть") or not await _real_click(close, "Evolution Engine → Закрыть"):
+		return
+	if not _check(not surface._popup.visible, "Explicit close did not dismiss Evolution Engine"):
+		return
+	print("TRENVOQ_EVOLUTION_PANEL_REAL_INPUT_OK menu=true outside_click_stays_open=true explicit_close=true staged=true cancelled=true confirmed=true level0=true no_jobs=true")
 	quit(0)

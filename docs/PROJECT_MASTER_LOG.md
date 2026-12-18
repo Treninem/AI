@@ -10544,3 +10544,20 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - Verified all individual interruption positions from 1 through 99 percent of a deterministic part; retained the exact offsets and SHA-256 in all 99 cases. This fixture uses real loopback HTTP; the signed production channel retains HTTPS and mandatory integrity checks.
 - With Windows auto-download and auto-apply enabled, polling verifies a newer signed release and hands it to the existing native restart helper once the main scene is idle. Draft, reply, file, voice, and active-work protection run before the hand-off. A persisted attempted-package identity blocks retry loops after rollback; manual retry remains available. Godot fixtures tested the hand-off, not a native Windows process restart.
 - Version 1.5.0.3 (Android version code 100011) identifies the integration preview candidate only. No tag, release, or latest-channel change. Build an exact-SHA Windows installer and verify hashes; then prove a signed stable update on a real Windows profile before publishing. Any later stable release intended to supersede the preview must use a higher version.
+
+### ACTIVE CLAIM — DOT-2026-12-18-EVOLUTION-INPUT-REGRESSION
+
+- ROADMAP_RELEASE: V1.7.2.0
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING
+- ROADMAP_SECTION: §10 Experience-driven Evolution; web TZ §21
+- ADR_REFS: ADR-0002
+- STARTING_HEAD: 557f4e01cd3666e9c62691bfc70fd0eae1120bf8 (integration only)
+- INTENDED_BUMP: D if required at release; no preview bump in this slice
+- OWNED_PATHS: tests/evolution_panel_real_input.gd; evolution_engine/integration/user_control_surface.gd only if a real product defect is reproduced
+- DEPENDENCIES: existing opt-in, explicit approval and rollback lifecycle
+- NON_BLOCKERS: current V1.5 Windows packaging, updater, Knowledge storage
+- ACCEPTANCE_GATES: reproduce the late dashboard input failure in isolated Linux Godot; preserve autonomy OFF, no external activation, existing stop and recovery behavior; report native Windows acceptance separately.
+
+- Exact baseline 557f4e0: [Integration Gate](https://github.com/Treninem/AI/actions/runs/50216807197), [Core/Voice](https://github.com/Treninem/AI/actions/runs/50216806950), [Visual UI](https://github.com/Treninem/AI/actions/runs/50216807227) and [Evolution](https://github.com/Treninem/AI/actions/runs/50216806977) succeeded. [Knowledge stress](https://github.com/Treninem/AI/actions/runs/50216806938) passed a generated 1 GiB JSONL import and restart under the CI's 1.5 GiB process RSS cap without Ollama or another runtime; not proof of a curated 1 GiB release corpus or a 4 GiB device acceptance.
+- [Linux Lite preview](https://github.com/Treninem/AI/actions/runs/50216806956#artifacts) published an unexpired exact-SHA artifact (archive SHA-256 `9ad3e3b355f2b20fc9163ac8d7d47bdd9d5ac846f6b86dd72b63f4918e489935`). [Windows](https://github.com/Treninem/AI/actions/runs/50216806970) was building at this checkpoint; standalone process contract passed, no installer or stable feed change observed.
+- CHECKPOINT COMPLETE (tests only; owned paths released): the original Linux/Xorg Godot 4.7.1 menu/input test passed at 1280×900. Added an outside-dialog pointer press/release that leaves the Evolution panel open and verified explicit «Закрыть» dismisses it. Rendered repeat passed menu, stage, cancel, confirm, return to Level 0 and no jobs marker. Existing teardown graphics warnings remain. No production code, workflow, version or release mutation. Next: verify separate narrow-window and native installed Windows behavior, then add rendered coverage to the visual CI if portable.
