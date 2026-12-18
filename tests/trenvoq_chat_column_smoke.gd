@@ -97,7 +97,7 @@ func _run() -> void:
 	main.call("_record_web_activity", "example.org")
 	var disclosure := main.find_child("DesktopThinkingDisclosure", true, false) as Button
 	var completed := main.find_child("DesktopActivityDisclosure", true, false) as Button
-	if completed == null or completed is CheckButton or completed.text != "Ход работы ›":
+	if completed == null or completed is CheckButton or completed.text != "Ход работы ›" or completed.get_parent() != ai.get_parent() or completed.get_index() <= ai.get_index():
 		push_error("Finished activity must be a plain disclosure, not a settings switch.")
 		quit(1)
 		return
@@ -113,6 +113,7 @@ func _run() -> void:
 		quit(1)
 		return
 	if not folder.is_empty() and DisplayServer.get_name() != "headless":
+		await create_timer(0.35).timeout
 		await RenderingServer.frame_post_draw
 		if root.get_texture().get_image().save_png(folder.path_join("TRENVOQ-ход-работы.png")) != OK:
 			quit(1)

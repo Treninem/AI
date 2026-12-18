@@ -1286,11 +1286,9 @@ func _add_desktop_activity(parent: VBoxContainer, steps: Array) -> void:
 	arrow.text = "Ход работы ›"
 	arrow.accessibility_name = "Раскрыть ход работы"
 	parent.add_child(arrow)
-	parent.move_child(arrow, 1)
 	var details := _activity_text()
 	details.text = "\n".join(steps)
 	parent.add_child(details)
-	parent.move_child(details, 2)
 	details.hide()
 	arrow.pressed.connect(func():
 		details.visible = not details.visible
@@ -1345,9 +1343,26 @@ func _install_desktop_thinking() -> void:
 	details_inset.add_child(details)
 	_desktop_thinking_block.add_child(details_inset)
 	details_inset.hide()
+	var pulse: Array[Tween] = []
+	var stop_pulse := func():
+		for active in pulse:
+			active.kill()
+		pulse.clear()
+		activity.self_modulate = Color.WHITE
 	var refresh := func():
 		var has_steps := not _composer_activity_steps.is_empty()
-		activity.text = str(_composer_activity_steps.back()) if has_steps else "Думаю…"
+		var next := str(_composer_activity_steps.back()) if has_steps else "Думаю…"
+		if activity.text != next or pulse.is_empty():
+			stop_pulse.call()
+			activity.text = next
+			if not _desktop_thinking_timer.is_stopped():
+				# Light breathing effect on the real status; text and layout stay put.
+				activity.self_modulate = Color(1.0, 1.0, 1.0, 0.75)
+				var animation := activity.create_tween().set_loops()
+				animation.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+				animation.tween_property(activity, "self_modulate:a", 1.0, 0.42)
+				animation.tween_property(activity, "self_modulate:a", 0.75, 0.7)
+				pulse.append(animation)
 		var activity_font := activity.get_theme_font(&"font")
 		var activity_px := activity.get_theme_font_size(&"font_size")
 		activity.custom_minimum_size.x = minf(290.0, ceilf(activity_font.get_string_size(activity.text, HORIZONTAL_ALIGNMENT_LEFT, -1, activity_px).x) + 2.0)
@@ -1375,13 +1390,20 @@ func _install_desktop_thinking() -> void:
 		_desktop_thinking.text = "•"
 		activity.text = "Думаю…"
 		details_inset.hide()
-		refresh.call()
 		_desktop_thinking_timer.start()
+		refresh.call()
 		_place_desktop_thinking()
+		_desktop_thinking_block.modulate.a = 0.0
+		line_inset.add_theme_constant_override(&"margin_top", -12)
+		var enter := _desktop_thinking_block.create_tween().set_parallel(true)
+		enter.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		enter.tween_property(_desktop_thinking_block, "modulate:a", 1.0, 0.18)
+		enter.tween_method(func(gap: float): line_inset.add_theme_constant_override(&"margin_top", roundi(gap)), -12.0, -4.0, 0.18)
 		call_deferred("_scroll_messages_to_bottom")
 	)
 	ai_working_finished.connect(func():
 		_desktop_thinking_timer.stop()
+		stop_pulse.call()
 		_place_desktop_thinking()
 	)
 
