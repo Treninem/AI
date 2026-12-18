@@ -13,6 +13,7 @@ config/windows_native_icon="res://assets/ui/trenvoq_windows.ico"
 boot_splash/bg_color=Color(0.031, 0.043, 0.071, 1)
 boot_splash/image="res://assets/ui/aurorafox_avatar_master.png"
 boot_splash/show_image=true
+boot_splash/show_image.windows=false
 boot_splash/minimum_display_time=0
 
 [autoload]

@@ -10704,3 +10704,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: audible Windows and Android production startup checks; separate custom voice name implementation and command/direct-address tests.
 - BLOCKERS: none for source fix; device verification still pending.
 - NEXT: add a local, explicit nickname setting used by confirmed voice-input naming and address recognition, never by passive arbitrary occurrences. Cover power-off microphone, stale audio, consent gates and both platform matchers.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-NO-PORTRAIT-SPLASH
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING, current owner-installed Windows feedback
+- ROADMAP_SECTION: Windows desktop UI at normal launch
+- ADR_REFS: none; voice/Android assets remain in place
+- STARTING_HEAD: 466ca5e20603507fd7c46a632c93a6c42c2a5b0c
+- INTENDED_BUMP: D, deferred until same-SHA acceptance
+- OWNED_PATHS: project.godot boot setting, tests/test_release_branding_contract.py
+- DEPENDENCIES: native Godot Windows feature override
+- NON_BLOCKERS: audio session changes handled separately; existing installed preview cannot be modified in place
+- ACCEPTANCE_GATES: normal Windows launch shows only dark backing until chat exists; no portrait or extra display delay; preserve live voice avatar and other platform settings.
+- Set the Windows-only `boot_splash/show_image.windows=false` override: existing and reported 557f4e0 project settings displayed the same full-screen avatar before the main scene. [Godot 4.7.1 startup implementation](https://github.com/godotengine/godot/blob/4.7.1-stable/main/main.cpp#L3643-L3688) and feature override resolver confirm lookup before chat. No main-scene or avatar asset change. Android behavior retained.
+- PROGRESS_COMPLETE: 70%
+- PROGRESS_REMAINING: 30%
+- DONE: 7 branding contract tests passed, diff clean, no packaging override found.
+- REMAINING: visual check of first frame of the exact exported Windows EXE.
+- BLOCKERS: no native Windows visual session in this check.
+- NEXT: validate exact Windows package; separately scope silent startup and voice session end based on the owner's latest clarification.

@@ -111,3 +111,11 @@ def test_integration_gate_executes_branding_identity_contract() -> None:
     workflow = (ROOT / ".github/workflows/integration-gate.yml").read_text(encoding="utf-8")
     assert "Owner-approved branding identity contract" in workflow
     assert "tests/test_release_branding_contract.py" in workflow
+
+
+def test_windows_boot_transitions_to_chat_without_portrait_or_forced_delay() -> None:
+    project = (ROOT / "project.godot").read_text(encoding="utf-8").splitlines()
+    assert "boot_splash/show_image.windows=false" in project
+    assert "boot_splash/show_image=true" in project
+    assert "boot_splash/minimum_display_time=0" in project
+    assert 'run/main_scene="res://main.tscn"' in project
