@@ -508,7 +508,7 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		left_actions.add_theme_constant_override(&"separation", 0 if compact else 2)
 	var right_actions := main.find_child("TrenvoqComposerRightActions", true, false) as HBoxContainer
 	if right_actions != null:
-		right_actions.add_theme_constant_override(&"separation", 0 if compact else 6)
+		right_actions.add_theme_constant_override(&"separation", 1)
 	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
 	if messages != null:
 		var main_width := viewport.x - side_width
@@ -692,6 +692,7 @@ static func _add_date_wing(row: HBoxContainer, region: Rect2) -> void:
 	atlas.region = region
 	var wing := TextureRect.new()
 	wing.texture = atlas
+	wing.self_modulate.a = 0.42
 	wing.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	wing.stretch_mode = TextureRect.STRETCH_SCALE
 	wing.custom_minimum_size.y = 26
@@ -708,11 +709,7 @@ static func _fit_composer(main: Control) -> void:
 	var dock := main.find_child("VoiceDock", true, false) as Control
 	if composer == null or row == null or entry == null or attach == null or send == null or dock == null:
 		return
-	var edge := StyleBoxFlat.new()
-	edge.draw_center = false
-	edge.border_color = Color("#4c226b")
-	edge.border_width_top = 1
-	composer.add_theme_stylebox_override(&"panel", edge)
+	composer.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	entry.placeholder_text = ""
 	entry.accessibility_name = "Текст сообщения"
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
@@ -747,6 +744,7 @@ static func _fit_composer(main: Control) -> void:
 	var right_actions := HBoxContainer.new()
 	right_actions.name = "TrenvoqComposerRightActions"
 	right_actions.size_flags_vertical = Control.SIZE_SHRINK_END
+	right_actions.add_theme_constant_override(&"separation", 1)
 	content.add_child(right_actions)
 	dock.reparent(right_actions, false)
 	_install_composer_action(main, right_actions, entry, send)

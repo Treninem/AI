@@ -40,6 +40,16 @@ func _apply_button(button: Button, accent := false, danger := false, compact := 
 	if _uses_violet_desktop():
 		_apply_violet_button(button, accent, danger)
 
+func _set_status(text: String, good := false, error := false) -> void:
+	super._set_status(text, good, error)
+	if not _uses_violet_desktop() or status == null:
+		return
+	status.tooltip_text = text
+	if text.begins_with("Встроенный AI недоступен"):
+		status.text = "ИИ недоступен"
+	elif text.begins_with("Локальное ядро готово") or text.begins_with("Локальное ядро установлено"):
+		status.text = "Локальный ИИ готов"
+
 func _apply_violet_button(button: Button, accent: bool, danger: bool) -> void:
 	var kind := &"Button"
 	match button.name:
@@ -578,11 +588,14 @@ func _refresh_chat_list(query: String = "") -> void:
 		var remove := row.get_node_or_null("ChatDeleteButton") as Button
 		if choice == null or rename == null or remove == null:
 			continue
+		row.add_theme_constant_override(&"separation", 1)
 		choice.custom_minimum_size.y = 19
 		choice.add_theme_font_size_override(&"font_size", 13)
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		choice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		DesktopLayout.style_compact_label(choice, str(row.get_meta(&"chat_id", "")) == chats.active_chat_id)
+		for state in DESKTOP_STYLE_STATES:
+			choice.get_theme_stylebox(state).set_content_margin(SIDE_RIGHT, 2.0)
 		rename.hide()
 		remove.hide()
 		var menu := MenuButton.new()
@@ -590,10 +603,13 @@ func _refresh_chat_list(query: String = "") -> void:
 		menu.text = "…"
 		menu.accessibility_name = "Действия с чатом: " + choice.text
 		menu.tooltip_text = "Действия с чатом"
-		menu.custom_minimum_size = Vector2(36, 19)
+		menu.custom_minimum_size = Vector2(24, 19)
 		menu.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		menu.add_theme_font_size_override(&"font_size", 13)
 		DesktopLayout.style_compact_label(menu)
+		for state in DESKTOP_STYLE_STATES:
+			menu.get_theme_stylebox(state).set_content_margin(SIDE_LEFT, 3.0)
+			menu.get_theme_stylebox(state).set_content_margin(SIDE_RIGHT, 3.0)
 		menu.flat = true
 		menu.get_popup().theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 		menu.get_popup().add_item("Переименовать", 1)

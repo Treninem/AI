@@ -36,17 +36,24 @@ func _run() -> void:
 		quit(1)
 		return
 	var card := reply.get_parent().get_node("MessageCard") as PanelContainer
-	var like := feedback.get_node("FeedbackPositive") as Button
-	var dislike := feedback.get_node("FeedbackNegative") as Button
+	var rating := feedback.get_node_or_null("AssistantRatingMenu") as MenuButton
+	var copy := feedback.get_node_or_null("AssistantCopyAnswer") as Button
+	var speak := feedback.get_node_or_null("AssistantSpeakAnswer") as Button
+	if not _require(rating != null and copy != null and speak != null,
+		"Desktop reply must offer unified rating, copy and speak"):
+		quit(1)
+		return
 	var passed := _require(feedback.get_parent().name == &"TrenvoqFeedbackInset" and feedback.get_parent().get_parent() == message_list and not card.is_ancestor_of(feedback)
 		and absf(feedback.get_global_rect().position.y - card.get_global_rect().end.y - 4.0) <= 1.0
-		and absf(dislike.get_global_rect().get_center().x - like.get_global_rect().get_center().x - 33.0) <= 1.0
+		and copy.get_global_rect().position.x >= rating.get_global_rect().end.x
+		and speak.get_global_rect().position.x >= copy.get_global_rect().end.x
 		and reply.get_global_rect().position.x >= card.get_global_rect().end.x,
-		"Desktop layout must put votes below the card and reply outside right")
-	passed = _require(like.text.is_empty() and dislike.text.is_empty()
-		and like.icon.resource_path.ends_with("/icon_like.svg") and dislike.icon.resource_path.ends_with("/icon_dislike.svg")
+		"Desktop layout must put answer tools below the card and reply outside right")
+	passed = _require(rating.icon.resource_path.ends_with("/icon_rating.png")
+		and copy.icon.resource_path.ends_with("/icon_copy.svg")
+		and speak.icon.resource_path.ends_with("/icon_speaker.svg")
 		and reply.icon.resource_path.ends_with("/icon_reply.svg"),
-		"Actions do not use the owner's approved transparent kit glyphs") and passed
+		"Actions do not use the approved transparent kit glyphs") and passed
 
 	var forward := main.find_child("ForwardAssistantMessage", true, false) as MenuButton
 	var dots := main.find_child("DesktopThinkingDots", true, false) as Label
@@ -59,8 +66,9 @@ func _run() -> void:
 		and forward.get_theme_stylebox(&"normal") is StyleBoxEmpty
 		and forward.get_theme_stylebox(&"hover") is StyleBoxEmpty
 		and forward.get_theme_stylebox(&"pressed") is StyleBoxEmpty
-		and like.get_theme_stylebox(&"normal") is StyleBoxEmpty
-		and dislike.get_theme_stylebox(&"normal") is StyleBoxEmpty
+		and rating.get_theme_stylebox(&"normal") is StyleBoxEmpty
+		and copy.get_theme_stylebox(&"normal") is StyleBoxEmpty
+		and speak.get_theme_stylebox(&"normal") is StyleBoxEmpty
 		and reply.get_theme_stylebox(&"normal") is StyleBoxEmpty,
 		"Forward is on the outside and votes/reply must not have a frame") and passed
 	if forward != null:
@@ -115,9 +123,9 @@ func _run() -> void:
 	reply.pressed.emit()
 	# The stored like already exists. Clicking it again must run the same
 	# production feedback handler and clear the vote without calling a model.
-	like.pressed.emit()
+	rating.get_popup().id_pressed.emit(1)
 	passed = _require(int(store.feedback_context(assistant_id).get("feedback", {}).get("score", 0)) == 0,
-		"Moved like button lost its production feedback handler") and passed
+		"Unified rating menu lost its production feedback handler") and passed
 	store.create_chat()
 	main.call("_render_active_chat")
 	passed = _require(main.call("_take_desktop_reply_context") == "" and not quote.is_visible_in_tree(),

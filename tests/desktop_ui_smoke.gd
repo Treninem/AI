@@ -386,8 +386,20 @@ func _exercise_chat(main: Control) -> bool:
 			return false
 		var desktop := main.find_child("TrenvoqTitleBar", true, false) != null
 		if desktop:
-			if positive.icon == null or negative.icon == null or not positive.text.is_empty() or not negative.text.is_empty():
-				_fail("Desktop feedback controls are missing owner icons", 96)
+			var rating := controls.get_node_or_null("AssistantRatingMenu") as MenuButton
+			var copy := controls.get_node_or_null("AssistantCopyAnswer") as Button
+			var speak := controls.get_node_or_null("AssistantSpeakAnswer") as Button
+			var visible_actions := controls.get_children().filter(func(node): return node is BaseButton and node.visible)
+			if rating == null or copy == null or speak == null or visible_actions != [rating, copy, speak]:
+				_fail("Desktop answers must expose only the rating, copy and speak actions", 96)
+				return false
+			for action: Button in [rating, copy, speak]:
+				if action.icon == null or not action.text.is_empty() or action.tooltip_text.is_empty() or action.accessibility_name.is_empty() or action.focus_mode != Control.FOCUS_ALL:
+					_fail("An answer action is missing its icon or accessible label", 96)
+					return false
+			var votes := rating.get_popup()
+			if votes.item_count != 2 or votes.get_item_id(0) != 1 or votes.get_item_id(1) != 2 or not votes.is_item_radio_checkable(0) or not votes.is_item_radio_checkable(1) or votes.get_item_text(0) != "Хороший ответ" or votes.get_item_text(1) != "Плохой ответ" or votes.id_pressed.get_connections().is_empty() or copy.pressed.get_connections().is_empty() or speak.pressed.get_connections().is_empty():
+				_fail("Desktop answer menu is missing a wired rating or the adjacent actions", 96)
 				return false
 		elif positive.text != "+" or negative.text != "−":
 			_fail("Mobile feedback is missing its existing accessible + / − actions", 96)
