@@ -117,7 +117,7 @@ def test_core_requests_have_product_bounds_and_terse_mobile_desktop_limits() -> 
     runner = SMOKE_RUNNER.read_text(encoding="utf-8")
     assert "DEFAULT_CHAT_MAX_TOKENS := 768" in runtime
     assert "DEFAULT_THREADS := 4" in runtime
-    assert '"--threads", str(DEFAULT_THREADS)' in runtime
+    assert '"--threads", str(profile.threads)' in runtime
     assert "TERSE_CHAT_MAX_TOKENS := 128" in runtime
     assert "DEFAULT_CONTEXT_SIZE := 4096" in runtime
     assert "DEFAULT_PARALLEL_SLOTS := 1" in runtime
@@ -132,7 +132,7 @@ def test_core_requests_have_product_bounds_and_terse_mobile_desktop_limits() -> 
     assert 'prompt.contains("return strict json only")' in runtime
     assert '"model_failure": false' in runtime
     assert 'if not raw.strip_edges().is_empty()' in runtime
-    assert '"--ctx-size", str(DEFAULT_CONTEXT_SIZE)' in runtime
+    assert '"--ctx-size", str(profile.context_size)' in runtime
     assert "DEFAULT_CHAT_MAX_TOKENS := 384" in android
     assert "TERSE_CHAT_MAX_TOKENS := 16" in android
     assert 'request_options["max_tokens"] = TERSE_CHAT_MAX_TOKENS if terse_request else DEFAULT_CHAT_MAX_TOKENS' in android
