@@ -21,7 +21,7 @@ func _run() -> void:
 	await main.call("_submit_current")
 	var store := main.get("chats") as ChatStore
 	var messages: Array = store.get_active_chat().get("messages", [])
-	var answer_ok: bool = messages.size() == 2 and messages[-1].get("role") == "assistant" and str(messages[-1].get("content", "")).length() > 0
+	var answer_ok: bool = messages.size() == 2 and messages[-1].get("role") == "assistant" and str(messages[-1].get("content", "")) == "Привет, чем могу помочь?"
 	var quiet: bool = voice.speech_queue._next_id == initial_index and voice.speech_queue.items.is_empty() and not voice.bridge._sidecar_requested
 	if not answer_ok or not quiet:
 		push_error("Typed reply did not stay text-only: answer=%s voice_enqueued=%s sidecar_requested=%s" % [answer_ok, voice.speech_queue._next_id != initial_index, voice.bridge._sidecar_requested])

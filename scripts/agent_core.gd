@@ -285,7 +285,7 @@ func _run_direct_conversation(task: String, conversation_context: Array, executi
 		memory_lines.append(OwnerResourcePolicy.clip(str(item), "direct_memory_chars"))
 	var messages: Array = [{
 		"role": "system",
-		"content": "[AURORA_DIRECT_CHAT] Ты %s. Ответь кратко и по существу на языке пользователя. Не выдумывай факты или выполненные действия. Память: %s" % [Brand.DISPLAY_NAME, " | ".join(memory_lines)]
+		"content": "[AURORA_DIRECT_CHAT] Ты %s. Ответь кратко и по существу на языке пользователя. Не представляйся, если об этом не спрашивали. Не выдумывай факты или выполненные действия. Память: %s" % [Brand.DISPLAY_NAME, " | ".join(memory_lines)]
 	}]
 	_append_direct_conversation_context(messages, conversation_context)
 	messages.append({"role": "user", "content": task})

@@ -1235,7 +1235,7 @@ func _fast_local_reply(text: String, attachment_copy: Array) -> String:
 	while normalized.ends_with("!") or normalized.ends_with(".") or normalized.ends_with(","):
 		normalized = normalized.substr(0, normalized.length() - 1).strip_edges()
 	if normalized in ["привет", "здравствуй", "здравствуйте", "добрый день", "добрый вечер", "доброе утро", "hello", "hi"]:
-		return "Привет! Я %s. Чем могу помочь?" % Brand.DISPLAY_NAME
+		return "Привет, чем могу помочь?"
 	return ""
 
 func _show_tools_info() -> void:

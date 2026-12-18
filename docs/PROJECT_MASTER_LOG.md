@@ -10824,3 +10824,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: installed Windows GUI phase timing and status/probe UX, 4 GiB device acceptance, separate signed app-to-app updater readiness.
 - BLOCKERS: no native latency assertion yet; no cause measured on owner's PC.
 - NEXT: instrument installed Windows first ordinary Russian prompt with health/first token/answer phases and feed resulting stage-specific UX without showing private prompts in logs.
+
+### ACTIVE CLAIM — DOT-2026-12-18-TEXT-GREETING-NO-INTRO
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING owner feedback for ordinary text greeting
+- ROADMAP_SECTION: direct local chat behavior
+- ADR_REFS: none
+- STARTING_HEAD: a5a607ce548c331230893de0c7af3daf4cb9e20c
+- INTENDED_BUMP: D after exact acceptance
+- OWNED_PATHS: scripts/main.gd greeting text only, scripts/agent_core.gd general direct chat instruction, matching scoped tests
+- DEPENDENCIES: existing explicit live voice gate and separate model availability label
+- NON_BLOCKERS: voice nickname, cold-start phase, separate account UI. No changes to local model or its weights.
+- ACCEPTANCE_GATES: plain greeting «Привет, чем могу помочь?» without old or new brand; ordinary generated direct answers do not volunteer identity; no greeting is incorrectly marked as a model answer.
+- Text greeting now reads «Привет, чем могу помочь?» with no brand. Direct-chat system instruction asks it not to introduce itself unprompted; internal branding and data identity unchanged. This slice retains the existing labelled quick greeting; no new canned topics or claim that this greeting is generated.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- DONE: focused Python greeting contract and actual Main scene typed greeting passed in Godot 4.8; exact text saved, no TTS queue/sidecar request.
+- REMAINING: exact CI, check rendered first response on Windows, and any separate owner preference for fully model-generated greetings.
+- BLOCKERS: unrelated older broad tests expect an empty composer hint and an obsolete single-argument AgentCore call; their changed greeting assertions are kept consistent, but the full legacy suites are not green.
+- NEXT: reconcile legacy contracts only in their own tested scope; continue UI/voice/feedback tasks independently.

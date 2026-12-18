@@ -35,7 +35,7 @@ func _run() -> void:
 	passed = _require(knowledge != null and knowledge.text == "База знаний %s" % BRAND
 		and main.find_child("KnowledgeCloseButton", true, false) != null,
 		"Knowledge name is wrong or changing it broke the responsive header") and passed
-	passed = _require(main.call("_fast_local_reply", "Привет!", []) == "Привет! Я TRENVOQ AI. Чем могу помочь?",
+	passed = _require(main.call("_fast_local_reply", "Привет!", []) == "Привет, чем могу помочь?",
 		"Deterministic greeting still has the old product name") and passed
 	main.call("_add_message_card", {"role": "assistant", "content": "Branding check"})
 	var senders := main.find_children("MessageSender", "Label", true, false)
