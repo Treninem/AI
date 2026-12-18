@@ -81,8 +81,8 @@ func _test_app() -> bool:
 	scene.input.text = "Привет!"
 	await scene._submit_current()
 	var greeting: Dictionary = scene.chats.get_active_chat().get("messages", []).back()
-	if greeting.metadata.response_origin != "deterministic_ui_greeting" or bool(greeting.metadata.core_failed) or capture.spoken != [greeting.content]:
-		push_error("Deterministic greeting no longer reaches speech normally")
+	if greeting.metadata.response_origin != "deterministic_ui_greeting" or bool(greeting.metadata.core_failed) or not capture.spoken.is_empty():
+		push_error("Typed greeting unexpectedly spoke or lost its origin")
 		result = false
 	if not scene.status.text.contains("недоступен"):
 		push_error("Deterministic greeting incorrectly marked unavailable Core as ready")

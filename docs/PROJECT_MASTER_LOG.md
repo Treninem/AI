@@ -10804,3 +10804,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: exact pinned runner, native Windows with actual audio, separate cold voice lifecycle and manual playback controls.
 - BLOCKERS: none for source correction.
 - NEXT: deliver copy/feedback/read-aloud row and phase startup/session fixes; never treat silence in the test as a measured RAM result.
+
+### ACTIVE CLAIM — DOT-2026-12-18-CORE-STARTUP-DEADLINE
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL local Core first response predictability
+- ROADMAP_SECTION: Windows local Core startup, reliability and truthful waiting
+- ADR_REFS: ADR-0003; keep model startup separate from request progress deadlines
+- STARTING_HEAD: 4ad6e8d00a9acd8ddda79bd1f82041b61623f405
+- INTENDED_BUMP: D after exact native acceptance
+- OWNED_PATHS: scripts/desktop_local_runtime.gd health startup loop, tests/desktop_core_startup_deadline_smoke.gd, core benchmark hook; reconcile outdated typed-speech expectation in tests/chat_deadline_status_smoke.gd
+- DEPENDENCIES: existing loopback Core health, owned process identity boundaries and recovery classifier
+- NON_BLOCKERS: no model changes, no user profiling or stable change; signed app-to-app update acceptance still open separately.
+- ACCEPTANCE_GATES: startup reaches health or terminates at a real monotonic 120-second wall-clock deadline, capped probes/backoff; distinguish process exit and canceled/replaced launch; do not shorten subsequent inference stall policy or join behavior.
+- User's real installed Windows first reply eventually arrived after observing roughly a minute of dots; not a verified endless hang or missing weights. Exact old bundled Windows runner inference was proved separately from installed GUI startup. Old 480-poll loop could outlast the advertised 120 seconds by counting slow HTTP time outside the nominal 250 ms pauses. Use one monotonic deadline, cap each probe and backoff by remaining time, reject late readiness and avoid touching a canceled/replaced process. No change to warmup joins, model settings, or subsequent inference deadline.
+- PROGRESS_COMPLETE: 70%
+- PROGRESS_REMAINING: 30%
+- DONE: deterministic startup tests cover bounded probe time, readiness before deadline, late readiness, replacement and exit; idle, typed silence and startup-vs-request recovery UI smokes also passed in Linux Godot 4.8. Added Windows workflow regression.
+- REMAINING: installed Windows GUI phase timing and status/probe UX, 4 GiB device acceptance, separate signed app-to-app updater readiness.
+- BLOCKERS: no native latency assertion yet; no cause measured on owner's PC.
+- NEXT: instrument installed Windows first ordinary Russian prompt with health/first token/answer phases and feed resulting stage-specific UX without showing private prompts in logs.

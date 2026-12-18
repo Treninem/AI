@@ -5,7 +5,9 @@ const HOST := "127.0.0.1"
 const PORT := 8766
 const BASE_URL := "http://127.0.0.1:8766"
 const MODEL_ALIAS := "AuroraFox-Core"
-const STARTUP_ATTEMPTS := 480
+const STARTUP_TIMEOUT_MS := 120000
+const STARTUP_PROBE_MAX_SECONDS := 1.0
+const STARTUP_BACKOFF_MAX_SECONDS := 0.25
 const JOINED_WARMUP_ATTEMPTS := 120
 const DEFAULT_CHAT_MAX_TOKENS := 768
 const TERSE_CHAT_MAX_TOKENS := 128
@@ -285,19 +287,45 @@ func _ensure_server(model_absolute_path: String) -> Dictionary:
 		starting = false
 		return {"ok": false, "runtime": "aurora_core_desktop", "error": "Не удалось запустить встроенный AuroraFox Core Engine", "engine": exe}
 	active_model = model_absolute_path
-	for _attempt in range(STARTUP_ATTEMPTS):
-		if server_pid <= 0 or not OS.is_process_running(server_pid):
-			starting = false
-			server_pid = 0
-			return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core Engine завершился во время загрузки встроенного AI"}
-		var health := await _request_json("/health", HTTPClient.METHOD_GET, {}, 1.0)
-		if bool(health.get("ok", false)):
-			starting = false
-			return {"ok": true, "runtime": "aurora_core_desktop", "engine": exe, "pid": server_pid}
-		await get_tree().create_timer(0.25).timeout
+	var launched_pid := server_pid
+	var health_state := await _wait_for_start_health(launched_pid, _startup_ticks_ms() + STARTUP_TIMEOUT_MS)
+	if health_state == "cancelled":
+		return {"ok": false, "runtime": "aurora_core_desktop", "error": "Подготовка AuroraFox Core отменена", "failure_scope": "cancelled", "model_failure": false, "retryable": false}
 	starting = false
+	if health_state == "ready":
+		return {"ok": true, "runtime": "aurora_core_desktop", "engine": exe, "pid": launched_pid}
+	if health_state == "exited":
+		server_pid = 0
+		return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core Engine завершился во время загрузки встроенного AI"}
 	stop()
 	return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core не успел подготовиться за 120 секунд"}
+
+func _startup_ticks_ms() -> int:
+	return Time.get_ticks_msec()
+
+func _wait_for_start_health(launched_pid: int, deadline_ms: int) -> String:
+	while true:
+		# A stopped or replaced launch must not accept a late /health from
+		# another process, reset its state, or kill it on this deadline.
+		if not starting or server_pid != launched_pid:
+			return "cancelled"
+		if not _owned_process_matches():
+			return "exited"
+		var remaining_ms := deadline_ms - _startup_ticks_ms()
+		if remaining_ms <= 0:
+			return "timeout"
+		var health := await _request_json("/health", HTTPClient.METHOD_GET, {}, minf(STARTUP_PROBE_MAX_SECONDS, remaining_ms / 1000.0))
+		if not starting or server_pid != launched_pid:
+			return "cancelled"
+		if not _owned_process_matches():
+			return "exited"
+		remaining_ms = deadline_ms - _startup_ticks_ms()
+		if remaining_ms <= 0:
+			return "timeout"
+		if bool(health.get("ok", false)):
+			return "ready"
+		await get_tree().create_timer(minf(STARTUP_BACKOFF_MAX_SECONDS, remaining_ms / 1000.0), true, false, true).timeout
+	return "timeout"
 
 func _wait_for_existing_start(model_absolute_path: String) -> Dictionary:
 	for _attempt in range(JOINED_WARMUP_ATTEMPTS):

@@ -20,6 +20,7 @@ on:
       - 'tests/owner_resource_limits_smoke.gd'
       - 'tests/core_progress*_smoke.gd'
       - 'tests/desktop_core_idle_smoke.gd'
+      - 'tests/desktop_core_startup_deadline_smoke.gd'
       - 'tests/desktop_light_memory_profile_smoke.gd'
       - 'tests/run_core_progress_http_fixture.py'
       - 'scripts/android_local_runtime.gd'
@@ -51,6 +52,7 @@ on:
       - 'tests/owner_resource_limits_smoke.gd'
       - 'tests/core_progress*_smoke.gd'
       - 'tests/desktop_core_idle_smoke.gd'
+      - 'tests/desktop_core_startup_deadline_smoke.gd'
       - 'tests/desktop_light_memory_profile_smoke.gd'
       - 'tests/run_core_progress_http_fixture.py'
       - 'scripts/android_local_runtime.gd'
@@ -173,6 +175,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Desktop light-memory policy regression' }
           & '${{ steps.godot.outputs.path }}' --headless --path . --script tests/desktop_core_idle_smoke.gd
           if ($LASTEXITCODE -ne 0) { throw 'Desktop Core idle-lifecycle regression' }
+          & '${{ steps.godot.outputs.path }}' --headless --path . --script tests/desktop_core_startup_deadline_smoke.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop Core startup deadline regression' }
 
       - name: Verify real progress stream, budgets, cancellation and persistence
         shell: pwsh
