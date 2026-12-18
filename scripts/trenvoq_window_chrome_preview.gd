@@ -63,7 +63,8 @@ static func install(main: Control) -> bool:
 		sidebar_margin.add_theme_constant_override(&"margin_left", 4)
 		sidebar_margin.add_theme_constant_override(&"margin_right", 28)
 		sidebar_margin.add_theme_constant_override(&"margin_top", 0)
-		sidebar_margin.add_theme_constant_override(&"margin_bottom", 13)
+		# The marked line is the account text baseline, not the footer rectangle.
+		sidebar_margin.add_theme_constant_override(&"margin_bottom", -2)
 	var search := sidebar_body.get_node_or_null("TrenvoqSidebarSearch") as PanelContainer
 	if search != null:
 		var search_right := MarginContainer.new()
