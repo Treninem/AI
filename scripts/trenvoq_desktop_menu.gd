@@ -3,6 +3,7 @@ extends RefCounted
 
 const Brand = preload("res://ui/display_brand.gd")
 const DesktopLayout = preload("res://scripts/trenvoq_desktop_layout.gd")
+const TITLE_POPUP_THEME: Theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 
 enum Action {
 	NEW_CHAT, ATTACH, WORK, SETTINGS, FOCUS_COMPOSER, SELECT_ALL, SIDEBAR, EVOLUTION, ABOUT,
@@ -225,7 +226,9 @@ static func _menu(row: HBoxContainer, stable_name: StringName, caption: String) 
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	button.custom_minimum_size.y = 36.0
 	row.add_child(button)
-	return button.get_popup()
+	var popup := button.get_popup()
+	popup.theme = TITLE_POPUP_THEME
+	return popup
 
 static func _call_if_present(main: Control, method: StringName) -> void:
 	if main.has_method(method):

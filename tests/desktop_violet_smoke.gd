@@ -11,6 +11,10 @@ func _require(condition: bool, message: String) -> bool:
 		push_error(message)
 	return condition
 
+func _contrast(light: Color, dark: Color) -> float:
+	return (light.srgb_to_linear().get_luminance() + 0.05) / (dark.srgb_to_linear().get_luminance() + 0.05)
+
+
 func _run() -> void:
 	ProjectSettings.set_setting("aurorafox/testing/mobile_preview", false)
 	root.content_scale_size = Vector2i(1280, 800)
@@ -262,6 +266,20 @@ func _run() -> void:
 	passed = _require(title_row != null and file_menu != null and view_menu != null
 		and title_row.is_ancestor_of(view_menu) and plus != null,
 		"Desktop needs the working title menu and composer actions from the reference") and passed
+	for name in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
+		var title_button := main.find_child(name, true, false) as MenuButton
+		var popup := title_button.get_popup()
+		var base := popup.get_theme_stylebox(&"panel", &"PopupMenu") as StyleBoxFlat
+		var highlight := popup.get_theme_stylebox(&"hover", &"PopupMenu") as StyleBoxFlat
+		passed = _require(base != null and highlight != null and base.bg_color.b > base.bg_color.r
+			and base.bg_color.a == 1.0 and base.border_width_left == 1
+			and popup.get_theme_icon(&"checked", &"PopupMenu").resource_path.ends_with("/menu_checked.svg")
+			and popup.get_theme_icon(&"unchecked", &"PopupMenu").resource_path.ends_with("/menu_unchecked.svg")
+			and _contrast(popup.get_theme_color(&"font_color", &"PopupMenu"), base.bg_color) >= 7.0
+			and _contrast(popup.get_theme_color(&"font_hover_color", &"PopupMenu"), highlight.bg_color) >= 7.0
+			and _contrast(popup.get_theme_color(&"font_accelerator_color", &"PopupMenu"), highlight.bg_color) >= 4.5
+			and _contrast(popup.get_theme_color(&"font_disabled_color", &"PopupMenu"), base.bg_color) >= 4.5,
+			"Title popup must be opaque violet and keep labels readable: " + name) and passed
 	if view_menu != null:
 		var popup := view_menu.get_popup()
 		for i in popup.item_count:

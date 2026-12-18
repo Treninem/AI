@@ -10452,3 +10452,7 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Keep the existing File actions and add Ctrl+N. Edit now routes undo/redo, clipboard, selected-text deletion and selection to the focused composer/search field; Settings is also reachable from Edit.
 - View now changes actual interface scale, restores 100%, and switches fullscreen while remembering the previous window mode. Help shows the available shortcuts locally. Keep existing working sidebar, Evolution Engine and About entries; no placeholder console, browser or temporary-chat items were added.
+
+### 2026-12-18 — Match title dropdowns to the violet UI
+
+- Keep all title-menu commands unchanged. Use an opaque deep-violet surface, brighter selection, thin dividers and distinct checked/unchecked icons for the four dropdowns. The text palette offers about 6.7:1 or better for normal, accelerator, selected and disabled labels against their applicable backgrounds.
