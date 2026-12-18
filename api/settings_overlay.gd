@@ -986,6 +986,8 @@ func show_api_settings() -> void:
 	if popup == null:
 		return
 	_refresh()
+	if manager != null:
+		manager.refresh_status.call_deferred()
 	PersistentDialog.open(popup, get_window(), Vector2i(720, 680), Vector2i(660, 540))
 
 func _refresh() -> void:
@@ -1005,7 +1007,12 @@ func _on_status_changed(is_online: bool, details: Dictionary) -> void:
 		status_label.text = "API: работает • AgentCore " + core_state
 		status_label.add_theme_color_override("font_color", GREEN)
 	else:
-		status_label.text = "API: локальный сервис не запущен. Встроенный запуск доступен только на Windows." if OS.get_name() != "Windows" else "API: запускается / не отвечает"
+		if OS.get_name() != "Windows":
+			status_label.text = "API: локальный сервис не запущен. Встроенный запуск доступен только на Windows."
+		elif not manager.enabled:
+			status_label.text = "Локальный API выключен. Включите его, если он нужен другим приложениям."
+		else:
+			status_label.text = "API: запускается / не отвечает"
 		status_label.add_theme_color_override("font_color", WARNING)
 
 func _on_enabled_toggled(value: bool) -> void:

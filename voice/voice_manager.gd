@@ -30,7 +30,7 @@ const DEFAULTS := {
 	"barge_in": true,
 	"quality": "balanced",
 	"backend": "auto",
-	"mic_mode": "wake_word",
+	"mic_mode": "off",
 	"mic_device": -1,
 	"mic_sensitivity": 0.5,
 	"noise_suppression": true
@@ -73,6 +73,8 @@ func _ready() -> void:
 	speech_queue.speech_finished.connect(_on_speech_finished)
 	speech_queue.speech_amplitude.connect(_on_amplitude)
 	_apply_mic_mode()
+	if bool(settings.get("enabled", true)) and bool(settings.get("auto_speak", true)) and bool(settings.get("startup_greeting", false)):
+		bridge.request_sidecar()
 
 func bind_avatar(view: AuroraFoxAvatarView) -> void:
 	avatar.bind(view)
@@ -173,7 +175,8 @@ func set_ai_working(active: bool, state := "AI_WORKING") -> void:
 func _on_backend_ready(info: Dictionary) -> void:
 	backend_is_ready = true
 	backend_status.emit(true, info)
-	_apply_mic_mode()
+	if OS.get_name() == "Android":
+		_apply_mic_mode()
 	if not _startup_done:
 		_startup_done = true
 		_play_system_sound("startup")

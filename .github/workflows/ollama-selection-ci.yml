@@ -10,6 +10,16 @@ on:
       - 'tests/ollama_optional_toggle_fixture.gd'
       - 'tests/run_ollama_optional_toggle_fixture.py'
       - 'tests/desktop_light_memory_profile_smoke.gd'
+      - 'api/gateway_manager.gd'
+      - 'file_intelligence/file_service.py'
+      - 'scripts/file_intelligence_client.gd'
+      - 'voice/voice_bridge.gd'
+      - 'voice/voice_manager.gd'
+      - 'tests/desktop_core_idle_smoke.gd'
+      - 'tests/lazy_file_runtime_smoke.gd'
+      - 'tests/gateway_explicit_start_smoke.gd'
+      - 'tests/lazy_voice_sidecar_smoke.gd'
+      - 'tests/file_runtime_idle_supervisor_smoke.py'
       - 'models/model_setup_wizard.gd'
       - 'tests/ollama_model_selection_smoke.gd'
       - '.github/workflows/ollama-selection-ci.yml'
@@ -49,3 +59,11 @@ jobs:
         run: timeout 60s python tests/run_ollama_optional_toggle_fixture.py ./godot
       - name: Test conservative 4 GiB Core policy
         run: timeout 30s ./godot --headless --path . --script tests/desktop_light_memory_profile_smoke.gd
+
+      - name: Verify idle cleanup and lazy service startup
+        run: |
+          set -e
+          for name in desktop_core_idle_smoke lazy_file_runtime_smoke gateway_explicit_start_smoke lazy_voice_sidecar_smoke; do
+            XDG_DATA_HOME="$(mktemp -d)" timeout 40s ./godot --headless --path . --script "tests/${name}.gd"
+          done
+          python tests/file_runtime_idle_supervisor_smoke.py

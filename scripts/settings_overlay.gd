@@ -689,7 +689,7 @@ func _build_file_intelligence_limits(page: VBoxContainer) -> void:
 			advanced_fields[key] = _owner_number_row(card, advanced_labels[key], float(limits.get(key, FileIntelligenceClient.OWNER_LIMIT_DEFAULTS[key])), float(FileIntelligenceClient.OWNER_LIMIT_MINIMUMS.get(key, 1)), 1.0)
 	var state := Label.new()
 	state.name = "SettingsFileLimitsStatus"
-	state.text = "Новые задания используют сохранённые пределы. Windows применяет пределы парсера после перезапуска backend."
+	state.text = "Сохранённые пределы Windows применит при следующем запуске модуля; текущую обработку не прерываем."
 	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	state.add_theme_font_size_override("font_size", 12)
 	state.add_theme_color_override("font_color", MUTED)
@@ -738,7 +738,7 @@ func _build_file_intelligence_limits(page: VBoxContainer) -> void:
 			state.text = str(result.get("error", "Пределы не сохранены."))
 			state.add_theme_color_override("font_color", WARNING)
 			return
-		state.text = "Сохранено. Новые задания используют эти пределы."
+		state.text = "Сохранено. На Windows действующий модуль применит пределы при следующем запуске."
 		state.add_theme_color_override("font_color", GREEN)
 	)
 	actions.add_child(apply)
@@ -1216,6 +1216,9 @@ func _refresh_file_status() -> void:
 		file_status.text = "File Intelligence: менеджер не подключён"
 		return
 	var result: Dictionary = await manager.intelligence.health()
+	if bool(result.get("standby", false)):
+		file_status.text = "Разбор файлов установлен и запустится при работе с файлом."
+		return
 	if not result.get("ok", false):
 		match OS.get_name():
 			"Windows":

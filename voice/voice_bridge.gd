@@ -18,16 +18,18 @@ var backend_pid := 0
 var connected := false
 var _retry := 0.0
 var _stopping := false
+var _sidecar_requested := false
+var _sidecar_ready := false
+var _launch_attempted := false
+var _mode_payload: Dictionary = {}
+var _sidecar_waiters := 0
 var android_runtime := AndroidLocalRuntime.new()
 var android_mic: AuroraAndroidMicMonitor
 
 func _ready() -> void:
 	add_child(android_runtime)
 	set_process(true)
-	if OS.get_name() == "Windows":
-		_start_backend_if_installed()
-		_connect_ws()
-	elif OS.get_name() == "Android":
+	if OS.get_name() == "Android":
 		android_mic = AuroraAndroidMicMonitor.new()
 		add_child(android_mic)
 		android_mic.wake_detected.connect(func(text):
@@ -46,13 +48,25 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_stopping = true
-	if OS.get_name() == "Windows":
-		var req := HTTPRequest.new()
-		add_child(req)
-		req.request(HTTP_BASE + "/shutdown", PackedStringArray(), HTTPClient.METHOD_POST, "")
+	if socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		socket.close()
+	# Only a PID returned by our own create_process() calls is eligible.
+	# An already running service on the voice port is never shut down here.
+	if backend_pid > 0 and OS.is_process_running(backend_pid):
+		OS.kill(backend_pid)
+	backend_pid = 0
+
+func request_sidecar() -> void:
+	if not _supports_windows_sidecar() or _stopping or _sidecar_requested:
+		return
+	_sidecar_requested = true
+	_connect_ws()
+
+func _supports_windows_sidecar() -> bool:
+	return OS.get_name() == "Windows"
 
 func _process(delta: float) -> void:
-	if OS.get_name() != "Windows": return
+	if not _supports_windows_sidecar() or not _sidecar_requested: return
 	socket.poll()
 	var state := socket.get_ready_state()
 	if state == WebSocketPeer.STATE_OPEN:
@@ -62,14 +76,37 @@ func _process(delta: float) -> void:
 	elif state == WebSocketPeer.STATE_CLOSED:
 		if connected:
 			connected = false
+			_sidecar_ready = false
 			backend_lost.emit()
+		# Try the already-running loopback service before starting a child.
+		if not _stopping and not _launch_attempted:
+			_launch_attempted = true
+			_start_backend_if_installed()
 		if not _stopping:
 			_retry -= delta
 			if _retry <= 0.0:
-				_retry = 2.0
+				_retry = 1.0
 				_connect_ws()
 
+func _ensure_sidecar_ready() -> bool:
+	_sidecar_waiters += 1
+	request_sidecar()
+	var deadline := Time.get_ticks_msec() + 45000
+	while not _sidecar_ready and _sidecar_requested and not _stopping and Time.get_ticks_msec() < deadline:
+		if _launch_attempted and backend_pid <= 0 and socket.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			break
+		await get_tree().process_frame
+	_sidecar_waiters -= 1
+	if not _sidecar_ready and _sidecar_waiters == 0 and str(_mode_payload.get("mode", "off")) not in ["wake_word", "continuous"]:
+		# A later explicit use may retry after a transient startup failure.
+		_sidecar_requested = false
+		_launch_attempted = false
+	return _sidecar_ready
+
 func _start_backend_if_installed() -> void:
+	if backend_pid > 0 and OS.is_process_running(backend_pid):
+		return
+	backend_pid = 0
 	OS.set_environment("AURORAFOX_USER_DIR", ProjectSettings.globalize_path("user://"))
 	var exe_dir := OS.get_executable_path().get_base_dir()
 	var packaged_root := exe_dir.path_join("voice")
@@ -145,7 +182,11 @@ func _handle_packet(text: String) -> void:
 	if not data is Dictionary: return
 	backend_event.emit(data)
 	match str(data.get("event", "")):
-		"backend_ready": backend_ready.emit(data)
+		"backend_ready":
+			_sidecar_ready = true
+			if not _mode_payload.is_empty():
+				send_command("set_mode", _mode_payload)
+			backend_ready.emit(data)
 		"wake_detected": wake_detected.emit(str(data.get("text", "")))
 		"transcript": transcript_ready.emit(str(data.get("text", "")))
 		"barge_in": barge_in.emit()
@@ -153,7 +194,7 @@ func _handle_packet(text: String) -> void:
 		"user_speech_finished": user_speech_finished.emit()
 
 func send_command(command: String, data: Dictionary = {}) -> void:
-	if OS.get_name() != "Windows" or socket.get_ready_state() != WebSocketPeer.STATE_OPEN: return
+	if not _supports_windows_sidecar() or socket.get_ready_state() != WebSocketPeer.STATE_OPEN: return
 	var payload := data.duplicate(true)
 	payload["command"] = command
 	socket.send_text(JSON.stringify(payload))
@@ -163,11 +204,19 @@ func set_mode(mode: String, device: Variant = null, options: Dictionary = {}) ->
 		if android_mic != null:
 			android_mic.set_mode(mode, float(options.get("sensitivity", 0.5)), bool(options.get("noise_suppression", true)))
 		return
-	if OS.get_name() != "Windows": return
-	var data := options.duplicate(true)
-	data["mode"] = mode
-	data["device"] = device
-	send_command("set_mode", data)
+	if not _supports_windows_sidecar():
+		return
+	_mode_payload = options.duplicate(true)
+	_mode_payload["mode"] = mode
+	_mode_payload["device"] = device
+	if mode in ["wake_word", "continuous"]:
+		request_sidecar()
+	elif _sidecar_requested and not _sidecar_ready and not _launch_attempted:
+		if _sidecar_waiters == 0:
+			_sidecar_requested = false
+			socket.close()
+	if _sidecar_ready:
+		send_command("set_mode", _mode_payload)
 
 func set_tts_state(playing: bool, spoken_text := "") -> void:
 	if OS.get_name() == "Windows":
@@ -204,8 +253,13 @@ func clear_cache() -> Dictionary:
 	return await _json_request("/cache/clear", HTTPClient.METHOD_POST, {})
 
 func _json_request(path: String, method: HTTPClient.Method, payload: Dictionary, timeout := 30.0) -> Dictionary:
-	if OS.get_name() != "Windows":
+	if not _supports_windows_sidecar():
 		return {"ok": false, "error": "Голосовой модуль пока недоступен на этой платформе.", "reason": "unsupported_platform"}
+	if path == "/health" or path.begins_with("/phrase/"):
+		if not _sidecar_ready:
+			return {"ok": false, "standby": true, "error": "Голосовой модуль ожидает использования."}
+	elif not await _ensure_sidecar_ready():
+		return {"ok": false, "error": "Не удалось запустить локальный голосовой модуль."}
 	var req := HTTPRequest.new()
 	req.timeout = timeout
 	add_child(req)

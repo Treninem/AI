@@ -38,6 +38,70 @@ var active_model := ""
 var starting := false
 var _active_streams: Array[HTTPClient] = []
 var _stream_cancel_epoch := 0
+const IDLE_RELEASE_MSEC := 20 * 60 * 1000
+var _idle_timer: Timer
+var _active_core_uses := 0
+var _last_core_use_msec := 0
+var _owned_process_start := ""
+
+func _ready() -> void:
+	_idle_timer = Timer.new()
+	_idle_timer.one_shot = true
+	_idle_timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	_idle_timer.ignore_time_scale = true
+	_idle_timer.timeout.connect(_on_idle_timeout)
+	add_child(_idle_timer)
+
+func _begin_core_use() -> void:
+	_active_core_uses += 1
+	_last_core_use_msec = Time.get_ticks_msec()
+	if is_instance_valid(_idle_timer):
+		_idle_timer.stop()
+
+func _finish_core_use() -> void:
+	_active_core_uses = maxi(0, _active_core_uses - 1)
+	_last_core_use_msec = Time.get_ticks_msec()
+	_arm_idle_release()
+
+func _arm_idle_release() -> void:
+	if not is_instance_valid(_idle_timer) or _active_core_uses > 0 or starting or server_pid <= 0:
+		return
+	var remaining := IDLE_RELEASE_MSEC - (Time.get_ticks_msec() - _last_core_use_msec)
+	_idle_timer.start(maxf(0.001, float(remaining) / 1000.0))
+
+func _idle_release_due(now_msec: int) -> bool:
+	return server_pid > 0 and not starting and _active_core_uses == 0 and _active_streams.is_empty() \
+		and now_msec - _last_core_use_msec >= IDLE_RELEASE_MSEC
+
+func _on_idle_timeout() -> void:
+	if _idle_release_due(Time.get_ticks_msec()):
+		# This timer does not probe /health or launch a worker. Release only the
+		# PID returned by our own create_process() call, with Linux identity checked.
+		stop()
+	elif _active_core_uses == 0 and _active_streams.is_empty():
+		_arm_idle_release()
+
+func _linux_process_start(pid: int) -> String:
+	if OS.get_name() != "Linux" or pid <= 0:
+		return ""
+	var file := FileAccess.open("/proc/%d/stat" % pid, FileAccess.READ)
+	if file == null:
+		return ""
+	var stat := file.get_line()
+	file.close()
+	var end_name := stat.rfind(")")
+	if end_name < 0:
+		return ""
+	var fields := stat.substr(end_name + 2).split(" ", false)
+	# Field 22, process start time. The slice starts at field 3.
+	return fields[19] if fields.size() > 19 else ""
+
+func _owned_process_matches() -> bool:
+	if server_pid <= 0:
+		return false
+	if OS.get_name() == "Linux" and (_owned_process_start.is_empty() or _linux_process_start(server_pid) != _owned_process_start):
+		return false
+	return OS.is_process_running(server_pid)
 
 func _exit_tree() -> void:
 	# Tree teardown is the one path that must always terminate an owned process,
@@ -66,6 +130,12 @@ func installer_path() -> String:
 	return ""
 
 func chat(model_path: String, messages: Array, options: Dictionary = {}) -> Dictionary:
+	_begin_core_use()
+	var result := await _chat_with_core(model_path, messages, options)
+	_finish_core_use()
+	return result
+
+func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -> Dictionary:
 	if OS.get_name() not in ["Windows", "Linux"]: return {"ok": false, "runtime": "aurora_core_desktop", "error": "Desktop Core runtime is not supported on this platform"}
 	var absolute_model := ProjectSettings.globalize_path(model_path) if model_path.begins_with("user://") or model_path.begins_with("res://") else model_path
 	if not FileAccess.file_exists(absolute_model): return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core отсутствует или повреждён. Восстановите установку AuroraFox.", "model_path": model_path}
@@ -118,6 +188,12 @@ func chat(model_path: String, messages: Array, options: Dictionary = {}) -> Dict
 	return {"ok": true, "runtime": "aurora_core_desktop", "content": str(message.get("content", "")), "raw": data, "model": MODEL_ALIAS, "model_path": model_path, "max_tokens": max_tokens, "terse_request": terse_request, "structured_request": structured_request}
 
 func ensure_server(model_absolute_path: String) -> Dictionary:
+	_begin_core_use()
+	var result := await _ensure_server(model_absolute_path)
+	_finish_core_use()
+	return result
+
+func _ensure_server(model_absolute_path: String) -> Dictionary:
 	if not is_available():
 		return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core Engine отсутствует или повреждён", "installer": installer_path()}
 
@@ -156,6 +232,7 @@ func ensure_server(model_absolute_path: String) -> Dictionary:
 	if not benchmark_log.is_empty():
 		args.append_array(PackedStringArray(["--log-file", benchmark_log]))
 	server_pid = OS.create_process(exe, args, false)
+	_owned_process_start = _linux_process_start(server_pid)
 	if server_pid <= 0:
 		starting = false
 		return {"ok": false, "runtime": "aurora_core_desktop", "error": "Не удалось запустить встроенный AuroraFox Core Engine", "engine": exe}
@@ -207,7 +284,10 @@ func stop(force := false) -> void:
 	# teardown remains available through force=true from _exit_tree().
 	if starting and not force:
 		return
-	if server_pid > 0 and OS.is_process_running(server_pid): OS.kill(server_pid)
+	if _owned_process_matches(): OS.kill(server_pid)
+	if is_instance_valid(_idle_timer):
+		_idle_timer.stop()
+	_owned_process_start = ""
 	server_pid = 0
 	active_model = ""
 	starting = false
