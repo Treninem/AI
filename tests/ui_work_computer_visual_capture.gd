@@ -171,7 +171,7 @@ func _capture_computer(main: Control, size: Vector2i, suffix: String) -> bool:
 		return false
 	return true
 
-func _run_size(packed: PackedScene, size: Vector2i, suffix: String) -> bool:
+func _capture_size(packed: PackedScene, size: Vector2i, suffix: String) -> bool:
 	var main := await _instantiate(packed, size)
 	if main == null:
 		return _fail("Main scene instantiate failed", 18)
@@ -204,9 +204,9 @@ func _run() -> void:
 	if packed == null:
 		_fail("main.tscn could not be loaded", 20)
 		return
-	if not await _run_size(packed, Vector2i(1440, 900), "wide"):
+	if not await _capture_size(packed, Vector2i(1440, 900), "wide"):
 		return
-	if not await _run_size(packed, Vector2i(960, 640), "compact"):
+	if not await _capture_size(packed, Vector2i(960, 640), "compact"):
 		return
 	if not _write_manifest():
 		return

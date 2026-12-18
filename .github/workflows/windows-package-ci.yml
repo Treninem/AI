@@ -30,6 +30,7 @@ on:
       - 'export_presets.cfg'
       - '.github/workflows/windows-package-ci.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'assets/**'
       - 'agent/**'
@@ -87,6 +88,9 @@ jobs:
         run: .\tests\windows_update_restart_native_smoke.ps1
 
   package-windows:
+    # While owner is iterating on this draft, run the fast process contract only.
+    # A ready PR, main push or explicit dispatch still builds the installer.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || github.head_ref != 'integration/aurorafox-v15-recovery-20261218'
     needs: process-contract
     runs-on: windows-latest
     timeout-minutes: 180

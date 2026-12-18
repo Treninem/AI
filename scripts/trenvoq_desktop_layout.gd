@@ -8,7 +8,7 @@ const KIT_UPDATE: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_updat
 const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.svg")
 const KIT_LIVE_VOICE: Texture2D = preload("res://assets/ui/trenvoq_kit/voice_assistant.png")
 const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
-const COMPOSER_SINGLE_LINE := 32
+const COMPOSER_SINGLE_LINE := 30
 const COMPOSER_MAX_EXTRA_LINES := 5
 const COMPOSER_HINTS := [
 	"Спроси что угодно",
@@ -714,9 +714,9 @@ static func _fit_composer(main: Control) -> void:
 	entry.accessibility_name = "Текст сообщения"
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
 	entry.add_theme_font_size_override(&"font_size", 15)
-	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(34, 32))
+	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(34, 30))
 	attach.add_theme_constant_override(&"icon_max_width", 32)
-	apply_frameless_icon(send, KIT_SEND, Vector2(32, 32), true)
+	apply_frameless_icon(send, KIT_SEND, Vector2(32, 30), true)
 	var send_glyph := AtlasTexture.new()
 	send_glyph.atlas = KIT_SEND
 	send_glyph.region = Rect2(13, 13, 38, 38)
@@ -749,7 +749,7 @@ static func _fit_composer(main: Control) -> void:
 	dock.reparent(right_actions, false)
 	_install_composer_action(main, right_actions, entry, send)
 	var text_inset := StyleBoxEmpty.new()
-	text_inset.content_margin_top = 3.0
+	text_inset.content_margin_top = 2.0
 	entry.add_theme_stylebox_override(&"normal", text_inset)
 	entry.add_theme_stylebox_override(&"focus", text_inset)
 	entry.focus_entered.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface(true)))
@@ -775,7 +775,7 @@ static func _fit_composer(main: Control) -> void:
 	plus.accessibility_name = "Вложения и инструменты"
 	plus.tooltip_text = "Вложения и инструменты"
 	plus.size_flags_vertical = Control.SIZE_SHRINK_END
-	apply_frameless_icon(plus, KIT_PLUS, Vector2(30, 32))
+	apply_frameless_icon(plus, KIT_PLUS, Vector2(30, 30))
 	var popup := plus.get_popup()
 	popup.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 	popup.add_icon_item(KIT_ATTACHMENT, "Прикрепить файл", 1)
@@ -837,7 +837,7 @@ static func _install_composer_action(main: Control, actions: HBoxContainer, entr
 	voice.name = "DesktopLiveVoiceButton"
 	voice.accessibility_name = "Голосовой чат"
 	voice.tooltip_text = "Начать голосовой чат"
-	apply_frameless_icon(voice, KIT_LIVE_VOICE, Vector2(32, 32))
+	apply_frameless_icon(voice, KIT_LIVE_VOICE, Vector2(32, 30))
 	slot.add_child(voice)
 	voice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var overlay := main.get_node_or_null("VoiceOverlay")

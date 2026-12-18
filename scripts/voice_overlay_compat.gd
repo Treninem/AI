@@ -1,10 +1,19 @@
 extends "res://scripts/voice_overlay.gd"
 
+func _build_overlay() -> void:
+	super._build_overlay()
+	var main := get_parent()
+	if main == null or not main.has_method("_uses_violet_desktop") or not bool(main.call("_uses_violet_desktop")):
+		return
+	if status_label != null and mic_button != null and status_label.get_parent() == mic_button.get_parent():
+		# Status is supplementary: it must not push the microphone away from Send/Voice.
+		status_label.get_parent().move_child(status_label, mic_button.get_index())
+
 func _apply_button(button: Button, accent: bool) -> void:
 	var main := get_parent()
 	if main != null and main.has_method("_uses_violet_desktop") and bool(main.call("_uses_violet_desktop")):
 		preload("res://scripts/trenvoq_desktop_layout.gd").apply_frameless_icon(
-			button, preload("res://assets/ui/trenvoq_kit/icon_microphone.svg"), Vector2(37, 32), accent)
+			button, preload("res://assets/ui/trenvoq_kit/icon_microphone.svg"), Vector2(37, 30), accent)
 		return
 	var border := Color(0.30, 0.34, 0.46, 0.6)
 	if accent:

@@ -126,6 +126,14 @@ func _run() -> void:
 	var field := main.find_child("TrenvoqComposerField", true, false) as PanelContainer
 	var editor_field := main.get("input") as TextEdit
 	var docked := field.get_global_rect()
+	var microphone := main.find_child("VoiceMicButton", true, false) as Button
+	var voice_button := main.find_child("DesktopLiveVoiceButton", true, false) as Button
+	var send_button := main.find_child("SendButton", true, false) as Button
+	var mic_gap := voice_button.get_global_rect().position.x - microphone.get_global_rect().end.x
+	if not _check(docked.size.y <= 33.0 and mic_gap >= 0.0 and mic_gap <= 2.0
+		and voice_button.get_global_rect() == send_button.get_global_rect(),
+		"One-line field must stay slim, with the microphone directly beside the shared Voice/Send slot"):
+		return
 	editor_field.text = "Строка один\nСтрока два\nСтрока три"
 	editor_field.text_changed.emit()
 	for i in range(4):
