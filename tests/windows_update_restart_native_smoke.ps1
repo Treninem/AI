@@ -150,6 +150,7 @@ static class UpdateFixture {
             Thread.Sleep(1800);
             return 0;
         }
+        if (args.Length != 0) return 5;
         var receipt = Environment.GetEnvironmentVariable("TRENVOQ_CI_OLD_RESTART_RECEIPT");
         if (String.IsNullOrEmpty(receipt)) return 4;
         File.WriteAllText(receipt, "old-restarted");

@@ -143,8 +143,10 @@ function Start-AuroraProcess([string]$Executable, [string[]]$Arguments = @(), [s
     }
     $params = @{
         FilePath = $Executable
-        ArgumentList = $Arguments
     }
+    # Windows Start-Process rejects an explicitly supplied empty ArgumentList.
+    # Rollback has no arguments; the candidate still needs its health arguments.
+    if ($Arguments -and $Arguments.Count -gt 0) { $params.ArgumentList = $Arguments }
     if ($PassThru) { $params.PassThru = $true }
     return Start-Process @params
 }
