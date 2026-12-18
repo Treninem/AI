@@ -53,6 +53,9 @@ func is_live_voice_active() -> bool:
 
 
 func stop_live_voice_on_chat_change(active_chat_id: String) -> void:
+	if _explicit_listen_chat_id != active_chat_id:
+		explicit_listen_until_ms = 0
+		_explicit_listen_chat_id = ""
 	if _live_voice and active_chat_id != _live_chat_id:
 		stop_live_voice()
 
@@ -110,14 +113,14 @@ func _submit_transcript(text: String, explicit_ptt := false) -> void:
 	if store.active_chat_id != _live_chat_id:
 		stop_live_voice()
 		return
-	if text.strip_edges().is_empty() or bool(main.get("request_busy")) or bool(main.get("file_processing_busy")):
+	if text.strip_edges().is_empty() or _voice_playback_active() or bool(main.get("request_busy")) or bool(main.get("file_processing_busy")):
 		return
 	var entry := main.find_child("MessageInput", true, false) as TextEdit
 	var files: Array = main.get("pending_attachments")
 	if entry == null or not entry.text.is_empty() or not files.is_empty():
 		stop_live_voice()
 		return
-	main.call("_submit_current", text)
+	main.call("_submit_current", text, "voice_live")
 
 
 func _exit_tree() -> void:

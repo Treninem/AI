@@ -35,7 +35,6 @@ var attachment_bar: HFlowContainer
 var request_busy := false
 var file_processing_busy := false
 var core_recovery_busy := false
-var queued_voice_text := ""
 var rename_dialog: AcceptDialog
 var rename_input: LineEdit
 var rename_target_id := ""
@@ -1045,27 +1044,19 @@ func _on_input_gui(event: InputEvent) -> void:
 
 func submit_voice_text(text: String) -> void:
 	var clean := text.strip_edges()
-	if clean.is_empty():
+	if clean.is_empty() or input == null:
 		return
-	if request_busy or file_processing_busy:
-		queued_voice_text = clean
+	# A transcript never replaces an existing draft or becomes a later
+	# user turn after the chat, voice session, or request has changed.
+	if request_busy or file_processing_busy or not input.text.strip_edges().is_empty() or not pending_attachments.is_empty():
+		_set_status("Голосовая реплика не отправлена. Черновик не изменён.")
 		return
-	if input == null:
-		return
-	input.text = clean
-	_submit_current()
-
-func _submit_queued_voice() -> void:
-	if request_busy or file_processing_busy or queued_voice_text.is_empty():
-		return
-	var next := queued_voice_text
-	queued_voice_text = ""
-	submit_voice_text(next)
+	_submit_current(clean, "voice_mic")
 
 func _take_desktop_reply_context() -> String:
 	return ""
 
-func _submit_current(authorized_voice_text := "") -> void:
+func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if request_busy:
 		return
 	if file_processing_busy:
@@ -1083,6 +1074,10 @@ func _submit_current(authorized_voice_text := "") -> void:
 	var attachment_copy := pending_attachments.duplicate(true)
 	var reply_context := _take_desktop_reply_context()
 	var submitted_metadata: Dictionary = {} if reply_context.is_empty() else {"reply_quote": reply_context}
+	if authorized_voice_text.is_empty():
+		submitted_metadata["input_origin"] = "attachments_only" if text.is_empty() else "typed"
+	else:
+		submitted_metadata["input_origin"] = "voice_live" if voice_origin == "voice_live" else "voice_mic"
 	var explicit_helper := authorized_voice_text.is_empty() and (shown == "/ollama" or shown.begins_with("/ollama "))
 	if explicit_helper:
 		submitted_metadata["response_origin"] = "optional_local_ollama_prompt"
@@ -1172,11 +1167,9 @@ func _submit_current(authorized_voice_text := "") -> void:
 	var voice_overlay := get_node_or_null("VoiceOverlay")
 	var live_still_active := (voice_overlay != null and voice_overlay.has_method("is_live_voice_active")
 		and bool(voice_overlay.call("is_live_voice_active")))
-	if not core_failed and (authorized_voice_text.is_empty() or live_still_active):
+	if not core_failed and (voice_origin != "voice_live" or live_still_active):
 		AuroraVoice.say(answer)
 	request_busy = false
-	if not queued_voice_text.is_empty():
-		call_deferred("_submit_queued_voice")
 
 func _submit_explicit_ollama(question: String, has_extra_context: bool) -> void:
 	_set_status("Проверяю дополнительную локальную модель Ollama…")
@@ -1195,8 +1188,6 @@ func _submit_explicit_ollama(question: String, has_extra_context: bool) -> void:
 	_set_status("Ответ получен от дополнительной локальной модели Ollama" if ok else "Запрос к локальной Ollama не выполнен", ok)
 	assistant_response_ready.emit(answer)
 	request_busy = false
-	if not queued_voice_text.is_empty():
-		call_deferred("_submit_queued_voice")
 
 func _is_core_startup_failure(error: String) -> bool:
 	var lower := error.to_lower()
