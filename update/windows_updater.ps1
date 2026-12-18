@@ -10,6 +10,25 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+# Keep this process on the modules that ship with its own PowerShell.
+# Inherited PowerShell 7/user paths are not used by the Windows update helper.
+$systemModules = [IO.Path]::Combine($PSHOME, 'Modules')
+$env:PSModulePath = $systemModules
+
+function Get-UpdateSha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 function Write-UpdateLog([string]$Message) {
     try {
         $logDir = Split-Path -Parent $HealthFile
@@ -82,7 +101,7 @@ function Preserve-LocalRuntime([string]$OldRoot, [string]$NewRoot) {
                         if (Test-Path -LiteralPath $destination -PathType Leaf) {
                             $existing = Get-Item -LiteralPath $destination -ErrorAction Stop
                             if ($existing.Length -eq $entry.Length) {
-                                $same = (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+                                $same = (Get-UpdateSha256 $entry.FullName) -eq (Get-UpdateSha256 $destination)
                             }
                         }
                         if ($same) {
@@ -139,6 +158,8 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $staging = Join-Path $parentDir ($name + '.__new_' + $stamp)
 $backup = Join-Path $parentDir ($name + '.__old_' + $stamp)
 $newExe = Join-Path $InstallDir $ExeName
+$previousActive = $true
+$parentExited = $false
 
 Write-UpdateLog "Updater started package=$Package install=$InstallDir parent=$ParentPid"
 
@@ -149,15 +170,18 @@ try {
     [Environment]::CurrentDirectory = $parentDir
     Set-Location -LiteralPath $parentDir
     if (-not (Test-Path -LiteralPath $Package -PathType Leaf)) { throw 'Update package is missing' }
-    $actual = (Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actual = Get-UpdateSha256 $Package
     if ($actual -ne $ExpectedSha256) { throw "SHA-256 mismatch: $actual" }
 
-    if (-not (Wait-ForExit -ProcessId $ParentPid)) { throw 'AuroraFox did not exit in time' }
+    $archive = Join-Path $systemModules 'Microsoft.PowerShell.Archive\Microsoft.PowerShell.Archive.psd1'
+    Import-Module -Name $archive -ErrorAction Stop
+    $parentExited = Wait-ForExit -ProcessId $ParentPid
+    if (-not $parentExited) { throw 'AuroraFox did not exit in time' }
     Stop-AuroraRuntimeProcesses -Root $InstallDir
 
     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $staging | Out-Null
-    Expand-Archive -LiteralPath $Package -DestinationPath $staging -Force
+    Microsoft.PowerShell.Archive\Expand-Archive -LiteralPath $Package -DestinationPath $staging -Force
 
     if (-not (Test-Path -LiteralPath (Join-Path $staging $ExeName))) {
         $entries = @(Get-ChildItem -LiteralPath $staging -Force)
@@ -180,6 +204,7 @@ try {
     for ($attempt = 1; $attempt -le 5; $attempt++) {
         try {
             Move-Item -LiteralPath $InstallDir -Destination $backup -ErrorAction Stop
+            $previousActive = $false
             break
         } catch {
             if ($attempt -eq 5) { throw }
@@ -193,6 +218,7 @@ try {
     } catch {
         if (Test-Path -LiteralPath $InstallDir) { Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue }
         Move-Item -LiteralPath $backup -Destination $InstallDir
+        $previousActive = $true
         throw
     }
 
@@ -229,8 +255,7 @@ try {
             Move-Item -LiteralPath $InstallDir -Destination $staging -ErrorAction Stop
         }
         Move-Item -LiteralPath $backup -Destination $InstallDir -ErrorAction Stop
-        $oldExe = Join-Path $InstallDir $ExeName
-        if (Test-Path -LiteralPath $oldExe -PathType Leaf) { Start-AuroraProcess -Executable $oldExe | Out-Null }
+        $previousActive = $true
         throw "Updated AuroraFox startup failed; rollback completed: $startupError"
     }
 
@@ -251,10 +276,25 @@ catch {
     }
     try {
         if ((Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $InstallDir)) {
-            Move-Item -LiteralPath $backup -Destination $InstallDir
+            Move-Item -LiteralPath $backup -Destination $InstallDir -ErrorAction Stop
+            $previousActive = $true
         }
     } catch {
         Write-UpdateLog ("Rollback recovery failed: " + $_.Exception.Message)
+    }
+    if ($previousActive -and (Test-Path -LiteralPath $newExe -PathType Leaf)) {
+        try {
+            # Godot quits immediately after handoff. Recover even when verification
+            # failed before any swap, but do not launch a duplicate of a live parent.
+            if ($parentExited -or (Wait-ForExit -ProcessId $ParentPid -TimeoutSec 15)) {
+                Start-AuroraProcess -Executable $newExe | Out-Null
+                Write-UpdateLog 'Previous AuroraFox restarted after update failure'
+            } else {
+                Write-UpdateLog 'Previous AuroraFox process is still running'
+            }
+        } catch {
+            Write-UpdateLog ("Previous AuroraFox did not restart: " + $_.Exception.Message)
+        }
     }
     exit 1
 }

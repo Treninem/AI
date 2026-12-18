@@ -10627,3 +10627,19 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - Verified [Treninem/Bot-Knowledge 4286695](https://github.com/Treninem/Bot-Knowledge/tree/4286695cd47f71b875fc24b350994afce02767d1) again from a read-only archive: 54 packs and the manifest matched, total 8,346,401 bytes. Gzip level 6 independently per manifest/pack totaled 1,755,479 bytes (79.0% smaller, excludes transport headers); one gzip TAR was 1,680,402 bytes. Verified the full archive restored exactly by SHA-256 and all pack hashes matched again. The largest independently compressed pack was 469,174 bytes.
 - Across the 2,649 structured question/answer records, exact pairs and exact questions were unique after NFC and whitespace normalization. This is not a semantic duplicate, factual-quality, or training assessment, and dialogue policies and fixture cases were not imported.
 - Recommendation for the authorized future distribution layer: compress independent versioned packs for transfer/cache, accept only verified hashes and visible consent, and keep the active store and weights unchanged. Independent files cost ~75 KB more in this sample but an update to one pack need not replace every file. No production format, network sync, or user's files changed. Next compare signed-manifest handling and atomic install on a throwaway profile before adopting a transport.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-UPDATE-SYSTEM-MODULES
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL for stable automatic Windows updates
+- ROADMAP_SECTION: exact-SHA Windows restart and pre-switch recovery
+- ADR_REFS: none (preserve signature/hash, normal staging and rollback)
+- STARTING_HEAD: d94e52234c6918c935e6eddd8b636c6cab14f9c1
+- INTENDED_BUMP: D after later full Windows acceptance
+- OWNED_PATHS: update/windows_updater.ps1, tests/windows_update_restart_native_smoke.ps1, engineering memory and master log
+- DEPENDENCIES: Windows PowerShell, its system archive module, existing verified expected package SHA-256
+- NON_BLOCKERS: no mutation to release channel, installer, keys or owner profile
+- ACCEPTANCE_GATES: retain a streaming SHA-256 check; start previous executable if verification fails after the parent has exited; exercise inherited module paths, bad digest, healthy restart and both rollbacks in the isolated native job.
+- [Native diagnostic job](https://github.com/Treninem/AI/actions/runs/50260413737/job/155017403401) failed before the directory switch because Windows PowerShell could not resolve Get-FileHash. [Microsoft documents the matching inherited module-path behavior](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_psmodulepath?view=powershell-5.1); the runner's exact inherited variable had not been logged.
+- Helper now hashes from a .NET file stream and selects its own system modules in its process only. Archive extraction keeps the Windows built-in archive module. The expected signed digest is still required and is compared before any swap; on failure the previous app restarts only after the parent is gone and only if the previous tree is still active/restored. Added a wrong-hash restart case and empty inherited module path case without modifying registry or shell profiles.
+- Linux PowerShell 7.4.13 parser passed for helper and native test; streaming SHA-256 matched the known `abc` vector. Exact CI still required on Windows. Do not equate the portable ZIP with a disposable user profile: the delivered 557f4e0 preview retains the internal AuroraFox user-data identity.

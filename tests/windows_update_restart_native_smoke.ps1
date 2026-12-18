@@ -67,13 +67,23 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
     $newSha = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
     Compress-Archive -LiteralPath $candidate -DestinationPath $package
     $packageSha = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
+    $badHash = $Case -eq 'wrong hash'
+    $expectedSha = if ($badHash) { '0' * 64 } else { $packageSha }
     $env:TRENVOQ_CI_OLD_RESTART_RECEIPT = $receipt
     $env:TRENVOQ_CI_CANDIDATE_RECEIPT = $candidateReceipt
 
     $parent = Start-Process -FilePath $exe -ArgumentList '--fixture-parent' -WorkingDirectory $install -WindowStyle Hidden -PassThru
     $helper = $null
     try {
-        $command = "& $(Quote-Single $updater) -Package $(Quote-Single $package) -InstallDir $(Quote-Single $install) -ParentPid $($parent.Id) -ExeName 'AuroraFox.exe' -ExpectedSha256 '$packageSha' -HealthFile $(Quote-Single $health); exit `$LASTEXITCODE"
+        $command = "& $(Quote-Single $updater) -Package $(Quote-Single $package) -InstallDir $(Quote-Single $install) -ParentPid $($parent.Id) -ExeName 'AuroraFox.exe' -ExpectedSha256 '$expectedSha' -HealthFile $(Quote-Single $health); exit `$LASTEXITCODE"
+        if ($Case -eq 'success') {
+            # Simulate a child with the wrong inherited module search path. Do
+            # this inside the child, avoiding PowerShell launch-time cleanup
+            # and leaving the runner and user's module configuration unchanged.
+            $foreignModulePath = Join-Path $caseDir 'foreign module path'
+            $null = New-Item -ItemType Directory -Path $foreignModulePath
+            $command = "`$env:PSModulePath = $(Quote-Single $foreignModulePath); $command"
+        }
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
         $helper = Start-Process -FilePath $powerShell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded" -WorkingDirectory $install -WindowStyle Hidden -PassThru
         if (-not $helper.WaitForExit(120000)) { throw "$Case updater helper timed out." }
@@ -87,8 +97,8 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
         foreach ($line in ($log -split '\r?\n')) {
             if ($line) { Write-Host "WINDOWS_UPDATE_NATIVE_HELPER case=$Case $line" }
         }
-        Assert-True ($log.Contains('Switching application directories')) "$Case failed before testing the switch."
-        Assert-True ($log.Contains('Launching updated AuroraFox for health confirmation')) "$Case did not attempt candidate restart."
+        Assert-True ($log.Contains('Switching application directories') -ne $badHash) "$Case did not exercise the expected switch boundary."
+        Assert-True ($log.Contains('Launching updated AuroraFox for health confirmation') -ne $badHash) "$Case did not exercise the expected candidate restart boundary."
         Assert-True ((Get-FileHash -LiteralPath $settings -Algorithm SHA256).Hash -eq $settingsSha) "$Case altered settings."
         if ($Case -eq 'success') {
             Assert-True ($exitCode -eq 0) 'Successful update did not return zero.'
@@ -99,9 +109,17 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
             Assert-True (-not [IO.File]::Exists($receipt)) 'Old executable unexpectedly relaunched on success.'
         } else {
             Assert-True ($exitCode -eq 1) "$Case helper should report rollback with exit 1."
-            Assert-True ($log.Contains('rollback completed')) "$Case missed the rollback completion message."
+            if ($badHash) {
+                Assert-True ($log.Contains('SHA-256 mismatch')) 'The package was rejected for the wrong reason.'
+            } else {
+                Assert-True ($log.Contains('rollback completed')) "$Case missed the rollback completion message."
+            }
             Assert-True ([IO.File]::Exists($candidateReceipt) -eq ($Case -eq 'missing health')) "$Case did not exercise the expected child launch boundary."
-            Assert-True (-not [IO.File]::Exists($health)) "$Case unexpectedly accepted health."
+            if ($badHash) {
+                Assert-True ([IO.File]::Exists($health) -and [IO.File]::ReadAllText($health) -eq 'stale marker must not count') 'Hash rejection altered the existing health marker.'
+            } else {
+                Assert-True (-not [IO.File]::Exists($health)) "$Case unexpectedly accepted health."
+            }
             Assert-True ([IO.File]::Exists($package)) "$Case did not retain the downloaded package."
             Assert-True ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -eq $packageSha) "$Case changed package bytes."
             Assert-True (Wait-Receipt $receipt) "$Case did not relaunch the old executable."
@@ -159,7 +177,8 @@ static class UpdateFixture {
     Invoke-NativeUpdateCase 'success' $binaries.OLD $binaries.HEALTHY
     Invoke-NativeUpdateCase 'missing health' $binaries.OLD $binaries.NOHEALTH
     Invoke-NativeUpdateCase 'launch exception' $binaries.OLD ''
-    Write-Host 'TRENVOQ_WINDOWS_NATIVE_UPDATER_OK success=true missing_health=true launch_exception=true settings=true payload_retained=true'
+    Invoke-NativeUpdateCase 'wrong hash' $binaries.OLD $binaries.HEALTHY
+    Write-Host 'TRENVOQ_WINDOWS_NATIVE_UPDATER_OK success=true missing_health=true launch_exception=true wrong_hash=true isolated_module_path=true settings=true payload_retained=true'
 } finally {
     $env:TRENVOQ_CI_OLD_RESTART_RECEIPT = $previousReceipt
     $env:TRENVOQ_CI_CANDIDATE_RECEIPT = $previousCandidateReceipt
