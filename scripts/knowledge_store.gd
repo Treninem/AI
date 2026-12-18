@@ -335,7 +335,7 @@ func remove_source(source: String) -> Dictionary:
 	_forget_source(source)
 	return {"ok": true, "source": source, "removed": db.get("removed", 0), "structured_removed": structured.get("removed", 0), "streaming": true, "filter_skipped": false}
 
-func search(query: String, limit: int = -1) -> Array:
+func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Array:
 	if limit == -1:
 		limit = OwnerResourcePolicy.value("knowledge_search_items")
 		if limit == 0: limit = -1
@@ -343,6 +343,9 @@ func search(query: String, limit: int = -1) -> Array:
 	if normalized_query.is_empty() or limit == 0 or limit < -1 or not FileAccess.file_exists(DB_PATH):
 		return []
 	var terms := normalized_query.split(" ", false)
+	var phrase := preferred_text_phrase.to_lower().strip_edges()
+	var phrase_limit := mini(limit, 3) if limit > 0 else 3
+	var preferred: Array = []
 	var file := FileAccess.open(DB_PATH, FileAccess.READ)
 	if file == null:
 		return []
@@ -355,7 +358,7 @@ func search(query: String, limit: int = -1) -> Array:
 		# for a one-result lookup caused AF-183 minute-scale latency. JSONL raw
 		# prefilter only SKIPS provably unrelated rows; candidate items retain the
 		# exact old scoring/ranking, source/provenance and limit semantics.
-		if _raw_search_row_misses(line, normalized_query, terms):
+		if _raw_search_row_misses(line, normalized_query, terms) and (phrase.is_empty() or _raw_search_row_misses(line, phrase, PackedStringArray())):
 			continue
 		var item = JSON.parse_string(line)
 		if not item is Dictionary:
@@ -372,17 +375,40 @@ func search(query: String, limit: int = -1) -> Array:
 			if text.contains(term): score += 2
 			if source.contains(term): score += 1
 			if kind.contains(term): score += 1
+		if not phrase.is_empty() and _contains_complete_phrase(text, phrase):
+			preferred.append({"score": score, "item": item})
+			if preferred.size() >= SEARCH_BUFFER_LIMIT:
+				_scored_trim(preferred, phrase_limit)
 		if score > 0:
 			scored.append({"score": score, "item": item})
 			if limit > 0 and scored.size() >= SEARCH_BUFFER_LIMIT:
 				_scored_trim(scored, maxi(limit * 4, 32))
 	file.close()
+	if not preferred.is_empty():
+		scored = preferred
+		limit = phrase_limit
 	_scored_trim(scored, limit)
 	var out: Array = []
 	for row in scored:
 		if row is Dictionary:
 			out.append(row.get("item", {}))
 	return out
+
+# A whole contextual phrase must not match only the prefix of a word.
+func _contains_complete_phrase(text: String, phrase: String) -> bool:
+	var start := 0
+	while start < text.length():
+		var at := text.find(phrase, start)
+		if at == -1:
+			return false
+		var tail := at + phrase.length()
+		if (at == 0 or not _is_phrase_word_char(text[at - 1])) and (tail == text.length() or not _is_phrase_word_char(text[tail])):
+			return true
+		start = at + 1
+	return false
+
+func _is_phrase_word_char(ch: String) -> bool:
+	return (ch >= "a" and ch <= "z") or (ch >= "а" and ch <= "я") or ch == "ё" or (ch >= "0" and ch <= "9") or ch == "_"
 
 func _raw_search_row_misses(line: String, normalized_query: String, terms: PackedStringArray) -> bool:
 	# Do not prefilter escaped/malformed JSONL: parsing is authoritative. JSON
@@ -408,9 +434,9 @@ func _raw_search_row_misses(line: String, normalized_query: String, terms: Packe
 func all_items() -> Array:
 	return _read_jsonl(DB_PATH)
 
-func context_for(query: String, limit: int = -1) -> String:
+func context_for(query: String, limit: int = -1, preferred_text_phrase := "") -> String:
 	var parts: Array[String] = []
-	for item in search(query, limit):
+	for item in search(query, limit, preferred_text_phrase):
 		parts.append("Тип: %s\nИсточник: %s\n%s" % [
 			str(item.get("kind", "knowledge")),
 			str(item.get("source", "manual")),

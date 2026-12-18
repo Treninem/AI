@@ -196,6 +196,33 @@ func _is_simple_calculation_query(query: String) -> bool:
 			return true
 	return false
 
+# Only explicit definition requests with a single quoted expression are
+# narrowed. Ordinary research questions and unmatched quotes keep normal search.
+func _quoted_definition_phrase(query: String) -> String:
+	var question := query.strip_edges().to_lower()
+	for prefix in ["что означает ", "что значит ", "как понимать ", "как трактовать "]:
+		if not question.begins_with(prefix):
+			continue
+		var remainder := question.substr(prefix.length()).strip_edges()
+		for introducer in ["выражение ", "фраза ", "фразу ", "слово "]:
+			if remainder.begins_with(introducer):
+				remainder = remainder.substr(introducer.length()).strip_edges()
+				break
+		for variant: Array in [["«", "»"], ["\"", "\""]]:
+			var opening: String = variant[0]
+			var closing: String = variant[1]
+			if not remainder.begins_with(opening):
+				continue
+			var end := remainder.find(closing, 1)
+			if end < 3 or end > 100:
+				return ""
+			var phrase := remainder.substr(1, end - 1).strip_edges()
+			var suffix := remainder.substr(end + 1)
+			if suffix.contains("«") or suffix.contains("\"") or phrase.contains("«") or phrase.contains("\"") or phrase.contains("\n") or phrase.contains("\r"):
+				return ""
+			return phrase
+	return ""
+
 func _with_knowledge(messages: Array) -> Array:
 	var copied := messages.duplicate(true)
 	var query := ""
@@ -208,7 +235,7 @@ func _with_knowledge(messages: Array) -> Array:
 	var filtered_query := _knowledge_query(query)
 	if filtered_query.is_empty():
 		return copied
-	var context := knowledge.context_for(filtered_query)
+	var context := knowledge.context_for(filtered_query, -1, _quoted_definition_phrase(query))
 	if context.is_empty():
 		return copied
 	copied.push_front({

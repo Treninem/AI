@@ -46,6 +46,7 @@ on:
       - 'tests/update_smoke.gd'
       - 'tests/autonomy_learning_smoke.gd'
       - 'tests/knowledge_registry_smoke.gd'
+      - 'tests/knowledge_exact_definition_smoke.gd'
       - 'tests/local_semantic_memory_smoke.gd'
       - 'tests/local_model_failover_smoke.gd'
       - 'tests/large_knowledge_streaming_smoke.gd'
@@ -102,6 +103,7 @@ on:
       - 'tests/update_smoke.gd'
       - 'tests/autonomy_learning_smoke.gd'
       - 'tests/knowledge_registry_smoke.gd'
+      - 'tests/knowledge_exact_definition_smoke.gd'
       - 'tests/local_semantic_memory_smoke.gd'
       - 'tests/local_model_failover_smoke.gd'
       - 'tests/large_knowledge_streaming_smoke.gd'
@@ -229,6 +231,8 @@ jobs:
         run: timeout 30s ./godot --headless --path . --script tests/autonomy_learning_smoke.gd
       - name: Run fingerprinted knowledge registry and rich document smoke test
         run: timeout 30s ./godot --headless --path . --script tests/knowledge_registry_smoke.gd
+      - name: Verify that quoted definitions prefer literal local matches
+        run: XDG_DATA_HOME="$(mktemp -d)" timeout 40s ./godot --headless --path . --script tests/knowledge_exact_definition_smoke.gd
       - name: Run dependency-free local semantic memory smoke test
         run: timeout 30s ./godot --headless --path . --script tests/local_semantic_memory_smoke.gd
       - name: Run local GGUF quarantine and replacement recovery smoke test
