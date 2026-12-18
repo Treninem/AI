@@ -117,6 +117,13 @@ func _run() -> void:
 	var back := settings.popup.find_child("SettingsDoneButton", true, false) as Button
 	var backdrop := settings.popup.find_child("SettingsWindowBackground", true, false) as Panel
 	var surface := backdrop.get_theme_stylebox("panel") as StyleBoxFlat
+	var fade := bar.find_child("PreviewSettingsHeaderFade", true, false) as TextureRect
+	var ramp := fade.texture as GradientTexture2D
+	if not _check(fade.visible and is_equal_approx(fade.size.x, root.get_visible_rect().size.x)
+		and is_equal_approx(fade.size.y, bar.size.y) and ramp.gradient.sample(0.0).a == 0.0
+		and ramp.gradient.sample(1.0) == surface.bg_color,
+		"Settings fade must join the exact solid page fill across the whole title row"):
+		return
 	var navigation := settings.popup.find_child("SettingsNavigationPanel", true, false) as Control
 	if not _check(settings.popup.visible and settings.popup.position.y == ceili(bar.get_global_rect().end.y)
 		and settings.popup.size.y + settings.popup.position.y == roundi(root.get_visible_rect().end.y)
@@ -132,7 +139,7 @@ func _run() -> void:
 	back.pressed.emit()
 	await process_frame
 	await process_frame
-	if not _check(not settings.popup.visible and is_equal_approx(file_button.get_global_rect().position.x, menu_x), "Menu did not return to its chat position"):
+	if not _check(not settings.popup.visible and not fade.visible and is_equal_approx(file_button.get_global_rect().position.x, menu_x), "Menu did not return to its chat position"):
 		return
 	print("TRENVOQ_SINGLE_TITLEBAR_PREVIEW_PASS")
 	quit(0)

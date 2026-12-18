@@ -143,6 +143,7 @@ static func install(main: Control) -> bool:
 	var settings := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
 	if settings != null and settings.popup != null:
 		settings.set_meta(&"preview_caption_bar", bar)
+		_install_settings_join(bar, settings.popup)
 		settings.popup.visibility_changed.connect(func() -> void:
 			bar_margin.add_theme_constant_override(&"margin_left", 3 if settings.popup.visible else 7)
 		)
@@ -159,6 +160,60 @@ static func _use_shared_wave(main: Control, sidebar: ColorRect) -> bool:
 		sidebar_art.hide()
 	sidebar.color = Color.TRANSPARENT
 	return true
+
+static func _install_settings_join(bar: PanelContainer, popup: Window) -> void:
+	var surface := popup.find_child("SettingsWindowBackground", true, false) as Panel
+	var page := popup.find_child("SettingsRoot", true, false) as VBoxContainer
+	if surface == null or page == null:
+		return
+	var solid := surface.get_theme_stylebox(&"panel") as StyleBoxFlat
+	if solid == null:
+		return
+	var inset := page.get_parent() as MarginContainer
+	inset.add_theme_constant_override(&"margin_top", 0)
+	page.add_theme_constant_override(&"separation", 3)
+	var back := page.find_child("SettingsDoneButton", true, false) as Button
+	if back != null:
+		back.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	# Fade into the exact settings fill above the page. Paint behind the controls,
+	# across the entire inner shell width (including its 3px side insets).
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.12, 0.56, 1.0])
+	var start := solid.bg_color
+	start.a = 0.0
+	var low := start
+	low.a = 0.10
+	var high := start
+	high.a = 0.78
+	gradient.colors = PackedColorArray([start, low, high, solid.bg_color])
+	var ramp := GradientTexture2D.new()
+	ramp.gradient = gradient
+	ramp.width = 2
+	ramp.height = 96
+	ramp.fill_from = Vector2.ZERO
+	ramp.fill_to = Vector2.DOWN
+	# A Node child keeps the band out of the PanelContainer's layout pass.
+	var paint := Node.new()
+	paint.name = "PreviewSettingsHeaderPaint"
+	bar.add_child(paint)
+	var fade := TextureRect.new()
+	fade.name = "PreviewSettingsHeaderFade"
+	fade.texture = ramp
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fade.show_behind_parent = true
+	paint.add_child(fade)
+	var fit := func() -> void:
+		var r := bar.get_global_rect()
+		fade.position = Vector2(-r.position.x, 0)
+		fade.size = Vector2(bar.get_viewport_rect().size.x, r.size.y)
+	bar.item_rect_changed.connect(fit)
+	popup.visibility_changed.connect(func():
+		fade.visible = popup.visible
+		fit.call()
+	)
+	fade.visible = popup.visible
+	fit.call()
 
 static func _style_menu_interaction(menu: MenuButton, normal: Font, active: Font) -> void:
 	var popup := menu.get_popup()
