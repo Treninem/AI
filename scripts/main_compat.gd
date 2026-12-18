@@ -298,11 +298,24 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	var work := get_node_or_null("WorkOverlay")
 	if work == null or not work.has_method("show_work"):
 		return
+	var capsule := PanelContainer.new()
+	capsule.name = "WelcomeModeCapsule"
+	capsule.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = Color("#171027")
+	frame.border_color = Color("#d28aff")
+	frame.set_border_width_all(1)
+	frame.set_corner_radius_all(15)
+	frame.corner_detail = 10
+	frame.shadow_color = Color(0.61, 0.18, 1.0, 0.42)
+	frame.shadow_size = 5
+	frame.set_content_margin_all(1.0)
+	capsule.add_theme_stylebox_override(&"panel", frame)
+	center.add_child(capsule)
 	var chooser := HBoxContainer.new()
 	chooser.name = "WelcomeModeChooser"
-	chooser.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	chooser.add_theme_constant_override(&"separation", 6)
-	center.add_child(chooser)
+	chooser.add_theme_constant_override(&"separation", 0)
+	capsule.add_child(chooser)
 	var chat_mode := Button.new()
 	chat_mode.name = "WelcomeChatButton"
 	chat_mode.text = "Чат"
@@ -311,12 +324,10 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	work_mode.name = "WelcomeWorkButton"
 	work_mode.text = "Работа"
 	work_mode.tooltip_text = "Длительные задачи, проекты и результаты"
-	for item: Button in [chat_mode, work_mode]:
-		item.custom_minimum_size = Vector2(70, 28)
-		item.add_theme_font_size_override(&"font_size", 13)
-		chooser.add_child(item)
-		for state: StringName in [&"normal", &"hover", &"pressed", &"focus"]:
-			item.add_theme_stylebox_override(state, VIOLET_THEME.get_stylebox(state, &"AccentButton" if item == chat_mode else &"QuietButton"))
+	_style_welcome_mode_half(chat_mode, true, true)
+	_style_welcome_mode_half(work_mode, false, false)
+	chooser.add_child(chat_mode)
+	chooser.add_child(work_mode)
 	chat_mode.pressed.connect(func():
 		if is_instance_valid(input):
 			input.grab_focus()
@@ -329,11 +340,54 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 		var chat_id := chats.active_chat_id
 		overlay.show_work()
 		if not already_open and overlay.popup.visible:
+			_style_welcome_mode_half(chat_mode, true, false)
+			_style_welcome_mode_half(work_mode, false, true)
 			overlay.popup.visibility_changed.connect(func():
+				_style_welcome_mode_half(chat_mode, true, true)
+				_style_welcome_mode_half(work_mode, false, false)
 				if not overlay.popup.visible and chats.active_chat_id == chat_id and input != null and input.is_visible_in_tree():
 					input.grab_focus.call_deferred()
 			, CONNECT_ONE_SHOT)
 	)
+
+func _style_welcome_mode_half(item: Button, left: bool, selected: bool) -> void:
+	item.custom_minimum_size = Vector2(90, 28)
+	item.add_theme_font_size_override(&"font_size", 13)
+	item.add_theme_constant_override(&"h_separation", 6)
+	item.add_theme_constant_override(&"icon_max_width", 16)
+	if item.icon == null:
+		item.icon = _welcome_mode_icon(left)
+	for state: StringName in [&"normal", &"hover", &"pressed"]:
+		var surface := StyleBoxFlat.new()
+		surface.bg_color = Color("#e8cbff") if selected else Color.TRANSPARENT
+		if state != &"normal":
+			surface.bg_color = Color("#f3ddff") if selected else Color("#4b2466")
+		surface.corner_radius_top_left = 14 if left else 0
+		surface.corner_radius_bottom_left = 14 if left else 0
+		surface.corner_radius_top_right = 0 if left else 14
+		surface.corner_radius_bottom_right = 0 if left else 14
+		surface.set_content_margin_all(2.0)
+		item.add_theme_stylebox_override(state, surface)
+	var focus := StyleBoxFlat.new()
+	focus.draw_center = false
+	focus.border_color = Color("#ad4bff") if selected else Color("#f7d8ff")
+	focus.border_width_bottom = 2
+	focus.expand_margin_left = -12
+	focus.expand_margin_right = -12
+	focus.expand_margin_bottom = -3
+	item.add_theme_stylebox_override(&"focus", focus)
+	var ink := Color("#4f187b") if selected else Color("#faedff")
+	for color_name: StringName in [&"font_color", &"font_hover_color", &"font_pressed_color",
+		&"font_focus_color", &"icon_normal_color", &"icon_hover_color", &"icon_pressed_color", &"icon_focus_color"]:
+		item.add_theme_color_override(color_name, ink)
+
+func _welcome_mode_icon(left: bool) -> Texture2D:
+	var glyph := '<path d="M5 18l1-4a7 7 0 1 1 4 2z"/><path d="M8 11h0m3 0h0m3 0h0"/>' if left else '<rect x="3" y="7" width="14" height="10" rx="2"/><path d="M7 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-10 4 7 2 7-2"/>'
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 20 20"><g stroke="white" fill="none" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">%s</g></svg>' % glyph
+	var shape := Image.new()
+	if shape.load_svg_from_string(svg, 2.0) != OK:
+		return null
+	return ImageTexture.create_from_image(shape)
 
 var _closed_desktop_folders: Dictionary = {}
 
