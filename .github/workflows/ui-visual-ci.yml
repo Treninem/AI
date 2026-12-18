@@ -98,6 +98,25 @@ jobs:
         shell: bash
         run: timeout 90s ./godot --headless --editor --path . --quit
 
+      - name: Capture the opt-in single titlebar preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/single-titlebar
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          export TRENVOQ_TITLEBAR_CAPTURE_DIR="$PWD/artifacts/single-titlebar"
+          xvfb-run -a -s '-screen 0 1440x960x24' timeout 45s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/trenvoq_titlebar_preview_smoke.gd
+
+      - name: Upload single titlebar preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-single-titlebar-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/single-titlebar/*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Render recent-chat menu
         shell: bash
         run: |

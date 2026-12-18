@@ -1,0 +1,44 @@
+extends SceneTree
+
+const Chrome = preload("res://scripts/trenvoq_window_chrome_preview.gd")
+
+func _init() -> void:
+	_run.call_deferred()
+
+func _check(condition: bool, message: String) -> bool:
+	if not condition:
+		push_error(message)
+		quit(1)
+	return condition
+
+func _run() -> void:
+	root.gui_embed_subwindows = true
+	root.get_node("AuroraUpdate").set_auto_check(false)
+	root.size = Vector2i(1050, 620)
+	var main := (load("res://main.tscn") as PackedScene).instantiate() as Control
+	root.add_child(main)
+	await process_frame
+	await process_frame
+	if not _check(not root.borderless and Chrome.install(main), "Expected normal frame until preview is explicitly installed"):
+		return
+	await process_frame
+	await process_frame
+	var row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
+	var bar := main.find_child("TrenvoqTitleBar", true, false) as Control
+	var group := row.get_node("PreviewCaptionControls") as HBoxContainer
+	var status := row.get_node("MainStatus") as Label
+	var side := main.find_child("TrenvoqSidebarLane", true, false) as Control
+	if not _check((DisplayServer.get_name() == "headless" or root.borderless) and group.get_child_count() == 3 and row.get_node("TrenvoqWordmark").get_index() == 0, "One title row must contain the brand and controls"):
+		return
+	for menu in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
+		if not _check(row.get_node_or_null(menu) != null, "Missing existing menu " + menu):
+			return
+	if not _check(status.get_index() == group.get_index() - 1 and side.get_global_rect().position.y >= bar.get_global_rect().end.y and side.get_global_rect().position.y - bar.get_global_rect().end.y < 12.0, "Status or sidebar did not move into the expected layout"):
+		return
+	var dir := OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR")
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-единая-верхняя-строка.png")) == OK, "Could not capture preview"):
+			return
+	print("TRENVOQ_SINGLE_TITLEBAR_PREVIEW_PASS")
+	quit(0)
