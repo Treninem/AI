@@ -33,6 +33,15 @@ static func install(main: Control) -> bool:
 	window.borderless = true
 	row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	bar.add_theme_stylebox_override(&"panel", _background(Color.TRANSPARENT))
+	# The original art has a neon outline baked into its edges. Sample only
+	# the interior in this preview, preserving the original art and bottom wave.
+	var sidebar_art := main.find_child("TrenvoqDesktopSidebar", true, false) as TextureRect
+	if sidebar_art != null and sidebar_art.texture != null and sidebar_art.texture.get_size() == Vector2(683, 2048):
+		var inside_art := AtlasTexture.new()
+		inside_art.atlas = sidebar_art.texture
+		inside_art.region = Rect2(25, 50, 602, 1940)
+		inside_art.filter_clip = true
+		sidebar_art.texture = inside_art
 	var mark := row.get_node_or_null("TrenvoqWordmark") as TextureRect
 	var mark_slot := Control.new()
 	mark_slot.name = "PreviewWordmarkSlot"

@@ -36,6 +36,10 @@ func _run() -> void:
 			return
 	if not _check(status.get_index() == group.get_index() - 1 and side.get_global_rect().position.y >= bar.get_global_rect().end.y and side.get_global_rect().position.y - bar.get_global_rect().end.y < 12.0, "Status or sidebar did not move into the expected layout"):
 		return
+	var sidebar_art := main.find_child("TrenvoqDesktopSidebar", true, false) as TextureRect
+	var interior := sidebar_art.texture as AtlasTexture if sidebar_art != null else null
+	if not _check(interior != null and interior.region.position.x > 0 and interior.region.end.x < interior.atlas.get_width(), "Sidebar should use only the original artwork interior"):
+		return
 	var menu_center := (row.get_node("DesktopFileMenu") as Control).get_global_rect().get_center().y
 	var mark_center := (row.get_node("PreviewWordmarkSlot/TrenvoqWordmark") as Control).get_global_rect().get_center().y
 	print("HEADER_CENTERS ", menu_center, " ", status.get_global_rect().get_center().y, " ", group.get_global_rect().get_center().y, " ", mark_center)
