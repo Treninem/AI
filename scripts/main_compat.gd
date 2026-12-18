@@ -316,6 +316,16 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	capsule.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	center.add_child(capsule)
 	center.move_child(capsule, 0)
+	var mode_symbol := TextureRect.new()
+	mode_symbol.name = "CurrentModeSymbol"
+	mode_symbol.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	mode_symbol.custom_minimum_size = Vector2(26, 26)
+	mode_symbol.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mode_symbol.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mode_symbol.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mode_symbol.hide()
+	center.add_child(mode_symbol)
+	center.move_child(mode_symbol, 1)
 	var chooser := HBoxContainer.new()
 	chooser.name = "WelcomeModeChooser"
 	chooser.add_theme_constant_override(&"separation", 0)
@@ -369,9 +379,12 @@ func _inline_folder(chat: Dictionary) -> String:
 func _sync_inline_folder_button() -> void:
 	if chats == null or not _uses_violet_desktop():
 		return
-	var actions := find_child("TrenvoqComposerLeftActions", true, false) as HBoxContainer
+	var input_row := find_child("InputRow", true, false) as HBoxContainer
 	var more := find_child("ComposerMore", true, false) as MenuButton
-	if actions == null or more == null:
+	if input_row == null or more == null:
+		return
+	var composer := input_row.get_parent() as VBoxContainer
+	if composer == null:
 		return
 	var chat := chats.get_active_chat()
 	var is_work := _inline_work_selected(chat)
@@ -389,43 +402,35 @@ func _sync_inline_folder_button() -> void:
 		popup.set_item_icon_max_width(popup.get_item_index(WORK_FOLDER_MENU_ID), 17)
 	elif not is_work and item >= 0:
 		popup.remove_item(item)
-	var chip := actions.get_node_or_null("WorkFolderChip") as PanelContainer
+	var chip := composer.get_node_or_null("WorkFolderChip") as PanelContainer
 	if chip == null:
 		chip = PanelContainer.new()
 		chip.name = "WorkFolderChip"
-		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var frame := StyleBoxFlat.new()
-		frame.bg_color = Color("#261438")
-		frame.set_corner_radius_all(10)
-		frame.set_content_margin_all(2.0)
-		chip.add_theme_stylebox_override(&"panel", frame)
-		actions.add_child(chip)
+		chip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		var inset := StyleBoxEmpty.new()
+		inset.content_margin_left = 8.0
+		chip.add_theme_stylebox_override(&"panel", inset)
+		composer.add_child(chip)
+		composer.move_child(chip, input_row.get_index() + 1)
 		var row := HBoxContainer.new()
 		row.name = "Parts"
-		row.add_theme_constant_override(&"separation", 2)
+		row.add_theme_constant_override(&"separation", 1)
 		chip.add_child(row)
 		var pick := Button.new()
 		pick.name = "WorkFolderPicker"
-		pick.flat = true
-		pick.icon = OPEN_FOLDER_ICON
-		pick.add_theme_constant_override(&"icon_max_width", 13)
-		pick.add_theme_font_size_override(&"font_size", 12)
+		pick.icon = preload("res://assets/ui/trenvoq_kit/icon_work_folder_bright.svg")
+		pick.add_theme_constant_override(&"icon_max_width", 14)
+		pick.add_theme_constant_override(&"h_separation", 4)
 		pick.clip_text = true
 		pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		pick.custom_minimum_size = Vector2(100, 24)
-		for state: StringName in [&"normal", &"hover", &"pressed"]:
-			var skin := StyleBoxFlat.new()
-			skin.bg_color = Color.TRANSPARENT if state == &"normal" else Color("#412059")
-			skin.set_corner_radius_all(7)
-			skin.set_content_margin_all(3.0)
-			pick.add_theme_stylebox_override(state, skin)
+		_style_inline_work_folder_action(pick)
 		pick.pressed.connect(_pick_inline_work_folder)
 		row.add_child(pick)
 		var remove := Button.new()
 		remove.name = "UnlinkFolder"
 		remove.text = "×"
-		remove.flat = true
-		remove.custom_minimum_size = Vector2(21, 24)
+		remove.custom_minimum_size = Vector2(22, 24)
+		_style_inline_work_folder_action(remove)
 		remove.tooltip_text = "Отвязать папку от чата. Файлы останутся на диске."
 		remove.accessibility_name = "Отвязать папку"
 		remove.pressed.connect(func():
@@ -437,9 +442,30 @@ func _sync_inline_folder_button() -> void:
 		row.add_child(remove)
 	var pick := chip.get_node("Parts/WorkFolderPicker") as Button
 	pick.text = folder.get_file()
+	var label_width := pick.get_theme_font(&"font").get_string_size(pick.text,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, pick.get_theme_font_size(&"font_size")).x
+	pick.custom_minimum_size = Vector2(clampf(ceilf(label_width) + 18.0, 24.0, 144.0), 24.0)
 	pick.accessibility_name = "Рабочая папка: " + pick.text
 	pick.tooltip_text = folder
 	chip.visible = is_work and not folder.is_empty()
+
+func _style_inline_work_folder_action(button: Button) -> void:
+	button.flat = true
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.focus_mode = Control.FOCUS_ALL
+	button.add_theme_font_size_override(&"font_size", 12)
+	for state: StringName in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	var focus := StyleBoxFlat.new()
+	focus.draw_center = false
+	focus.border_color = Color("#d0a6fb")
+	focus.border_width_bottom = 1
+	focus.set_content_margin_all(0.0)
+	button.add_theme_stylebox_override(&"focus", focus)
+	button.add_theme_color_override(&"font_color", Color("#e8d9f6"))
+	button.add_theme_color_override(&"font_hover_color", Color.WHITE)
+	button.add_theme_color_override(&"font_focus_color", Color.WHITE)
+	button.add_theme_color_override(&"font_pressed_color", Color("#d7b4ff"))
 
 func _pick_inline_work_folder() -> void:
 	if request_busy:
@@ -729,6 +755,13 @@ func _sync_empty_desktop_composer() -> void:
 	var modes := panel.get_node_or_null("WelcomeModeCapsule") as Control
 	if modes != null:
 		modes.visible = empty
+	var mode_symbol := panel.get_node_or_null("CurrentModeSymbol") as TextureRect
+	if mode_symbol != null:
+		mode_symbol.visible = not empty
+		if not empty:
+			var is_work := _inline_work_selected(chats.get_active_chat())
+			mode_symbol.texture = preload("res://assets/ui/capsule/work-symbol.png") if is_work else preload("res://assets/ui/capsule/chat-symbol.png")
+			mode_symbol.accessibility_name = "Работа" if is_work else "Чат"
 	var surface := composer.find_child("ComposerPanel", true, false) as PanelContainer
 	if surface != null:
 		if not surface.has_meta(&"dock_panel_style"):

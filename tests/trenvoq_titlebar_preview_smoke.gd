@@ -240,6 +240,19 @@ func _run() -> void:
 	main.call("_set_inline_work_folder", empty_chat, folder)
 	if not _check(folder_picker.is_visible_in_tree() and folder_picker.text == folder.get_file(), "Chip must display the actual folder name"):
 		return
+	await process_frame
+	await process_frame
+	var folder_strip := main.find_child("WorkFolderChip", true, false) as PanelContainer
+	var folder_field := main.find_child("TrenvoqComposerField", true, false) as Control
+	var unlink_button := main.find_child("UnlinkFolder", true, false) as Button
+	if not _check(folder_strip.get_global_rect().position.y >= folder_field.get_global_rect().end.y
+		and not folder_field.is_ancestor_of(folder_strip)
+		and folder_strip.get_theme_stylebox(&"panel") is StyleBoxEmpty
+		and folder_picker.icon.resource_path.ends_with("icon_work_folder_bright.svg")
+		and unlink_button.get_global_rect().position.x - folder_picker.get_global_rect().end.x <= 2.0
+		and unlink_button.size.x >= 22.0 and unlink_button.size.y >= 24.0,
+		"Selected folder must sit below the field in a transparent strip with a clear icon and usable nearby unlink"):
+		return
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		draft.clear()
 		await process_frame
@@ -274,6 +287,12 @@ func _run() -> void:
 		and FileAccess.file_exists(str(inline_rows[1].get("metadata", {}).get("work_file", "")))
 		and not stored.is_empty() and stored[0].get("status") == AuroraWorkStore.STATE_COMPLETED,
 		"Actual Send in Work mode must save the task and write its result in the originating chat and selected folder"):
+		return
+	var mode_symbol := main.find_child("CurrentModeSymbol", true, false) as TextureRect
+	var mode_capsule := main.find_child("WelcomeModeCapsule", true, false) as Control
+	if not _check(mode_symbol.is_visible_in_tree() and mode_symbol.texture.resource_path.ends_with("work-symbol.png")
+		and not mode_capsule.is_visible_in_tree(),
+		"Started Work dialogue must show only its mode symbol rather than the selector"):
 		return
 	var rendered_result := false
 	for label in main.find_children("MessageContent", "RichTextLabel", true, false):
