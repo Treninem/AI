@@ -69,13 +69,23 @@ func _capture() -> void:
 		var add := main.find_child("ComposerMore", true, false) as Control
 		var mic := main.find_child("VoiceMicButton", true, false) as Control
 		passed = _require(composer_frame != null and add != null and mic != null
-			and attach.get_global_rect().end.x <= composer_frame.get_global_rect().position.x + 1.0
+			and composer_frame.is_ancestor_of(attach) and attach.get_global_rect().position.x > composer_frame.get_global_rect().position.x
+			and attach.get_global_rect().end.x <= add.get_global_rect().position.x + 1.0
 			and composer_frame.is_ancestor_of(add) and add.get_global_rect().end.x <= entry.get_global_rect().position.x + 1.0
 			and composer_frame.is_ancestor_of(mic) and entry.get_global_rect().end.x <= mic.get_global_rect().position.x + 1.0
 			and composer_frame.is_ancestor_of(send) and mic.get_global_rect().end.x <= send.get_global_rect().position.x + 1.0
 			and send.get_global_rect().end.x <= composer_frame.get_global_rect().end.x
 			and settings.get_global_rect().end.y >= target.y - 36,
 			"Composer controls are out of order or the settings gear is not pinned to the bottom") and passed
+		var sidebar_search := main.find_child("TrenvoqSidebarSearch", true, false) as Control
+		var sidebar_account := main.find_child("TrenvoqSidebarAccount", true, false) as Control
+		var chat_choice := main.find_child("ChatSelectButton", true, false) as Button
+		var chat_row := chat_choice.get_parent() as HBoxContainer
+		passed = _require(absf(sidebar_search.get_global_rect().end.x - sidebar_account.get_global_rect().end.x) <= 1.0
+			and absf(chat_row.get_global_rect().end.x - sidebar_search.get_global_rect().end.x) <= 1.0
+			and chat_choice.size.x >= chat_row.size.x - 42.0 and chat_choice.size.y <= 22.0
+			and chat_choice.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS,
+			"History must be a full-width, compact single-line row") and passed
 		var cards := main.find_children("MessageCard", "PanelContainer", true, false)
 		passed = _require(cards.size() == 3, "Could not find the chat bubbles to measure") and passed
 		if cards.size() == 3:

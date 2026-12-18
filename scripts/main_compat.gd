@@ -292,14 +292,11 @@ func _refresh_chat_list(query: String = "") -> void:
 		var remove := row.get_node_or_null("ChatDeleteButton") as Button
 		if choice == null or rename == null or remove == null:
 			continue
-		choice.custom_minimum_size.y = 31
+		choice.custom_minimum_size.y = 19
 		choice.add_theme_font_size_override(&"font_size", 13)
-		choice.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		DesktopLayout.style_compact_label(choice, str(row.get_meta(&"chat_id", "")) == chats.active_chat_id)
-		var fit_title := func():
-			DesktopLayout.fit_sidebar_label(choice, maxf(55.0, row.size.x - 34.0))
-		row.resized.connect(fit_title)
-		fit_title.call()
 		rename.hide()
 		remove.hide()
 		var menu := MenuButton.new()
@@ -307,7 +304,10 @@ func _refresh_chat_list(query: String = "") -> void:
 		menu.text = "…"
 		menu.accessibility_name = "Действия с чатом: " + choice.text
 		menu.tooltip_text = "Действия с чатом"
-		menu.custom_minimum_size = Vector2(30, 30)
+		menu.custom_minimum_size = Vector2(36, 19)
+		menu.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		menu.add_theme_font_size_override(&"font_size", 13)
+		DesktopLayout.style_compact_label(menu)
 		menu.flat = true
 		menu.get_popup().add_item("Переименовать", 1)
 		var chat_id := str(row.get_meta(&"chat_id", ""))

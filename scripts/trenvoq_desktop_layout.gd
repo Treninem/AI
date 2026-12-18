@@ -4,13 +4,13 @@ const WORDMARK: Texture2D = preload("res://assets/ui/trenvoq_desktop_wordmark.pn
 const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
 
-const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/composer_attachment.png")
+const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.svg")
 const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
 const COMPOSER_SINGLE_LINE := 32
 const COMPOSER_MAX_EXTRA_LINES := 5
 const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_chevron_down.svg")
 const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
-const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings.svg")
+const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_clean.svg")
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
 const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
 
@@ -131,7 +131,6 @@ static func _fit_sidebar_search(search: LineEdit) -> void:
 	var position := inner.get_index()
 	var shell := PanelContainer.new()
 	shell.name = "TrenvoqSidebarSearch"
-	shell.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var frame := (THEME.get_stylebox(&"input", SURFACE) as StyleBoxFlat).duplicate() as StyleBoxFlat
 	frame.set_corner_radius_all(11)
 	frame.set_border_width_all(0)
@@ -179,7 +178,6 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	account_row.add_theme_constant_override(&"separation", 4)
 	var account_shell := PanelContainer.new()
 	account_shell.name = "TrenvoqSidebarAccount"
-	account_shell.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var frame := (THEME.get_stylebox(&"input", SURFACE) as StyleBoxFlat).duplicate() as StyleBoxFlat
 	frame.set_corner_radius_all(11)
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
@@ -190,12 +188,9 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	account_shell.add_child(account_row)
 	account.flat = true
 	account_row.add_child(account)
-	account.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	account.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	style_compact_label(account)
-	var fit_account := func():
-		fit_sidebar_label(account, maxf(76.0, sidebar.size.x - 42.0), 51.0)
-	sidebar.resized.connect(fit_account)
-	fit_account.call()
+	account.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var account_menu := MenuButton.new()
 	account_menu.name = "DesktopAccountMenu"
 	account_menu.accessibility_name = "Меню профиля"
@@ -217,7 +212,6 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 			var display_name := str(profile.get("display_name", "")).strip_edges()
 			account.text = ("Аккаунт" if display_name.is_empty() else display_name)
 			account.tooltip_text = account.text + " · Память"
-			fit_account.call()
 		update.call(api.call("personal_state"))
 		api.connect("personal_session_changed", update)
 	apply_frameless_icon(gear, KIT_GEAR, Vector2(44, 44))
@@ -311,13 +305,6 @@ static func style_compact_label(button: Button, selected := false) -> void:
 		button.add_theme_stylebox_override(state, shape)
 
 
-static func fit_sidebar_label(button: Button, available: float, extra := 18.0) -> void:
-	var font := button.get_theme_font(&"font")
-	var font_size := button.get_theme_font_size(&"font_size")
-	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	button.custom_minimum_size.x = minf(available, ceilf(font.get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x) + extra)
-
-
 static func add_day_separator(list: VBoxContainer, message: Dictionary) -> void:
 	var date := str(message.get("time", "")).left(10)
 	var parts := date.split("-")
@@ -398,8 +385,9 @@ static func _fit_composer(main: Control) -> void:
 	entry.accessibility_name = "Текст сообщения"
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
 	entry.add_theme_font_size_override(&"font_size", 15)
-	apply_kit_button(attach, KIT_ATTACHMENT, Vector2(40, 40))
-	apply_frameless_icon(send, KIT_SEND, Vector2(44, 32), true)
+	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(39, 32))
+	attach.add_theme_constant_override(&"icon_max_width", 32)
+	apply_frameless_icon(send, KIT_SEND, Vector2(32, 32), true)
 	var send_glyph := AtlasTexture.new()
 	send_glyph.atlas = KIT_SEND
 	send_glyph.region = Rect2(13, 13, 38, 38)
@@ -413,10 +401,10 @@ static func _fit_composer(main: Control) -> void:
 	field_frame.size_flags_vertical = Control.SIZE_SHRINK_END
 	field_frame.add_theme_stylebox_override(&"panel", _composer_surface())
 	row.add_child(field_frame)
-	row.move_child(attach, 0)
 	var content := HBoxContainer.new()
 	content.add_theme_constant_override(&"separation", 6)
 	field_frame.add_child(content)
+	attach.reparent(content, false)
 	entry.reparent(content, false)
 	dock.reparent(content, false)
 	send.reparent(content, false)
@@ -459,7 +447,7 @@ static func _fit_composer(main: Control) -> void:
 				settings.call("show_settings", "tools")
 	)
 	content.add_child(plus)
-	content.move_child(plus, 0)
+	content.move_child(plus, 1)
 	var hint := main.find_child("ComposerHint", true, false) as Label
 	if hint != null:
 		entry.tooltip_text = hint.text
@@ -477,7 +465,7 @@ static func _composer_surface(focused := false) -> StyleBoxFlat:
 	box.shadow_color = Color(0.52, 0.12, 0.98, 0.30 if focused else 0.17)
 	box.shadow_size = 5
 	box.content_margin_left = 13.0
-	box.content_margin_right = 8.0
+	box.content_margin_right = 14.0
 	box.content_margin_top = 5.0
 	box.content_margin_bottom = 5.0
 	return box

@@ -10416,3 +10416,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Match the inner title bar to the outer top corners, align its content, and lift the unframed feedback pair by six pixels while keeping message alignment and hit areas intact.
 - Increase the violet desktop composer limit to six visible lines. Godot screenshots confirm growth upward at 2, 3, 4, 5 and 6 lines, with the lower edge fixed. Additional text scrolls in the field. No changes to the background, mobile layout or voice implementation.
+
+### 2026-12-18 — Full-width sidebar rows and frameless attachment
+
+- Restore desktop search, recent-chat and account widths; keep each chat title on a single compact line, with ellipsis for overflow and no added outline. Replace the asymmetric settings outline with a clean frameless gear.
+- Move the attachment button inside the composer before the plus, preserving its file-dialog action, and nudge only the microphone glyph to the right while keeping send centered at its prior position. No changes to the background, chat content, mobile layout or voice backend.

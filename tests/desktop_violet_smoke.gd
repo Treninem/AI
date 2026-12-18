@@ -59,12 +59,13 @@ func _run() -> void:
 	passed = _require(composer != null and not (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).draw_center
 		and field_frame is PanelContainer and field != null and field_frame.is_ancestor_of(field)
 		and (field_frame as PanelContainer).get_theme_stylebox(&"panel") is StyleBoxFlat
-		and attach != null and not field_frame.is_ancestor_of(attach)
+		and attach != null and field_frame.is_ancestor_of(attach)
 		and mic != null and field_frame.is_ancestor_of(mic)
 		and send != null and field_frame.is_ancestor_of(send)
 		and send.get_theme_stylebox(&"focus") is StyleBoxEmpty
-		and attach.get_global_rect().end.x <= field_frame.get_global_rect().position.x + 1.0
-		and attach.icon.resource_path.ends_with("composer_attachment.png")
+		and attach.get_global_rect().position.x > field_frame.get_global_rect().position.x
+		and attach.get_theme_stylebox(&"normal") is StyleBoxEmpty
+		and attach.icon.resource_path.ends_with("icon_attachment.svg")
 		and mic.icon.resource_path.ends_with("trenvoq_kit/icon_microphone.svg")
 		and mic.get_theme_stylebox(&"focus") is StyleBoxEmpty and field.placeholder_text.is_empty(),
 		"Composer must use the transparent background and independent owner icons") and passed
@@ -129,12 +130,14 @@ func _run() -> void:
 	passed = _require(sidebar_search != null and sidebar_account != null and sidebar_new != null
 		and absf(sidebar_search.get_global_rect().position.x - sidebar_new.get_global_rect().position.x) < 1.0
 		and absf(sidebar_account.get_global_rect().position.x - sidebar_new.get_global_rect().position.x) < 1.0
-		and sidebar_new.size.x < 140.0 and sidebar_search.size.x < 170.0 and sidebar_account.size.x < 160.0
+		and sidebar_new.size.x < 140.0
+		and absf(sidebar_search.get_global_rect().end.x - sidebar_account.get_global_rect().end.x) <= 1.0
+		and sidebar_search.size.x > 190.0 and sidebar_account.size.x > 190.0
 		and (sidebar_new as Button).get_theme_stylebox(&"normal").get_margin(SIDE_LEFT) == 9.0
 		and account_label != null and account_label.size.x >= account_text_width + 45.0
 		and account_menu.get_theme_stylebox(&"normal") is StyleBoxEmpty
 		and (gear as Button).get_theme_stylebox(&"normal") is StyleBoxEmpty,
-		"Sidebar controls must hug their labels and keep the same left guide") and passed
+		"Search and account must fill the sidebar; new chat stays compact") and passed
 	var message_list := main.find_child("MessageList", true, false) as Control
 	var day := main.find_child("TrenvoqDaySeparator", true, false) as Control
 	passed = _require(day != null and message_list != null and day.get_parent() == message_list,
