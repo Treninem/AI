@@ -79,9 +79,37 @@ func _run() -> void:
 	if not _check(logo.is_visible_in_tree(), "Reopening sidebar must restore its logo"):
 		return
 	var dir := OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR")
+	var chats := main.get("chats") as ChatStore
+	var new_chat := main.find_child("NewChatButton", true, false) as Button
+	var composer := main.find_child("ComposerMargin", true, false) as Control
+	if not _check(chats != null and new_chat != null and composer != null,
+		"Three-screen preview requires the live chat, New Chat action and existing composer"):
+		return
+	var initial_chat := chats.create_chat("Проверка интерфейса")
+	chats.add_message("user", "Что изменилось в интерфейсе?")
+	chats.add_message("assistant", "Верхняя строка стала компактнее, а фиолетовая волна теперь проходит через весь экран.")
+	main.call("_render_active_chat")
+	main.call("_refresh_chat_list")
+	await process_frame
+	await process_frame
+	if not _check(composer.get_global_rect().get_center().y > main.size.y * 0.75,
+		"Composer for an existing conversation must stay at the bottom"):
+		return
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-единая-верхняя-строка.png")) == OK, "Could not capture preview"):
+			return
+	new_chat.pressed.emit()
+	await process_frame
+	await process_frame
+	if not _check(chats.active_chat_id != initial_chat and composer.get_global_rect().get_center().y >= main.size.y * 0.40
+		and composer.get_global_rect().get_center().y <= main.size.y * 0.67,
+		"New Chat must center the same composer instead of leaving it at the bottom"):
+		return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-новый-чат-поле-по-центру.png")) == OK,
+			"Could not capture new empty chat"):
 			return
 	var file_button := row.get_node("DesktopFileMenu") as MenuButton
 	var edit_button := row.get_node("DesktopEditMenu") as MenuButton
@@ -130,6 +158,28 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	if not _check(not settings.popup.visible and not fade.visible and is_equal_approx(file_button.get_global_rect().position.x, menu_x), "Menu did not return to its chat position"):
+		return
+	var editor := main.get("input") as TextEdit
+	var send := main.find_child("SendButton", true, false) as Button
+	if not _check(editor != null and send != null, "The centered composer must use the live editor and send action"):
+		return
+	editor.text = "привет"
+	editor.text_changed.emit()
+	await process_frame
+	if not _check(composer.get_global_rect().get_center().y < main.size.y * 0.67 and editor.text == "привет",
+		"Typing a draft must leave the field in the centered welcome state"):
+		return
+	send.pressed.emit()
+	var sent_rows: Array = []
+	for attempt in range(24):
+		await process_frame
+		sent_rows = chats.get_active_chat().get("messages", [])
+		if sent_rows.size() >= 2:
+			break
+	await process_frame
+	if not _check(sent_rows.size() >= 2 and sent_rows[0].get("content", "") == "привет"
+		and main.get("input") == editor and composer.get_global_rect().get_center().y > main.size.y * 0.75,
+		"Sending through the live editor must preserve the editor and move it down once the conversation starts"):
 		return
 	root.size = Vector2i(890, 560)
 	await process_frame
