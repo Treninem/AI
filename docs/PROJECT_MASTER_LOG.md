@@ -10912,3 +10912,9 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - PROGRESS_COMPLETE: 80%
 - PROGRESS_REMAINING: 20%
 - NEXT: visual check on the installed Windows candidate and first benchmark batch; no Windows installation or benchmark completion implied.
+
+### ACTIVE — Настройки внутри окна и локальный поиск, 18 декабря 2026
+- Продолжение DOT-2026-12-18-SETTINGS-VERTICAL-NAV, base 9514a120218c9608f5b059a17d40ca49816c658c; intended bump D только после приёмки. Не изменять Android, программу обновления, версию или stable.
+- Встроить Settings в главное окно, облегчить навигацию, вернуть «Назад» без потери черновика. Поиск по реальным локальным надписям с первой буквы, без генерации и сети, перемещает к цели и коротко подсвечивает. Проверка Ollama показывает ход и понятный итог, не запускает модель и не скачивает её; выбор уже установленных совместимых моделей идёт отдельно.
+- Проверено локально Godot 4.8 headless: TRENVOQ_SETTINGS_EMBEDDED_PASS, TRENVOQ_SETTINGS_SEARCH_PASS, TRENVOQ_OLLAMA_STATUS_PASS; исходные teardown warnings не скрыты. Реальные указатель, Windows и визуальная приёмка ещё не подтверждены. CI забирает синтетические кадры Settings и найденной строки, не пользовательское видео и не личные данные.
+- Следом: визуально проверить оба CI кадра, навигацию и фокус на Windows, затем пройти все существующие пункты и проверить действие. Никаких новых функций под видом копирования референса.

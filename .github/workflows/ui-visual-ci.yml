@@ -115,6 +115,25 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Capture real embedded settings and local search
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/settings-search
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          export TRENVOQ_SETTINGS_CAPTURE_DIR="$PWD/artifacts/settings-search"
+          xvfb-run -a -s '-screen 0 1440x960x24' timeout 45s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/settings_search_smoke.gd
+
+      - name: Upload real embedded settings screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-settings-search-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/settings-search/*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Structural desktop and Android portrait UI gate
         shell: bash
         run: timeout 45s ./godot --headless --path . --script tests/desktop_ui_smoke.gd

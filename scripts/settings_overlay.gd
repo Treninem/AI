@@ -13,8 +13,26 @@ const GREEN := Color("64ff9d")
 const MUTED := Color("bfb2d3")
 const WHITE := Color("f3f6ff")
 const WARNING := Color("ffbd75")
+const DESKTOP_NAV_ICONS := {
+	"general": preload("res://assets/ui/trenvoq_kit/icon_settings_clean.svg"),
+	"voice": preload("res://assets/ui/trenvoq_kit/icon_microphone.svg"),
+	"files": preload("res://assets/ui/trenvoq_kit/icon_attachment.svg"),
+	"autonomy": preload("res://assets/ui/trenvoq_kit/sidebar_history.svg"),
+	"tools": preload("res://assets/ui/icon_computer.svg"),
+	"updates": preload("res://assets/ui/trenvoq_kit/sidebar_update_tray.svg"),
+	"developer": preload("res://assets/ui/trenvoq_kit/icon_settings.svg"),
+	"account": preload("res://assets/ui/trenvoq_kit/icon_profile_outline.svg"),
+}
 
 var popup: Window
+var _desktop_slide := 0.0
+var _desktop_transition: Tween
+var _settings_search: LineEdit
+var _settings_search_results: VBoxContainer
+var _settings_search_nav: VBoxContainer
+var _settings_search_flash: Panel
+var _settings_search_tween: Tween
+var _settings_search_epoch := 0
 var page_stack: TabContainer
 var nav_buttons: Array[Button] = []
 var nav_keys: Array[String] = []
@@ -33,6 +51,9 @@ var project_select: OptionButton
 func _ready() -> void:
 	_build_ui()
 	_bind_runtime_signals()
+	if not _is_mobile_layout():
+		get_viewport().size_changed.connect(_fit_popup)
+		popup.visibility_changed.connect(_desktop_visibility_changed)
 
 func _bind_runtime_signals() -> void:
 	var updater := _update_manager()
@@ -124,10 +145,12 @@ func show_settings(initial_page := "general") -> void:
 	if _is_mobile_layout():
 		popup.popup_centered()
 	else:
-		# A compact chat must not trap the larger Settings UI in its tiny viewport.
-		var desktop_dialog := preload("res://scripts/trenvoq_persistent_dialog.gd")
-		desktop_dialog.open(popup, get_window(), popup.size, Vector2i(720, 560),
-			OS.get_name() == "Windows" and not OS.has_feature("editor"))
+		if not get_window().gui_embed_subwindows:
+			push_error("Desktop Settings requires embedded subwindows")
+			return
+		popup.show()
+		popup.grab_focus()
+		_animate_desktop_settings(1.0)
 	# Health probes can involve a slow local Core or file runtime. Paint the
 	# window first and refresh its status without blocking the opening action.
 	call_deferred("_sync_status")
@@ -146,10 +169,51 @@ func _fit_popup() -> void:
 			maxi(500, int(viewport.y - 20.0))
 		)
 	else:
-		popup.size = Vector2i(
-			maxi(720, mini(1040, int(viewport.x - 48.0))),
-			maxi(560, mini(820, int(viewport.y - 48.0)))
-		)
+		var bounds := Rect2i(get_viewport().get_visible_rect())
+		popup.size = bounds.size.max(Vector2i.ONE)
+		popup.position = bounds.position + Vector2i(roundi((_desktop_slide - 1.0) * bounds.size.x), 0)
+		var nav_panel := popup.find_child("SettingsNavigationPanel", true, false) as Control
+		if nav_panel != null:
+			nav_panel.custom_minimum_size.x = 128.0 if bounds.size.x < 660 else 185.0
+
+
+func _set_desktop_slide(value: float) -> void:
+	_desktop_slide = value
+	_fit_popup()
+
+func _finish_desktop_settings(target: float) -> void:
+	_desktop_transition = null
+	_set_desktop_slide(target)
+	if target == 0.0:
+		popup.hide()
+
+func _animate_desktop_settings(target: float) -> void:
+	if _desktop_transition != null:
+		_desktop_transition.kill()
+		_desktop_transition = null
+	if is_equal_approx(_desktop_slide, target):
+		_finish_desktop_settings(target)
+		return
+	_desktop_transition = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_desktop_transition.tween_method(_set_desktop_slide, _desktop_slide, target, 0.18)
+	_desktop_transition.tween_callback(_finish_desktop_settings.bind(target))
+
+func _desktop_visibility_changed() -> void:
+	if popup.visible:
+		return
+	_settings_search_epoch += 1
+	_clear_settings_search_flash()
+	if _desktop_transition != null:
+		_desktop_transition.kill()
+		_desktop_transition = null
+	_desktop_slide = 0.0
+
+func _close_settings() -> void:
+	if _is_mobile_layout():
+		popup.hide()
+	else:
+		_animate_desktop_settings(0.0)
+
 
 func _style(fill: Color, border := BORDER, radius := 14) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -182,13 +246,12 @@ func _build_ui() -> void:
 		(popup as PopupPanel).add_theme_stylebox_override("panel", _panel_style())
 	else:
 		popup.title = "Настройки %s" % Brand.DISPLAY_NAME
-		popup.force_native = OS.get_name() == "Windows" and not OS.has_feature("editor")
-		# The app draws its own complete header. Removing duplicated native chrome
-		# avoids the empty white strip seen on Windows while retaining a real window.
+		popup.force_native = false
+		popup.wrap_controls = false
 		popup.borderless = true
 		popup.transient = false
 		popup.exclusive = false
-		popup.close_requested.connect(popup.hide)
+		popup.close_requested.connect(_close_settings)
 		popup.window_input.connect(_on_settings_window_input)
 	layer.add_child(popup)
 	if not popup is PopupPanel:
@@ -196,7 +259,10 @@ func _build_ui() -> void:
 		background.name = "SettingsWindowBackground"
 		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		background.add_theme_stylebox_override("panel", _panel_style())
+		var screen_style := _panel_style()
+		screen_style.set_corner_radius_all(0)
+		screen_style.shadow_size = 0
+		background.add_theme_stylebox_override("panel", screen_style)
 		popup.add_child(background)
 
 	var legacy_sink := VBoxContainer.new()
@@ -240,12 +306,14 @@ func _build_ui() -> void:
 
 	var done := Button.new()
 	done.name = "SettingsDoneButton"
-	done.text = "Готово"
+	done.text = "Готово" if _is_mobile_layout() else "← Назад"
 	done.custom_minimum_size = Vector2(96, 42)
-	done.pressed.connect(func(): popup.hide())
+	done.pressed.connect(_close_settings)
 	done.add_theme_stylebox_override("normal", _style(Color(0.11, 0.075, 0.18, 0.98), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.72), 12))
 	done.add_theme_stylebox_override("hover", _style(Color(0.17, 0.10, 0.28, 1.0), Color(CYAN.r, CYAN.g, CYAN.b, 0.86), 12))
 	header.add_child(done)
+	if not _is_mobile_layout():
+		header.move_child(done, 0)
 
 	if _is_mobile_layout():
 		_build_mobile_navigation(root)
@@ -273,7 +341,7 @@ func _on_settings_window_input(event: InputEvent) -> void:
 	if project_picker != null and project_picker.visible:
 		return
 	popup.set_input_as_handled()
-	popup.hide()
+	_close_settings()
 
 func _build_desktop_navigation(root: VBoxContainer) -> void:
 	var body := HBoxContainer.new()
@@ -291,10 +359,34 @@ func _build_desktop_navigation(root: VBoxContainer) -> void:
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
 		nav_margin.add_theme_constant_override(side, 10)
 	nav_panel.add_child(nav_margin)
+	var nav_column := VBoxContainer.new()
+	nav_column.add_theme_constant_override("separation", 6)
+	nav_margin.add_child(nav_column)
+	_settings_search = LineEdit.new()
+	_settings_search.name = "SettingsSearch"
+	_settings_search.placeholder_text = "Поиск настроек"
+	_settings_search.right_icon = preload("res://assets/ui/icon_search.svg")
+	_settings_search.clear_button_enabled = true
+	_settings_search.custom_minimum_size.y = 25
+	_settings_search.add_theme_font_size_override(&"font_size", 12)
+	_settings_search.text_changed.connect(_refresh_settings_search)
+	nav_column.add_child(_settings_search)
+	var navigation_scroll := ScrollContainer.new()
+	navigation_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	navigation_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nav_column.add_child(navigation_scroll)
+	var nav_content := VBoxContainer.new()
+	nav_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	navigation_scroll.add_child(nav_content)
 	var nav := VBoxContainer.new()
 	nav.name = "SettingsNavigation"
-	nav.add_theme_constant_override("separation", 6)
-	nav_margin.add_child(nav)
+	nav.add_theme_constant_override("separation", 3)
+	nav_content.add_child(nav)
+	_settings_search_nav = nav
+	_settings_search_results = VBoxContainer.new()
+	_settings_search_results.name = "SettingsSearchResults"
+	_settings_search_results.hide()
+	nav_content.add_child(_settings_search_results)
 	_build_nav_buttons(nav)
 
 	page_stack = TabContainer.new()
@@ -348,7 +440,14 @@ func _add_nav_button(parent: Container, key: String, text: String) -> void:
 	button.name = "SettingsNav_" + key
 	button.text = text
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.custom_minimum_size = Vector2(0, 40)
+	button.custom_minimum_size = Vector2(0, 31)
+	button.icon = DESKTOP_NAV_ICONS.get(key)
+	button.expand_icon = true
+	button.add_theme_constant_override(&"icon_max_width", 14)
+	button.add_theme_constant_override(&"h_separation", 7)
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.tooltip_text = text
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.pressed.connect(func(): _select_page(key))
 	parent.add_child(button)
@@ -369,9 +468,11 @@ func _style_nav_button(button: Button, selected: bool) -> void:
 	button.add_theme_font_size_override("font_size", 14)
 
 func _desktop_nav_style(fill: Color, border: Color) -> StyleBoxFlat:
-	var style := _style(fill, border, 11)
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
+	var style := _style(fill, border, 7)
+	style.content_margin_left = 7
+	style.content_margin_right = 4
+	style.content_margin_top = 3
+	style.content_margin_bottom = 3
 	return style
 
 func _build_pages() -> void:
@@ -432,6 +533,103 @@ func _page(key: String, title_text: String, subtitle_text: String) -> VBoxContai
 	box.add_child(subtitle)
 	return box
 
+static func _settings_search_normalize(value: String) -> String:
+	return value.strip_edges().to_lower().replace("ё", "е").replace("оллама", "ollama")
+
+func _refresh_settings_search(query_text: String) -> void:
+	var query := _settings_search_normalize(query_text)
+	_settings_search_epoch += 1
+	for previous in _settings_search_results.get_children():
+		_settings_search_results.remove_child(previous)
+		previous.queue_free()
+	_settings_search_results.visible = not query.is_empty()
+	_settings_search_nav.visible = query.is_empty()
+	if query.is_empty() or page_stack == null:
+		return
+	var hits := 0
+	for key in nav_indices:
+		var scroller := page_stack.get_child(int(nav_indices[key])) as ScrollContainer
+		if scroller == null:
+			continue
+		for node in scroller.find_children("*", "Control", true, false):
+			var control := node as Control
+			if not _settings_search_indexable(control, scroller):
+				continue
+			var caption := str(control.get_meta(&"settings_search_caption", ""))
+			if caption.is_empty() and control is Button and not control is OptionButton and not control is MenuButton:
+				caption = (control as Button).text
+			var title := _settings_search_normalize(caption)
+			if title.is_empty() or not query in title:
+				continue
+			hits += 1
+			var result := Button.new()
+			result.name = "SettingsSearchResult"
+			result.text = caption
+			result.tooltip_text = caption
+			result.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			result.clip_text = true
+			result.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			result.custom_minimum_size.y = 28
+			_style_nav_button(result, false)
+			result.pressed.connect(_open_settings_search_hit.bind(str(key), scroller, control))
+			_settings_search_results.add_child(result)
+	if hits == 0:
+		var empty := Label.new()
+		empty.text = "Ничего не найдено"
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty.add_theme_color_override(&"font_color", MUTED)
+		_settings_search_results.add_child(empty)
+
+func _settings_search_indexable(target: Control, scroller: ScrollContainer) -> bool:
+	var ancestor: Node = target
+	while ancestor != null and ancestor != scroller:
+		if ancestor is Control and not (ancestor as Control).visible:
+			return false
+		ancestor = ancestor.get_parent()
+	return ancestor == scroller
+
+func _open_settings_search_hit(key: String, scroller: ScrollContainer, target: Control) -> void:
+	_settings_search_epoch += 1
+	var epoch := _settings_search_epoch
+	_select_page(key)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not popup.visible or epoch != _settings_search_epoch or not is_instance_valid(target) or not target.is_visible_in_tree():
+		return
+	var offset := roundi(target.get_global_rect().position.y - scroller.get_global_rect().position.y)
+	scroller.scroll_vertical = maxi(0, scroller.scroll_vertical + offset - 12)
+	await get_tree().process_frame
+	if not popup.visible or epoch != _settings_search_epoch or not is_instance_valid(target) or not target.is_visible_in_tree():
+		return
+	_flash_settings_search_hit(target)
+
+func _flash_settings_search_hit(target: Control) -> void:
+	_clear_settings_search_flash()
+	var marker := Panel.new()
+	marker.name = "SettingsSearchHighlight"
+	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	marker.z_index = 5
+	var outline := StyleBoxFlat.new()
+	outline.draw_center = false
+	outline.set_border_width_all(2)
+	outline.set_corner_radius_all(9)
+	outline.border_color = Color("#d59fff")
+	marker.add_theme_stylebox_override(&"panel", outline)
+	target.add_child(marker)
+	marker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settings_search_flash = marker
+	_settings_search_tween = create_tween()
+	_settings_search_tween.tween_property(marker, "modulate:a", 0.0, 0.85)
+	_settings_search_tween.tween_callback(_clear_settings_search_flash)
+
+func _clear_settings_search_flash() -> void:
+	if _settings_search_tween != null:
+		_settings_search_tween.kill()
+		_settings_search_tween = null
+	if is_instance_valid(_settings_search_flash):
+		_settings_search_flash.queue_free()
+	_settings_search_flash = null
+
 func _select_page(key: String) -> void:
 	if page_stack == null or not nav_indices.has(key):
 		return
@@ -447,6 +645,7 @@ func _select_page(key: String) -> void:
 func _add_card(parent: VBoxContainer, title_text: String, subtitle_text := "") -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.set_meta(&"settings_search_caption", title_text)
 	panel.add_theme_stylebox_override("panel", _style(SURFACE, Color(0.25, 0.30, 0.43, 0.54), 16) if _is_mobile_layout() else _style(Color("#180f27"), Color("#4e3567"), 14))
 	parent.add_child(panel)
 	var margin := MarginContainer.new()
@@ -915,7 +1114,7 @@ func _add_optional_ollama_card(page: VBoxContainer) -> void:
 		card.add_child(unavailable)
 		return
 	var current_model := Label.new()
-	current_model.text = "Ожидаемая модель: %s" % ai.compatibility_model
+	current_model.text = "Модель для отдельных запросов: %s" % ai.compatibility_model
 	card.add_child(current_model)
 	var switch := CheckButton.new()
 	switch.name = "SettingsOptionalOllama"
@@ -925,39 +1124,48 @@ func _add_optional_ollama_card(page: VBoxContainer) -> void:
 	switch.disabled = light
 	if light:
 		switch.set_pressed_no_signal(false)
-		switch.tooltip_text = "В режиме малой памяти используется только встроенное ядро."
+		switch.tooltip_text = "В режиме малой памяти используется только встроенный ИИ."
 	card.add_child(switch)
 	var state := Label.new()
+	state.name = "SettingsOptionalOllamaStatus"
 	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	state.text = "Режим экономии памяти: встроенное ядро работает без Ollama." if light else ("Разрешено. Проверьте установку перед запросом." if switch.button_pressed else "Выключено.")
+	state.text = "Отдельные запросы выключены в режиме малой памяти. Проверка ничего не скачивает." if light else "Проверка покажет, запущена ли Ollama и есть ли нужная модель."
 	card.add_child(state)
 	var check := Button.new()
 	check.name = "SettingsCheckOptionalOllama"
 	check.text = "Проверить локальную модель"
-	check.disabled = not switch.button_pressed or light
 	card.add_child(check)
 	switch.toggled.connect(func(enabled: bool) -> void:
 		ai.set_ollama_fallback(enabled)
-		check.disabled = not enabled
-		state.text = "Разрешено. Проверьте установку перед запросом." if enabled else "Выключено."
 	)
 	check.pressed.connect(func() -> void:
+		if check.disabled:
+			return
 		check.disabled = true
+		state.text = "Проверяю локальную Ollama…"
 		var result := await ai.ollama_status()
 		if not is_instance_valid(check):
 			return
-		check.disabled = not switch.button_pressed
-		if not switch.button_pressed:
-			state.text = "Выключено."
-		elif bool(result.get("ok", false)):
-			state.text = "Модель найдена в локальной Ollama. Проверка не выполняла генерацию."
-		elif bool(result.get("model_installed", false)):
-			state.text = "Тег найден, но размер или контрольная сумма модели не прошли проверку."
-		elif bool(result.get("server", false)):
-			state.text = "Локальная Ollama ответила, но ожидаемая модель не найдена."
-		else:
-			state.text = "Подтверждённая локальная Ollama недоступна. Встроенный ИИ не зависит от неё."
+		check.disabled = false
+		state.text = _optional_ollama_status_text(result, ai.compatibility_model)
 	)
+
+static func _optional_ollama_status_text(result: Dictionary, model_name: String) -> String:
+	if bool(result.get("ok", false)):
+		return "Модель %s найдена и проверена." % model_name
+	if bool(result.get("model_installed", false)):
+		return "Модель %s найдена, но не прошла проверку размера или целостности." % model_name
+	if bool(result.get("circuit_open", false)):
+		return "Ollama временно недоступна после ошибки. Попробуйте чуть позже."
+	if str(result.get("error", "")) == "optional_ollama_requires_loopback":
+		return "Проверьте адрес Ollama: он должен указывать на этот компьютер."
+	if bool(result.get("server", false)):
+		if str(result.get("error", "")) != "Configured optional Ollama model is not installed":
+			return "Не удалось прочитать список моделей Ollama."
+		return "Ollama работает, но модель %s не установлена." % model_name
+	if int(result.get("http", 0)) > 0:
+		return "Ollama ответила ошибкой. Не удалось проверить модель."
+	return "Не удалось подключиться к Ollama. Встроенный ИИ работает отдельно."
 
 func _build_developer_page(page: VBoxContainer) -> void:
 	# The test build intentionally shows this tab. A hidden tab or chat
