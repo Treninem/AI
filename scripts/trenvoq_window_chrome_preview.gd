@@ -208,8 +208,9 @@ static func _style_preview_account(main: Control) -> void:
 	label.custom_minimum_size.y = 24.0
 	arrow.custom_minimum_size.y = 24.0
 	label.icon = preload("res://assets/ui/caption/account-owner-clear.png")
-	label.add_theme_constant_override(&"icon_max_width", 16)
-	label.add_theme_constant_override(&"h_separation", label.get_theme_constant(&"h_separation") + 6)
+	label.add_theme_font_size_override(&"font_size", label.get_theme_font_size(&"font_size") + 1)
+	label.add_theme_constant_override(&"icon_max_width", 19)
+	label.add_theme_constant_override(&"h_separation", label.get_theme_constant(&"h_separation") + 3)
 	row.add_theme_constant_override(&"separation", 1)
 	label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	arrow.icon = preload("res://assets/ui/caption/account-up.svg")
