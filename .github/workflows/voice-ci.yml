@@ -34,6 +34,7 @@ on:
       - 'tests/test_extended_formats.py'
       - 'tests/test_project_index.py'
       - 'tests/voice_smoke.gd'
+      - 'tests/chat_typed_reply_silent_smoke.gd'
       - 'tests/voice_idle_supervisor_smoke.py'
       - 'tests/voice_idle_settings_smoke.gd'
       - 'tests/voice_overlay_consent_smoke.gd'
@@ -102,6 +103,7 @@ on:
       - 'tests/test_extended_formats.py'
       - 'tests/test_project_index.py'
       - 'tests/voice_smoke.gd'
+      - 'tests/chat_typed_reply_silent_smoke.gd'
       - 'tests/voice_idle_supervisor_smoke.py'
       - 'tests/voice_idle_settings_smoke.gd'
       - 'tests/voice_overlay_consent_smoke.gd'
@@ -239,6 +241,8 @@ jobs:
         run: XDG_DATA_HOME="$(mktemp -d)" timeout 40s ./godot --headless --path . --script tests/voice_idle_settings_smoke.gd
       - name: Check voice input ownership before chat persistence
         run: XDG_DATA_HOME="$(mktemp -d)" timeout 40s ./godot --headless --path . --script tests/voice_overlay_consent_smoke.gd
+      - name: Verify typed replies do not start speech
+        run: XDG_DATA_HOME="$(mktemp -d)" timeout 35s ./godot --headless --path . --script tests/chat_typed_reply_silent_smoke.gd
       - name: Run explicit self-reliance local-only isolation smoke test
         run: timeout 30s ./godot --headless --path . --script tests/self_reliance_smoke.gd
       - name: Run full offline autonomy chat memory planning and local-tool smoke test

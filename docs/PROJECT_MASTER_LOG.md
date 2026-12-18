@@ -10784,3 +10784,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: verify rendered Windows icon art and packaged screenshot.
 - BLOCKERS: none in source; delivered 1.5.0.3 does not include this patch.
 - NEXT: screenshot with original and new action row at the same scale and verify on next numbered candidate.
+
+### ACTIVE CLAIM — DOT-2026-12-18-TEXT-REPLIES-SILENT
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING voice resource/owner feedback
+- ROADMAP_SECTION: voice and local idle resources
+- ADR_REFS: ADR-0001
+- STARTING_HEAD: 7bb0da51738d1cc644168d7de1d16ae2d781d092
+- INTENDED_BUMP: D after acceptance
+- OWNED_PATHS: scripts/main.gd ordinary reply completion, tests/chat_typed_reply_silent_smoke.gd and its single voice CI hook
+- DEPENDENCIES: existing voice origin and live session checks
+- NON_BLOCKERS: no microphone mode change in this slice; per-message read-aloud, cold-start session opening and lifetime protection remain separate.
+- ACCEPTANCE_GATES: typing a message persists the normal answer but does not enqueue TTS or wake the sidecar even if previous preference allows automatic speech.
+- Reproduced on exact prior state through the actual Main scene: typing «Привет» stored the answer and enqueued speech with the previous auto-speak setting enabled. Paused the real queue during the probe to prevent audio. Candidate no longer enqueues speech for typed or one-shot dictation answers; explicit live-origin replies still require an active voice overlay. New case is wired into voice CI. No claim about unconditional boot silence for old settings, the read-aloud button, or a stale live session.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- DONE: baseline detection and Godot 4.8 headless candidate passed, answer persisted, zero TTS enqueue, sidecar not requested. Fresh disposable test profile.
+- REMAINING: exact pinned runner, native Windows with actual audio, separate cold voice lifecycle and manual playback controls.
+- BLOCKERS: none for source correction.
+- NEXT: deliver copy/feedback/read-aloud row and phase startup/session fixes; never treat silence in the test as a measured RAM result.

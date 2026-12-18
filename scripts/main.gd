@@ -1168,7 +1168,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	var voice_overlay := get_node_or_null("VoiceOverlay")
 	var live_still_active := (voice_overlay != null and voice_overlay.has_method("is_live_voice_active")
 		and bool(voice_overlay.call("is_live_voice_active")))
-	if not core_failed and (voice_origin != "voice_live" or live_still_active):
+	if not core_failed and voice_origin == "voice_live" and live_still_active:
 		AuroraVoice.say(answer)
 	request_busy = false
 
