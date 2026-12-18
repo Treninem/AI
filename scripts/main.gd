@@ -41,6 +41,8 @@ var rename_target_id := ""
 var security_review_dialog: ConfirmationDialog
 var security_scope_view: TextEdit
 var feedback_dialog: ConfirmationDialog
+var feedback_review_text: Label
+var feedback_owner_correction: LineEdit
 var feedback_review_busy := false
 var pending_feedback_context: Dictionary = {}
 var pending_feedback_analysis: Dictionary = {}
@@ -530,6 +532,29 @@ func _build_ui() -> void:
 	feedback_dialog.confirmed.connect(_confirm_feedback_learning)
 	feedback_dialog.canceled.connect(_decline_feedback_learning)
 	add_child(feedback_dialog)
+	var feedback_content := VBoxContainer.new()
+	feedback_content.add_theme_constant_override(&"separation", 10)
+	feedback_dialog.add_child(feedback_content)
+	var feedback_scroll := ScrollContainer.new()
+	feedback_scroll.custom_minimum_size.y = 112
+	feedback_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	feedback_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	feedback_content.add_child(feedback_scroll)
+	feedback_review_text = Label.new()
+	feedback_review_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	feedback_review_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feedback_scroll.add_child(feedback_review_text)
+	var correction_hint := Label.new()
+	correction_hint.text = "Что не так? Уточнение заменит предложенный личный опыт."
+	correction_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	feedback_content.add_child(correction_hint)
+	feedback_owner_correction = LineEdit.new()
+	feedback_owner_correction.name = "FeedbackOwnerCorrection"
+	feedback_owner_correction.placeholder_text = "Уточнить, что неверно (необязательно)"
+	feedback_owner_correction.accessibility_name = "Что не так в разборе?"
+	feedback_owner_correction.max_length = 500
+	_apply_input_style(feedback_owner_correction)
+	feedback_content.add_child(feedback_owner_correction)
 
 	security_review_dialog = ConfirmationDialog.new()
 	security_review_dialog.name = "SecurityOwnerReviewDialog"
@@ -915,12 +940,17 @@ func _on_message_feedback(message_id: String, requested_score: int) -> void:
 	pending_feedback_analysis = analysis
 	pending_feedback_score = score
 	_force_chat_rerender()
-	feedback_dialog.dialog_text = "%s\n\nНаблюдение: %s\n\nПредлагаемый личный опыт: %s\n\nНичего не будет сохранено в опыт или обучение без вашего подтверждения." % [
+	_show_pending_feedback_review()
+
+func _show_pending_feedback_review() -> void:
+	feedback_owner_correction.clear()
+	var analysis := pending_feedback_analysis
+	feedback_review_text.text = "%s\n\nНаблюдение: %s\n\nПредлагаемый личный опыт: %s\n\nНичего не будет сохранено в опыт или обучение без вашего подтверждения." % [
 		str(analysis.get("summary", "Разбор готов")),
 		str(analysis.get("observed", "")),
 		str(analysis.get("proposed_lesson", ""))
 	]
-	feedback_dialog.popup_centered(Vector2i(620, 420))
+	feedback_dialog.popup_centered(Vector2i(540, 340))
 
 func _confirm_feedback_learning() -> void:
 	if pending_feedback_context.is_empty() or pending_feedback_analysis.is_empty():
@@ -934,6 +964,12 @@ func _confirm_feedback_learning() -> void:
 		_force_chat_rerender()
 		_set_status("Core пометил предложение как небезопасное — личный опыт не изменён", false, true)
 		return
+	var accepted_analysis := pending_feedback_analysis.duplicate(true)
+	var correction := feedback_owner_correction.text.strip_edges().left(500)
+	if not correction.is_empty():
+		lesson = correction
+		accepted_analysis["proposed_lesson"] = correction
+		accepted_analysis["lesson_source"] = "owner_correction"
 	if pending_feedback_score < 0:
 		agent.experience.record_failure(prompt, "Подтверждённый владельцем feedback: " + lesson, message_id)
 	else:
@@ -946,7 +982,7 @@ func _confirm_feedback_learning() -> void:
 			"confidence": clampf(float(pending_feedback_analysis.get("confidence", 0.6)), 0.35, 0.9),
 			"source_feedback_id": message_id
 		})
-	chats.set_message_feedback(message_id, pending_feedback_score, pending_feedback_analysis, "accepted")
+	chats.set_message_feedback(message_id, pending_feedback_score, accepted_analysis, "accepted")
 	_clear_pending_feedback()
 	_force_chat_rerender()
 	_set_status("Разбор сохранён только как личный опыт; веса и Core не изменялись", true)
@@ -962,6 +998,8 @@ func _clear_pending_feedback() -> void:
 	pending_feedback_context.clear()
 	pending_feedback_analysis.clear()
 	pending_feedback_score = 0
+	if is_instance_valid(feedback_owner_correction):
+		feedback_owner_correction.clear()
 
 func _force_chat_rerender() -> void:
 	_rendered_chat_id = ""

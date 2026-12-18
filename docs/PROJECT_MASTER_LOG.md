@@ -10902,3 +10902,13 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - PROGRESS_COMPLETE: 80%
 - PROGRESS_REMAINING: 20%
 - NEXT: exact draft CI render of both footer states, visually compare with markup and send inline. Compact rail and native Windows visual still require separate verification.
+
+### ACTIVE Owner clarification on feedback review, 2026-12-18
+- ROADMAP_RELEASE: 1.5 preview; SCOPE_CLASS: non-blocking owner-requested feedback UI; ROADMAP_SECTION: chat / personal experience; ADR_REFS: ADR-0002.
+- OWNED_PATHS: scripts/main.gd, tests/feedback_owner_correction_smoke.gd. Dependency: existing explicit approval. Non-blocker for stable train; no version bump or publication.
+- ACCEPTANCE_GATES: enter optional bounded correction, confirm to replace the draft lesson only in local experience, cancel discards, model is not called again, unsafe proposals remain blocked, old review state cannot receive a stale correction. Then run the requested 1,000-question test separately.
+- DONE: existing review dialog contains optional 500-character owner correction, not submitted to another inference pass. On explicit acceptance it replaces the proposed lesson; decline and rejected review clear it, without admitting it to experience. Scrollable analysis and compact initial dimensions were added, but native geometry remains to verify.
+- Godot 4.8 headless through real main scene passed TRENVOQ_OWNER_CORRECTION_OK on local synthetic profile: consent, discard, guard, replacement. No owner profile, network learning, second inference or weight changes.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- NEXT: visual check on the installed Windows candidate and first benchmark batch; no Windows installation or benchmark completion implied.
