@@ -1,10 +1,11 @@
 class_name AndroidFileToolBridge
 extends Node
 
-var client := FileIntelligenceClient.new()
+var client: FileIntelligenceClient
 
 func _ready() -> void:
 	if OS.get_name() != "Android": return
+	client = FileIntelligenceClient.new()
 	add_child(client)
 	call_deferred("_register_android_tools")
 

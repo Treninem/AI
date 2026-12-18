@@ -1,11 +1,12 @@
 class_name DeveloperRuntimeToolBridge
 extends Node
 
-var runtime := DeveloperRuntimeManager.new()
+var runtime: DeveloperRuntimeManager
 var _registered := false
 
 func _ready() -> void:
 	if OS.get_name() != "Windows": return
+	runtime = DeveloperRuntimeManager.new()
 	add_child(runtime)
 	call_deferred("_register_tools")
 

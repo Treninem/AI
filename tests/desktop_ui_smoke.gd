@@ -118,6 +118,17 @@ func _assert_owner_art(main: Control, mobile: bool) -> bool:
 	return true
 
 func _assert_core_layout(main: Control, mobile := false) -> bool:
+	var android_bridge := main.get_node_or_null("AndroidFileTools") as AndroidFileToolBridge
+	var windows_bridge := main.get_node_or_null("DeveloperRuntimeTools") as DeveloperRuntimeToolBridge
+	if android_bridge == null or windows_bridge == null:
+		_fail("Platform-specific tool bridges are missing", 85)
+		return false
+	if (android_bridge.client != null) != (OS.get_name() == "Android"):
+		_fail("Android file helper must only be allocated on Android", 86)
+		return false
+	if (windows_bridge.runtime != null) != (OS.get_name() == "Windows"):
+		_fail("Developer Godot helper must only be allocated on Windows", 87)
+		return false
 	var required := [
 		"RootLayout", "Sidebar", "SidebarMobileNavSlot", "NewChatButton", "ChatSearch", "ChatHistoryScroll", "ChatList",
 		"MainPanel", "HeaderPanel", "HeaderMargin", "MobileNavSlot", "MainHeaderActions", "AvatarSlot", "MessageScroll", "MessageList", "MessagesMargin", "ComposerMargin",
