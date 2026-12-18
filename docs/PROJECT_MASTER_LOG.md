@@ -10684,3 +10684,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: native Inno installer, exact artifact names and historical migration CI; check installer/shortcut display on a clean Windows profile.
 - BLOCKERS: none pending native CI; no public installer delivery on an already delivered version.
 - NEXT: read exact Windows Package result and do not alter stable or the earlier preview link.
+
+### ACTIVE CLAIM — DOT-2026-12-18-VOICE-START-BRAND
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING chat request
+- ROADMAP_SECTION: Voice startup and branding
+- ADR_REFS: ADR-0001 (voice remains optional and nonblocking)
+- STARTING_HEAD: 871accd40530711614499c06fb00b810ed5f3434
+- INTENDED_BUMP: D after runtime and packaging acceptance
+- OWNED_PATHS: voice/voice_manager.gd, scripts/agent_core.gd, scripts/ai_client.gd, tests/voice_smoke.gd, tests/test_voice_configs.py
+- DEPENDENCIES: existing voice user opt-in, backend readiness and canonical display name
+- NON_BLOCKERS: persistently assigned voice nickname and direct-address recognition are a separate owner request/next claim, not a reason to delay the simple greeting.
+- ACCEPTANCE_GATES: default-off startup speech; opt-in exactly one «Привет!» despite a stale sidecar phrase or reconnect; no change to microphone policy or user data; ordinary chat system context uses public display brand.
+- Changed the real backend-ready handler to speak only «Привет!» if the existing setting allows it, once per app launch even on reconnect. Startup no longer requests or trusts a sidecar sentence or reads the version aloud. Default preference, listening modes and startup sound unchanged. Direct and tool-loop chat system identity and Knowledge header use the existing display name; private runtime identifiers remain unchanged.
+- PROGRESS_COMPLETE: 75%
+- PROGRESS_REMAINING: 25%
+- DONE: 10 Python voice config tests; actual Godot 4.8 startup-handler smoke with stale AuroraFox fixture text, default silence and reconnect; chat context and Knowledge definition smoke. Fixture uses no microphone/TTS backend. Existing Godot teardown warnings are not cleared.
+- REMAINING: audible Windows and Android production startup checks; separate custom voice name implementation and command/direct-address tests.
+- BLOCKERS: none for source fix; device verification still pending.
+- NEXT: add a local, explicit nickname setting used by confirmed voice-input naming and address recognition, never by passive arbitrary occurrences. Cover power-off microphone, stale audio, consent gates and both platform matchers.

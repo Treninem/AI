@@ -1,6 +1,7 @@
 class_name AgentCore
 extends Node
 
+const Brand = preload("res://ui/display_brand.gd")
 const EXECUTION_CONTROL_PREFIX := "__AURORA_WORK_CONTROL__:"
 
 var ai: AIClient
@@ -284,7 +285,7 @@ func _run_direct_conversation(task: String, conversation_context: Array, executi
 		memory_lines.append(OwnerResourcePolicy.clip(str(item), "direct_memory_chars"))
 	var messages: Array = [{
 		"role": "system",
-		"content": "[AURORA_DIRECT_CHAT] Ты AuroraFox. Ответь кратко и по существу на языке пользователя. Не выдумывай факты или выполненные действия. Память: %s" % " | ".join(memory_lines)
+		"content": "[AURORA_DIRECT_CHAT] Ты %s. Ответь кратко и по существу на языке пользователя. Не выдумывай факты или выполненные действия. Память: %s" % [Brand.DISPLAY_NAME, " | ".join(memory_lines)]
 	}]
 	_append_direct_conversation_context(messages, conversation_context)
 	messages.append({"role": "user", "content": task})
@@ -505,7 +506,7 @@ func _system_prompt(task: String, useful_skills: Array, plan: Dictionary, failur
 	if not tool_catalog.is_empty():
 		tool_rule = "Используй ТОЛЬКО инструменты из списка ниже. Если нужен инструмент, верни ТОЛЬКО JSON: {\"tool\":\"tool_name\",\"args\":{...}}. Перед возвратом JSON проверь, что все значения, явно названные пользователем, перенесены в args без изменения. Пустой args запрещён для инструмента с непустой schema. Если инструмент не нужен, дай конечный ответ."
 	return """
-Ты AuroraFox — автономный локальный AI-агент внутри Godot 4.7.1.
+Ты %s — автономный локальный AI-агент внутри Godot 4.7.1.
 Используй контекст текущего чата, релевантную долговременную память, инструменты, компьютерное зрение, песочницу, File Intelligence, индекс проекта, внутреннюю команду специалистов и накопленные навыки.
 %s
 
@@ -549,7 +550,7 @@ func _system_prompt(task: String, useful_skills: Array, plan: Dictionary, failur
 Инструменты: %s
 Недавняя память: %s
 Релевантная долговременная память и знания: %s
-""" % [tool_rule, JSON.stringify(plan), JSON.stringify(_compact_result(specialist_context)), JSON.stringify(useful_skills), JSON.stringify(failures), JSON.stringify(tool_catalog), JSON.stringify(recent), JSON.stringify(_compact_result(retrieved_context))]
+""" % [Brand.DISPLAY_NAME, tool_rule, JSON.stringify(plan), JSON.stringify(_compact_result(specialist_context)), JSON.stringify(useful_skills), JSON.stringify(failures), JSON.stringify(tool_catalog), JSON.stringify(recent), JSON.stringify(_compact_result(retrieved_context))]
 
 func _needs_specialists(task: String) -> bool:
 	if task.length() > 350: return true

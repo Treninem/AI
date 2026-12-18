@@ -17,7 +17,7 @@ class StartupVoiceProbe:
 			startup_sounds += 1
 
 	func _phrase(_category: String) -> String:
-		return "Проверочная фраза."
+		return "Привет, я Аврора Фокс."
 
 	func say(text: String, emotion := "auto", intensity := -1.0, options: Dictionary = {}) -> void:
 		spoken.append(text)
@@ -79,17 +79,17 @@ func _init() -> void:
 func _verify_startup_greeting() -> void:
 	var silent := StartupVoiceProbe.new()
 	silent.settings["startup_greeting"] = false
-	await silent._on_backend_ready({})
-	await silent._on_backend_ready({})
+	silent._on_backend_ready({})
+	silent._on_backend_ready({})
 	if not silent.spoken.is_empty() or silent.startup_sounds != 1:
 		push_error("VOICE_STARTUP_OPT_IN_FAIL: disabled greeting spoke, or reconnect retriggered startup")
 		quit(3)
 		return
 	var enabled := StartupVoiceProbe.new()
 	enabled.settings["startup_greeting"] = true
-	await enabled._on_backend_ready({})
-	await enabled._on_backend_ready({})
-	if enabled.spoken.size() != 1 or not enabled.spoken[0].contains("Проверочная фраза.") or enabled.startup_sounds != 1:
+	enabled._on_backend_ready({})
+	enabled._on_backend_ready({})
+	if enabled.spoken.size() != 1 or enabled.spoken[0] != "Привет!" or enabled.startup_sounds != 1:
 		push_error("VOICE_STARTUP_OPT_IN_FAIL: enabled greeting missing or repeated")
 		quit(4)
 		return
