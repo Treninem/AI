@@ -21,7 +21,8 @@ const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_c
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
 const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
 
-const SIDEBAR_RAIL_WIDTH := 42
+const SIDEBAR_RAIL_WIDTH := 36
+const SIDEBAR_COLLAPSED_LANE_WIDTH := 42
 const SIDEBAR_HEADER_GAP := 4
 const SIDEBAR_COLLAPSE_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_collapse.svg")
 const SIDEBAR_EXPAND_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_expand.svg")
@@ -181,13 +182,14 @@ static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control
 	lane.add_child(rail)
 	rail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	rail.offset_top = SIDEBAR_HEADER_GAP
+	rail.offset_right = SIDEBAR_RAIL_WIDTH - SIDEBAR_COLLAPSED_LANE_WIDTH
 	var surface := StyleBoxFlat.new()
 	surface.bg_color = Color("#070415")
 	surface.border_color = Color("#7940ac")
 	surface.set_border_width_all(1)
 	surface.set_corner_radius_all(13)
-	surface.content_margin_left = 4
-	surface.content_margin_right = 4
+	surface.content_margin_left = 2
+	surface.content_margin_right = 2
 	surface.content_margin_top = 34
 	surface.content_margin_bottom = 15
 	rail.add_theme_stylebox_override(&"panel", surface)
@@ -263,7 +265,7 @@ static func _occupied_sidebar_width(main: Control, viewport_width: float) -> int
 	var sidebar := main.find_child("Sidebar", true, false) as Control
 	if sidebar != null and sidebar.visible:
 		return _sidebar_width(viewport_width)
-	return SIDEBAR_RAIL_WIDTH if main.find_child("TrenvoqSidebarLane", true, false) != null else 0
+	return SIDEBAR_COLLAPSED_LANE_WIDTH if main.find_child("TrenvoqSidebarLane", true, false) != null else 0
 
 
 static func _fit_sidebar_search(search: LineEdit) -> void:
@@ -368,7 +370,7 @@ static func put_status_last(row: HBoxContainer) -> void:
 static func fit(main: Control, viewport: Vector2) -> void:
 	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
 	var side_width := _occupied_sidebar_width(main, viewport.x)
-	var compact := lane != null and side_width == SIDEBAR_RAIL_WIDTH
+	var compact := lane != null and side_width == SIDEBAR_COLLAPSED_LANE_WIDTH
 	if lane != null:
 		lane.custom_minimum_size.x = side_width
 	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer

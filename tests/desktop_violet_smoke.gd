@@ -178,7 +178,7 @@ func _run() -> void:
 		toggle.pressed.emit()
 		for frame in range(5):
 			await process_frame
-		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and rail != null and rail.is_visible_in_tree() and lane.size.x == 42.0
+		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and rail != null and rail.is_visible_in_tree() and lane.size.x == 42.0 and rail.size.x == 36.0
 			and toggle.icon != initial_icon
 			and absf(toggle.get_global_rect().get_center().x - rail.get_global_rect().get_center().x) <= 0.5
 			and field_frame.get_global_rect().position.x - lane.get_global_rect().end.x < initial_composer_left_offset

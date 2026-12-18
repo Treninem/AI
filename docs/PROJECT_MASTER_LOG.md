@@ -10440,3 +10440,5 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - Align the visible top-left corner of the sidebar toggle with the requested owner anchor in both modes. Godot capture at 1420×900 places it at approximately (20, 72).
 
 - Refine the collapsed desktop view: narrow the icon rail to 42 px, optically align the glyphs, extend the composer left, and tighten its controls at both ends without moving Send. Leave the expanded geometry unchanged.
+
+- Narrow only the visible collapsed rail to 36 px and keep all glyphs on its centerline. Preserve the existing horizontal allocation for the transcript and composer so their positions do not move.
