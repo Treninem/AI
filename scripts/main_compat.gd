@@ -208,6 +208,11 @@ func _apply_owner_background() -> void:
 			rect.modulate = Color(1, 1, 1, 1)
 			rect.visible = not _uses_violet_desktop()
 
+func _refresh_attachment_bar() -> void:
+	super._refresh_attachment_bar()
+	DesktopLayout.refresh_composer_action(self)
+
+
 func _on_viewport_resized() -> void:
 	if _uses_violet_desktop() and find_child("TrenvoqTitleRow", true, false) != null:
 		DesktopLayout.fit(self, get_viewport_rect().size)
@@ -434,6 +439,9 @@ var _desktop_reply_preview: HBoxContainer
 var _desktop_reply_label: Label
 
 func _render_active_chat() -> void:
+	var overlay := get_node_or_null("VoiceOverlay")
+	if overlay != null and chats != null:
+		overlay.call("stop_live_voice_on_chat_change", chats.active_chat_id)
 	if not _desktop_reply_chat_id.is_empty() and _desktop_reply_chat_id != chats.active_chat_id:
 		_clear_desktop_reply()
 	super._render_active_chat()

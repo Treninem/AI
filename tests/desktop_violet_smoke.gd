@@ -69,6 +69,48 @@ func _run() -> void:
 		and mic.icon.resource_path.ends_with("trenvoq_kit/icon_microphone.svg")
 		and mic.get_theme_stylebox(&"focus") is StyleBoxEmpty and not field.placeholder_text.is_empty(),
 		"Composer must use the transparent background and independent owner icons") and passed
+	var wave := main.find_child("DesktopLiveVoiceButton", true, false) as Button
+	passed = _require(wave != null and wave.visible and not send.visible
+		and wave.icon.resource_path.ends_with("/voice_assistant.png")
+		and wave.get_global_rect() == send.get_global_rect(),
+		"Empty composer must show the owner wave in the Send slot") and passed
+	if wave != null:
+		field.insert_text_at_caret("А")
+		await process_frame
+		passed = _require(not wave.visible and send.visible
+			and wave.get_global_rect() == send.get_global_rect(),
+			"The first character must swap the wave for Send without moving either") and passed
+		field.clear()
+		await process_frame
+		passed = _require(wave.visible and not send.visible,
+			"Clearing the draft must restore the wave") and passed
+		var draft_file := {"name": "Проверка.txt", "path": "", "kind": "text"}
+		main.get("pending_attachments").append(draft_file)
+		main.call("_refresh_attachment_bar")
+		passed = _require(send.visible and not wave.visible, "File-only drafts must remain sendable") and passed
+		main.get("pending_attachments").clear()
+		main.call("_refresh_attachment_bar")
+		var manager := root.get_node("AuroraVoice")
+		if not bool(manager.get("backend_is_ready")):
+			wave.pressed.emit()
+			var status := main.find_child("MainStatus", true, false) as Label
+			passed = _require(status.text.contains("голосовой модуль не подключён")
+				and not bool(main.get_node("VoiceOverlay").call("is_live_voice_active")),
+				"Offline voice control must not pretend to begin a session") and passed
+			# Exercise the UI consent boundary with a simulated ready status,
+			# not an actual microphone. No audio or transcript is injected.
+			manager.set("backend_is_ready", true)
+			wave.pressed.emit()
+			var overlay := main.get_node("VoiceOverlay")
+			passed = _require(bool(overlay.call("is_live_voice_active")),
+				"A click must open the explicitly authorized session") and passed
+			field.insert_text_at_caret("А")
+			await process_frame
+			passed = _require(not bool(overlay.call("is_live_voice_active")) and send.visible,
+				"Typing must end the session before hiding its stop control") and passed
+			field.clear()
+			manager.set("backend_is_ready", false)
+			await process_frame
 	if field != null:
 		var plus_action := main.find_child("ComposerMore", true, false) as Button
 		var hint_timer := field.get_node_or_null("TrenvoqComposerHintTimer") as Timer

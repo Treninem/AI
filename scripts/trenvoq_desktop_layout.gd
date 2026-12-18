@@ -5,6 +5,7 @@ const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
 
 const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.svg")
+const KIT_LIVE_VOICE: Texture2D = preload("res://assets/ui/trenvoq_kit/voice_assistant.png")
 const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
 const COMPOSER_SINGLE_LINE := 32
 const COMPOSER_MAX_EXTRA_LINES := 5
@@ -567,7 +568,7 @@ static func _fit_composer(main: Control) -> void:
 	right_actions.size_flags_vertical = Control.SIZE_SHRINK_END
 	content.add_child(right_actions)
 	dock.reparent(right_actions, false)
-	send.reparent(right_actions, false)
+	_install_composer_action(main, right_actions, entry, send)
 	entry.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
 	entry.add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
 	entry.focus_entered.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface(true)))
@@ -612,6 +613,52 @@ static func _fit_composer(main: Control) -> void:
 	if hint != null:
 		entry.tooltip_text = hint.text
 		hint.hide()
+
+
+static func _install_composer_action(main: Control, actions: HBoxContainer, entry: TextEdit, send: Button) -> void:
+	var slot := Control.new()
+	slot.name = "TrenvoqComposerAction"
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.custom_minimum_size = send.custom_minimum_size
+	actions.add_child(slot)
+	send.reparent(slot, false)
+	send.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var voice := Button.new()
+	voice.name = "DesktopLiveVoiceButton"
+	voice.accessibility_name = "Голосовой чат"
+	voice.tooltip_text = "Начать голосовой чат"
+	apply_frameless_icon(voice, KIT_LIVE_VOICE, Vector2(32, 32))
+	slot.add_child(voice)
+	voice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var overlay := main.get_node_or_null("VoiceOverlay")
+	if overlay != null:
+		voice.pressed.connect(func(): overlay.call("toggle_live_voice"))
+	var refresh := func(): refresh_composer_action(main, entry, send, voice)
+	entry.text_changed.connect(refresh)
+	entry.text_set.connect(refresh)
+	refresh.call()
+
+
+static func refresh_composer_action(main: Control, entry: TextEdit = null, send: Button = null, voice: Button = null) -> void:
+	if voice == null:
+		voice = main.find_child("DesktopLiveVoiceButton", true, false) as Button
+		if voice == null:
+			return
+		entry = main.find_child("MessageInput", true, false) as TextEdit
+		send = main.find_child("SendButton", true, false) as Button
+	var files: Array = main.get("pending_attachments")
+	var has_outgoing := not entry.text.is_empty() or not files.is_empty()
+	var previous := voice if has_outgoing else send
+	var next := send if has_outgoing else voice
+	var held_focus := previous.has_focus()
+	if has_outgoing and voice.visible:
+		var overlay := main.get_node_or_null("VoiceOverlay")
+		if overlay != null:
+			overlay.call("stop_live_voice")
+	previous.hide()
+	next.show()
+	if held_focus:
+		next.grab_focus()
 
 
 static func _install_composer_hints(entry: TextEdit) -> void:

@@ -1065,13 +1065,13 @@ func _submit_queued_voice() -> void:
 func _take_desktop_reply_context() -> String:
 	return ""
 
-func _submit_current() -> void:
+func _submit_current(authorized_voice_text := "") -> void:
 	if request_busy:
 		return
 	if file_processing_busy:
 		_set_status("Сначала заканчиваю локальный анализ вложений…")
 		return
-	var text := input.text.strip_edges()
+	var text := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else input.text.strip_edges()
 	if text.is_empty() and pending_attachments.is_empty():
 		return
 	request_busy = true
@@ -1158,7 +1158,10 @@ func _submit_current() -> void:
 	else:
 		_set_status("Готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
 	assistant_response_ready.emit(answer)
-	if not core_failed:
+	var voice_overlay := get_node_or_null("VoiceOverlay")
+	var live_still_active := (voice_overlay != null and voice_overlay.has_method("is_live_voice_active")
+		and bool(voice_overlay.call("is_live_voice_active")))
+	if not core_failed and (authorized_voice_text.is_empty() or live_still_active):
 		AuroraVoice.say(answer)
 	request_busy = false
 	if not queued_voice_text.is_empty():

@@ -16,3 +16,112 @@ func _apply_button(button: Button, accent: bool) -> void:
 	button.add_theme_color_override("font_color", Color("eef5ff"))
 	button.expand_icon = false
 	button.clip_text = true
+
+# Opt-in desktop session: reuses the established local STT/TTS path. It never
+# enables always-on microphone settings or queues speech into another chat.
+var _live_voice := false
+var _live_chat_id := ""
+
+func toggle_live_voice() -> void:
+	if _live_voice:
+		stop_live_voice()
+		return
+	var main := get_parent()
+	var voice := _voice()
+	var entry := main.find_child("MessageInput", true, false) as TextEdit
+	var files: Array = main.get("pending_attachments")
+	if entry == null or not entry.text.is_empty() or not files.is_empty() or recording \
+		or bool(main.get("request_busy")) or bool(main.get("file_processing_busy")):
+		return
+	if voice == null or not bool(voice.get("backend_is_ready")):
+		main.call("_set_status", "Голосовой чат недоступен: локальный голосовой модуль не подключён.", false, true)
+		return
+	if not bool(_voice_settings().get("enabled", true)) or not bool(_voice_settings().get("auto_speak", true)):
+		main.call("_set_status", "Для голосового чата включи голосовой модуль и озвучку в настройках.", false, true)
+		return
+	var store := main.get("chats") as ChatStore
+	_live_chat_id = store.active_chat_id
+	_live_voice = true
+	explicit_listen_until_ms = 0
+	voice.call("start_listening")
+	_update_live_voice_button()
+	main.call("_set_status", "Голосовой чат включён. Нажми волну ещё раз, чтобы закончить.", true)
+
+
+func is_live_voice_active() -> bool:
+	return _live_voice
+
+
+func stop_live_voice_on_chat_change(active_chat_id: String) -> void:
+	if _live_voice and active_chat_id != _live_chat_id:
+		stop_live_voice()
+
+
+func stop_live_voice() -> void:
+	if not _live_voice:
+		return
+	_live_voice = false
+	_live_chat_id = ""
+	explicit_listen_until_ms = 0
+	var voice := _voice()
+	if voice != null:
+		voice.call("stop_listening")
+		voice.call("stop")
+	_update_live_voice_button()
+	var main := get_parent()
+	if main != null:
+		main.call("_set_status", "Голосовой чат завершён.")
+
+
+func _update_live_voice_button() -> void:
+	var main := get_parent()
+	var button := main.find_child("DesktopLiveVoiceButton", true, false) as Button if main != null else null
+	if button == null:
+		return
+	button.tooltip_text = "Завершить голосовой чат" if _live_voice else "Начать голосовой чат"
+	button.accessibility_name = button.tooltip_text
+	button.modulate = Color("#c483ff") if _live_voice else Color.WHITE
+
+
+func _bind_voice_runtime() -> void:
+	super._bind_voice_runtime()
+	var voice := _voice()
+	if voice != null and voice.has_signal("settings_changed"):
+		voice.connect("settings_changed", func(_settings): stop_live_voice())
+
+
+func _on_backend_status(ready: bool, info: Dictionary) -> void:
+	if not ready:
+		stop_live_voice()
+	super._on_backend_status(ready, info)
+
+
+func _mic_pressed() -> void:
+	stop_live_voice()
+	super._mic_pressed()
+
+
+func _submit_transcript(text: String, explicit_ptt := false) -> void:
+	if not _live_voice:
+		super._submit_transcript(text, explicit_ptt)
+		return
+	var main := get_parent()
+	var store := main.get("chats") as ChatStore
+	if store.active_chat_id != _live_chat_id:
+		stop_live_voice()
+		return
+	if text.strip_edges().is_empty() or bool(main.get("request_busy")) or bool(main.get("file_processing_busy")):
+		return
+	var entry := main.find_child("MessageInput", true, false) as TextEdit
+	var files: Array = main.get("pending_attachments")
+	if entry == null or not entry.text.is_empty() or not files.is_empty():
+		stop_live_voice()
+		return
+	main.call("_submit_current", text)
+
+
+func _exit_tree() -> void:
+	if _live_voice:
+		var voice := _voice() if is_inside_tree() else null
+		if voice != null:
+			voice.call("stop_listening")

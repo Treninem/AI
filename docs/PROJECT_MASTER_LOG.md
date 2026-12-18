@@ -10442,3 +10442,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - Refine the collapsed desktop view: narrow the icon rail to 42 px, optically align the glyphs, extend the composer left, and tighten its controls at both ends without moving Send. Leave the expanded geometry unchanged.
 
 - Narrow only the visible collapsed rail to 36 px and keep all glyphs on its centerline. Preserve the existing horizontal allocation for the transcript and composer so their positions do not move.
+
+### 2026-12-18 — Voice wave and Send share the desktop action slot
+
+- Import the owner's transparent wave asset unchanged. Show it only for an empty composer; entering any text or attaching a file immediately shows Send in the same slot. Keep the existing dictation microphone separate.
+- Wire the wave to an explicit session using the installed local voice runtime. Only active, current-chat sessions accept transcribed turns; ending, changing chats, typing, editing voice settings or losing the backend closes the session without changing saved microphone settings. An unavailable backend is reported honestly. The Godot source build verifies the action swap and offline behavior; real microphones and installed Windows voice are not accepted by this test.
