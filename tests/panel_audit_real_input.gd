@@ -41,6 +41,18 @@ func _outside_keeps_open(window: Window, size: Vector2i, label: String) -> bool:
 	print("TRENVOQ_OUTSIDE_CLICK_PERSISTS %s %dx%d" % [label, size.x, size.y])
 	return true
 
+# Visibility alone cannot distinguish reopening the initial tab from restoring
+# the page that launched the dialog. Do not select Tools again in the test:
+# the next click must be possible without manual navigation.
+func _returned_to_tools(settings: AuroraSettingsOverlay, label: String) -> bool:
+	if not await _wait_visible(settings.popup, "Return from " + label):
+		return false
+	var tools_page := settings.popup.find_child("SettingsPage_tools", true, false) as Control
+	if tools_page == null or not tools_page.is_visible_in_tree():
+		return _fail("Returning from %s did not restore Settings → Tools" % label, 41)
+	print("TRENVOQ_SETTINGS_ROUTE_RESTORED %s" % label)
+	return true
+
 func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 	var main := await _instantiate(packed, size)
 	var settings := await _open_tools_real(main)
@@ -79,9 +91,8 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 	knowledge.call("_set_import_busy", false)
 	if not await _real_click(knowledge.find_child("KnowledgeCloseButton", true, false), "Knowledge done"):
 		return false
-	if not await _wait_visible(settings.popup, "Return from Knowledge to Settings"):
+	if not await _returned_to_tools(settings, "Knowledge"):
 		return false
-	settings = await _open_tools_real(main)
 	if not await _click_text(settings.popup, "Открыть Работу"):
 		return false
 	var work := main.get_node("WorkOverlay")
@@ -125,9 +136,8 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 	await _capture_panel("Work", size)
 	if not await _click_text(popup, "Закрыть"):
 		return false
-	if not await _wait_visible(settings.popup, "Return from Work to Settings"):
+	if not await _returned_to_tools(settings, "Work"):
 		return false
-	settings = await _open_tools_real(main)
 	for target: Array in [["Настроить компьютерный режим", "ComputerOverlay", "Готово"], ["Открыть API и интеграции", "ApiSettings", "Закрыть"]]:
 		if not await _click_text(settings.popup, target[0]):
 			return false
@@ -139,7 +149,7 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 		await _capture_panel(target[1], size)
 		if not await _click_text(nested, target[2]):
 			return false
-		if not await _wait_visible(settings.popup, "Return from " + str(target[1])):
+		if not await _returned_to_tools(settings, str(target[1])):
 			return false
 	for key: String in ["general", "voice", "files", "autonomy", "developer", "account", "updates"]:
 		if not await _real_click(settings.popup.find_child("SettingsNav_" + key, true, false), "Settings tab " + key):

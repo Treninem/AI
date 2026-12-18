@@ -12,6 +12,8 @@ on:
       - 'tests/ui_owner_assets_smoke.gd'
       - 'tests/ui_state_smoke.gd'
       - 'tests/ui_real_input_smoke.gd'
+      - 'tests/panel_audit_real_input.gd'
+      - 'tests/settings_local_file_check_smoke.gd'
       - 'tests/ui_visual_capture.gd'
       - 'tests/ui_state_visual_capture.gd'
       - 'tests/ui_work_computer_visual_capture.gd'
@@ -113,6 +115,18 @@ jobs:
         run: |
           set -euo pipefail
           xvfb-run -a -s '-screen 0 1600x1000x24' timeout 90s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/ui_real_input_smoke.gd
+
+      - name: Settings return route and local file check
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in panel_audit_real_input settings_local_file_check_smoke; do
+            export XDG_DATA_HOME="$(mktemp -d)"
+            data="$XDG_DATA_HOME/godot/app_userdata/AuroraFox"
+            mkdir -p "$data"
+            echo '{"auto_check":false,"auto_download":false,"auto_apply":false}' > "$data/aurora_update_settings.json"
+            xvfb-run -a -s '-screen 0 1600x1000x24' timeout 90s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script "tests/${script}.gd"
+          done
 
       - name: Render real UI acceptance matrix
         shell: bash

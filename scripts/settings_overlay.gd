@@ -573,12 +573,46 @@ func _build_files_page(page: VBoxContainer) -> void:
 	file_buttons.add_child(prepare_files)
 	var clear_files := Button.new()
 	clear_files.text = "Очистить кэш"
-	clear_files.pressed.connect(_clear_file_cache)
+	clear_files.disabled = OS.get_name() not in ["Windows", "Android"]
+	if clear_files.disabled:
+		clear_files.tooltip_text = "Кэш расширенного разбора файлов не используется в этой сборке Linux."
+	var clear_confirm := ConfirmationDialog.new()
+	clear_confirm.title = "Очистить кэш разбора файлов?"
+	clear_confirm.dialog_text = "Будут удалены временные результаты разбора. Исходные файлы и база знаний останутся."
+	clear_confirm.ok_button_text = "Очистить кэш"
+	clear_confirm.cancel_button_text = "Отмена"
+	clear_confirm.transient = true
+	clear_confirm.exclusive = true
+	popup.add_child(clear_confirm)
+	clear_confirm.confirmed.connect(_clear_file_cache)
+	clear_files.pressed.connect(func(): clear_confirm.popup_centered(Vector2i(430, 180)))
 	file_buttons.add_child(clear_files)
 	var refresh_files := Button.new()
 	refresh_files.text = "Проверить состояние"
 	refresh_files.pressed.connect(_refresh_file_status)
 	file_buttons.add_child(refresh_files)
+	var verify_file := Button.new()
+	verify_file.name = "SettingsLocalFileCheck"
+	verify_file.text = "Проверить выбранный файл…"
+	file_buttons.add_child(verify_file)
+	var result_label := Label.new()
+	result_label.name = "SettingsLocalFileCheckResult"
+	result_label.text = "Проверка читает только начало выбранного файла. Ничего не импортируется и не отправляется."
+	result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	files.add_child(result_label)
+	var verify_picker := FileDialog.new()
+	verify_picker.name = "SettingsLocalFilePicker"
+	verify_picker.title = "Выбрать файл для локальной проверки"
+	verify_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	verify_picker.access = FileDialog.ACCESS_FILESYSTEM
+	verify_picker.transient = true
+	verify_picker.exclusive = true
+	popup.add_child(verify_picker)
+	verify_file.pressed.connect(func(): verify_picker.popup_centered_ratio(0.82))
+	verify_picker.file_selected.connect(func(path: String):
+		var probe := preload("res://scripts/local_file_probe.gd")
+		result_label.text = str(probe.inspect(path, OS.get_name()).get("message", "Проверка недоступна"))
+	)
 
 	var projects := _add_card(page, "Проекты и кодовая база", "%s получает доступ только к выбранным вами папкам. Индекс хранится локально." % Brand.DISPLAY_NAME)
 	project_select = OptionButton.new()
@@ -598,15 +632,16 @@ func _build_files_page(page: VBoxContainer) -> void:
 	project_buttons.add_child(add_project)
 	var reindex := Button.new()
 	reindex.text = "Обновить индекс"
+	reindex.disabled = OS.get_name() != "Windows"
 	reindex.pressed.connect(_index_selected_project)
 	project_buttons.add_child(reindex)
 	var remove_project := Button.new()
 	remove_project.text = "Убрать доступ"
 	remove_project.pressed.connect(_remove_selected_project)
 	project_buttons.add_child(remove_project)
-	if not _desktop_features():
+	if OS.get_name() != "Windows":
 		var platform_hint := Label.new()
-		platform_hint.text = "Управление доверенными папками проекта выполняется в Windows-клиенте."
+		platform_hint.text = "Папку можно сохранить в локальном списке доверенных. Индексирование содержимого доступно только в Windows-клиенте."
 		platform_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		platform_hint.add_theme_font_size_override("font_size", 12)
 		platform_hint.add_theme_color_override("font_color", MUTED)
@@ -1226,7 +1261,7 @@ func _refresh_file_status() -> void:
 			"Android":
 				file_status.text = "Разбор файлов: модуль Android недоступен."
 			_:
-				file_status.text = "Расширенный разбор файлов не входит в эту сборку Linux. База знаний работает отдельно."
+				file_status.text = "В этой сборке Linux чат читает обычные текстовые вложения (например, TXT, Markdown и CSV). Расширенный разбор вложений недоступен. База знаний работает отдельно."
 		return
 	if not _desktop_features():
 		file_status.text = "File Intelligence: Android native • PDF/DOCX/XLSX/PPTX/ZIP • image-only OCR пока ограничен"
@@ -1237,6 +1272,8 @@ func _refresh_file_status() -> void:
 		]
 
 func _clear_file_cache() -> void:
+	if OS.get_name() not in ["Windows", "Android"]:
+		return
 	var main := get_parent()
 	if main == null:
 		return
@@ -1269,7 +1306,7 @@ func _refresh_project_list() -> void:
 		project_select.add_item("Нет доверенных папок")
 		project_select.set_item_disabled(0, true)
 		if project_status != null:
-			project_status.text = "Выбери локальную папку проекта для индексирования." if _desktop_features() else "Доверенные папки проекта настраиваются в Windows-клиенте."
+			project_status.text = "Выбери локальную папку проекта для индексирования." if OS.get_name() == "Windows" else ("Можно добавить папку в локальный список доверенных." if _desktop_features() else "Управление доверенными папками доступно в настольном клиенте.")
 	else:
 		_refresh_index_status()
 
@@ -1291,9 +1328,14 @@ func _on_project_selected(path: String) -> void:
 		if str(project_select.get_item_metadata(i)) == bridge.access.normalize(path):
 			project_select.selected = i
 			break
-	await _index_selected_project()
+	if OS.get_name() == "Windows":
+		await _index_selected_project()
+	else:
+		project_status.text = "Папка добавлена в локальный список. Индексирование в этой сборке недоступно."
 
 func _index_selected_project() -> void:
+	if OS.get_name() != "Windows":
+		return
 	var root := _selected_project()
 	var bridge := _project_bridge()
 	if root.is_empty() or bridge == null:
@@ -1310,6 +1352,9 @@ func _index_selected_project() -> void:
 func _refresh_index_status() -> void:
 	if project_status == null:
 		return
+	if OS.get_name() != "Windows":
+		project_status.text = "Индекс проектов доступен в Windows-клиенте."
+		return
 	var root := _selected_project()
 	var bridge := _project_bridge()
 	if root.is_empty() or bridge == null:
@@ -1323,7 +1368,8 @@ func _remove_selected_project() -> void:
 	var bridge := _project_bridge()
 	if root.is_empty() or bridge == null:
 		return
-	await bridge.index.clear(root)
+	if OS.get_name() == "Windows":
+		await bridge.index.clear(root)
 	bridge.access.remove_root(root)
 	_refresh_project_list()
 

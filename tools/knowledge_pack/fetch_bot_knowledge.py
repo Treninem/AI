@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 from typing import Callable
@@ -105,11 +106,61 @@ def stage(read: Callable[[str], bytes], output: Path, expected_manifest_sha: str
         reservation.rmdir()
 
 
+def audit_local(directory: Path, expected_manifest_sha: str = MANIFEST_SHA) -> int:
+    """Verify the exact staged tree without downloading, copying, or importing."""
+    def expect_dir(path: Path) -> None:
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            raise ValueError(f"Требуется обычный каталог: {path.name}")
+
+    expect_dir(directory)
+    expect_dir(directory / "packs")
+    packs = directory / "packs" / "ru"
+    expect_dir(packs)
+
+    def read(relative: str) -> bytes:
+        path = directory / relative
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError(f"Требуется обычный файл каталога: {relative}")
+        with path.open("rb") as stream:
+            return stream.read(MAX_FILE + 1)
+
+    expected_packs = {
+        Path(relative).name
+        for relative, _ in verify(read, expected_manifest_sha)
+        if relative != "manifest.json"
+    }
+
+    def check_members(path: Path, expected: set[str]) -> None:
+        remaining = expected.copy()
+        for entry in path.iterdir():
+            if entry.name not in remaining:
+                raise ValueError(f"Лишний файл или каталог: {entry.name}")
+            remaining.remove(entry.name)
+        if remaining:
+            raise ValueError(f"В каталоге отсутствуют ожидаемые записи: {sorted(remaining)}")
+
+    check_members(directory, {"manifest.json", "packs"})
+    check_members(directory / "packs", {"ru"})
+    check_members(packs, expected_packs)
+    return len(expected_packs)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output", type=Path, required=True, help="Новый каталог для проверенных файлов")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-only", type=Path, help="Сверить существующий каталог без записи и сети")
+    mode.add_argument("--output", type=Path, help="Новый каталог для проверенных файлов")
     p.add_argument("--source-dir", type=Path, help="Проверить локальную копию вместо выхода в сеть")
     args = p.parse_args()
+    if args.check_only is not None:
+        if args.source_dir is not None:
+            p.error("--source-dir используется только с --output")
+        try:
+            count = audit_local(args.check_only)
+        except (OSError, ValueError) as exc:
+            p.exit(2, message=f"Проверка каталога не прошла: {exc}\n")
+        print(f"Сверено {count} пакетов из {REPO}@{COMMIT[:7]}. Каталог не менялся.")
+        return 0
     if args.source_dir is None:
         reader = read_remote
     else:
