@@ -291,6 +291,49 @@ func _add_welcome_state() -> void:
 	subtitle.add_theme_font_size_override("font_size", 15)
 	subtitle.add_theme_color_override("font_color", MUTED)
 	center.add_child(subtitle)
+	if panel != null:
+		_add_desktop_welcome_modes(center)
+
+func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
+	var work := get_node_or_null("WorkOverlay")
+	if work == null or not work.has_method("show_work"):
+		return
+	var chooser := HBoxContainer.new()
+	chooser.name = "WelcomeModeChooser"
+	chooser.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	chooser.add_theme_constant_override(&"separation", 6)
+	center.add_child(chooser)
+	var chat_mode := Button.new()
+	chat_mode.name = "WelcomeChatButton"
+	chat_mode.text = "Чат"
+	chat_mode.tooltip_text = "Обычный вопрос"
+	var work_mode := Button.new()
+	work_mode.name = "WelcomeWorkButton"
+	work_mode.text = "Работа"
+	work_mode.tooltip_text = "Длительные задачи, проекты и результаты"
+	for item: Button in [chat_mode, work_mode]:
+		item.custom_minimum_size = Vector2(70, 28)
+		item.add_theme_font_size_override(&"font_size", 13)
+		chooser.add_child(item)
+		for state: StringName in [&"normal", &"hover", &"pressed", &"focus"]:
+			item.add_theme_stylebox_override(state, VIOLET_THEME.get_stylebox(state, &"AccentButton" if item == chat_mode else &"QuietButton"))
+	chat_mode.pressed.connect(func():
+		if is_instance_valid(input):
+			input.grab_focus()
+	)
+	work_mode.pressed.connect(func():
+		var overlay := work as AuroraWorkOverlay
+		if overlay == null or overlay.popup == null:
+			return
+		var already_open := overlay.popup.visible
+		var chat_id := chats.active_chat_id
+		overlay.show_work()
+		if not already_open and overlay.popup.visible:
+			overlay.popup.visibility_changed.connect(func():
+				if not overlay.popup.visible and chats.active_chat_id == chat_id and input != null and input.is_visible_in_tree():
+					input.grab_focus.call_deferred()
+			, CONNECT_ONE_SHOT)
+	)
 
 var _closed_desktop_folders: Dictionary = {}
 
@@ -450,13 +493,8 @@ var _desktop_reply_quote := ""
 var _desktop_reply_chat_id := ""
 var _desktop_reply_preview: HBoxContainer
 var _desktop_reply_label: Label
-var _desktop_selection_panel: PanelContainer
-var _desktop_selection_quote: Button
-var _desktop_selection_text := ""
-var _desktop_selection_chat := ""
 
 func _render_active_chat() -> void:
-	_hide_desktop_selection()
 	var overlay := get_node_or_null("VoiceOverlay")
 	if overlay != null and chats != null:
 		overlay.call("stop_live_voice_on_chat_change", chats.active_chat_id)
@@ -510,7 +548,6 @@ func _add_message_card(message: Dictionary) -> void:
 			var content := card.find_child("MessageContent", true, false) as RichTextLabel
 			if content != null:
 				content.add_theme_font_size_override(&"normal_font_size", 15)
-				_bind_desktop_selection(content, str(message.get("role", "assistant")) == "assistant")
 			if str(message.get("role", "assistant")) == "assistant":
 				_add_desktop_message_actions(row, card, message)
 			elif content != null:
@@ -533,103 +570,7 @@ func _add_message_card(message: Dictionary) -> void:
 			child.custom_minimum_size = Vector2.ZERO
 			child.queue_free()
 
-func _bind_desktop_selection(label: RichTextLabel, can_quote: bool) -> void:
-	label.selection_enabled = true
-	label.add_theme_color_override(&"selection_color", Color("#5936a8"))
-	label.add_theme_color_override(&"font_selected_color", Color.WHITE)
-	var chat_id := chats.active_chat_id
-	label.gui_input.connect(func(event: InputEvent):
-		var release: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed
-		var via_keyboard: bool = event is InputEventKey and not event.pressed and (event.shift_pressed or event.ctrl_pressed)
-		if release or via_keyboard:
-			_capture_desktop_selection.call_deferred(label, chat_id, can_quote)
-	)
-
-func _capture_desktop_selection(label: RichTextLabel, chat_id: String, can_quote: bool) -> void:
-	if not is_instance_valid(label) or not label.is_inside_tree() or label.is_queued_for_deletion() or chat_id != chats.active_chat_id:
-		return
-	var selected := label.get_selected_text()
-	if selected.strip_edges().is_empty() or message_scroll == null:
-		_hide_desktop_selection()
-		return
-	var chat_rect := message_scroll.get_global_rect()
-	var label_rect := label.get_global_rect()
-	if not chat_rect.intersects(label_rect):
-		_hide_desktop_selection()
-		return
-	_ensure_desktop_selection_panel()
-	_desktop_selection_text = selected
-	_desktop_selection_chat = chat_id
-	_desktop_selection_quote.visible = can_quote
-	_desktop_selection_panel.reset_size()
-	var panel_size := _desktop_selection_panel.get_combined_minimum_size()
-	if chat_rect.size.x < panel_size.x + 8.0:
-		_hide_desktop_selection()
-		return
-	var pos := Vector2(clampf(label_rect.position.x, chat_rect.position.x + 4.0, chat_rect.end.x - panel_size.x - 4.0),
-		maxf(chat_rect.position.y + 4.0, label_rect.position.y + float(label.get_selection_line_offset()) - panel_size.y - 3.0))
-	_desktop_selection_panel.global_position = pos
-	_desktop_selection_panel.show()
-
-func _ensure_desktop_selection_panel() -> void:
-	if is_instance_valid(_desktop_selection_panel):
-		return
-	var panel := PanelContainer.new()
-	panel.name = "TrenvoqSelectionActions"
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.z_index = 24
-	var skin := (preload("res://ui/themes/TrenvoqTitlePopup.tres").get_stylebox(&"panel", &"PopupMenu") as StyleBoxFlat).duplicate() as StyleBoxFlat
-	skin.set_corner_radius_all(15)
-	skin.set_content_margin(SIDE_TOP, 1)
-	skin.set_content_margin(SIDE_BOTTOM, 1)
-	skin.set_content_margin(SIDE_LEFT, 4)
-	skin.set_content_margin(SIDE_RIGHT, 5)
-	panel.add_theme_stylebox_override(&"panel", skin)
-	add_child(panel)
-	_desktop_selection_panel = panel
-	panel.hide()
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override(&"separation", 0)
-	panel.add_child(row)
-	var copy := Button.new()
-	copy.name = "SelectionCopy"
-	_configure_answer_tool(copy, preload("res://assets/ui/trenvoq_kit/icon_copy.svg"), "Скопировать выделенное")
-	row.add_child(copy)
-	copy.pressed.connect(func():
-		if _desktop_selection_chat == chats.active_chat_id:
-			DisplayServer.clipboard_set(_desktop_selection_text)
-		_hide_desktop_selection()
-	)
-	var quote := Button.new()
-	quote.name = "SelectionAsk"
-	quote.text = "Спросить в чате"
-	quote.custom_minimum_size.y = 28
-	quote.add_theme_font_size_override(&"font_size", 13)
-	DesktopLayout.style_compact_label(quote)
-	for state in [&"normal", &"hover", &"pressed", &"disabled"]:
-		var skin_for_state := quote.get_theme_stylebox(state).duplicate() as StyleBoxFlat
-		skin_for_state.set_content_margin(SIDE_LEFT, 3)
-		skin_for_state.set_content_margin(SIDE_RIGHT, 6)
-		skin_for_state.draw_center = false
-		quote.add_theme_stylebox_override(state, skin_for_state)
-	row.add_child(quote)
-	_desktop_selection_quote = quote
-	quote.pressed.connect(func():
-		if _desktop_selection_chat == chats.active_chat_id and not _desktop_selection_text.is_empty():
-			_set_desktop_reply(_desktop_selection_text)
-		_hide_desktop_selection()
-	)
-	message_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float): _hide_desktop_selection())
-	resized.connect(_hide_desktop_selection)
-
-func _hide_desktop_selection() -> void:
-	if is_instance_valid(_desktop_selection_panel):
-		_desktop_selection_panel.hide()
-	_desktop_selection_text = ""
-	_desktop_selection_chat = ""
-
 func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, message: Dictionary) -> void:
-	var source_text := str(message.get("content", ""))
 	var feedback := card.find_child("FeedbackControls", true, false) as HBoxContainer
 	if feedback != null:
 		# Keep the original connected buttons and feedback state label. A sibling
@@ -645,8 +586,17 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 		feedback.add_theme_constant_override(&"separation", 1)
 		feedback.alignment = BoxContainer.ALIGNMENT_BEGIN
 		var score := int(message.get("feedback", {}).get("score", 0))
-		_add_desktop_answer_tools(feedback, score, source_text)
+		for action in [&"FeedbackPositive", &"FeedbackNegative"]:
+			var button := feedback.get_node_or_null(NodePath(action)) as Button
+			if button == null:
+				continue
+			var positive: bool = action == &"FeedbackPositive"
+			button.text = ""
+			button.icon = MESSAGE_ACTION_LIKE if positive else MESSAGE_ACTION_DISLIKE
+			_style_desktop_message_action(button, score == (1 if positive else -1))
+			button.custom_minimum_size.x = 32
 
+	var source_text := str(message.get("content", ""))
 	if source_text.strip_edges().is_empty():
 		return
 	row.add_theme_constant_override(&"separation", 3)
@@ -670,62 +620,6 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 		action.focus_entered.connect(_queue_desktop_message_hover)
 		action.focus_exited.connect(_queue_desktop_message_hover)
 	forward.get_popup().popup_hide.connect(_queue_desktop_message_hover)
-
-func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text: String) -> void:
-	var positive := feedback.get_node_or_null("FeedbackPositive") as Button
-	var negative := feedback.get_node_or_null("FeedbackNegative") as Button
-	if positive == null or negative == null:
-		return
-	positive.hide()
-	negative.hide()
-	var rating := MenuButton.new()
-	rating.name = "AssistantRatingMenu"
-	_configure_answer_tool(rating, preload("res://assets/ui/trenvoq_kit/icon_rating.png"), "Оценить ответ")
-	if score != 0:
-		rating.add_theme_color_override(&"icon_normal_color", Color("#d6a5ff"))
-	feedback.add_child(rating)
-	feedback.move_child(rating, 0)
-	var vote := rating.get_popup()
-	vote.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
-	vote.add_radio_check_item("Хороший ответ", 1)
-	vote.add_radio_check_item("Плохой ответ", 2)
-	vote.set_item_checked(0, score == 1)
-	vote.set_item_checked(1, score == -1)
-	vote.id_pressed.connect(func(choice: int):
-		var target := positive if choice == 1 else negative if choice == 2 else null
-		if is_instance_valid(target) and not target.disabled:
-			target.pressed.emit()
-	)
-	var copy := Button.new()
-	copy.name = "AssistantCopyAnswer"
-	_configure_answer_tool(copy, preload("res://assets/ui/trenvoq_kit/icon_copy.svg"), "Скопировать ответ")
-	feedback.add_child(copy)
-	feedback.move_child(copy, 1)
-	copy.disabled = source_text.strip_edges().is_empty()
-	copy.pressed.connect(func(): DisplayServer.clipboard_set(source_text))
-	var speak := Button.new()
-	speak.name = "AssistantSpeakAnswer"
-	_configure_answer_tool(speak, preload("res://assets/ui/icon_speaker.svg"), "Озвучить ответ")
-	feedback.add_child(speak)
-	feedback.move_child(speak, 2)
-	speak.disabled = copy.disabled
-	speak.pressed.connect(func():
-		if not AuroraVoice.say_explicit(source_text):
-			_set_status("Озвучка выключена в настройках")
-	)
-
-func _configure_answer_tool(button: Button, icon: Texture2D, caption: String) -> void:
-	DesktopLayout.apply_frameless_icon(button, icon, Vector2(30, 28))
-	button.add_theme_constant_override(&"icon_max_width", 17)
-	button.tooltip_text = caption
-	button.accessibility_name = caption
-	button.focus_mode = Control.FOCUS_ALL
-	var focus := StyleBoxFlat.new()
-	focus.draw_center = false
-	focus.border_color = Color("#d29eff")
-	focus.set_border_width_all(1)
-	focus.set_corner_radius_all(7)
-	button.add_theme_stylebox_override(&"focus", focus)
 
 func _style_desktop_message_action(button: Button, selected: bool) -> void:
 	button.expand_icon = true
@@ -785,13 +679,6 @@ func _add_desktop_forward_action(row: HBoxContainer, source_chat_id: String, sou
 func _input(event: InputEvent) -> void:
 	if not _uses_violet_desktop():
 		return
-	if is_instance_valid(_desktop_selection_panel) and _desktop_selection_panel.visible:
-		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-			_hide_desktop_selection()
-		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			var canvas_point: Vector2 = get_viewport().get_canvas_transform().affine_inverse() * event.position
-			if not _desktop_selection_panel.get_global_rect().has_point(canvas_point):
-				_hide_desktop_selection()
 	if event is InputEventKey and event.pressed:
 		_desktop_keyboard_navigation = true
 		_queue_desktop_message_hover()

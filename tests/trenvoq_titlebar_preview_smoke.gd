@@ -106,6 +106,31 @@ func _run() -> void:
 		and composer.get_global_rect().get_center().y <= main.size.y * 0.67,
 		"New Chat must center the same composer instead of leaving it at the bottom"):
 		return
+	var mode := main.find_child("WelcomeWorkButton", true, false) as Button
+	var work := main.get_node_or_null("WorkOverlay") as AuroraWorkOverlay
+	var draft := main.get("input") as TextEdit
+	var empty_chat := chats.active_chat_id
+	draft.text = "Черновик не отправляется"
+	if not _check(mode != null and mode.is_visible_in_tree() and mode.get_global_rect().end.y <= composer.get_global_rect().position.y and work != null,
+		"Work must be reachable directly above the new-chat composer"):
+		return
+	mode.pressed.emit()
+	await process_frame
+	if not _check(work.popup.visible and chats.get_active_chat().get("messages", []).is_empty(),
+		"Work must open without submitting a message or replacing the current chat"):
+		return
+	var close_work := work.popup.find_child("WorkCloseButton", true, false) as Button
+	if not _check(close_work != null, "Work must have a return action"):
+		return
+	close_work.pressed.emit()
+	await process_frame
+	await process_frame
+	if not _check(not work.popup.visible and chats.active_chat_id == empty_chat and draft.text == "Черновик не отправляется",
+		"Closing Work must restore the same unsent draft and chat"):
+		return
+	draft.clear()
+	draft.text_changed.emit()
+	await process_frame
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-новый-чат-поле-по-центру.png")) == OK,
