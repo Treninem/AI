@@ -10607,3 +10607,17 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - ACCEPTANCE_GATES: abort a wide shortlist before scoring it; full fallback must preserve result order and source data. Compare selective and broad timing on a temporary corpus, not deployed latency.
 - CHECKPOINT COMPLETE (offline experiment; owned paths released): the v2 prototype reads at most its row budget plus one before scoring. A wide or uncertain shortlist falls back to one full source scan; accepted offsets are restored to source order. Out-of-range/duplicate offsets fall back instead of returning partial results. The budget is 12.5% of corpus count, at least 64 and at most 2,048 offsets. It is not a wall-clock guarantee for SQLite.
 - Five offline regressions passed, including dense Russian matches, many unsupported rows, and damaged offsets. In a separate warm synthetic 30,000-row run, all result arrays matched the full scan. A common term now takes the scan path instead of scoring 30,000 index candidates (median 283 ms after vs. 368 ms before, direct scan 328 ms with sequential-run variance); a selective six-row term measured 0.57 ms. The corpus was 32,779,028 bytes and the index 25,284,608 bytes (77% extra). Neither native latency nor 4 GiB device acceptance is implied. Keep runtime disabled; next compare a representative real corpus, end-to-end memory and disk cost.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-UPDATE-NATIVE-DIAGNOSTICS
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL for stable automatic Windows updates
+- ROADMAP_SECTION: exact-SHA Windows restart and rollback
+- ADR_REFS: none
+- STARTING_HEAD: 76d1d78614c0add525b4eeab1944c0465f084d7d
+- INTENDED_BUMP: NONE for this test-only slice
+- OWNED_PATHS: tests/windows_update_restart_native_smoke.ps1
+- DEPENDENCIES: Windows Package CI process-contract fixture
+- NON_BLOCKERS: no change to updater protocol, previously downloadable preview, production signing or latest
+- ACCEPTANCE_GATES: emit the synthetic helper transcript before fixture cleanup; do not make a failing test pass by weakening assertions. Use exact Windows CI to isolate the pre-switch error.
+- [b96f5e0 Windows runner](https://github.com/Treninem/AI/actions/runs/50239483328/job/154948364286): the healthy control exited 1 before the installer directory switch, so the launch-failure/rollback cases were not reached. The original smoke deleted its temporary helper transcript on failure; exact cause was not observable. Print the isolated fixture transcript before the existing assertions, keeping cleanup and all release gates enabled. Continue after the exact-SHA native job exposes the failing phase.

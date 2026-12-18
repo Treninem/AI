@@ -78,8 +78,15 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
         $helper = Start-Process -FilePath $powerShell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded" -WorkingDirectory $install -WindowStyle Hidden -PassThru
         if (-not $helper.WaitForExit(120000)) { throw "$Case updater helper timed out." }
         $exitCode = $helper.ExitCode
-        $log = [IO.File]::ReadAllText((Join-Path $profile 'windows_updater.log'))
         Write-Host "WINDOWS_UPDATE_NATIVE_RESULT case=$Case helper_exit=$exitCode"
+        # This is generated test data only. Emit it before assertions/cleanup,
+        # so a failure in the native helper can be diagnosed from the CI run.
+        $logPath = Join-Path $profile 'windows_updater.log'
+        if (-not [IO.File]::Exists($logPath)) { throw "$Case updater did not create its fixture log." }
+        $log = [IO.File]::ReadAllText($logPath)
+        foreach ($line in ($log -split '\r?\n')) {
+            if ($line) { Write-Host "WINDOWS_UPDATE_NATIVE_HELPER case=$Case $line" }
+        }
         Assert-True ($log.Contains('Switching application directories')) "$Case failed before testing the switch."
         Assert-True ($log.Contains('Launching updated AuroraFox for health confirmation')) "$Case did not attempt candidate restart."
         Assert-True ((Get-FileHash -LiteralPath $settings -Algorithm SHA256).Hash -eq $settingsSha) "$Case altered settings."
