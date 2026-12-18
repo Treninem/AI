@@ -24,7 +24,7 @@ func _run() -> void:
 	var field := main.find_child("TrenvoqComposerField", true, false) as Control
 	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
 	var tint := main.find_child("TrenvoqChatPaneTint", true, false) as ColorRect
-	if tint == null or tint.color.a <= 0.0 or tint.color.a >= 1.0 or tint.get_global_rect() != (messages.get_parent() as Control).get_global_rect():
+	if tint == null or tint.color.a <= 0.0 or tint.color.a >= 1.0 or not _has_chat_pane_edges(tint, messages.get_parent() as Control):
 		push_error("Tint must be translucent and restricted to the chat pane.")
 		quit(1)
 		return
@@ -47,6 +47,13 @@ func _run() -> void:
 		push_error("Layout: %s %s %s %s" % [chat_rect, ai.get_global_rect(), user, messages.get_global_rect()])
 		quit(1)
 		return
+	var status_font := status.get_theme_font(&"font")
+	var status_px := status.get_theme_font_size(&"font_size")
+	var baseline := roundf(status.get_global_rect().get_center().y - status_font.get_height(status_px) * 0.5 + status_font.get_ascent(status_px))
+	if not is_equal_approx(tint.get_global_rect().position.y, baseline) or badge.get_global_rect().position.y <= baseline:
+		push_error("The tint must start at the status baseline and contain the mode label.")
+		quit(1)
+		return
 	if badge.get_global_rect().intersects(status.get_global_rect()):
 		push_error("Status and mode overlap: %s %s" % [status.get_global_rect(), badge.get_global_rect()])
 		quit(1)
@@ -57,7 +64,7 @@ func _run() -> void:
 	sidebar_toggle.pressed.emit()
 	for frame in 5:
 		await process_frame
-	if sidebar.visible or tint.get_global_rect().position.x >= open_left or tint.get_global_rect() != (messages.get_parent() as Control).get_global_rect():
+	if sidebar.visible or tint.get_global_rect().position.x >= open_left or not _has_chat_pane_edges(tint, messages.get_parent() as Control):
 		push_error("Collapsed sidebar must move the tint boundary and give space back to the chat.")
 		quit(1)
 		return
@@ -100,3 +107,9 @@ func _run() -> void:
 		return
 	print("TRENVOQ_CHAT_COLUMN_PASS field=%s text_x=%s user_right=%s" % [chat_rect, ai.get_global_rect().position.x, user.end.x])
 	quit(0)
+
+
+func _has_chat_pane_edges(tint: Control, pane: Control) -> bool:
+	var a := tint.get_global_rect()
+	var b := pane.get_global_rect()
+	return is_equal_approx(a.position.x, b.position.x) and is_equal_approx(a.end.x, b.end.x) and is_equal_approx(a.end.y, b.end.y)

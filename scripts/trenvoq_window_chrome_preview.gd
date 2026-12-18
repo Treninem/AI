@@ -238,12 +238,23 @@ static func _use_shared_wave(main: Control, sidebar: ColorRect) -> bool:
 		tint.color = Color(0.013, 0.008, 0.043, 0.22)
 		tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		backdrop.add_child(tint)
+		var status := main.find_child("MainStatus", true, false) as Label
 		var fit_tint := func():
 			var rect := chat_pane.get_global_rect()
-			tint.position = rect.position - backdrop.get_global_rect().position
-			tint.size = rect.size
+			var top := rect.position.y
+			if status != null and status.is_visible_in_tree():
+				var status_rect := status.get_global_rect()
+				var font := status.get_theme_font(&"font")
+				var font_size := status.get_theme_font_size(&"font_size")
+				# Bottom of a capital glyph in a vertically centred one-line label.
+				top = roundf(status_rect.get_center().y - font.get_height(font_size) * 0.5 + font.get_ascent(font_size))
+			tint.position = Vector2(rect.position.x, top) - backdrop.get_global_rect().position
+			tint.size = Vector2(rect.size.x, maxf(0.0, rect.end.y - top))
 		chat_pane.item_rect_changed.connect(fit_tint)
 		backdrop.item_rect_changed.connect(fit_tint)
+		if status != null:
+			status.item_rect_changed.connect(fit_tint)
+			status.visibility_changed.connect(fit_tint)
 		fit_tint.call_deferred()
 	return true
 
