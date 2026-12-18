@@ -101,14 +101,14 @@ func _run() -> void:
 		push_error("Finished activity must be a plain disclosure, not a settings switch.")
 		quit(1)
 		return
-	if line.visible or not disclosure.is_visible_in_tree() or disclosure.text != "Открываю сайт: example.org ›" or dots.text.is_empty() or not rows.is_ancestor_of(disclosure):
+	if not line.visible or line.text != "Открываю сайт: example.org" or not disclosure.is_visible_in_tree() or disclosure.text != "›" or dots.text.is_empty() or not rows.is_ancestor_of(disclosure):
 
 		push_error("Tracked website must replace status, not dots")
 		quit(1)
 		return
 	for frame in 3:
 		await process_frame
-	if disclosure.get_global_rect().position.x <= dots.get_global_rect().end.x or absf(disclosure.get_global_rect().get_center().y - dots.get_global_rect().get_center().y) > 2.0:
+	if line.get_global_rect().position.x <= dots.get_global_rect().end.x or absf(line.get_global_rect().get_center().y - dots.get_global_rect().get_center().y) > 2.0 or line.get_global_rect().size.x < 130.0:
 		push_error("Live action belongs immediately right of the dots on the same row.")
 		quit(1)
 		return
