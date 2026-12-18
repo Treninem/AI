@@ -158,11 +158,13 @@ func _run() -> void:
 	passed = _require(day != null and message_list != null and day.get_parent() == message_list,
 		"Date separator must be part of the scrolling transcript") and passed
 	var drawer := main.find_child("Sidebar", true, false) as Control
+	var rail := main.find_child("TrenvoqSidebarIconRail", true, false) as PanelContainer
 	var toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
 	var title_bar := main.find_child("TrenvoqTitleBar", true, false) as Control
 	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
 	passed = _require(drawer != null and toggle != null and title_bar != null and lane != null
 		and drawer.get_global_rect().position.y >= title_bar.get_global_rect().end.y + 3.0
+		and toggle.get_global_rect().position.is_equal_approx(lane.get_global_rect().position + Vector2(11, 9))
 		and toggle.get_global_rect().end.y <= sidebar_new.get_global_rect().position.y,
 		"Sidebar frame must clear the title divider; new chat must sit below the toggle") and passed
 	if toggle != null and drawer != null:
@@ -173,15 +175,34 @@ func _run() -> void:
 		toggle.pressed.emit()
 		for frame in range(5):
 			await process_frame
-		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and lane.size.x <= 64.0
+		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and rail != null and rail.is_visible_in_tree() and lane.size.x <= 50.0
 			and toggle.icon != initial_icon and toggle.get_global_rect().get_center().is_equal_approx(initial_center)
 			and field.text == "Несохранённый черновик" and not sidebar_new.is_visible_in_tree(),
-			"Collapsed sidebar must leave only its original toggle and preserve the draft") and passed
+			"Collapsed sidebar must preserve the draft and show its icon rail") and passed
+		var rail_buttons := rail.find_children("SidebarIcon*", "Button", true, false)
+		passed = _require(rail_buttons.size() == 5, "Rail must keep five sidebar shortcuts") and passed
+		for node in rail_buttons:
+			var shortcut := node as Button
+			passed = _require(shortcut.is_visible_in_tree() and shortcut.text.is_empty()
+				and shortcut.icon != null and not shortcut.tooltip_text.is_empty()
+				and not shortcut.pressed.get_connections().is_empty()
+				and rail.get_global_rect().encloses(shortcut.get_global_rect()), "Broken rail shortcut") and passed
+		var search_shortcut := rail.find_child("SidebarIconSearch", true, false) as Button
+		search_shortcut.pressed.emit()
+		for frame in range(5):
+			await process_frame
+		var search_entry := main.find_child("ChatSearch", true, false) as LineEdit
+		passed = _require(drawer.visible and search_entry.has_focus() and field.text == "Несохранённый черновик",
+			"Search shortcut must reopen and focus the real search field") and passed
+		toggle.pressed.emit()
+		for frame in range(5):
+			await process_frame
 		toggle.pressed.emit()
 		for frame in range(5):
 			await process_frame
 		passed = _require(drawer.visible and lane.size.x == wide and sidebar_new.is_visible_in_tree()
-			and toggle.icon == initial_icon and toggle.get_global_rect().get_center().is_equal_approx(initial_center),
+			and not rail.visible and toggle.icon == initial_icon
+			and toggle.get_global_rect().get_center().is_equal_approx(initial_center),
 			"The same button must reopen the sidebar at its original width") and passed
 		field.clear()
 	var title_row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer

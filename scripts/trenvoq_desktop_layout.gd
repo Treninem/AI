@@ -21,10 +21,12 @@ const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_c
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
 const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
 
-const SIDEBAR_RAIL_WIDTH := 62
+const SIDEBAR_RAIL_WIDTH := 48
 const SIDEBAR_HEADER_GAP := 4
 const SIDEBAR_COLLAPSE_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_collapse.svg")
 const SIDEBAR_EXPAND_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_expand.svg")
+const SIDEBAR_SEARCH_ICON: Texture2D = preload("res://assets/ui/icon_search.svg")
+const SIDEBAR_HISTORY_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_history.svg")
 
 static func install(main: Control) -> HBoxContainer:
 	var body := main.find_child("RootLayout", false, false) as HBoxContainer
@@ -153,21 +155,96 @@ static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
 	var margin := sidebar.get_node_or_null("SidebarMargin") as MarginContainer
 	if margin != null:
 		margin.add_theme_constant_override(&"margin_top", 32)
-	# This stays outside the hideable panel and occupies the same spot in either state.
+	var rail := _install_sidebar_rail(main, lane, sidebar)
+	# This stays outside both states and occupies the same spot in either state.
 	var toggle := Button.new()
 	toggle.name = "DesktopSidebarToggle"
 	toggle.focus_mode = Control.FOCUS_ALL
 	apply_frameless_icon(toggle, SIDEBAR_COLLAPSE_ICON, Vector2(36, 27))
-	toggle.position = Vector2(18, 5)
+	toggle.position = Vector2(11, 9)
 	toggle.size = Vector2(36, 27)
 	lane.add_child(toggle)
 	toggle.pressed.connect(func(): toggle_sidebar(main, sidebar))
 	var update := func():
+		rail.visible = not sidebar.visible
 		toggle.icon = SIDEBAR_COLLAPSE_ICON if sidebar.visible else SIDEBAR_EXPAND_ICON
-		toggle.tooltip_text = "Скрыть боковую панель" if sidebar.visible else "Развернуть боковую панель"
+		toggle.tooltip_text = "Свернуть боковую панель" if sidebar.visible else "Развернуть боковую панель"
 		toggle.accessibility_name = toggle.tooltip_text
 	sidebar.visibility_changed.connect(update)
 	update.call()
+
+
+static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control) -> PanelContainer:
+	var rail := PanelContainer.new()
+	rail.name = "TrenvoqSidebarIconRail"
+	lane.add_child(rail)
+	rail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rail.offset_top = SIDEBAR_HEADER_GAP
+	var surface := StyleBoxFlat.new()
+	surface.bg_color = Color("#070415")
+	surface.border_color = Color("#7940ac")
+	surface.set_border_width_all(1)
+	surface.set_corner_radius_all(13)
+	surface.content_margin_left = 4
+	surface.content_margin_right = 4
+	surface.content_margin_top = 34
+	surface.content_margin_bottom = 15
+	rail.add_theme_stylebox_override(&"panel", surface)
+	var tools := VBoxContainer.new()
+	tools.add_theme_constant_override(&"separation", 6)
+	rail.add_child(tools)
+	var new_chat := _rail_button(tools, "SidebarIconNewChat", "Новый чат", KIT_PLUS)
+	var search := _rail_button(tools, "SidebarIconSearch", "Поиск по чатам", SIDEBAR_SEARCH_ICON)
+	var history := _rail_button(tools, "SidebarIconHistory", "История чатов", SIDEBAR_HISTORY_ICON)
+	var spacer := Control.new()
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tools.add_child(spacer)
+	var profile := _rail_button(tools, "SidebarIconProfile", "Аккаунт и память", KIT_PROFILE)
+	var settings := _rail_button(tools, "SidebarIconSettings", "Настройки", KIT_GEAR)
+
+	_bind_rail_button(new_chat, main.find_child("NewChatButton", true, false) as Button)
+	_bind_rail_button(profile, main.find_child("DesktopAccountButton", true, false) as Button)
+	_bind_rail_button(settings, main.find_child("SettingsButton", true, false) as Button)
+	search.pressed.connect(func():
+		if not sidebar.visible:
+			toggle_sidebar(main, sidebar)
+		var search_field := main.find_child("ChatSearch", true, false) as LineEdit
+		if search_field != null:
+			search_field.call_deferred("grab_focus")
+	)
+	history.pressed.connect(func():
+		if not sidebar.visible:
+			toggle_sidebar(main, sidebar)
+		var first := main.find_child("ChatSelectButton", true, false) as Button
+		if first == null or not first.is_visible_in_tree():
+			first = main.find_child("NewChatButton", true, false) as Button
+		if first != null:
+			first.call_deferred("grab_focus")
+	)
+	return rail
+
+
+static func _rail_button(parent: VBoxContainer, stable_name: String, description: String, icon: Texture2D) -> Button:
+	var button := Button.new()
+	button.name = stable_name
+	button.tooltip_text = description
+	button.accessibility_name = description
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	apply_frameless_icon(button, icon, Vector2(36, 34))
+	button.add_theme_constant_override(&"icon_max_width", 32)
+	parent.add_child(button)
+	return button
+
+
+static func _bind_rail_button(shortcut: Button, actual: Button) -> void:
+	if actual == null:
+		shortcut.disabled = true
+		return
+	shortcut.pressed.connect(func():
+		if not actual.disabled:
+			actual.pressed.emit()
+	)
 
 
 static func toggle_sidebar(main: Control, sidebar: Control) -> void:

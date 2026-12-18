@@ -10431,3 +10431,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Move the attachment and plus closer to the left edge and reduce their internal spacing without moving the right-side controls. The empty desktop field displays one translucent native placeholder at a time, rotating among four Russian hints every five seconds.
 - Placeholder text never becomes a draft or an outgoing message. Rotation pauses while a draft is present and resumes once cleared. No changes to the backdrop, chat presentation, mobile layout or inference.
+
+### 2026-12-18 — Keep an icon rail when the sidebar is collapsed
+
+- Replace the empty collapsed strip with a slim bordered 48 px rail and position the fold toggle four pixels below and seven pixels left of its initial expanded-view position, consistently in both modes. Keep New Chat, Search, History, Account and Settings as icon-only controls with accessible names and tooltips.
+- Search and History reopen the full sidebar for their real controls; the other shortcuts invoke existing actions. The full view, drafts, conversation and mobile layout are unchanged.
