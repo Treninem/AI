@@ -32,11 +32,41 @@ static func install(main: Control) -> bool:
 	var window := main.get_window()
 	window.borderless = true
 	bar.add_theme_stylebox_override(&"panel", _background(Color.TRANSPARENT))
+	var mark := row.get_node_or_null("TrenvoqWordmark") as TextureRect
+	var mark_slot := Control.new()
+	mark_slot.name = "PreviewWordmarkSlot"
+	mark_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mark_slot.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	row.add_child(mark_slot)
+	row.move_child(mark_slot, 0)
+	if mark != null:
+		mark.reparent(mark_slot, false)
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mark.offset_left = -15.0
+		mark.offset_right = -15.0
+		mark.offset_top = 1.0
+		mark.offset_bottom = 1.0
+	var menu_font = preload("res://assets/fonts/settings/SofiaSansCondensed-700.ttf")
+	for menu_name in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
+		var menu := row.get_node_or_null(menu_name) as MenuButton
+		if menu != null:
+			menu.add_theme_font_override(&"font", menu_font)
+			menu.add_theme_font_size_override(&"font_size", 15)
+			menu.custom_minimum_size.y = 30.0
+			for state in [&"normal", &"hover", &"pressed", &"focus"]:
+				var menu_style := menu.get_theme_stylebox(state).duplicate() as StyleBox
+				menu_style.set_content_margin(SIDE_LEFT, 6.0)
+				menu_style.set_content_margin(SIDE_RIGHT, 6.0)
+				menu.add_theme_stylebox_override(state, menu_style)
+			menu.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	var resize_bar := func() -> void:
 		bar.custom_minimum_size.y = 34.0
-		var mark := row.get_node_or_null("TrenvoqWordmark") as TextureRect
+		row.add_theme_constant_override(&"separation", 6)
+		var mark_width := 70.0 if window.size.x < 600 else 134.0
+		mark_slot.custom_minimum_size = Vector2(mark_width, 27.0)
 		if mark != null:
-			mark.custom_minimum_size = Vector2(70 if window.size.x < 600 else 134, 27)
+			mark.custom_minimum_size = Vector2(mark_width, 27.0)
 	window.size_changed.connect(resize_bar)
 	resize_bar.call()
 	main.tree_exiting.connect(func():
