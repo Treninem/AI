@@ -39,6 +39,10 @@ func _run() -> void:
 	root.add_child(main)
 	for frame in 4:
 		await process_frame
+	if not OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR").is_empty():
+		if not _check(preload("res://scripts/trenvoq_window_chrome_preview.gd").install(main), "could not open desktop chrome preview"): return
+		await process_frame
+		await process_frame
 	var send := main.find_child("SendButton", true, false) as Button
 	var stop := main.find_child("DesktopComposerStop", true, false) as Button
 	var voice := main.find_child("DesktopLiveVoiceButton", true, false) as Button

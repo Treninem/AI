@@ -54,10 +54,13 @@ def test_normal_ai_client_is_self_primary_and_does_not_require_external_ai() -> 
 
     # The normal intelligence path must use the public local-only Core API.
     # Compatibility is separate and therefore cannot silently become AgentCore's base.
-    chat_block = client.split("func chat(messages:", 1)[1].split("func chat_with_compatibility", 1)[0]
+    chat_block = client.split("func chat(messages:", 1)[1].split("func chat_cancellable", 1)[0]
+    scoped_block = client.split("func chat_cancellable(", 1)[1].split("func chat_with_compatibility", 1)[0]
     compatibility_block = client.split("func chat_with_compatibility", 1)[1].split("func import_knowledge_text", 1)[0]
     assert "core_runtime.chat_local_only" in chat_block
     assert "core_runtime.chat(" not in chat_block
+    assert "return await core_runtime.chat_local_only(_with_knowledge(messages), temperature, stop_check)" in scoped_block
+    assert "core_runtime.chat(" not in scoped_block
     assert "core_runtime.chat(" in compatibility_block
 
     assert "func chat_local_only" in runtime
@@ -69,7 +72,9 @@ def test_normal_ai_client_is_self_primary_and_does_not_require_external_ai() -> 
 
 def test_agent_core_uses_only_normal_self_primary_ai_path() -> None:
     agent = read("scripts/agent_core.gd")
-    assert "await ai.chat(messages)" in agent
+    dispatch = agent.split("func _chat_for_task(", 1)[1].split("\nfunc ", 1)[0]
+    assert "if stop_check.is_valid():\n\t\treturn await ai.chat_cancellable(messages, temperature, stop_check)" in dispatch
+    assert "\n\treturn await ai.chat(messages, temperature)" in dispatch
     assert "chat_with_compatibility" not in agent
 
 

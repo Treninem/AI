@@ -5,7 +5,8 @@ class FakeOfflineCore:
 	var local_calls := 0
 	var compatibility_calls := 0
 
-	func chat_local_only(messages: Array, temperature := 0.2) -> Dictionary:
+	func chat_local_only(messages: Array, temperature := 0.2, stop_check: Callable = Callable()) -> Dictionary:
+		assert(not stop_check.is_valid(), "Offline autonomy is not a foreground scoped chat")
 		local_calls += 1
 		var last_text := ""
 		for message in messages:
