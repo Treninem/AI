@@ -10892,3 +10892,13 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - NEXT: retrieve two PNGs from exact UI Visual CI, inspect actual colour/placement and deliver them inline to the owner; do not confuse Linux CI screenshot with Windows evidence.
 - ACTIVE exact CI follow-up eeb5d9f: the [two rendered draft screenshots](https://github.com/Treninem/AI/actions/runs/50296708350/job/155140157197) were generated and visually inspected. Recent-chat menu passes the palette check and is fully visible. The composer menu opens downward in the embedded test and its last edge touches/clips the main window. Do not deliver this second image as a finished state. Same owned scope; anchor the bottom menu above the actual +.
 - Reposition bottom composer popup after visibility/layout to sit 5 px above the plus. Preserve existing item selection and focus. Headless actual MenuButton opening and menu bounds test passed, including original picker and Tools routes. Await re-rendered CI frame for user's second screenshot.
+
+### ACTIVE TRENVOQ desktop footer placement (owner markup, 2026-12-18)
+- ROADMAP_RELEASE: 1.5 preview; SCOPE_CLASS: non-blocking owner-requested desktop UI; ROADMAP_SECTION: desktop shell; ADR_REFS: none changing architecture or updater policy.
+- ACCEPTANCE_GATES: one lower desktop account row, arrow/account open same menu, Settings entry works, update keeps existing eligibility and action; compact rail and Android retain accessible routes. Preview only; no version bump or stable publication. Account visual screenshot follows a real rendered run.
+- OWNED_PATHS: scripts/trenvoq_desktop_layout.gd and scoped desktop tests. Base remote 09e04faf; composer popup already validated and screenshot delivered.
+- DONE: Desktop account and chevron share one menu in the old gear row. Its title is noninteractive, with the original profile/memory and Settings routes; the standalone desktop gear is hidden, mobile unchanged. The same updater offer/action occupies a reserved right slot so the account doesn't jump. The compact rail routes through the shared menu.
+- Godot 4.8 headless through the real main scene passed wide footer visibility, menu above account, icon-bearing Settings activation, unchanged footer when a synthetic eligible update appears and disappears, and the previous composer/file picker/Tools smoke. Synthetic offer is presentation-only, not an update or download.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- NEXT: exact draft CI render of both footer states, visually compare with markup and send inline. Compact rail and native Windows visual still require separate verification.

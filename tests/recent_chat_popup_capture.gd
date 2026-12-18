@@ -29,6 +29,7 @@ func _check_menu(menu: MenuButton) -> bool:
 		"Recent chat menu palette or real action IDs changed")
 
 func _run() -> void:
+	ProjectSettings.set_setting("aurorafox/testing/desktop_preview", true)
 	root.gui_embed_subwindows = true
 	root.size = Vector2i(1280, 820)
 	root.get_node("AuroraUpdate").set_auto_check(false)
@@ -80,6 +81,8 @@ func _run() -> void:
 			return
 		if not await _capture_popup(plus, output.path_join("TRENVOQ-attachment-menu.png")):
 			return
+	if not await _check_footer(main, output):
+		return
 	var picker := main.get("file_dialog") as FileDialog
 	picker.use_native_dialog = false # No files or real profile accessed by this fixture.
 	plus_popup.id_pressed.emit(1)
@@ -119,3 +122,49 @@ func _capture_popup(button: MenuButton, output: String) -> bool:
 	button.get_popup().hide()
 	await process_frame
 	return ok
+
+
+func _check_footer(main: Control, output: String) -> bool:
+	var updater := root.get_node("AuroraUpdate")
+	var account := main.find_child("DesktopAccountButton", true, false) as Button
+	var opener := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	var gear := main.find_child("SettingsButton", true, false) as Button
+	var update := main.find_child("DesktopSidebarUpdateButton", true, false) as Button
+	if not _require(account != null and opener != null and gear != null and not gear.visible
+		and update != null and not update.visible, "Footer must have one account control and hide updates without an offer"):
+		return false
+	account.pressed.emit()
+	await process_frame
+	await process_frame
+	var shell := account.get_parent().get_parent() as Control
+	var popup := opener.get_popup()
+	var account_rect := shell.get_global_rect()
+	if not _require(popup.visible and popup.position.y + popup.size.y <= roundi(account_rect.position.y)
+		and popup.get_item_text(popup.get_item_index(2)) == "Настройки"
+		and popup.get_item_icon(popup.get_item_index(2)) != null, "Account menu failed to open above the footer or has no Settings icon"):
+		return false
+	popup.hide()
+	popup.id_pressed.emit(2)
+	await process_frame
+	var settings := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
+	if not _require(settings.popup.visible, "Account menu did not open real Settings"):
+		return false
+	settings.popup.hide()
+	await process_frame
+	if not output.is_empty() and not await _capture_popup(opener, output.path_join("TRENVOQ-account-menu.png")):
+		return false
+	# Synthetic UI offer only; do not make a network request or install anything.
+	updater.call("_set_selected_update", {"version": "90.0.0", "selected_asset": {"sha256": "a".repeat(64)}})
+	await process_frame
+	await process_frame
+	var update_rect := update.get_global_rect()
+	if not _require(update.visible and update_rect.get_center().x > account_rect.end.x
+		and absf(update_rect.get_center().y - account_rect.get_center().y) <= 2.0
+		and account_rect.is_equal_approx(shell.get_global_rect()), "Eligible update not aligned to the right of an unchanged account row"):
+		return false
+	if not output.is_empty():
+		await RenderingServer.frame_post_draw
+		if not _require(root.get_texture().get_image().save_png(output.path_join("TRENVOQ-update-button.png")) == OK, "Could not capture visible update button"):
+			return false
+	updater.call("_set_selected_update", {})
+	return _require(not update.visible, "Update indicator remained after removing the offer")

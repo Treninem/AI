@@ -230,17 +230,21 @@ static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tools.add_child(spacer)
-	var profile := _rail_button(tools, "SidebarIconProfile", "Аккаунт и память", KIT_PROFILE)
-	var settings := _rail_button(tools, "SidebarIconSettings", "Настройки", KIT_GEAR)
+	var profile := _rail_button(tools, "SidebarIconProfile", "Меню аккаунта", KIT_PROFILE)
 	var updater := _sidebar_updater(main)
 	if updater != null:
 		var update := _make_update_button(main, updater, "DesktopRailUpdateButton", Vector2(32, 34))
 		tools.add_child(update)
-		tools.move_child(update, settings.get_index())
+		tools.move_child(update, profile.get_index())
 
 	_bind_rail_button(new_chat, main.find_child("NewChatButton", true, false) as Button)
-	_bind_rail_button(profile, main.find_child("DesktopAccountButton", true, false) as Button)
-	_bind_rail_button(settings, main.find_child("SettingsButton", true, false) as Button)
+	var account_menu := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	if account_menu != null:
+		profile.pressed.connect(func():
+			var popup := account_menu.get_popup()
+			popup.popup()
+			_place_popup_above.call_deferred(popup, profile, true)
+		)
 	search.pressed.connect(func():
 		if not sidebar.visible:
 			toggle_sidebar(main, sidebar)
@@ -364,12 +368,11 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	account.text = "Аккаунт"
 	account.icon = KIT_PROFILE
 	account.add_theme_constant_override(&"icon_max_width", 25)
-	account.accessibility_name = "Аккаунт и память"
+	account.accessibility_name = "Меню аккаунта"
 	account.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	account.clip_text = true
 	account.custom_minimum_size.y = 34
 	account.add_theme_font_size_override(&"font_size", 14)
-	account.pressed.connect(func(): settings.call("show_settings", "account"))
 	var account_row := HBoxContainer.new()
 	account_row.name = "DesktopAccountRow"
 	account_row.add_theme_constant_override(&"separation", 4)
@@ -380,8 +383,14 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		frame.set_content_margin(side, 1)
 	account_shell.add_theme_stylebox_override(&"panel", frame)
-	sidebar.add_child(account_shell)
-	sidebar.move_child(account_shell, gear.get_index())
+	var footer := HBoxContainer.new()
+	footer.name = "TrenvoqSidebarFooter"
+	footer.add_theme_constant_override(&"separation", 4)
+	sidebar.add_child(footer)
+	sidebar.move_child(footer, gear.get_index())
+	gear.hide()
+	account_shell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(account_shell)
 	account_shell.add_child(account_row)
 	account.flat = true
 	account_row.add_child(account)
@@ -394,8 +403,17 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 	account_menu.tooltip_text = "Меню профиля"
 	apply_frameless_icon(account_menu, KIT_DROPDOWN, Vector2(30, 36))
 	account_row.add_child(account_menu)
-	account_menu.get_popup().add_item("Профиль и память", 1)
-	account_menu.get_popup().add_item("Настройки", 2)
+	var popup := account_menu.get_popup()
+	popup.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
+	popup.add_separator(account.text)
+	popup.add_item("Профиль и память", 1)
+	popup.add_icon_item(KIT_GEAR, "Настройки", 2)
+	popup.set_item_icon_max_width(popup.get_item_index(2), 20)
+	account.pressed.connect(account_menu.show_popup)
+	popup.visibility_changed.connect(func():
+		if popup.visible:
+			_place_popup_above.call_deferred(popup, account_shell, true)
+	)
 	account_menu.get_popup().id_pressed.connect(func(id: int):
 		if id == 1:
 			settings.call("show_settings", "account")
@@ -408,21 +426,20 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 			var profile: Dictionary = state.get("account", {})
 			var display_name := str(profile.get("display_name", "")).strip_edges()
 			account.text = ("Аккаунт" if display_name.is_empty() else display_name)
-			account.tooltip_text = account.text + " · Память"
+			account.tooltip_text = account.text + " · Меню аккаунта"
+			popup.set_item_text(0, account.text)
 		update.call(api.call("personal_state"))
 		api.connect("personal_session_changed", update)
-	apply_frameless_icon(gear, KIT_GEAR, Vector2(44, 44))
-	gear.add_theme_constant_override(&"icon_max_width", 36)
 	var updater := _sidebar_updater(main)
+	var update_slot := Control.new()
+	update_slot.name = "TrenvoqSidebarUpdateSlot"
+	update_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	update_slot.custom_minimum_size = Vector2(40, 38)
+	footer.add_child(update_slot)
 	if updater != null:
-		var footer := HBoxContainer.new()
-		footer.name = "TrenvoqSidebarFooter"
-		footer.add_theme_constant_override(&"separation", 3)
-		var original_index := gear.get_index()
-		sidebar.add_child(footer)
-		sidebar.move_child(footer, original_index)
-		gear.reparent(footer, false)
-		footer.add_child(_make_update_button(main, updater, "DesktopSidebarUpdateButton", Vector2(44, 44)))
+		var update_button := _make_update_button(main, updater, "DesktopSidebarUpdateButton", Vector2(36, 36))
+		update_slot.add_child(update_button)
+		update_button.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 1)
 
 
 static func _sidebar_updater(main: Control) -> Node:
@@ -780,16 +797,23 @@ static func _fit_composer(main: Control) -> void:
 static func _place_composer_menu_above(button: MenuButton) -> void:
 	if not is_instance_valid(button) or not button.is_inside_tree():
 		return
-	var popup := button.get_popup()
-	if not popup.visible:
+	_place_popup_above(button.get_popup(), button)
+
+
+static func _place_popup_above(popup: PopupMenu, button: Control, align_left: bool = false) -> void:
+	if not is_instance_valid(popup) or not popup.visible or not is_instance_valid(button) or not button.is_visible_in_tree():
 		return
 	var target := popup.position
 	if popup.is_embedded():
+		if align_left:
+			target.x = roundi(button.get_global_rect().position.x)
 		var region := Rect2i(button.get_viewport().get_visible_rect())
 		target.x = clampi(target.x, region.position.x, maxi(region.position.x, region.end.x - popup.size.x))
 		target.y = maxi(region.position.y, roundi(button.get_global_rect().position.y) - popup.size.y - 5)
 	else:
 		var screen := DisplayServer.screen_get_usable_rect(popup.current_screen)
+		if align_left:
+			target.x = clampi(roundi(button.get_screen_transform().origin.x), screen.position.x, maxi(screen.position.x, screen.end.x - popup.size.x))
 		target.y = maxi(screen.position.y, roundi(button.get_screen_transform().origin.y) - popup.size.y - 5)
 	popup.position = target
 
