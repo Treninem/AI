@@ -32,7 +32,48 @@ var active_title: Label
 var file_dialog: FileDialog
 var pending_attachments: Array = []
 var attachment_bar: HFlowContainer
-var request_busy := false
+signal composer_request_state
+
+var _composer_request_cancel: Dictionary = {}
+var request_busy := false:
+	set(value):
+		request_busy = value
+		if not value:
+			_composer_request_cancel = {}
+		composer_request_state.emit()
+
+func _begin_composer_request(can_stop: bool) -> void:
+	# A synchronous native plugin call exposes no cancellable transport.
+	var native = Engine.get_singleton("AuroraFoxRuntime") if OS.get_name() == "Windows" and Engine.has_singleton("AuroraFoxRuntime") else null
+	var interruptible := OS.get_name() in ["Windows", "Linux"] and (native == null or not native.has_method("chatLocal"))
+	_composer_request_cancel = {"cancelled": false} if can_stop and interruptible else {}
+	request_busy = true
+
+func can_cancel_composer_request() -> bool:
+	return request_busy and not _composer_request_cancel.is_empty() and not composer_stop_pending()
+
+func composer_stop_pending() -> bool:
+	return request_busy and bool(_composer_request_cancel.get("cancelled", false))
+
+func cancel_composer_request() -> void:
+	if not can_cancel_composer_request():
+		return
+	_composer_request_cancel["cancelled"] = true
+	_set_status("Останавливаю запрос…")
+	composer_request_state.emit()
+
+func _composer_cancel_check(token: Dictionary) -> bool:
+	return bool(token.get("cancelled", false))
+
+func _composer_execution_guard(_stage: String, _details: Dictionary, token: Dictionary) -> Dictionary:
+	return {"allowed": false, "reason": "cancelled"} if _composer_cancel_check(token) else {"allowed": true}
+
+func _finish_stopped_composer(was_working: bool) -> void:
+	if was_working:
+		AuroraVoice.set_ai_working(false)
+		ai_working_finished.emit()
+	request_busy = false
+	_set_status("Запрос остановлен.")
 var file_processing_busy := false
 var core_recovery_busy := false
 var rename_dialog: AcceptDialog
@@ -1246,7 +1287,10 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	var text := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else input.text.strip_edges()
 	if text.is_empty() and pending_attachments.is_empty():
 		return
-	request_busy = true
+	var scoped_chat := not authorized_voice_text.is_empty() or not (text == "/ollama" or text.begins_with("/ollama "))
+	var desktop := has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop"))
+	_begin_composer_request(desktop and scoped_chat)
+	var cancel_token := _composer_request_cancel
 	AuroraVoice.stop()
 	input.clear()
 	var shown := text
@@ -1280,12 +1324,18 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			if path.is_empty():
 				continue
 			var analyzed := await attachments.analyze(path, shown, false)
+			if _composer_cancel_check(cancel_token):
+				_finish_stopped_composer(false)
+				return
 			if bool(analyzed.get("ok", false)):
 				attachment_copy[i] = analyzed
 	_set_status("%s думает…" % Brand.DISPLAY_NAME)
 	ai_working_started.emit(work_state)
 	AuroraVoice.set_ai_working(true, work_state)
 	var web_result := await public_web.process_user_message(shown)
+	if _composer_cancel_check(cancel_token):
+		_finish_stopped_composer(true)
+		return
 	var web_context := str(web_result.get("context", "")) if bool(web_result.get("handled", false)) else ""
 	var task := shown + attachments.build_context(attachment_copy) + web_context
 	var quoted_context: Array = []
@@ -1300,7 +1350,15 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	var core_startup_failed := false
 	var core_unavailable := false
 	if answer.is_empty():
-		answer = await agent.run_task(task, quoted_context)
+		var stop_check := Callable(self, "_composer_cancel_check").bind(cancel_token) if not cancel_token.is_empty() else Callable()
+		var execution_guard := Callable(self, "_composer_execution_guard").bind(cancel_token) if stop_check.is_valid() else Callable()
+		if stop_check.is_valid():
+			answer = await agent.run_task_scoped(task, quoted_context, execution_guard, stop_check)
+		else:
+			answer = await agent.run_task(task, quoted_context)
+	if _composer_cancel_check(cancel_token):
+		_finish_stopped_composer(true)
+		return
 	if answer.begins_with("Ошибка модели:"):
 		core_failed = true
 		var core_error := answer.trim_prefix("Ошибка модели:").strip_edges()

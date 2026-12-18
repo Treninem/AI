@@ -563,7 +563,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if project.is_empty():
 		_set_status("Не удалось сохранить задачу. Черновик сохранён.")
 		return
-	request_busy = true
+	_begin_composer_request(true)
+	var stop_check := Callable(self, "_composer_cancel_check").bind(_composer_request_cancel)
 	AuroraVoice.stop()
 	chats.add_message("user", prompt, [], {"inline_work": true, "work_folder": folder}, origin)
 	var status_id := chats.add_message("assistant", "Выполняю задачу локально…", [], {"work_pending": true}, origin)
@@ -571,7 +572,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		input.clear()
 	_refresh_chat_list()
 	_render_active_chat()
-	var result: Dictionary = await manager.run_inline_text(str(project.get("id", "")), prompt)
+	var result: Dictionary = await manager.run_inline_text(str(project.get("id", "")), prompt, stop_check)
 	var body := str(result.get("result", "")) if result.get("ok", false) else str(result.get("error", "Не удалось выполнить задачу."))
 	var exported := ""
 	if result.get("ok", false) and not chats.get_chat(origin).is_empty():
@@ -583,7 +584,10 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		# This updates an existing bubble, so invalidate the append-only renderer.
 		_rendered_chat_id = ""
 		_render_active_chat()
-		_set_status("Работа завершена." if result.get("ok", false) else "Задача не выполнена.")
+		if result.get("state", "") == AuroraWorkStore.STATE_CANCELLED:
+			_set_status("Задача отменена.")
+		else:
+			_set_status("Работа завершена." if result.get("ok", false) else "Задача не выполнена.")
 	_refresh_chat_list()
 
 func _copy_inline_result(folder: String, artifact: String) -> String:
@@ -871,7 +875,7 @@ func _add_message_card(message: Dictionary) -> void:
 			card.add_theme_stylebox_override(&"panel", VIOLET_THEME.get_stylebox(key, VIOLET_SURFACE))
 			var meta := card.find_child("MessageSender", true, false) as Label
 			if meta != null:
-				card.tooltip_text = meta.text
+				card.tooltip_text = "" if key == &"user_message" else meta.text
 				meta.hide()
 			var content := card.find_child("MessageContent", true, false) as RichTextLabel
 			if content != null:
@@ -879,7 +883,7 @@ func _add_message_card(message: Dictionary) -> void:
 			if str(message.get("role", "assistant")) == "assistant":
 				_add_desktop_message_actions(row, card, message)
 			elif content != null:
-				_add_desktop_user_copy(str(message.get("content", "")))
+				_add_desktop_user_tools(row, message)
 				var prior := str(message.get("metadata", {}).get("reply_quote", ""))
 				if not prior.is_empty():
 					var quote := Label.new()
@@ -899,24 +903,82 @@ func _add_message_card(message: Dictionary) -> void:
 			child.custom_minimum_size = Vector2.ZERO
 			child.queue_free()
 
-func _add_desktop_user_copy(source_text: String) -> void:
-	if source_text.strip_edges().is_empty():
+func _add_desktop_user_tools(row: HBoxContainer, message: Dictionary) -> void:
+	var source_text := str(message.get("content", ""))
+	var sent_time := str(message.get("time", ""))
+	if source_text.strip_edges().is_empty() and sent_time.is_empty():
 		return
 	var inset := MarginContainer.new()
-	inset.name = "TrenvoqUserCopyInset"
+	inset.name = "TrenvoqUserToolsInset"
 	inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	inset.add_theme_constant_override(&"margin_top", -6)
-	inset.add_theme_constant_override(&"margin_bottom", 6)
+	# Match the 21px from the bubble's lower edge to the toolbar center
+	# and the approximately 12px right inset to the painted pencil.
+	var lift := message_list.get_theme_constant(&"separation") - 7
+	inset.add_theme_constant_override(&"margin_top", -lift)
+	inset.add_theme_constant_override(&"margin_bottom", lift)
+	inset.add_theme_constant_override(&"margin_right", 4)
 	message_list.add_child(inset)
 	var actions := HBoxContainer.new()
+	actions.name = "TrenvoqUserTools"
 	actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	actions.alignment = BoxContainer.ALIGNMENT_END
+	actions.size_flags_horizontal = Control.SIZE_SHRINK_END
+	actions.add_theme_constant_override(&"separation", 2)
 	inset.add_child(actions)
+	var stamp := Label.new()
+	stamp.name = "UserMessageSentAt"
+	stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stamp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	stamp.add_theme_font_size_override(&"font_size", 11)
+	stamp.add_theme_color_override(&"font_color", Color("#aa9dbd"))
+	stamp.text = _desktop_message_timestamp(sent_time)
+	stamp.visible = not stamp.text.is_empty()
+	actions.add_child(stamp)
 	var copy := Button.new()
 	copy.name = "UserCopyMessage"
 	_configure_answer_tool(copy, preload("res://assets/ui/trenvoq_kit/icon_copy.svg"), "Скопировать сообщение")
+	copy.disabled = source_text.strip_edges().is_empty()
 	copy.pressed.connect(func(): DisplayServer.clipboard_set(source_text))
 	actions.add_child(copy)
+	var edit := Button.new()
+	edit.name = "UserEditMessage"
+	_configure_answer_tool(edit, preload("res://assets/ui/trenvoq_kit/icon_edit_message.svg"), "Редактировать в черновике")
+	edit.disabled = copy.disabled
+	var source_chat_id := chats.active_chat_id
+	edit.pressed.connect(func(): _stage_desktop_user_edit(source_chat_id, source_text))
+	actions.add_child(edit)
+	row.set_meta(&"desktop_pointer_actions", [copy, edit])
+	row.set_meta(&"desktop_user_tools", actions)
+	actions.modulate.a = 0.0
+	_set_desktop_pointer_actions([copy, edit], false)
+	for action in [copy, edit]:
+		action.focus_entered.connect(_queue_desktop_message_hover)
+		action.focus_exited.connect(_queue_desktop_message_hover)
+
+func _desktop_message_timestamp(value: String) -> String:
+	if value.length() < 16 or value.substr(10, 1) != "T":
+		return ""
+	var date := Time.get_datetime_dict_from_unix_time(Time.get_unix_time_from_datetime_string(value))
+	var weekday: int = date.weekday
+	var names := ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"]
+	return "%s, %02d.%02d %s" % [names[weekday], date.day, date.month, value.substr(11, 5)]
+
+func _stage_desktop_user_edit(chat_id: String, source_text: String) -> void:
+	if input == null or chats.active_chat_id != chat_id or source_text.strip_edges().is_empty():
+		return
+	if request_busy or file_processing_busy:
+		_set_status("Дождись завершения текущего запроса")
+		return
+	if not input.text.is_empty() or not pending_attachments.is_empty() or not _desktop_reply_quote.is_empty():
+		_set_status("Черновик не заменён. Сначала закончи текущее сообщение.")
+		input.grab_focus()
+		return
+	input.text = source_text
+	input.text_changed.emit()
+	var line := input.get_line_count() - 1
+	input.set_caret_line(line)
+	input.set_caret_column(input.get_line(line).length())
+	input.grab_focus()
+	_set_status("Текст в черновике. Исходное сообщение не изменено.")
 
 func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, message: Dictionary) -> void:
 	var source_text := str(message.get("content", ""))
@@ -1118,7 +1180,13 @@ func _update_desktop_message_hover(pointer: Vector2) -> void:
 			via_keyboard = via_keyboard or (_desktop_keyboard_navigation and action.has_focus())
 			if action is MenuButton:
 				menu_is_open = action.get_popup().visible
-		_set_desktop_pointer_actions(actions, (in_chat and area.has_point(pointer)) or via_keyboard or menu_is_open)
+		var user_tools := row.get_meta(&"desktop_user_tools") as Control if row.has_meta(&"desktop_user_tools") else null
+		if is_instance_valid(user_tools):
+			area = area.merge(user_tools.get_global_rect())
+		var shown := (in_chat and area.has_point(pointer)) or via_keyboard or menu_is_open
+		if is_instance_valid(user_tools):
+			user_tools.modulate.a = 1.0 if shown else 0.0
+		_set_desktop_pointer_actions(actions, shown)
 
 func _set_desktop_pointer_actions(actions: Array, shown: bool) -> void:
 	for action in actions:

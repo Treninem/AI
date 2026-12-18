@@ -44,7 +44,9 @@ func run_task(project_id: String, prompt: String, output_name := "", idempotency
 
 # Inline Work generates a text result with local Core only. It never inherits
 # a legacy project's tools, unrequested source files, or global chat memory.
-func run_inline_text(project_id: String, prompt: String) -> Dictionary:
+var _inline_inference_stop: Callable
+
+func run_inline_text(project_id: String, prompt: String, stop_check: Callable = Callable()) -> Dictionary:
 	if not _master_enabled():
 		return {"ok": false, "error": "Общий стоп включён. Задача не запущена."}
 	var main := get_parent()
@@ -63,8 +65,11 @@ func run_inline_text(project_id: String, prompt: String) -> Dictionary:
 	_sync_running_flag()
 	task_state_changed.emit(project_id, task_id, AuroraWorkStore.STATE_RUNNING)
 	_update(project_id, task_id, 35, "Локальный ИИ выполняет задачу…")
+	_inline_inference_stop = func() -> bool:
+		return (stop_check.is_valid() and bool(stop_check.call())) or not _control_reason(project_id, task_id, execution_id).is_empty()
 	var reply: Dictionary = await _infer_inline_text(ai, prompt)
-	var stop := _control_reason(project_id, task_id, execution_id)
+	_inline_inference_stop = Callable()
+	var stop := "cancelled" if stop_check.is_valid() and bool(stop_check.call()) else _control_reason(project_id, task_id, execution_id)
 	if not stop.is_empty():
 		return _finish_controlled(project_id, task_id, execution_id, stop)
 	if not bool(reply.get("ok", false)):
@@ -84,7 +89,7 @@ func _infer_inline_text(ai: AIClient, prompt: String) -> Dictionary:
 	return await ai.core_runtime.chat_local_only([
 		{"role": "system", "content": "Режим Работа. Выполни задачу и дай готовый текстовый результат. Не утверждай, что изменял файлы, запускал программы или обращался к внешним системам."},
 		{"role": "user", "content": prompt},
-	], 0.2)
+	], 0.2, _inline_inference_stop)
 
 func execute_task(project_id: String, task_id: String) -> Dictionary:
 	var main := get_parent()

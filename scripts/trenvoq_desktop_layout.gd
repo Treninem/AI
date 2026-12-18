@@ -857,7 +857,18 @@ static func _install_composer_action(main: Control, actions: HBoxContainer, entr
 	var overlay := main.get_node_or_null("VoiceOverlay")
 	if overlay != null:
 		voice.pressed.connect(func(): overlay.call("toggle_live_voice"))
+	var stop := Button.new()
+	stop.name = "DesktopComposerStop"
+	stop.accessibility_name = "Остановить ответ"
+	stop.tooltip_text = "Остановить ответ"
+	apply_frameless_icon(stop, preload("res://assets/ui/trenvoq_kit/icon_composer_stop.png"), Vector2(32, 30))
+	stop.add_theme_constant_override(&"icon_max_width", 25)
+	slot.add_child(stop)
+	stop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stop.hide()
+	stop.pressed.connect(func(): main.call("cancel_composer_request"))
 	var refresh := func(): refresh_composer_action(main, entry, send, voice)
+	main.connect(&"composer_request_state", refresh)
 	entry.text_changed.connect(refresh)
 	entry.text_set.connect(refresh)
 	refresh.call()
@@ -872,16 +883,22 @@ static func refresh_composer_action(main: Control, entry: TextEdit = null, send:
 		send = main.find_child("SendButton", true, false) as Button
 	var files: Array = main.get("pending_attachments")
 	var has_outgoing := not entry.text.is_empty() or not files.is_empty()
-	var previous := voice if has_outgoing else send
-	var next := send if has_outgoing else voice
-	var held_focus := previous.has_focus()
+	var stop := send.get_parent().get_node_or_null("DesktopComposerStop") as Button
+	var pending := bool(main.call("composer_stop_pending"))
+	var show_stop := stop != null and (pending or bool(main.call("can_cancel_composer_request")))
+	var next: Button = stop if show_stop else (send if has_outgoing else voice)
+	var held_focus := (voice.has_focus() or send.has_focus() or (stop != null and stop.has_focus())) and not next.has_focus()
+	if stop != null:
+		stop.disabled = pending
+		stop.tooltip_text = "Останавливаю…" if pending else "Остановить ответ"
+		stop.visible = next == stop
 	if has_outgoing and voice.visible:
 		var overlay := main.get_node_or_null("VoiceOverlay")
 		if overlay != null:
 			overlay.call("stop_live_voice")
-	previous.hide()
-	next.show()
-	if held_focus:
+	send.visible = next == send
+	voice.visible = next == voice
+	if held_focus and not next.disabled:
 		next.grab_focus()
 
 

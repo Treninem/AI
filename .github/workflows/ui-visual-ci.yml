@@ -108,6 +108,8 @@ jobs:
           export XDG_CACHE_HOME="$(mktemp -d)"
           export TRENVOQ_TITLEBAR_CAPTURE_DIR="$PWD/artifacts/single-titlebar"
           xvfb-run -a -s '-screen 0 1440x960x24' timeout 45s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/trenvoq_titlebar_preview_smoke.gd
+          XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" xvfb-run -a -s '-screen 0 1440x960x24' timeout 30s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/trenvoq_user_hover_actions_smoke.gd
+          XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" xvfb-run -a -s '-screen 0 1440x960x24' timeout 30s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/desktop_composer_stop_smoke.gd
 
       - name: Upload single titlebar preview
         uses: actions/upload-artifact@v4

@@ -115,6 +115,9 @@ func retry_core_now() -> void:
 func chat(messages: Array, temperature: float = 0.2) -> Dictionary:
 	return await core_runtime.chat_local_only(_with_knowledge(messages), temperature)
 
+func chat_cancellable(messages: Array, temperature: float, stop_check: Callable) -> Dictionary:
+	return await core_runtime.chat_local_only(_with_knowledge(messages), temperature, stop_check)
+
 # Explicit optional path for legacy/developer integrations. Callers must choose
 # it intentionally; it is never the normal product or autonomous-intelligence path.
 func chat_with_compatibility(messages: Array, temperature: float = 0.2) -> Dictionary:

@@ -189,7 +189,12 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	if OS.get_name() not in ["Windows", "Linux"]: return {"ok": false, "runtime": "aurora_core_desktop", "error": "Desktop Core runtime is not supported on this platform"}
 	var absolute_model := ProjectSettings.globalize_path(model_path) if model_path.begins_with("user://") or model_path.begins_with("res://") else model_path
 	if not FileAccess.file_exists(absolute_model): return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core отсутствует или повреждён. Восстановите установку AuroraFox.", "model_path": model_path}
+	var stop_check: Callable = options.get("stop_check", Callable())
+	if stop_check.is_valid() and bool(stop_check.call()):
+		return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "model_failure": false, "retryable": false, "cancelled": true}
 	var ready := await ensure_server(absolute_model)
+	if stop_check.is_valid() and bool(stop_check.call()):
+		return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "model_failure": false, "retryable": false, "cancelled": true}
 	if not bool(ready.get("ok", false)): return ready
 	var structured_request := _is_strict_structured_request(messages)
 	# A strict JSON plan may say "только строгий JSON"; the broad terse
@@ -226,7 +231,7 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	# endpoint. Apply it only when the caller explicitly asks for strict JSON.
 	if structured_request:
 		payload["response_format"] = {"type": "json_object"}
-	var response := await _request_progress_json(payload, stall_timeout, total_timeout, response_bytes)
+	var response := await _request_progress_json(payload, stall_timeout, total_timeout, response_bytes, PORT, stop_check)
 	if not bool(response.get("ok", false)): return response
 	var data: Dictionary = response.get("data", {})
 	var choices: Array = data.get("choices", [])
@@ -482,7 +487,7 @@ func _find_server_recursive(root: String, executable: String, depth: int) -> Str
 	return ""
 
 
-func _request_progress_json(payload: Dictionary, stall_seconds: float, total_seconds: float, byte_budget: int, port: int = PORT) -> Dictionary:
+func _request_progress_json(payload: Dictionary, stall_seconds: float, total_seconds: float, byte_budget: int, port: int = PORT, stop_check: Callable = Callable()) -> Dictionary:
 	var client := HTTPClient.new()
 	var stream := CoreProgressStream.new()
 	stream.configure(Time.get_ticks_msec(), stall_seconds, total_seconds, byte_budget)
@@ -496,7 +501,7 @@ func _request_progress_json(payload: Dictionary, stall_seconds: float, total_sec
 	var err := client.connect_to_host(HOST, port)
 	if err != OK: failure = "Core connection failed: %s" % error_string(err)
 	while failure.is_empty() and not stream.done:
-		if epoch != _stream_cancel_epoch:
+		if epoch != _stream_cancel_epoch or (stop_check.is_valid() and bool(stop_check.call())):
 			failure = "Core request cancelled"
 			scope = "cancelled"
 			break

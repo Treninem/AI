@@ -90,6 +90,9 @@ func analyze_user_feedback(prompt: String, answer: String, score: int, owner_not
 # it can only deny continued execution or attach execution metadata to a tool
 # call (for example a stable idempotency action_id chosen by Work).
 func run_task(task: String, conversation_context: Array = [], execution_guard: Callable = Callable()) -> String:
+	return await run_task_scoped(task, conversation_context, execution_guard, Callable())
+
+func run_task_scoped(task: String, conversation_context: Array, execution_guard: Callable, stop_check: Callable) -> String:
 	var guard_reason := _execution_guard_reason(execution_guard, "before_task", {})
 	if not guard_reason.is_empty():
 		return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -102,7 +105,7 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 	# It still uses the same local AuroraFox Core, private chat context and
 	# relevant local memory; action-oriented requests continue through all gates.
 	if _is_direct_conversation(task):
-		return await _run_direct_conversation(task, conversation_context, execution_guard)
+		return await _run_direct_conversation(task, conversation_context, execution_guard, stop_check)
 	var useful_skills := experience.relevant_skills(task, OwnerResourcePolicy.count(experience.skills.size(), "agent_skill_items"))
 	var recent_failures := experience.recent_failures(OwnerResourcePolicy.count(experience.failures.size(), "agent_failure_items"))
 	var specialist_context: Dictionary = {}
@@ -159,7 +162,7 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 		guard_reason = _execution_guard_reason(execution_guard, "before_model", {"step": 1, "direct_no_tools": true})
 		if not guard_reason.is_empty():
 			return EXECUTION_CONTROL_PREFIX + guard_reason
-		var direct_result := await ai.chat(messages)
+		var direct_result := await _chat_for_task(messages, 0.2, stop_check)
 		guard_reason = _execution_guard_reason(execution_guard, "after_model", {"step": 1, "direct_no_tools": true})
 		if not guard_reason.is_empty():
 			return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -176,7 +179,7 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 			guard_reason = _execution_guard_reason(execution_guard, "before_model", {"step": 2, "direct_no_tools": true, "repair": true})
 			if not guard_reason.is_empty():
 				return EXECUTION_CONTROL_PREFIX + guard_reason
-			var direct_retry := await ai.chat(retry_messages, 0.0)
+			var direct_retry := await _chat_for_task(retry_messages, 0.0, stop_check)
 			guard_reason = _execution_guard_reason(execution_guard, "after_model", {"step": 2, "direct_no_tools": true, "repair": true})
 			if not guard_reason.is_empty():
 				return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -194,7 +197,7 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 			guard_reason = _execution_guard_reason(execution_guard, "before_model", {"step": step + 1})
 			if not guard_reason.is_empty():
 				return EXECUTION_CONTROL_PREFIX + guard_reason
-			var result := await ai.chat(messages)
+			var result := await _chat_for_task(messages, 0.2, stop_check)
 			guard_reason = _execution_guard_reason(execution_guard, "after_model", {"step": step + 1})
 			if not guard_reason.is_empty():
 				return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -290,7 +293,12 @@ func run_task(task: String, conversation_context: Array = [], execution_guard: C
 			memory.remember("improvement_ideas", JSON.stringify(ideas), "dream_cycle", 0.62, 0.65)
 	return final_answer
 
-func _run_direct_conversation(task: String, conversation_context: Array, execution_guard: Callable) -> String:
+func _chat_for_task(messages: Array, temperature: float, stop_check: Callable) -> Dictionary:
+	if stop_check.is_valid():
+		return await ai.chat_cancellable(messages, temperature, stop_check)
+	return await ai.chat(messages, temperature)
+
+func _run_direct_conversation(task: String, conversation_context: Array, execution_guard: Callable, stop_check: Callable = Callable()) -> String:
 	var guard_reason := _execution_guard_reason(execution_guard, "before_direct_chat", {})
 	if not guard_reason.is_empty():
 		return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -304,7 +312,7 @@ func _run_direct_conversation(task: String, conversation_context: Array, executi
 	}]
 	_append_direct_conversation_context(messages, conversation_context)
 	messages.append({"role": "user", "content": task})
-	var result := await ai.chat(messages)
+	var result := await _chat_for_task(messages, 0.2, stop_check)
 	guard_reason = _execution_guard_reason(execution_guard, "after_direct_chat", {})
 	if not guard_reason.is_empty():
 		return EXECUTION_CONTROL_PREFIX + guard_reason
