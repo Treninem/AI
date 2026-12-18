@@ -67,9 +67,21 @@ func _run() -> void:
 		and attach.get_theme_stylebox(&"normal") is StyleBoxEmpty
 		and attach.icon.resource_path.ends_with("icon_attachment.svg")
 		and mic.icon.resource_path.ends_with("trenvoq_kit/icon_microphone.svg")
-		and mic.get_theme_stylebox(&"focus") is StyleBoxEmpty and field.placeholder_text.is_empty(),
+		and mic.get_theme_stylebox(&"focus") is StyleBoxEmpty and not field.placeholder_text.is_empty(),
 		"Composer must use the transparent background and independent owner icons") and passed
 	if field != null:
+		var plus_action := main.find_child("ComposerMore", true, false) as Button
+		var hint_timer := field.get_node_or_null("TrenvoqComposerHintTimer") as Timer
+		var initial_hint := field.placeholder_text
+		passed = _require(plus_action != null and hint_timer != null and not hint_timer.is_stopped()
+			and field.get_theme_color(&"font_placeholder_color").a < 0.7
+			and attach.get_global_rect().position.x - field_frame.get_global_rect().position.x <= 8.0
+			and plus_action.get_global_rect().position.x - attach.get_global_rect().end.x <= 2.0,
+			"Compose actions must be compact and the idle hint translucent") and passed
+		if hint_timer != null:
+			hint_timer.timeout.emit()
+			passed = _require(field.placeholder_text != initial_hint and field.text.is_empty(),
+				"The next hint must not become message text") and passed
 		var original_height := field.custom_minimum_size.y
 		var field_height := field_frame.get_global_rect().size.y
 		passed = _require(original_height <= 34.0 and field_height <= 46.0,
@@ -81,6 +93,8 @@ func _run() -> void:
 			await process_frame
 			await process_frame
 			var rect := field_frame.get_global_rect()
+			passed = _require(field.placeholder_text.is_empty() and hint_timer.is_stopped(),
+				"Hints must stop while a draft is present") and passed
 			passed = _require(absf(rect.end.y - bottom) <= 1.0
 				and (rect.size.y > last_height if lines <= 6 else is_equal_approx(rect.size.y, last_height)),
 				"Composer must grow upwards up to six visible lines, then scroll") and passed
@@ -88,7 +102,8 @@ func _run() -> void:
 		field.clear()
 		await process_frame
 		await process_frame
-		passed = _require(is_equal_approx(field.custom_minimum_size.y, original_height),
+		passed = _require(is_equal_approx(field.custom_minimum_size.y, original_height)
+			and not field.placeholder_text.is_empty() and not hint_timer.is_stopped(),
 			"Composer must shrink after clearing the draft") and passed
 	var today := Time.get_date_string_from_system()
 	var yesterday := Time.get_date_string_from_unix_time(Time.get_unix_time_from_datetime_string(today + "T00:00:00") - 86400)

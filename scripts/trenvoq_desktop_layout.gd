@@ -8,6 +8,13 @@ const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_atta
 const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
 const COMPOSER_SINGLE_LINE := 32
 const COMPOSER_MAX_EXTRA_LINES := 5
+const COMPOSER_HINTS := [
+	"Спроси что угодно",
+	"Попроси помочь с текстом",
+	"Разбери сложный вопрос",
+	"Придумай что-нибудь новое",
+]
+const COMPOSER_HINT_SECONDS := 5.0
 const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_chevron_down.svg")
 const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
 const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_clean.svg")
@@ -436,7 +443,7 @@ static func _fit_composer(main: Control) -> void:
 	entry.accessibility_name = "Текст сообщения"
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
 	entry.add_theme_font_size_override(&"font_size", 15)
-	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(39, 32))
+	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(34, 32))
 	attach.add_theme_constant_override(&"icon_max_width", 32)
 	apply_frameless_icon(send, KIT_SEND, Vector2(32, 32), true)
 	var send_glyph := AtlasTexture.new()
@@ -455,7 +462,12 @@ static func _fit_composer(main: Control) -> void:
 	var content := HBoxContainer.new()
 	content.add_theme_constant_override(&"separation", 6)
 	field_frame.add_child(content)
-	attach.reparent(content, false)
+	var left_actions := HBoxContainer.new()
+	left_actions.name = "TrenvoqComposerLeftActions"
+	left_actions.add_theme_constant_override(&"separation", 2)
+	left_actions.size_flags_vertical = Control.SIZE_SHRINK_END
+	content.add_child(left_actions)
+	attach.reparent(left_actions, false)
 	entry.reparent(content, false)
 	dock.reparent(content, false)
 	send.reparent(content, false)
@@ -497,12 +509,39 @@ static func _fit_composer(main: Control) -> void:
 			if settings != null:
 				settings.call("show_settings", "tools")
 	)
-	content.add_child(plus)
-	content.move_child(plus, 1)
+	left_actions.add_child(plus)
+	_install_composer_hints(entry)
 	var hint := main.find_child("ComposerHint", true, false) as Label
 	if hint != null:
 		entry.tooltip_text = hint.text
 		hint.hide()
+
+
+static func _install_composer_hints(entry: TextEdit) -> void:
+	entry.add_theme_color_override(&"font_placeholder_color", Color(0.86, 0.80, 0.94, 0.57))
+	var timer := Timer.new()
+	timer.name = "TrenvoqComposerHintTimer"
+	timer.wait_time = COMPOSER_HINT_SECONDS
+	timer.process_mode = Node.PROCESS_MODE_PAUSABLE
+	entry.add_child(timer)
+	timer.set_meta(&"hint_index", 0)
+	var refresh := func():
+		if not entry.text.is_empty() or not entry.is_visible_in_tree() or not entry.editable:
+			entry.placeholder_text = ""
+			timer.stop()
+			return
+		entry.placeholder_text = COMPOSER_HINTS[int(timer.get_meta(&"hint_index"))]
+		if timer.is_stopped():
+			timer.start()
+	timer.timeout.connect(func():
+		if entry.text.is_empty() and entry.is_visible_in_tree() and entry.editable:
+			timer.set_meta(&"hint_index", (int(timer.get_meta(&"hint_index")) + 1) % COMPOSER_HINTS.size())
+		refresh.call()
+	)
+	entry.text_changed.connect(refresh)
+	entry.text_set.connect(refresh)
+	entry.visibility_changed.connect(refresh)
+	refresh.call()
 
 
 static func _composer_surface(focused := false) -> StyleBoxFlat:
@@ -515,7 +554,7 @@ static func _composer_surface(focused := false) -> StyleBoxFlat:
 	box.set_corner_radius_all(15)
 	box.shadow_color = Color(0.52, 0.12, 0.98, 0.30 if focused else 0.17)
 	box.shadow_size = 5
-	box.content_margin_left = 13.0
+	box.content_margin_left = 7.0
 	box.content_margin_right = 14.0
 	box.content_margin_top = 5.0
 	box.content_margin_bottom = 5.0

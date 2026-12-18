@@ -10426,3 +10426,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Lower the sidebar artwork four pixels below the title divider. Add one accessible desktop toggle above New Chat, and share its behavior with the View menu. When collapsed, the sidebar leaves a 62 px rail with just that toggle; when reopened, it returns to the original width.
 - Verified by clicking twice in the Godot source build: the same toggle stays in place, the chat expands into the freed space, and the draft and reply quote remain intact. Mobile behavior, background art and chat operations are unchanged.
+
+### 2026-12-18 — Compact composer tools and rotating placeholder
+
+- Move the attachment and plus closer to the left edge and reduce their internal spacing without moving the right-side controls. The empty desktop field displays one translucent native placeholder at a time, rotating among four Russian hints every five seconds.
+- Placeholder text never becomes a draft or an outgoing message. Rotation pauses while a draft is present and resumes once cleared. No changes to the backdrop, chat presentation, mobile layout or inference.
