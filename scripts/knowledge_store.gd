@@ -435,12 +435,28 @@ func all_items() -> Array:
 	return _read_jsonl(DB_PATH)
 
 func context_for(query: String, limit: int = -1, preferred_text_phrase := "") -> String:
-	var parts: Array[String] = []
+	# Render an exact match once, without changing ranking or per-source ownership.
+	var by_kind: Dictionary = {}
+	var ordered: Array[Dictionary] = []
 	for item in search(query, limit, preferred_text_phrase):
+		var kind := str(item.get("kind", "knowledge"))
+		var body := str(item.get("text", ""))
+		var source := str(item.get("source", "manual"))
+		var by_text: Dictionary = by_kind.get_or_add(kind, {})
+		if not by_text.has(body):
+			var entry := {"kind": kind, "body": body, "sources": [source]}
+			by_text[body] = entry
+			ordered.append(entry)
+		else:
+			var sources: Array = by_text[body]["sources"]
+			if not sources.has(source):
+				sources.append(source)
+	var parts: Array[String] = []
+	for entry in ordered:
 		parts.append("Тип: %s\nИсточник: %s\n%s" % [
-			str(item.get("kind", "knowledge")),
-			str(item.get("source", "manual")),
-			str(item.get("text", ""))
+			entry["kind"],
+			", ".join(PackedStringArray(entry["sources"])),
+			entry["body"]
 		])
 	return "\n\n---\n\n".join(parts)
 

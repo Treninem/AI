@@ -197,9 +197,19 @@ func _prepare_file(path: String, metadata: Dictionary) -> Dictionary:
 	var matching: Dictionary = inspection.get("matching_source", {})
 	var same_path_same_hash := bool(inspection.get("same_path_same_hash", false))
 	var force_reindex := bool(metadata.get("force_reindex", false))
-	var safe_duplicate := not force_reindex and (same_path_same_hash or (existing.is_empty() and not matching.is_empty()))
+	# A registered alias that changes to bytes already indexed by another
+	# canonical source should move its registry alias, not append orphan rows.
+	# Do not alter profiles with pre-existing rows owned by that alias here.
+	var alias_rebind := (
+		not force_reindex
+		and not same_path_same_hash
+		and str(inspection.get("existing_role", "")) == "alias"
+		and not matching.is_empty()
+		and not _source_has_persisted_rows(path)
+	)
+	var safe_duplicate := not force_reindex and (same_path_same_hash or (existing.is_empty() and not matching.is_empty()) or alias_rebind)
 	if safe_duplicate:
-		var duplicate := registry.register_duplicate(path, inspection)
+		var duplicate := registry.register_duplicate(path, inspection, alias_rebind)
 		duplicate["transaction"] = "skipped_duplicate"
 		duplicate["format"] = inspection.get("format", path.get_extension().to_lower())
 		return duplicate

@@ -55,7 +55,7 @@ func inspect_file(path: String) -> Dictionary:
 		"source_id": _source_id(fingerprint)
 	}
 
-func register_duplicate(path: String, inspection: Dictionary) -> Dictionary:
+func register_duplicate(path: String, inspection: Dictionary, rebind_alias := false) -> Dictionary:
 	var fingerprint := str(inspection.get("fingerprint_sha256", ""))
 	if fingerprint.is_empty():
 		return {"ok": false, "error": "Нет fingerprint для регистрации дубля"}
@@ -64,6 +64,19 @@ func register_duplicate(path: String, inspection: Dictionary) -> Dictionary:
 	if index < 0:
 		return {"ok": false, "error": "Исходный источник для дубля не найден"}
 	var row: Dictionary = rows[index]
+	if rebind_alias:
+		var previous_index := _find_path_index(rows, path)
+		var previous: Dictionary = rows[previous_index] if previous_index >= 0 else {}
+		var expected: Dictionary = inspection.get("existing_source", {})
+		var previous_aliases: Array = previous.get("aliases", []) if previous.get("aliases", []) is Array else []
+		if previous_index < 0 or previous_index == index or str(previous.get("source", "")) == path or path not in previous_aliases:
+			return {"ok": false, "error": "Не удалось подтвердить предыдущую привязку копии источника"}
+		if str(previous.get("source", "")) != str(expected.get("source", "")) or str(previous.get("fingerprint_sha256", "")) != str(expected.get("fingerprint_sha256", "")):
+			return {"ok": false, "error": "Привязка копии источника изменилась во время импорта"}
+		previous_aliases.erase(path)
+		previous["aliases"] = previous_aliases
+		previous["last_seen_at"] = Time.get_datetime_string_from_system(true)
+		rows[previous_index] = previous
 	var aliases: Array = row.get("aliases", []) if row.get("aliases", []) is Array else []
 	if str(row.get("source", "")) != path and path not in aliases:
 		aliases.append(path)
