@@ -140,7 +140,10 @@ func _compact_attachments(items: Array) -> Array:
 func rename_chat(id: String, title: String) -> void:
 	var chat := get_chat(id)
 	if chat.is_empty(): return
-	chat["title"] = OwnerResourcePolicy.clip(title.strip_edges(), "chat_title_chars")
+	var normalized := OwnerResourcePolicy.clip(title.strip_edges(), "chat_title_chars")
+	if str(chat.get("title", "")) == normalized:
+		return
+	chat["title"] = normalized
 	save_all()
 
 func set_chat_folder(id: String, folder: String) -> bool:
@@ -149,8 +152,12 @@ func set_chat_folder(id: String, folder: String) -> bool:
 		return false
 	var name := folder.replace("\n", " ").replace("\r", " ").strip_edges().left(48)
 	if name.is_empty():
+		if not chat.has("folder"):
+			return true
 		chat.erase("folder")
 	else:
+		if str(chat.get("folder", "")) == name:
+			return true
 		chat["folder"] = name
 	queue_save()
 	return true

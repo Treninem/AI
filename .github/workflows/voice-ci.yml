@@ -48,6 +48,10 @@ on:
       - 'tests/autonomy_learning_smoke.gd'
       - 'tests/knowledge_registry_smoke.gd'
       - 'tests/knowledge_exact_definition_smoke.gd'
+      - 'tools/storage/**'
+      - 'tests/test_storage_archive_copy.py'
+      - 'tests/test_storage_fts5_prototype.py'
+      - 'tests/chat_store_noop_save_smoke.gd'
       - 'tests/local_semantic_memory_smoke.gd'
       - 'tests/local_model_failover_smoke.gd'
       - 'tests/large_knowledge_streaming_smoke.gd'
@@ -106,6 +110,10 @@ on:
       - 'tests/autonomy_learning_smoke.gd'
       - 'tests/knowledge_registry_smoke.gd'
       - 'tests/knowledge_exact_definition_smoke.gd'
+      - 'tools/storage/**'
+      - 'tests/test_storage_archive_copy.py'
+      - 'tests/test_storage_fts5_prototype.py'
+      - 'tests/chat_store_noop_save_smoke.gd'
       - 'tests/local_semantic_memory_smoke.gd'
       - 'tests/local_model_failover_smoke.gd'
       - 'tests/large_knowledge_streaming_smoke.gd'
@@ -162,6 +170,8 @@ jobs:
           tests/test_api_runtime_resilience.py
           tests/test_project_master_contract.py
           tests/test_standalone_core_contract.py
+          tests/test_storage_archive_copy.py
+          tests/test_storage_fts5_prototype.py
 
   file-intelligence:
     runs-on: ubuntu-latest
@@ -237,6 +247,8 @@ jobs:
         run: timeout 30s ./godot --headless --path . --script tests/knowledge_registry_smoke.gd
       - name: Verify that quoted definitions prefer literal local matches
         run: XDG_DATA_HOME="$(mktemp -d)" timeout 40s ./godot --headless --path . --script tests/knowledge_exact_definition_smoke.gd
+      - name: Skip persistence when the normalized chat metadata did not change
+        run: XDG_DATA_HOME="$(mktemp -d)" timeout 40s ./godot --headless --path . --script tests/chat_store_noop_save_smoke.gd
       - name: Run dependency-free local semantic memory smoke test
         run: timeout 30s ./godot --headless --path . --script tests/local_semantic_memory_smoke.gd
       - name: Run local GGUF quarantine and replacement recovery smoke test

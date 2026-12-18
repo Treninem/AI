@@ -1,0 +1,173 @@
+"""Offline evaluation only: FTS5 shortlist with canonical JSONL re-scoring."""
+from __future__ import annotations
+
+import hashlib
+import heapq
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+
+LINE_MAX = 4 * 1024 * 1024
+FIELDS = ("text", "source", "kind")
+SCHEMA = "trenvoq-fts5-shortlist-v1"
+
+class NeedScan(Exception):
+    pass
+
+def signature(st):
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+
+def rows(stream, bounded=False):
+    while True:
+        off = stream.tell()
+        line = stream.readline(LINE_MAX + 1) if bounded else stream.readline()
+        if not line:
+            return
+        if bounded and len(line) > LINE_MAX:
+            raise NeedScan("record larger than prototype bound")
+        if not line.strip():
+            yield off, line, None
+            continue
+        try:
+            row = json.loads(line.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            if bounded:
+                raise NeedScan("unsupported canonical file")
+            row = None
+        yield off, line, row if isinstance(row, dict) else None
+
+def fields(row):
+    values = tuple(row.get(k, "") for k in FIELDS)
+    if any(not isinstance(x,str) or "\0" in x for x in values):
+        raise NeedScan("noncanonical scored field")
+    return tuple(x.lower() for x in values)
+
+def build(source, sidecar):
+    source, sidecar = Path(source), Path(sidecar)
+    if source.resolve() == sidecar.resolve() or sidecar.exists() or sidecar.is_symlink():
+        raise FileExistsError("Use a new sidecar path; never replace the source or any existing file")
+    fd, tmp = tempfile.mkstemp(prefix=".knowledge-index-", dir=sidecar.parent)
+    os.close(fd)
+    try:
+        db = sqlite3.connect(tmp)
+        try:
+            db.executescript("""
+              CREATE VIRTUAL TABLE idx USING fts5(text, source, kind, content='', tokenize='trigram case_sensitive 1');
+              CREATE TABLE offsets(id INTEGER PRIMARY KEY, off INTEGER NOT NULL);
+              CREATE TABLE provenance(json TEXT NOT NULL);
+            """)
+            digest = hashlib.sha256()
+            count = 0
+            with source.open("rb") as stream:
+                sig = signature(os.fstat(stream.fileno()))
+                for off, line, row in rows(stream, bounded=True):
+                    digest.update(line)
+                    if row is None:
+                        if line.strip():
+                            raise NeedScan("nonobject canonical line")
+                        continue
+                    count += 1
+                    db.execute("INSERT INTO idx(rowid,text,source,kind) VALUES (?,?,?,?)", (count,*fields(row)))
+                    db.execute("INSERT INTO offsets VALUES (?,?)", (count,off))
+                if signature(os.fstat(stream.fileno())) != sig or signature(source.stat()) != sig:
+                    raise NeedScan("source changed during build")
+            db.execute("INSERT INTO provenance VALUES (?)", (json.dumps(
+                {"schema": SCHEMA, "source": sig, "sha256": digest.hexdigest(), "records": count}),))
+            db.commit()
+        finally:
+            db.close()
+        os.link(tmp, sidecar)
+        return count
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+def phrase_boundary(ch):
+    return "a" <= ch <= "z" or "а" <= ch <= "я" or ch == "ё" or "0" <= ch <= "9" or ch == "_"
+
+def contains_phrase(text, phrase):
+    start = 0
+    while (at := text.find(phrase,start)) != -1:
+        tail = at + len(phrase)
+        if (at == 0 or not phrase_boundary(text[at-1])) and (tail == len(text) or not phrase_boundary(text[tail])):
+            return True
+        start = at+1
+    return False
+
+def add(store, limit, value):
+    if limit < 0:
+        store.append(value)
+    elif len(store) < limit:
+        heapq.heappush(store,value)
+    elif value[:2] > store[0][:2]:
+        heapq.heapreplace(store,value)
+
+def score(entries, query, terms, phrase, limit):
+    preferred, hits = [], []
+    count = 0
+    max_phrase = min(limit,3) if limit > 0 else 3
+    for off,row in entries:
+        if row is None:
+            continue
+        count += 1
+        try:
+            text, source, kind = fields(row)
+        except NeedScan:
+            text, source, kind = (str(row.get(k,"")).lower() for k in FIELDS)
+        score_value = 5 * (query in text)
+        for t in terms:
+            if len(t) >= 2:
+                score_value += 2*(t in text) + (t in source) + (t in kind)
+        if phrase and contains_phrase(text,phrase):
+            add(preferred,max_phrase,(score_value,-off,row))
+        if score_value:
+            add(hits,limit,(score_value,-off,row))
+    return [(x[0],x[2]) for x in sorted(preferred or hits,reverse=True)], count
+
+def match_quote(token):
+    return '"' + token.replace('"','""') + '"'
+
+def indexed_offsets(db, terms, query, phrase):
+    needles = set(terms) | {query}
+    if phrase:
+        needles.add(phrase)
+    if len(needles) > 48 or any(len(x)<3 or len(x)>256 or any(ord(c)<32 for c in x) for x in needles):
+        raise NeedScan("query outside exact trigram coverage")
+    encoded = " OR ".join(match_quote(x) for x in sorted(needles))
+    yield from db.execute("""
+        SELECT offsets.off FROM idx JOIN offsets ON offsets.id=idx.rowid
+        WHERE idx MATCH ? ORDER BY idx.rowid
+    """,(encoded,))
+
+def search(source, query, limit=6, phrase="", sidecar=None):
+    query, phrase = query.lower().strip(), phrase.lower().strip()
+    if not query or limit==0 or limit < -1:
+        return [],{"mode":"empty","rows_examined":0}
+    source = Path(source)
+    terms = [x for x in query.split(" ") if x]
+    with source.open("rb") as stream:
+        if sidecar is not None:
+            try:
+                db = sqlite3.connect(Path(sidecar).absolute().as_uri() + "?mode=ro", uri=True)
+                try:
+                    meta = json.loads(db.execute("SELECT json FROM provenance").fetchone()[0])
+                    sig = signature(os.fstat(stream.fileno()))
+                    if meta["schema"] != SCHEMA or meta["source"] != sig:
+                        raise NeedScan("stale index")
+                    def candidate_rows():
+                        for (off,) in indexed_offsets(db,terms,query,phrase):
+                            stream.seek(off)
+                            found_off,_,row = next(rows(stream,bounded=True))
+                            yield found_off,row
+                    result,count = score(candidate_rows(),query,terms,phrase,limit)
+                    if signature(os.fstat(stream.fileno())) != sig or signature(source.stat()) != sig:
+                        raise NeedScan("source changed during query")
+                    return result,{"mode":"fts5","rows_examined":count}
+                finally:
+                    db.close()
+            except (sqlite3.Error, NeedScan, TypeError, KeyError, ValueError, StopIteration, OSError):
+                stream.seek(0)
+        result,count = score(((off,row) for off,_,row in rows(stream)),query,terms,phrase,limit)
+        return result,{"mode":"scan","rows_examined":count}
