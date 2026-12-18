@@ -704,6 +704,7 @@ func _fit_message_widths() -> void:
 				content.custom_minimum_size.x = maxf(176.0, maximum - 44.0)
 
 func _fit_desktop_card(card: PanelContainer, content: RichTextLabel, maximum: float) -> void:
+	maximum = minf(maximum, preload("res://scripts/trenvoq_desktop_layout.gd").message_card_room(self, get_viewport_rect().size, card))
 	var font := content.get_theme_font(&"normal_font")
 	var font_size := content.get_theme_font_size(&"normal_font_size")
 	var width := 0.0
@@ -712,7 +713,7 @@ func _fit_desktop_card(card: PanelContainer, content: RichTextLabel, maximum: fl
 		if width >= maximum:
 			break
 	var floor := 100.0 if bool(card.get_meta(&"author_is_user", false)) else 160.0
-	var final_width := clampf(ceilf(width) + 35.0, floor, maximum)
+	var final_width := clampf(ceilf(width) + 35.0, minf(floor, maximum), maximum)
 	card.custom_minimum_size.x = final_width
 	content.custom_minimum_size.x = maxf(34.0, final_width - 34.0)
 

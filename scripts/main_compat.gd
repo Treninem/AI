@@ -480,6 +480,8 @@ func _add_message_card(message: Dictionary) -> void:
 					quote.add_theme_color_override(&"font_color", Color("#d9bcff"))
 					content.get_parent().add_child(quote)
 					content.get_parent().move_child(quote, content.get_index())
+			if content != null:
+				_fit_desktop_card(card, content, _bubble_width())
 	for child in row.get_children():
 		if child is TextureRect:
 			child.visible = false

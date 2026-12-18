@@ -10744,3 +10744,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: rendered Windows visual check after CI packaging.
 - BLOCKERS: none for the source change; not in previously delivered setup.
 - NEXT: verify exact Windows package and visual layout before releasing the next numbered build.
+
+### ACTIVE CLAIM — DOT-2026-12-18-NARROW-CHAT-RIGHT-EDGE
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL desktop responsive layout defect in owner acceptance
+- ROADMAP_SECTION: adaptive chat and composer
+- ADR_REFS: none
+- STARTING_HEAD: 2368c212a37bd12ea7b84b75b45b455fa2b066ae
+- INTENDED_BUMP: D after exact acceptance
+- OWNED_PATHS: scripts/main.gd responsive message card clamp, scripts/main_compat.gd desktop row width accounting, scripts/trenvoq_desktop_layout.gd viewport budget, tests/desktop_responsive_window_smoke.gd
+- DEPENDENCIES: actual message row controls, existing icon rail and scroll gutter
+- NON_BLOCKERS: no theme or settings redesign, no new layout rule for mobile
+- ACCEPTANCE_GATES: first outgoing message and populated chat keep positive right padding; long replies with buttons and vertical scroll must not widen the root layout while resizing; desktop tests at minimum and wide.
+- Baseline reproduced the populated-chat failure: message right edge reached exactly x=420 in a 420 px viewport (zero right gap) while a first short user card alone passed the Linux probe. Confirmed one mechanism, not an exact reproduction of the owner's Windows Snap state. Now cap both alignment paths with viewport width minus sidebar, actual outer message margins, vertical scrollbar reserve and visible sibling action widths/separations, and refit immediately after actions are added. Wide budget remains unchanged when the row fits; no horizontal scrolling workaround.
+- PROGRESS_COMPLETE: 75%
+- PROGRESS_REMAINING: 25%
+- DONE: Godot 4.8 headless path passed fresh and populated chat, positive composer/card right gap at 420, 480, 600, 960, 1440 and shrink-back; chat actions and desktop/mobile UI regressions passed. No real Windows Snap or visual check.
+- REMAINING: exported Windows native resize/Snap, scaling/DPI and screenshots; extend edge cases only if native evidence calls for it.
+- BLOCKERS: no physical Windows desktop in this check.
+- NEXT: verify native exact package with long wrapped replies, short outgoing and composer enabled; no release or version alteration here.

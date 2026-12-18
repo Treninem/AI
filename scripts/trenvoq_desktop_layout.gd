@@ -558,6 +558,21 @@ static func message_bubble_budget(main: Control, viewport: Vector2) -> float:
 	var insets := _message_width_reference_insets(main_width, viewport.x)
 	return main_width - insets.x - insets.y - 10.0
 
+static func message_card_room(main: Control, viewport: Vector2, card: PanelContainer) -> float:
+	var available := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x)
+	var scroll := main.get("message_scroll") as ScrollContainer
+	var margin := scroll.get_parent() as MarginContainer if scroll != null else null
+	if margin != null:
+		available -= margin.get_theme_constant("margin_left") + margin.get_theme_constant("margin_right")
+	if scroll != null:
+		available -= scroll.get_v_scroll_bar().get_combined_minimum_size().x + maxf(0, scroll.get_theme_constant("scrollbar_separation"))
+	var row := card.get_parent() as HBoxContainer
+	if row != null:
+		for sibling in row.get_children():
+			if sibling != card and sibling is Control and sibling.visible and not sibling.is_queued_for_deletion():
+				available -= sibling.get_combined_minimum_size().x + row.get_theme_constant("separation")
+	return maxf(0.0, floorf(available))
+
 static func apply_kit_button(button: Button, icon: Texture2D, min_size: Vector2, primary := false) -> void:
 	button.icon = icon
 	button.expand_icon = true

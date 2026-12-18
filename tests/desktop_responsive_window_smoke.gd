@@ -18,6 +18,16 @@ func _require(ok: bool, message: String) -> bool:
 		quit(1)
 	return ok
 
+func _assert_message_and_composer_edge(main: Control, composer: Control, dimensions: Vector2i, label: String) -> bool:
+	var message_list := main.get("message_list") as VBoxContainer
+	for row in message_list.get_children():
+		var card := row.get_node_or_null("MessageCard") as PanelContainer
+		if card == null or row.is_queued_for_deletion():
+			continue
+		if not _require(card.get_global_rect().end.x <= dimensions.x - 8, "%s: message right edge %s exceeds viewport %s" % [label, card.get_global_rect().end.x, dimensions.x]):
+			return false
+	return _require(composer.get_global_rect().end.x <= dimensions.x - 8, "%s: composer right edge %s exceeds viewport %s" % [label, composer.get_global_rect().end.x, dimensions.x])
+
 func _run() -> void:
 	ProjectSettings.set_setting("aurorafox/testing/mobile_preview", false)
 	root.content_scale_size = Vector2i(1440, 900)
@@ -62,5 +72,19 @@ func _run() -> void:
 	await _size(main, Vector2i(1440, 900))
 	if not _require(not sidebar.visible and rail.visible, "Automatically collapsed sidebar lost the intentionally collapsed wide preference"):
 		return
+	main.call("_add_message_card", {"role": "user", "content": "Как дела?"})
+	await _size(main, Layout.MIN_DESKTOP_WINDOW)
+	if not _assert_message_and_composer_edge(main, composer, Layout.MIN_DESKTOP_WINDOW, "fresh chat"):
+		return
+	await _size(main, Vector2i(1440, 900))
+	for i in range(7):
+		main.call("_add_message_card", {"role": "assistant", "content": ("Длинный ответ с кнопками рядом. " + "На другой строке есть текст. ").repeat(12)})
+	main.call("_add_message_card", {"role": "user", "content": "Как дела?"})
+	for width: int in [420, 480, 600, 960, 1440, 420]:
+		var dims := Vector2i(width, 400)
+		await _size(main, dims)
+		if not _assert_message_and_composer_edge(main, composer, dims, "populated"):
+			return
+	print("TRENVOQ_POPULATED_WINDOW_RIGHT_GAP_OK")
 	print("TRENVOQ_RESPONSIVE_WINDOW_SMOKE_OK min=420x340 compact_click_targets=true wide_preference_restored=true")
 	quit(0)
