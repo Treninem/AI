@@ -349,7 +349,7 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	chooser.add_theme_constant_override(&"separation", 0)
 	var offset := MarginContainer.new()
 	offset.name = "WelcomeModeOffset"
-	var capsule_raise := 20 if has_meta(&"preview_raised_mode") else 0
+	var capsule_raise := 14 if has_meta(&"preview_raised_mode") else 0
 	offset.add_theme_constant_override(&"margin_top", -capsule_raise)
 	offset.add_theme_constant_override(&"margin_bottom", capsule_raise)
 	capsule.add_child(offset)

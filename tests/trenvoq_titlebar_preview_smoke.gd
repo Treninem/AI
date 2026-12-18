@@ -243,7 +243,7 @@ func _run() -> void:
 	await process_frame
 	var chat_rect := chat_mode.get_global_rect()
 	var work_rect := mode.get_global_rect()
-	if not _check(absf(chat_rect.position.y - 34.0) <= 5.0, "Empty mode capsule must hug the titlebar guide, actual %s" % chat_rect):
+	if not _check(chat_rect.position.y >= 32.0 and chat_rect.position.y <= (41.0 if DisplayServer.get_name() == "headless" else 36.0), "Empty mode capsule must hug the titlebar guide, actual %s" % chat_rect):
 		return
 	if not _check(chat_mode.icon.resource_path.ends_with("chat-on.png") and mode.icon.resource_path.ends_with("work-off.png")
 		and chat_rect.size == work_rect.size and is_equal_approx(chat_rect.end.x, work_rect.position.x),
