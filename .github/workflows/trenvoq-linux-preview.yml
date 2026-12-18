@@ -1,0 +1,83 @@
+name: TRENVOQ AI Linux Lite Preview
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'project.godot'
+      - 'export_presets.cfg'
+      - '**/*.gd'
+      - '**/*.tscn'
+      - 'assets/ui/**'
+      - 'build/build_linux_bundled.sh'
+      - 'build/launch_linux_lite.sh'
+      - '.github/workflows/trenvoq-linux-preview.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trenvoq-linux-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event.pull_request.number == 123 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/aurorafox-v15-recovery-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Prepare pinned Linux toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          base=https://github.com/godotengine/godot/releases/download/4.7.1-stable
+          toolchain="$RUNNER_TEMP/trenvoq-toolchain"
+          mkdir -p "$toolchain" "$HOME/.local/share/godot/export_templates/4.7.1.stable"
+          curl -fLSs --retry 3 "$base/Godot_v4.7.1-stable_linux.x86_64.zip" -o "$toolchain/godot.zip"
+          unzip -q "$toolchain/godot.zip" -d "$toolchain"
+          curl -fLSs --retry 3 "$base/Godot_v4.7.1-stable_export_templates.tpz" -o "$toolchain/export.tpz"
+          unzip -q "$toolchain/export.tpz" 'templates/linux_release.x86_64' -d "$toolchain"
+          cp "$toolchain/templates/linux_release.x86_64" "$HOME/.local/share/godot/export_templates/4.7.1.stable/"
+          curl -fLSs --retry 3 https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz -o "$toolchain/llama.tar.gz"
+          echo "GODOT=$toolchain/Godot_v4.7.1-stable_linux.x86_64" >> "$GITHUB_ENV"
+          echo "RUNTIME_ARCHIVE=$toolchain/llama.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Verify source and build Linux Lite only
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s "$GODOT" --headless --editor --path . --quit
+          ui_log="$RUNNER_TEMP/trenvoq-ui-smoke.log"
+          XDG_DATA_HOME="$(mktemp -d)" timeout 60s "$GODOT" --headless --path . --script tests/desktop_ui_smoke.gd | tee "$ui_log"
+          grep -q '^AURORA_DESKTOP_AND_MOBILE_UI_SMOKE_OK$' "$ui_log"
+          bundle="$RUNNER_TEMP/TRENVOQ-AI-Linux-Lite"
+          bash build/build_linux_bundled.sh --lite "$GODOT" "$RUNTIME_ARCHIVE" "$bundle"
+          test -z "$(find "$bundle" -type f -iname '*.gguf' -print -quit)"
+          printf '%s\n' "$SOURCE_SHA" > "$bundle/SOURCE_COMMIT.txt"
+          XDG_DATA_HOME="$(mktemp -d)" timeout 25s "$bundle/TRENVOQ_AI.x86_64" --headless --quit-after 40
+
+      - name: Archive preview and verification files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trenvoq-preview"
+          cd "$RUNNER_TEMP/trenvoq-preview"
+          archive="TRENVOQ-AI-Linux-Lite-${SOURCE_SHA:0:12}.tar.gz"
+          tar -czf "$archive" -C "$RUNNER_TEMP" TRENVOQ-AI-Linux-Lite
+          sha256sum "$archive" > "$archive.sha256"
+          printf '%s\n' "$SOURCE_SHA" > SOURCE_COMMIT.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-AI-Linux-Lite-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/trenvoq-preview/
+          if-no-files-found: error
+          retention-days: 30
