@@ -113,7 +113,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TRENVOQ-chat-column-${{ github.event.pull_request.head.sha || github.sha }}
-          path: artifacts/chat-column/*.png
+          path: |
+            artifacts/chat-column/*.png
+            artifacts/chat-column/motion/*.jpg
           if-no-files-found: error
           retention-days: 14
 

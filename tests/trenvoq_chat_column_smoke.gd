@@ -82,6 +82,12 @@ func _run() -> void:
 		if img.save_png(folder.path_join("TRENVOQ-центральная-колонка.png")) != OK:
 			quit(1)
 			return
+	var motion := folder.path_join("motion") if not folder.is_empty() and DisplayServer.get_name() != "headless" else ""
+	if not motion.is_empty():
+		DirAccess.make_dir_recursive_absolute(motion)
+		if not await _capture_motion(motion, 0, 3):
+			quit(1)
+			return
 	chats.add_message("user", "Открой example.org")
 	main.call("_render_active_chat")
 	for frame in 3:
@@ -92,6 +98,9 @@ func _run() -> void:
 	var dots := main.find_child("DesktopThinkingDots", true, false) as Label
 	if not line.is_visible_in_tree() or line.text != "Думаю…" or dots.text.is_empty():
 		push_error("Waiting row and animation not visible")
+		quit(1)
+		return
+	if not motion.is_empty() and not await _capture_motion(motion, 3, 7):
 		quit(1)
 		return
 	main.call("_record_web_activity", "example.org")
@@ -118,11 +127,20 @@ func _run() -> void:
 		if root.get_texture().get_image().save_png(folder.path_join("TRENVOQ-ход-работы.png")) != OK:
 			quit(1)
 			return
+	if not motion.is_empty() and not await _capture_motion(motion, 10, 15):
+		quit(1)
+		return
 	main.emit_signal("ai_working_finished")
 	if line.is_visible_in_tree():
 		push_error("Final response must hide the animation.")
 		quit(1)
 		return
+	if not motion.is_empty():
+		chats.add_message("assistant", "Тестовый шаг завершён.", [], {"composer_activity": ["Открываю сайт: example.org"]})
+		main.call("_render_active_chat")
+		if not await _capture_motion(motion, 25, 7):
+			quit(1)
+			return
 	print("TRENVOQ_CHAT_COLUMN_PASS field=%s text_x=%s user_right=%s" % [chat_rect, ai.get_global_rect().position.x, user.end.x])
 	quit(0)
 
@@ -131,3 +149,14 @@ func _has_chat_pane_edges(tint: Control, pane: Control) -> bool:
 	var a := tint.get_global_rect()
 	var b := pane.get_global_rect()
 	return is_equal_approx(a.position.x, b.position.x) and is_equal_approx(a.end.x, b.end.x) and is_equal_approx(a.end.y, b.end.y)
+
+func _capture_motion(folder: String, first: int, count: int) -> bool:
+	for i in range(first, first + count):
+		await create_timer(0.055).timeout
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		frame.resize(1140, 588, Image.INTERPOLATE_LANCZOS)
+		if frame.save_jpg(folder.path_join("frame-%03d.jpg" % i), 0.88) != OK:
+			push_error("Could not save an activity animation verification frame.")
+			return false
+	return true
