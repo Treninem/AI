@@ -180,6 +180,13 @@ func _fit_popup() -> void:
 		)
 	else:
 		var bounds := Rect2i(get_viewport().get_visible_rect())
+		# Optional titlebar preview keeps the menu above this page; the standard
+		# Settings route continues using the entire ordinary viewport.
+		var preview_bar := get_meta(&"preview_caption_bar", null) as Control if has_meta(&"preview_caption_bar") else null
+		if is_instance_valid(preview_bar):
+			var top_gap := clampi(ceili(preview_bar.get_global_rect().end.y) - bounds.position.y, 0, maxi(0, bounds.size.y - 1))
+			bounds.position.y += top_gap
+			bounds.size.y -= top_gap
 		popup.size = bounds.size.max(Vector2i.ONE)
 		popup.position = bounds.position
 		var nav_panel := popup.find_child("SettingsNavigationPanel", true, false) as Control
@@ -249,6 +256,7 @@ func _build_ui() -> void:
 		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var screen_style := _panel_style()
 		screen_style.set_corner_radius_all(0)
+		screen_style.set_border_width_all(0)
 		screen_style.shadow_size = 0
 		background.add_theme_stylebox_override("panel", screen_style)
 		popup.add_child(background)
@@ -262,14 +270,13 @@ func _build_ui() -> void:
 
 	var outer := MarginContainer.new()
 	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var edge := 14 if _is_mobile_layout() else 20
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		outer.add_theme_constant_override(side, edge)
+		outer.add_theme_constant_override(side, 14 if _is_mobile_layout() else (5 if side == "margin_top" else 12))
 	popup.add_child(outer)
 
 	var root := VBoxContainer.new()
 	root.name = "SettingsRoot"
-	root.add_theme_constant_override("separation", 14)
+	root.add_theme_constant_override("separation", 14 if _is_mobile_layout() else 8)
 	outer.add_child(root)
 
 	var header := HBoxContainer.new()
@@ -366,14 +373,11 @@ func _build_desktop_navigation(root: VBoxContainer) -> void:
 	var nav_panel := PanelContainer.new()
 	nav_panel.name = "SettingsNavigationPanel"
 	nav_panel.custom_minimum_size.x = 212
-	var nav_surface := _style(Color("#140c22"), Color("#492f61"), 10)
-	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
-		nav_surface.set_content_margin(side, 0)
-	nav_panel.add_theme_stylebox_override("panel", nav_surface)
+	nav_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	body.add_child(nav_panel)
 	var nav_margin := MarginContainer.new()
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		nav_margin.add_theme_constant_override(side, 7)
+		nav_margin.add_theme_constant_override(side, 0)
 	nav_panel.add_child(nav_margin)
 	var nav_column := VBoxContainer.new()
 	nav_column.add_theme_constant_override("separation", 6)

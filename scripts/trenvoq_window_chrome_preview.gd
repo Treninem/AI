@@ -106,6 +106,14 @@ static func install(main: Control) -> bool:
 	group.add_child(_button("−", "Свернуть", func(): window.mode = Window.MODE_MINIMIZED))
 	group.add_child(_button("□", "Развернуть или восстановить", func(): _toggle_maximize(window)))
 	group.add_child(_button("×", "Закрыть", func(): window.close_requested.emit()))
+	var settings := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
+	if settings != null and settings.popup != null:
+		settings.set_meta(&"preview_caption_bar", bar)
+		var bar_margin := row.get_parent() as MarginContainer
+		settings.popup.visibility_changed.connect(func() -> void:
+			mark_slot.visible = not settings.popup.visible
+			bar_margin.add_theme_constant_override(&"margin_left", 8 if settings.popup.visible else 16)
+		)
 	return true
 
 static func _style_menu_interaction(menu: MenuButton, normal: Font, active: Font) -> void:

@@ -62,5 +62,30 @@ func _run() -> void:
 	file_button.mouse_exited.emit()
 	if not _check(file_button.get_theme_font("font").resource_path.ends_with("Jura-500.ttf"), "Menu did not restore its idle font"):
 		return
+	var settings := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
+	var menu_x := file_button.get_global_rect().position.x
+	settings.show_settings("general")
+	await process_frame
+	await process_frame
+	var back := settings.popup.find_child("SettingsDoneButton", true, false) as Button
+	var backdrop := settings.popup.find_child("SettingsWindowBackground", true, false) as Panel
+	var surface := backdrop.get_theme_stylebox("panel") as StyleBoxFlat
+	var navigation := settings.popup.find_child("SettingsNavigationPanel", true, false) as Control
+	if not _check(settings.popup.visible and settings.popup.position.y == ceili(bar.get_global_rect().end.y)
+		and settings.popup.size.y + settings.popup.position.y == roundi(root.get_visible_rect().end.y)
+		and back != null and back.is_visible_in_tree() and back.get_global_rect().position.y < 16.0
+		and file_button.get_global_rect().position.x < menu_x and navigation.get_theme_stylebox("panel") is StyleBoxEmpty
+		and row.is_visible_in_tree() and surface.border_width_left == 0 and surface.border_width_top == 0,
+		"Settings should appear under the first row, without an extra outline"):
+		return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-настройки-под-меню.png")) == OK, "Could not capture preview Settings"):
+			return
+	back.pressed.emit()
+	await process_frame
+	await process_frame
+	if not _check(not settings.popup.visible and is_equal_approx(file_button.get_global_rect().position.x, menu_x), "Menu did not return to its chat position"):
+		return
 	print("TRENVOQ_SINGLE_TITLEBAR_PREVIEW_PASS")
 	quit(0)
