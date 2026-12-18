@@ -864,6 +864,7 @@ func _add_message_card(message: Dictionary) -> void:
 			if str(message.get("role", "assistant")) == "assistant":
 				_add_desktop_message_actions(row, card, message)
 			elif content != null:
+				_add_desktop_user_copy(str(message.get("content", "")))
 				var prior := str(message.get("metadata", {}).get("reply_quote", ""))
 				if not prior.is_empty():
 					var quote := Label.new()
@@ -882,6 +883,25 @@ func _add_message_card(message: Dictionary) -> void:
 			child.visible = false
 			child.custom_minimum_size = Vector2.ZERO
 			child.queue_free()
+
+func _add_desktop_user_copy(source_text: String) -> void:
+	if source_text.strip_edges().is_empty():
+		return
+	var inset := MarginContainer.new()
+	inset.name = "TrenvoqUserCopyInset"
+	inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inset.add_theme_constant_override(&"margin_top", -6)
+	inset.add_theme_constant_override(&"margin_bottom", 6)
+	message_list.add_child(inset)
+	var actions := HBoxContainer.new()
+	actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	inset.add_child(actions)
+	var copy := Button.new()
+	copy.name = "UserCopyMessage"
+	_configure_answer_tool(copy, preload("res://assets/ui/trenvoq_kit/icon_copy.svg"), "Скопировать сообщение")
+	copy.pressed.connect(func(): DisplayServer.clipboard_set(source_text))
+	actions.add_child(copy)
 
 func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, message: Dictionary) -> void:
 	var source_text := str(message.get("content", ""))
@@ -935,8 +955,8 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	negative.hide()
 	var rating := MenuButton.new()
 	rating.name = "AssistantRatingMenu"
-	var thumbs_up := _answer_rating_glyph(preload("res://assets/ui/trenvoq_kit/icon_like.svg"))
-	var thumbs_down := _answer_rating_glyph(preload("res://assets/ui/trenvoq_kit/icon_dislike.svg"))
+	var thumbs_up := preload("res://assets/ui/trenvoq_kit/icon_rating_like_flat.svg")
+	var thumbs_down := preload("res://assets/ui/trenvoq_kit/icon_rating_dislike_flat.svg")
 	_configure_answer_tool(rating, thumbs_up, "Оценить ответ")
 	if score != 0:
 		rating.add_theme_color_override(&"icon_normal_color", Color("#d6a5ff"))
@@ -975,13 +995,6 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 		if not AuroraVoice.say_explicit(source_text):
 			_set_status("Озвучка выключена в настройках")
 	)
-
-func _answer_rating_glyph(icon: Texture2D) -> AtlasTexture:
-	var glyph := AtlasTexture.new()
-	glyph.atlas = icon
-	glyph.region = Rect2(14, 14, 36, 36)
-	glyph.filter_clip = true
-	return glyph
 
 func _configure_answer_tool(button: Button, icon: Texture2D, caption: String) -> void:
 	DesktopLayout.apply_frameless_icon(button, icon, Vector2(26, 28))

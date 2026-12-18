@@ -49,11 +49,9 @@ func _run() -> void:
 		and speak.get_global_rect().position.x >= rating.get_global_rect().end.x
 		and reply.get_global_rect().position.x >= card.get_global_rect().end.x,
 		"Desktop layout must put answer tools below the card and reply outside right")
-	passed = _require(rating.icon is AtlasTexture
-		and (rating.icon as AtlasTexture).atlas.resource_path.ends_with("/icon_like.svg")
-		and rating.get_popup().get_item_icon(0) is AtlasTexture
-		and rating.get_popup().get_item_icon(1) is AtlasTexture
-		and (rating.get_popup().get_item_icon(1) as AtlasTexture).atlas.resource_path.ends_with("/icon_dislike.svg")
+	passed = _require(rating.icon.resource_path.ends_with("/icon_rating_like_flat.svg")
+		and rating.get_popup().get_item_icon(0) == rating.icon
+		and rating.get_popup().get_item_icon(1).resource_path.ends_with("/icon_rating_dislike_flat.svg")
 		and copy.icon.resource_path.ends_with("/icon_copy.svg")
 		and speak.icon.resource_path.ends_with("/icon_speaker.svg")
 		and reply.icon.resource_path.ends_with("/icon_reply.svg"),
@@ -108,6 +106,23 @@ func _run() -> void:
 	passed = _require(message_list.find_children("ReplyToAssistantMessage", "Button", true, false).size() == 1
 		and message_list.find_children("FeedbackControls*", "HBoxContainer", true, false).size() == 1,
 		"Only the single assistant message may add action rows") and passed
+
+	var user_copies := message_list.find_children("UserCopyMessage", "Button", true, false)
+	var user_copy := user_copies.front() as Button if user_copies.size() == 1 else null
+	var user_card := cards.front() as PanelContainer if cards.size() == 2 else null
+	passed = _require(user_copy != null and user_card != null and user_copy.is_visible_in_tree()
+		and user_copy.icon.resource_path.ends_with("/icon_copy.svg")
+		and user_copy.accessibility_name == "Скопировать сообщение"
+		and not user_copy.pressed.get_connections().is_empty()
+		and user_copy.get_global_rect().position.y >= user_card.get_global_rect().end.y
+		and absf(user_copy.get_global_rect().end.x - user_card.get_global_rect().end.x) <= 1.0,
+		"User text must have exactly one accessible copy action below and aligned to the bubble") and passed
+	if user_copy != null and DisplayServer.get_name() != "headless":
+		var before := DisplayServer.clipboard_get()
+		user_copy.pressed.emit()
+		passed = _require(DisplayServer.clipboard_get() == "Начальное сообщение",
+			"Copying a user message must copy only that original text") and passed
+		DisplayServer.clipboard_set(before)
 
 	field.text = "Мой неотправленный черновик"
 	var message_count := (store.get_active_chat().get("messages") as Array).size()
