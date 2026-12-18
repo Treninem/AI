@@ -3,6 +3,19 @@ extends Node
 
 const Brand = preload("res://ui/display_brand.gd")
 
+const SETTINGS_NAV_FACE = preload("res://assets/fonts/settings/SofiaSansCondensed-700.ttf")
+const SETTINGS_SUBHEAD_FACE = preload("res://assets/fonts/settings/Exo2-700.ttf")
+const SETTINGS_NOTE_FACE = preload("res://assets/fonts/settings/Jura-500.ttf")
+var _settings_readable_notes: FontVariation
+var _settings_subheadings: FontVariation
+
+func _settings_face(font: Font, glyph_gap: int, word_gap: int) -> FontVariation:
+	var face := FontVariation.new()
+	face.base_font = font
+	face.spacing_glyph = glyph_gap
+	face.spacing_space = word_gap
+	return face
+
 const BG := Color(0.018, 0.022, 0.038, 0.995)
 const SURFACE := Color(0.043, 0.050, 0.078, 0.985)
 const SURFACE_HOVER := Color(0.074, 0.086, 0.132, 0.995)
@@ -222,6 +235,12 @@ func _build_ui() -> void:
 		popup.exclusive = false
 		popup.close_requested.connect(_close_settings)
 		popup.window_input.connect(_on_settings_window_input)
+	# Scope type to this window; its theme is not inherited by the chat.
+	var settings_theme := Theme.new()
+	settings_theme.default_font = _settings_face(SETTINGS_NAV_FACE, 0, -1)
+	_settings_subheadings = _settings_face(SETTINGS_SUBHEAD_FACE, 0, -1)
+	_settings_readable_notes = _settings_face(SETTINGS_NOTE_FACE, 0, -1)
+	popup.theme = settings_theme
 	layer.add_child(popup)
 	if not popup is PopupPanel:
 		var background := Panel.new()
@@ -272,7 +291,8 @@ func _build_ui() -> void:
 	version.text = "%s %s" % [Brand.DISPLAY_NAME, ProjectSettings.get_setting("application/config/version", "0.0.0")]
 	if _is_mobile_layout():
 		version.text += " • Godot %s" % Engine.get_version_info().get("string", "4.7.1")
-	version.add_theme_font_size_override("font_size", 12)
+	version.add_theme_font_override("font", _settings_readable_notes)
+	version.add_theme_font_size_override("font_size", 13)
 	version.add_theme_color_override("font_color", MUTED)
 	heading_box.add_child(version)
 
@@ -546,6 +566,7 @@ func _page(key: String, title_text: String, subtitle_text: String) -> VBoxContai
 	var subtitle := Label.new()
 	subtitle.text = subtitle_text
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	subtitle.add_theme_font_override("font", _settings_readable_notes)
 	subtitle.add_theme_font_size_override("font_size", 13)
 	subtitle.add_theme_color_override("font_color", MUTED)
 	box.add_child(subtitle)
@@ -684,6 +705,7 @@ func _add_card(parent: VBoxContainer, title_text: String, subtitle_text := "") -
 	margin.add_child(box)
 	var title := Label.new()
 	title.text = title_text
+	title.add_theme_font_override("font", _settings_subheadings)
 	title.add_theme_font_size_override("font_size", 17 if _is_mobile_layout() else 15)
 	title.add_theme_color_override("font_color", WHITE)
 	box.add_child(title)
@@ -691,7 +713,8 @@ func _add_card(parent: VBoxContainer, title_text: String, subtitle_text := "") -
 		var subtitle := Label.new()
 		subtitle.text = subtitle_text
 		subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		subtitle.add_theme_font_size_override("font_size", 12)
+		subtitle.add_theme_font_override("font", _settings_readable_notes)
+		subtitle.add_theme_font_size_override("font_size", 13)
 		subtitle.add_theme_color_override("font_color", MUTED)
 		box.add_child(subtitle)
 	return box

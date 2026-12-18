@@ -51,6 +51,20 @@ func _run() -> void:
 			_expect(current.bg_color.a > 0.0 and current.bg_color.a < 1.0 and current.border_width_left == 0, "Selected row must have only a translucent tint")
 		var back := popup.find_child("SettingsDoneButton", true, false) as Button
 		_expect(back != null and back.text.contains("Вернуться в приложение"), "Back control missing")
+		var field := popup.find_child("SettingsSearch", true, false) as LineEdit
+		_expect(field != null and field.get_theme_font("font").get_font_name().begins_with("Sofia Sans Condensed"), "The Settings controls must use Sofia Sans Condensed")
+		_expect(not input.get_theme_font("font").get_font_name().begins_with("Sofia Sans Condensed"), "Settings type leaked into the chat")
+		var general := popup.find_child("SettingsPage_general", true, false)
+		var heading_font := ""
+		var note_font := ""
+		for node in general.find_children("*", "Label", true, false):
+			var label := node as Label
+			if label.text.begins_with("Локальный ИИ") and label.get_theme_font("font").get_font_name().begins_with("Exo 2"):
+				heading_font = label.get_theme_font("font").get_font_name()
+			if label.text.begins_with("Встроенная модель отвечает"):
+				note_font = label.get_theme_font("font").get_font_name()
+		_expect(heading_font.begins_with("Exo 2"), "The settings card heading must use Exo 2")
+		_expect(note_font.begins_with("Jura"), "The settings note must use Jura")
 		var title := popup.find_child("SettingsTitle", true, false) as Label
 		var version := popup.find_child("SettingsProductVersion", true, false) as Label
 		_expect(version != null and version.text.begins_with("TRENVOQ AI ") and not version.text.contains("Godot"), "Desktop settings should show only product version")
