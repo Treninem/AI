@@ -50,6 +50,10 @@ func _run() -> void:
 	var side := main.find_child("TrenvoqSidebarLane", true, false) as Control
 	if not _check((DisplayServer.get_name() == "headless" or root.borderless) and group.get_child_count() == 3 and row.get_node("DesktopSidebarToggle").get_index() == 0, "One title row must contain the brand and controls"):
 		return
+	for button: Button in group.get_children():
+		if not _check(button.get_theme_constant(&"icon_max_width") == 19 and button.custom_minimum_size == Vector2(30, 30),
+			"Caption glyphs should be smaller without reducing their click area"):
+			return
 	var caption_gap := bar.get_global_rect().end.x - group.get_global_rect().end.x
 	if not _check(absf(caption_gap - 9.0) <= 1.0, "Caption group must keep a 9 px inset from the right edge"):
 		return

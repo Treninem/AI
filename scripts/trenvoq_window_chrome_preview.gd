@@ -22,7 +22,7 @@ static func _button(glyph: Texture2D, purpose: String, action: Callable) -> Butt
 	button.tooltip_text = purpose
 	button.accessibility_name = purpose
 	button.custom_minimum_size = Vector2(30, 30)
-	button.add_theme_constant_override(&"icon_max_width", 23)
+	button.add_theme_constant_override(&"icon_max_width", 19)
 	button.add_theme_stylebox_override(&"normal", _background(Color.TRANSPARENT))
 	button.add_theme_stylebox_override(&"hover", _background(Color("#2e1d43") if purpose != "Закрыть" else Color("#9b2954")))
 	button.add_theme_stylebox_override(&"pressed", _background(Color("#3a2351")))
