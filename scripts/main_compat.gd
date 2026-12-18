@@ -1005,6 +1005,12 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	_configure_answer_tool(speak, preload("res://assets/ui/icon_speaker.svg"), "Озвучить ответ")
 	feedback.add_child(speak)
 	feedback.move_child(speak, 2)
+	var leading_inset := Control.new()
+	leading_inset.name = "AssistantActionsLeadingInset"
+	leading_inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	leading_inset.custom_minimum_size.x = 10.0
+	feedback.add_child(leading_inset)
+	feedback.move_child(leading_inset, 0)
 	speak.disabled = copy.disabled
 	speak.pressed.connect(func():
 		if not AuroraVoice.say_explicit(source_text):

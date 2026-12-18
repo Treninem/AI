@@ -214,6 +214,7 @@ static func _style_preview_account(main: Control) -> void:
 	row.add_theme_constant_override(&"separation", 1)
 	label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	arrow.icon = preload("res://assets/ui/caption/account-up.svg")
+	arrow.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	# A stable lane keeps the visible chevron on the guide, regardless
 	# of the account display name. Existing ellipsis and tooltip remain.
 	label.custom_minimum_size.x = 89.0
