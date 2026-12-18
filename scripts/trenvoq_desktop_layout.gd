@@ -515,10 +515,6 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		var insets := Vector2i(pad, pad)
 		messages.add_theme_constant_override(&"margin_left", insets.x)
 		messages.add_theme_constant_override(&"margin_right", insets.y)
-		var thinking := main.find_child("DesktopThinkingMargin", true, false) as MarginContainer
-		if thinking != null:
-			thinking.add_theme_constant_override(&"margin_left", insets.x)
-			thinking.add_theme_constant_override(&"margin_right", insets.y)
 		messages.add_theme_constant_override(&"margin_top", 8)
 		messages.add_theme_constant_override(&"margin_bottom", 15)
 	var welcome := main.find_child("WelcomeState", true, false) as Control

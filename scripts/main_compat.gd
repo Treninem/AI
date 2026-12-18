@@ -788,7 +788,10 @@ func _render_active_chat() -> void:
 		overlay.call("stop_live_voice_on_chat_change", chats.active_chat_id)
 	if not _desktop_reply_chat_id.is_empty() and _desktop_reply_chat_id != chats.active_chat_id:
 		_clear_desktop_reply()
+	if is_instance_valid(_desktop_thinking_block) and _desktop_thinking_block.get_parent() == message_list:
+		_desktop_thinking_block.reparent(self, false)
 	super._render_active_chat()
+	_place_desktop_thinking()
 	_sync_empty_desktop_composer()
 	_sync_inline_folder_button()
 
@@ -1259,80 +1262,107 @@ func _stage_desktop_forward(source_chat_id: String, destination: String, source_
 func body_for_card(card: PanelContainer) -> VBoxContainer:
 	return card.get_child(0).get_child(0) as VBoxContainer
 
+func _activity_disclosure(node_name: String) -> Button:
+	var arrow := Button.new()
+	arrow.name = node_name
+	arrow.flat = true
+	arrow.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	arrow.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	arrow.add_theme_font_size_override(&"font_size", 12)
+	arrow.add_theme_color_override(&"font_color", Color("#d9cfe9"))
+	for state in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+		arrow.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	return arrow
+
+func _activity_text() -> Label:
+	var label := Label.new()
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override(&"font_size", 12)
+	label.add_theme_color_override(&"font_color", Color("#d9cfe9"))
+	return label
+
 func _add_desktop_activity(parent: VBoxContainer, steps: Array) -> void:
-	var toggle := CheckButton.new()
-	toggle.text = "Ход работы"
-	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	toggle.add_theme_font_size_override(&"font_size", 12)
-	toggle.add_theme_color_override(&"font_color", Color("#d9cfe9"))
-	parent.add_child(toggle)
-	parent.move_child(toggle, 1)
-	var details := Label.new()
+	var arrow := _activity_disclosure("DesktopActivityDisclosure")
+	arrow.text = "Ход работы ›"
+	arrow.accessibility_name = "Раскрыть ход работы"
+	parent.add_child(arrow)
+	parent.move_child(arrow, 1)
+	var details := _activity_text()
 	details.text = "\n".join(steps)
-	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	details.add_theme_font_size_override(&"font_size", 12)
-	details.add_theme_color_override(&"font_color", Color("#e2d7ee"))
 	parent.add_child(details)
 	parent.move_child(details, 2)
 	details.hide()
-	toggle.toggled.connect(func(open: bool): details.visible = open)
+	arrow.pressed.connect(func():
+		details.visible = not details.visible
+		arrow.text = "Ход работы ⌄" if details.visible else "Ход работы ›"
+		arrow.accessibility_name = "Свернуть ход работы" if details.visible else "Раскрыть ход работы"
+	)
+
+var _desktop_thinking_block: VBoxContainer
+
+func _place_desktop_thinking() -> void:
+	if not is_instance_valid(_desktop_thinking_block):
+		return
+	var current := message_list != null and not _desktop_thinking_timer.is_stopped() and chats.active_chat_id == _composer_activity_chat
+	var parent: Node = message_list if current else self
+	if _desktop_thinking_block.get_parent() != parent:
+		_desktop_thinking_block.reparent(parent, false)
+	_desktop_thinking_block.visible = current
 
 func _install_desktop_thinking() -> void:
-	var margin := find_child("MessagesMargin", true, false) as MarginContainer
-	if margin == null:
-		return
-	var wrapper := MarginContainer.new()
-	wrapper.name = "DesktopThinkingMargin"
-	wrapper.add_theme_constant_override(&"margin_left", 24)
-	wrapper.add_theme_constant_override(&"margin_bottom", 5)
-	wrapper.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var parent := margin.get_parent()
-	parent.add_child(wrapper)
-	parent.move_child(wrapper, margin.get_index() + 1)
-	wrapper.hide()
+	_desktop_thinking_block = VBoxContainer.new()
+	_desktop_thinking_block.name = "DesktopThinkingBlock"
+	_desktop_thinking_block.add_theme_constant_override(&"separation", 0)
+	add_child(_desktop_thinking_block)
+	_desktop_thinking_block.hide()
 	_desktop_thinking = Label.new()
 	_desktop_thinking.name = "DesktopThinkingDots"
 	_desktop_thinking.accessibility_name = "TRENVOQ AI готовит ответ"
 	_desktop_thinking.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_desktop_thinking.add_theme_font_size_override(&"font_size", 19)
 	_desktop_thinking.add_theme_color_override(&"font_color", Color("#c478ff"))
-	var lines := VBoxContainer.new()
-	lines.add_theme_constant_override(&"separation", 0)
-	wrapper.add_child(lines)
-	lines.add_child(_desktop_thinking)
-	var activity := Label.new()
+	_desktop_thinking_block.add_child(_desktop_thinking)
+	var activity := _activity_text()
 	activity.name = "DesktopThinkingActivity"
-	activity.text = "Думаю…"
-	activity.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	activity.add_theme_font_size_override(&"font_size", 12)
-	activity.add_theme_color_override(&"font_color", Color("#d9cfe9"))
-	lines.add_child(activity)
-	composer_activity_changed.connect(func():
-		if not _composer_activity_steps.is_empty():
-			activity.text = _composer_activity_steps.back()
-			activity.tooltip_text = activity.text
+	_desktop_thinking_block.add_child(activity)
+	var arrow := _activity_disclosure("DesktopThinkingDisclosure")
+	_desktop_thinking_block.add_child(arrow)
+	var details := _activity_text()
+	_desktop_thinking_block.add_child(details)
+	var refresh := func():
+		var has_steps := not _composer_activity_steps.is_empty()
+		activity.visible = not has_steps
+		arrow.visible = has_steps
+		if has_steps:
+			arrow.text = str(_composer_activity_steps.back()) + (" ⌄" if details.visible else " ›")
+			arrow.accessibility_name = "Свернуть ход работы" if details.visible else "Раскрыть ход работы"
+			details.text = "\n".join(_composer_activity_steps)
+	arrow.pressed.connect(func():
+		details.visible = not details.visible
+		refresh.call()
 	)
+	composer_activity_changed.connect(refresh)
 	_desktop_thinking.custom_minimum_size.y = ceilf(_desktop_thinking.get_theme_font(&"font").get_height(19))
 	_desktop_thinking_timer = Timer.new()
 	_desktop_thinking_timer.wait_time = 0.32
 	add_child(_desktop_thinking_timer)
 	_desktop_thinking_timer.timeout.connect(func():
-		wrapper.visible = chats.active_chat_id == _composer_activity_chat
 		_desktop_thinking_phase = _desktop_thinking_phase % 3 + 1
 		_desktop_thinking.text = "•".repeat(_desktop_thinking_phase)
 	)
 	ai_working_started.connect(func(_state: String):
-		_desktop_thinking_phase = 0
+		_desktop_thinking_phase = 1
 		_desktop_thinking.text = "•"
 		activity.text = "Думаю…"
-		activity.tooltip_text = ""
-		wrapper.visible = chats.active_chat_id == _composer_activity_chat
-		call_deferred("_scroll_messages_to_bottom")
+		details.hide()
+		refresh.call()
 		_desktop_thinking_timer.start()
+		_place_desktop_thinking()
+		call_deferred("_scroll_messages_to_bottom")
 	)
 	ai_working_finished.connect(func():
 		_desktop_thinking_timer.stop()
-		wrapper.hide()
+		_place_desktop_thinking()
 	)
 
 func _set_desktop_reply(text: String) -> void:

@@ -82,6 +82,10 @@ func _run() -> void:
 		if img.save_png(folder.path_join("TRENVOQ-центральная-колонка.png")) != OK:
 			quit(1)
 			return
+	chats.add_message("user", "Открой example.org")
+	main.call("_render_active_chat")
+	for frame in 3:
+		await process_frame
 	main.call("_begin_composer_request", true)
 	main.emit_signal("ai_working_started", "AI_WORKING")
 	var line := main.find_child("DesktopThinkingActivity", true, false) as Label
@@ -91,7 +95,14 @@ func _run() -> void:
 		quit(1)
 		return
 	main.call("_record_web_activity", "example.org")
-	if line.text != "Открываю сайт: example.org" or dots.text.is_empty():
+	var disclosure := main.find_child("DesktopThinkingDisclosure", true, false) as Button
+	var completed := main.find_child("DesktopActivityDisclosure", true, false) as Button
+	if completed == null or completed is CheckButton or completed.text != "Ход работы ›":
+		push_error("Finished activity must be a plain disclosure, not a settings switch.")
+		quit(1)
+		return
+	if line.visible or not disclosure.is_visible_in_tree() or disclosure.text != "Открываю сайт: example.org ›" or dots.text.is_empty() or disclosure.get_parent().get_parent() != rows:
+
 		push_error("Tracked website must replace status, not dots")
 		quit(1)
 		return
