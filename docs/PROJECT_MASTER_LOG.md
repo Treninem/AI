@@ -10447,3 +10447,8 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Import the owner's transparent wave asset unchanged. Show it only for an empty composer; entering any text or attaching a file immediately shows Send in the same slot. Keep the existing dictation microphone separate.
 - Wire the wave to an explicit session using the installed local voice runtime. Only active, current-chat sessions accept transcribed turns; ending, changing chats, typing, editing voice settings or losing the backend closes the session without changing saved microphone settings. An unavailable backend is reported honestly. The Godot source build verifies the action swap and offline behavior; real microphones and installed Windows voice are not accepted by this test.
+
+### 2026-12-18 — Adapt the desktop menus to TRENVOQ AI
+
+- Keep the existing File actions and add Ctrl+N. Edit now routes undo/redo, clipboard, selected-text deletion and selection to the focused composer/search field; Settings is also reachable from Edit.
+- View now changes actual interface scale, restores 100%, and switches fullscreen while remembering the previous window mode. Help shows the available shortcuts locally. Keep existing working sidebar, Evolution Engine and About entries; no placeholder console, browser or temporary-chat items were added.
