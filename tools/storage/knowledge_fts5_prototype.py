@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 
 LINE_MAX = 4 * 1024 * 1024
+MAX_CANDIDATES = 2048
 FIELDS = ("text", "source", "kind")
 SCHEMA = "trenvoq-fts5-shortlist-v2"
 MATCH_SAFE = frozenset(
@@ -145,21 +146,32 @@ def score(entries, query, terms, phrase, limit):
 def match_quote(token):
     return '"' + token.replace('"','""') + '"'
 
-def indexed_offsets(db, terms, query, phrase):
+def indexed_offsets(db, terms, query, phrase, candidate_limit=MAX_CANDIDATES):
     needles = set(terms) | {query}
     if phrase:
         needles.add(phrase)
     if len(needles) > 48 or any(len(x)<3 or len(x)>256 or not match_safe(x) or any(ord(c)<32 for c in x) for x in needles):
         raise NeedScan("query outside exact trigram coverage")
     encoded = " OR ".join(match_quote(x) for x in sorted(needles))
-    yield from db.execute("""
-        SELECT offsets.off FROM offsets JOIN (
-            SELECT rowid AS id FROM idx WHERE idx MATCH ?
-            UNION ALL
-            SELECT id FROM always_include
-        ) AS matches USING(id)
-        ORDER BY offsets.id
-    """,(encoded,))
+    # Do not ORDER BY across an unbounded union: that would first
+    # materialize the broad match we are trying to avoid. Collect one extra
+    # offset to distinguish a complete candidate set from a truncated one.
+    candidates = [off for (off,) in db.execute("""
+        SELECT offsets.off FROM always_include JOIN offsets USING(id) LIMIT ?
+    """, (candidate_limit + 1,))]
+    if len(candidates) > candidate_limit:
+        raise NeedScan("too many unconditionally included rows")
+    remaining = candidate_limit - len(candidates)
+    for (off,) in db.execute("""
+        SELECT offsets.off FROM idx JOIN offsets ON offsets.id=idx.rowid
+        WHERE idx MATCH ? LIMIT ?
+    """, (encoded, remaining + 1)):
+        candidates.append(off)
+    if len(candidates) > candidate_limit:
+        raise NeedScan("wide shortlist")
+    # Offsets are authoritative source order, not FTS rank or SQL plan order.
+    yield from ((off,) for off in sorted(candidates))
+
 
 def search(source, query, limit=6, phrase="", sidecar=None):
     if not match_safe(query) or not match_safe(phrase):
@@ -178,11 +190,21 @@ def search(source, query, limit=6, phrase="", sidecar=None):
                     sig = signature(os.fstat(stream.fileno()))
                     if meta["schema"] != SCHEMA or meta["source"] != sig:
                         raise NeedScan("stale index")
+                    count = meta["records"]
+                    if type(count) is not int or count < 0:
+                        raise NeedScan("invalid record count")
+                    budget = min(MAX_CANDIDATES, max(64, count // 8))
                     def candidate_rows():
-                        for (off,) in indexed_offsets(db,terms,query,phrase):
+                        previous = -1
+                        for (off,) in indexed_offsets(db,terms,query,phrase,budget):
+                            if type(off) is not int or off <= previous or off >= sig[2]:
+                                raise NeedScan("invalid or duplicate candidate offset")
                             stream.seek(off)
-                            found_off,_,row = next(rows(stream,bounded=True))
-                            yield found_off,row
+                            found = next(rows(stream,bounded=True), None)
+                            if found is None or found[2] is None:
+                                raise NeedScan("candidate has no canonical row")
+                            previous = off
+                            yield off, found[2]
                     result,count = score(candidate_rows(),query,terms,phrase,limit)
                     if signature(os.fstat(stream.fileno())) != sig or signature(source.stat()) != sig:
                         raise NeedScan("source changed during query")

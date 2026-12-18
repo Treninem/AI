@@ -10592,3 +10592,18 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - Prior candidate [557f4e0 Windows Package CI](https://github.com/Treninem/AI/actions/runs/50216806970) passed installed-app startup, voice/services fixtures, historical installer bridges and SHA-256 generation; the Windows preview delivered to the owner is not a signed stable update. The later [7040b12 package run](https://github.com/Treninem/AI/actions/runs/50227817296) also passed. Neither exercised the native ZIP updater after a failed restart.
 - Identified a missing rollback route: if process launch threw after the directory swap, the old helper only restored a backup when the install path was absent. The native helper now uses one rollback path for unable-to-launch and missing health, stages the failed tree until the old tree is restored, restarts the previous executable, and passes a quoted health filename to a native EXE when it contains spaces.
 - Added exact-SHA Windows CI coverage with a private temporary install, known local ZIP digests, paths with spaces, a stale-marker fixture, and healthy, missing-health and invalid-executable cases. No public/test release keys and no stable feed mutation. Verified PowerShell 7.4.13 parser on Linux and clean diff; native CI is pending. This tests the real native swap/helper with miniature executable fixtures, not a released signed download, a full app standby handshake, or an owner-profile migration. Owned paths released for independent work; claim awaits native evidence.
+
+### ACTIVE CLAIM — DOT-2026-12-18-OFFLINE-INDEX-WIDE-QUERY-FALLBACK
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization (test-only storage lane)
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING
+- ROADMAP_SECTION: Knowledge performance with equivalent results
+- ADR_REFS: none (prototype remains offline)
+- STARTING_HEAD: b96f5e06cbdff97181aa8fa9b3fdec4d85e2b11a
+- INTENDED_BUMP: NONE
+- OWNED_PATHS: tools/storage/knowledge_fts5_prototype.py, tests/test_storage_fts5_prototype.py, tools/storage/README.md
+- DEPENDENCIES: canonical JSONL, v2 multilingual superset and original scorer unchanged
+- NON_BLOCKERS: Windows packaging, migration and production activation
+- ACCEPTANCE_GATES: abort a wide shortlist before scoring it; full fallback must preserve result order and source data. Compare selective and broad timing on a temporary corpus, not deployed latency.
+- CHECKPOINT COMPLETE (offline experiment; owned paths released): the v2 prototype reads at most its row budget plus one before scoring. A wide or uncertain shortlist falls back to one full source scan; accepted offsets are restored to source order. Out-of-range/duplicate offsets fall back instead of returning partial results. The budget is 12.5% of corpus count, at least 64 and at most 2,048 offsets. It is not a wall-clock guarantee for SQLite.
+- Five offline regressions passed, including dense Russian matches, many unsupported rows, and damaged offsets. In a separate warm synthetic 30,000-row run, all result arrays matched the full scan. A common term now takes the scan path instead of scoring 30,000 index candidates (median 283 ms after vs. 368 ms before, direct scan 328 ms with sequential-run variance); a selective six-row term measured 0.57 ms. The corpus was 32,779,028 bytes and the index 25,284,608 bytes (77% extra). Neither native latency nor 4 GiB device acceptance is implied. Keep runtime disabled; next compare a representative real corpus, end-to-end memory and disk cost.

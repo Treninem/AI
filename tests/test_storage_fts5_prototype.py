@@ -65,3 +65,46 @@ def test_unknown_unicode_rows_are_not_excluded_or_reordered(tmp_path):
         expected, _ = search(source, query)
         actual, stats = search(source, query, sidecar=sidecar)
         assert actual == expected and stats["mode"] == "scan"
+
+
+@pytest.mark.parametrize("unsupported", [False, True])
+def test_wide_candidates_switch_to_full_scan_before_scoring(tmp_path, unsupported):
+    source, sidecar = tmp_path / "copy.jsonl", tmp_path / "index.sqlite"
+    rows = [
+        {"id": i, "text": ("π " if unsupported and i < 80 else "") + ("обычный" if i < 250 else "особенный")}
+        for i in range(600)
+    ]
+    content = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+    source.write_text(content, encoding="utf-8")
+    try:
+        assert build(source, sidecar) == 600
+    except sqlite3.OperationalError as error:
+        if "fts5" in str(error).lower() or "tokenizer" in str(error).lower():
+            pytest.skip("SQLite build does not provide the optional FTS5 trigram prototype")
+        raise
+    before = sidecar.read_bytes()
+    for query in ("обычный", "отсутствующий"):
+        actual, stats = search(source, query, sidecar=sidecar)
+        expected, _ = search(source, query)
+        assert actual == expected
+        if query == "обычный" or unsupported:
+            assert stats == {"mode": "scan", "rows_examined": len(rows)}
+        else:
+            assert stats == {"mode": "fts5", "rows_examined": 0}
+    assert sidecar.read_bytes() == before and source.read_text(encoding="utf-8") == content
+
+
+def test_invalid_candidate_offset_falls_back(tmp_path):
+    source, sidecar = tmp_path / "copy.jsonl", tmp_path / "index.sqlite"
+    source.write_text(json.dumps({"text": "совпадение"}) + "\n", encoding="utf-8")
+    try:
+        assert build(source, sidecar) == 1
+    except sqlite3.OperationalError as error:
+        if "fts5" in str(error).lower() or "tokenizer" in str(error).lower():
+            pytest.skip("SQLite build does not provide the optional FTS5 trigram prototype")
+        raise
+    with sqlite3.connect(sidecar) as db:
+        db.execute("UPDATE offsets SET off = ?", (source.stat().st_size,))
+    expected, _ = search(source, "совпадение")
+    actual, stats = search(source, "совпадение", sidecar=sidecar)
+    assert actual == expected and stats["mode"] == "scan"
