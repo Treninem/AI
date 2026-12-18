@@ -42,6 +42,32 @@ func _run() -> void:
 	if not _require(dialog.visible and field.is_visible_in_tree() and field.text.is_empty() and field.max_length == 500,
 		"Correction field missing, hidden or unbounded"):
 		return
+	# A long real Russian review must scroll without widening the dialog or hiding consent.
+	main.get("feedback_review_text").text = "Развёрнутый тестовый разбор, который проверяет перенос и прокрутку. ".repeat(120)
+	for target in [Vector2i(1280, 820), Vector2i(420, 400)]:
+		root.size = target
+		await process_frame
+		await process_frame
+		var dialog_bounds := Rect2i(dialog.position, dialog.size)
+		var parent_bounds := Rect2i(root.get_visible_rect())
+		var scroll := dialog.find_child("FeedbackReviewScroll", true, false) as ScrollContainer
+		if not _require(parent_bounds.encloses(dialog_bounds) and dialog.size.x <= 550 and dialog.size.y <= 354
+			and (dialog_bounds.get_center() - parent_bounds.get_center()).length() <= 2.0,
+			"Review dialog is not compact and centered at " + str(target) + ": " + str(dialog_bounds) + " within " + str(parent_bounds)):
+			return
+		var inside := Rect2(Vector2.ZERO, Vector2(dialog.size))
+		if not _require(scroll.get_v_scroll_bar().max_value > scroll.get_v_scroll_bar().page
+			and inside.encloses(dialog.get_ok_button().get_global_rect())
+			and inside.encloses(dialog.get_cancel_button().get_global_rect())
+			and not dialog.get_ok_button().get_global_rect().intersects(dialog.get_cancel_button().get_global_rect()),
+			"Long review did not scroll independently of consent at " + str(target)):
+			return
+		var output_directory := OS.get_environment("TRENVOQ_FEEDBACK_CAPTURE_DIR")
+		if not output_directory.is_empty() and DisplayServer.get_name() != "headless":
+			await RenderingServer.frame_post_draw
+			var capture_file := output_directory.path_join("TRENVOQ-feedback-%d.png" % target.x)
+			if not _require(root.get_texture().get_image().save_png(capture_file) == OK, "Could not capture feedback dialog"):
+				return
 	field.text = FIX
 	if not _require(experience.recent_failures(10).is_empty(), "Correction entered experience before explicit consent"):
 		return

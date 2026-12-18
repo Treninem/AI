@@ -237,7 +237,7 @@ func _build_ui() -> void:
 		popup.window_input.connect(_on_settings_window_input)
 	# Scope type to this window; its theme is not inherited by the chat.
 	var settings_theme := Theme.new()
-	settings_theme.default_font = _settings_face(SETTINGS_NAV_FACE, 0, -1)
+	settings_theme.default_font = _settings_face(SETTINGS_NAV_FACE, 0, 0)
 	_settings_subheadings = _settings_face(SETTINGS_SUBHEAD_FACE, 0, -1)
 	_settings_readable_notes = _settings_face(SETTINGS_NOTE_FACE, 0, -1)
 	popup.theme = settings_theme

@@ -159,6 +159,25 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Capture compact feedback review in wide and narrow windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/feedback-review
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          export TRENVOQ_FEEDBACK_CAPTURE_DIR="$PWD/artifacts/feedback-review"
+          xvfb-run -a -s '-screen 0 1440x960x24' timeout 45s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/feedback_owner_correction_smoke.gd
+
+      - name: Upload compact feedback review screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-feedback-review-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/feedback-review/*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Structural desktop and Android portrait UI gate
         shell: bash
         run: timeout 45s ./godot --headless --path . --script tests/desktop_ui_smoke.gd

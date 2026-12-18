@@ -528,24 +528,47 @@ func _build_ui() -> void:
 	feedback_dialog.title = "Разбор оценки ответа"
 	feedback_dialog.ok_button_text = "Сохранить как личный опыт"
 	feedback_dialog.cancel_button_text = "Не сохранять"
-	feedback_dialog.min_size = Vector2i(420, 260)
+	feedback_dialog.min_size = Vector2i(280, 210)
+	feedback_dialog.borderless = true
+	feedback_dialog.force_native = false
+	feedback_dialog.wrap_controls = false
+	var feedback_theme := Theme.new()
+	feedback_theme.set_stylebox("panel", "AcceptDialog", _style(Color("#171024"), Color("#654698"), 16))
+	feedback_theme.set_constant("margin", "AcceptDialog", 12)
+	feedback_theme.set_constant("buttons_separation", "AcceptDialog", 8)
+	feedback_dialog.theme = feedback_theme
 	feedback_dialog.confirmed.connect(_confirm_feedback_learning)
 	feedback_dialog.canceled.connect(_decline_feedback_learning)
 	add_child(feedback_dialog)
+	feedback_dialog.get_label().hide()
+	_apply_button(feedback_dialog.get_ok_button(), true, false, true)
+	_apply_button(feedback_dialog.get_cancel_button(), false, false, true)
 	var feedback_content := VBoxContainer.new()
+	feedback_content.name = "FeedbackReviewContent"
 	feedback_content.add_theme_constant_override(&"separation", 10)
 	feedback_dialog.add_child(feedback_content)
+	var feedback_heading := Label.new()
+	feedback_heading.text = "Разбор оценки ответа"
+	feedback_heading.add_theme_font_size_override("font_size", 18)
+	feedback_heading.add_theme_color_override("font_color", WHITE)
+	feedback_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	feedback_content.add_child(feedback_heading)
 	var feedback_scroll := ScrollContainer.new()
-	feedback_scroll.custom_minimum_size.y = 112
+	feedback_scroll.name = "FeedbackReviewScroll"
+	feedback_scroll.custom_minimum_size.y = 82
 	feedback_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	feedback_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	feedback_content.add_child(feedback_scroll)
 	feedback_review_text = Label.new()
+	feedback_review_text.add_theme_font_size_override("font_size", 14)
+	feedback_review_text.add_theme_color_override("font_color", WHITE)
 	feedback_review_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feedback_review_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	feedback_scroll.add_child(feedback_review_text)
 	var correction_hint := Label.new()
 	correction_hint.text = "Что не так? Уточнение заменит предложенный личный опыт."
+	correction_hint.add_theme_font_size_override("font_size", 12)
+	correction_hint.add_theme_color_override("font_color", Color("#c7b5da"))
 	correction_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feedback_content.add_child(correction_hint)
 	feedback_owner_correction = LineEdit.new()
@@ -591,6 +614,8 @@ func _set_status(text: String, good := false, error := false) -> void:
 
 func _on_viewport_resized() -> void:
 	call_deferred("_fit_message_widths")
+	if is_instance_valid(feedback_dialog) and feedback_dialog.visible:
+		_fit_feedback_review_dialog.call_deferred()
 
 func _new_chat() -> void:
 	if request_busy or file_processing_busy:
@@ -950,7 +975,24 @@ func _show_pending_feedback_review() -> void:
 		str(analysis.get("observed", "")),
 		str(analysis.get("proposed_lesson", ""))
 	]
-	feedback_dialog.popup_centered(Vector2i(540, 340))
+	feedback_dialog.popup(_feedback_review_bounds())
+	_fit_feedback_review_dialog.call_deferred()
+
+func _feedback_review_bounds() -> Rect2i:
+	var visible_rect := Rect2i(get_window().get_visible_rect())
+	var width := mini(550, maxi(280, visible_rect.size.x - 28))
+	var height := mini(354, maxi(210, visible_rect.size.y - 28))
+	feedback_dialog.ok_button_text = "Сохранить как личный опыт" if width >= 480 else "Сохранить"
+	var desired := Vector2i(width, height)
+	return Rect2i(visible_rect.position + (visible_rect.size - desired) / 2, desired)
+
+func _fit_feedback_review_dialog() -> void:
+	if not feedback_dialog.visible:
+		return
+	var desired := _feedback_review_bounds()
+	feedback_dialog.size = desired.size
+	feedback_dialog.position = desired.position
+
 
 func _confirm_feedback_learning() -> void:
 	if pending_feedback_context.is_empty() or pending_feedback_analysis.is_empty():
