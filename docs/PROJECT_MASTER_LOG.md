@@ -10724,3 +10724,23 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 - REMAINING: visual check of first frame of the exact exported Windows EXE.
 - BLOCKERS: no native Windows visual session in this check.
 - NEXT: validate exact Windows package; separately scope silent startup and voice session end based on the owner's latest clarification.
+
+### ACTIVE CLAIM — DOT-2026-12-18-SETTINGS-VERTICAL-NAV
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING, owner-installed Windows UI feedback
+- ROADMAP_SECTION: desktop settings geometry and navigation
+- ADR_REFS: none
+- STARTING_HEAD: 9fefb9ff8e71622ccb6cc912bbed1db4a533547a
+- INTENDED_BUMP: D after verification
+- OWNED_PATHS: scripts/settings_overlay.gd desktop nav and tests/desktop_ui_smoke.gd
+- DEPENDENCIES: deferred Account and Memory injection
+- NON_BLOCKERS: no scope change to account work, developer authorization or mobile
+- ACCEPTANCE_GATES: keep existing width/text/alignment, compact rows vertically, put Account and Memory above Developer, leave no extra row or interval when Developer is temporarily hidden.
+- Desktop Settings navigation keeps the 212 px panel and existing text treatment. Rows change from 44 to 40 px and style top/bottom padding from 10 to 8 px. Late-added Account and Memory enters immediately above Developer, which remains visible and last in this build. No account permissions or mobile navigation changes.
+- PROGRESS_COMPLETE: 85%
+- PROGRESS_REMAINING: 15%
+- DONE: Godot 4.8 headless native layout asserts actual 40 px row height, unchanged widths/left alignment, and exact 46 px collapse (last row plus spacing), without moving Account and Memory. Desktop/mobile UI smoke passed; existing teardown warnings remain.
+- REMAINING: rendered Windows visual check after CI packaging.
+- BLOCKERS: none for the source change; not in previously delivered setup.
+- NEXT: verify exact Windows package and visual layout before releasing the next numbered build.

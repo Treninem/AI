@@ -348,10 +348,13 @@ func _add_nav_button(parent: Container, key: String, text: String) -> void:
 	button.name = "SettingsNav_" + key
 	button.text = text
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.custom_minimum_size = Vector2(0, 44)
+	button.custom_minimum_size = Vector2(0, 40)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.pressed.connect(func(): _select_page(key))
 	parent.add_child(button)
+	var developer := parent.get_node_or_null("SettingsNav_developer")
+	if key != "developer" and developer != null:
+		parent.move_child(button, developer.get_index())
 	nav_buttons.append(button)
 	nav_keys.append(key)
 	_style_nav_button(button, false)
@@ -359,11 +362,17 @@ func _add_nav_button(parent: Container, key: String, text: String) -> void:
 func _style_nav_button(button: Button, selected: bool) -> void:
 	var fill := Color("#321855") if selected else Color("#140c22")
 	var border := Color("#a76af5") if selected else Color("#492f61")
-	button.add_theme_stylebox_override("normal", _style(fill, border, 11))
-	button.add_theme_stylebox_override("hover", _style(Color("#241437"), Color("#9568cb"), 11))
-	button.add_theme_stylebox_override("pressed", _style(Color(0.14, 0.09, 0.23, 1.0), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.90), 11))
+	button.add_theme_stylebox_override("normal", _desktop_nav_style(fill, border))
+	button.add_theme_stylebox_override("hover", _desktop_nav_style(Color("#241437"), Color("#9568cb")))
+	button.add_theme_stylebox_override("pressed", _desktop_nav_style(Color(0.14, 0.09, 0.23, 1.0), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.90)))
 	button.add_theme_color_override("font_color", WHITE if selected else Color("#ded2ec"))
 	button.add_theme_font_size_override("font_size", 14)
+
+func _desktop_nav_style(fill: Color, border: Color) -> StyleBoxFlat:
+	var style := _style(fill, border, 11)
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	return style
 
 func _build_pages() -> void:
 	if page_stack == null:

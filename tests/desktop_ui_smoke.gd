@@ -405,6 +405,37 @@ func _exercise_chat(main: Control) -> bool:
 	store.rename_chat(store.active_chat_id, "UI smoke chat")
 	return str(store.get_active_chat().get("title", "")) == "UI smoke chat"
 
+func _verify_settings_navigation(main: Control) -> bool:
+	var settings := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
+	settings.show_settings()
+	await process_frame
+	await process_frame
+	var nav := settings.popup.find_child("SettingsNavigation", true, false) as VBoxContainer
+	var panel := settings.popup.find_child("SettingsNavigationPanel", true, false) as Control
+	var developer := nav.get_node("SettingsNav_developer") as Button
+	var account := nav.get_node("SettingsNav_account") as Button
+	if panel.custom_minimum_size.x != 212.0 or developer.get_index() != nav.get_child_count() - 1 or account.get_index() != developer.get_index() - 1:
+		_fail("Desktop settings width or Account/Developer order regressed", 91)
+		return false
+	for child in nav.get_children():
+		var button := child as Button
+		if not is_equal_approx(button.size.y, 40.0) or not is_equal_approx(button.size.x, nav.size.x) or button.size.x < button.get_combined_minimum_size().x or button.alignment != HORIZONTAL_ALIGNMENT_LEFT:
+			_fail("Desktop settings nav row clipped or geometry regressed: " + button.name, 92)
+			return false
+	var shown := nav.get_combined_minimum_size().y
+	var expected_drop := developer.get_combined_minimum_size().y + nav.get_theme_constant("separation")
+	var account_y := account.position.y
+	developer.hide()
+	await process_frame
+	await process_frame
+	if not is_equal_approx(shown - nav.get_combined_minimum_size().y, expected_drop) or not is_equal_approx(account_y, account.position.y):
+		_fail("Hiding Developer left a row gap or displaced Account", 93)
+		return false
+	developer.show()
+	settings.popup.hide()
+	print("TRENVOQ_SETTINGS_NAV_40PX_OK width=", panel.custom_minimum_size.x, " hidden_drop=", expected_drop)
+	return true
+
 func _run_desktop(packed: PackedScene) -> bool:
 	ProjectSettings.set_setting("aurorafox/testing/mobile_preview", false)
 	root.content_scale_size = Vector2i(960, 640)
@@ -412,6 +443,8 @@ func _run_desktop(packed: PackedScene) -> bool:
 	root.add_child(main)
 	await create_timer(1.1).timeout
 	if not _assert_core_layout(main, false):
+		return false
+	if not await _verify_settings_navigation(main):
 		return false
 	if not await _exercise_computer_contract(main):
 		return false
