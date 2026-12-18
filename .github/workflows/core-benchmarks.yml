@@ -19,6 +19,8 @@ on:
       - 'scripts/owner_resource_policy.gd'
       - 'tests/owner_resource_limits_smoke.gd'
       - 'tests/core_progress*_smoke.gd'
+      - 'tests/desktop_core_idle_smoke.gd'
+      - 'tests/desktop_light_memory_profile_smoke.gd'
       - 'tests/run_core_progress_http_fixture.py'
       - 'scripts/android_local_runtime.gd'
       - 'scripts/bundled_core_model.gd'
@@ -48,6 +50,8 @@ on:
       - 'scripts/owner_resource_policy.gd'
       - 'tests/owner_resource_limits_smoke.gd'
       - 'tests/core_progress*_smoke.gd'
+      - 'tests/desktop_core_idle_smoke.gd'
+      - 'tests/desktop_light_memory_profile_smoke.gd'
       - 'tests/run_core_progress_http_fixture.py'
       - 'scripts/android_local_runtime.gd'
       - 'scripts/bundled_core_model.gd'
@@ -161,6 +165,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Core benchmark GDScript parse gate failed' }
           & '${{ steps.godot.outputs.path }}' --headless --path . --check-only --script benchmarks/core/code_specialist_smoke.gd
           if ($LASTEXITCODE -ne 0) { throw 'SpecialistTeam/CodeSpecialist smoke GDScript parse gate failed' }
+
+      - name: Verify desktop memory policy and idle lifecycle
+        shell: pwsh
+        run: |
+          & '${{ steps.godot.outputs.path }}' --headless --path . --script tests/desktop_light_memory_profile_smoke.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop light-memory policy regression' }
+          & '${{ steps.godot.outputs.path }}' --headless --path . --script tests/desktop_core_idle_smoke.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop Core idle-lifecycle regression' }
 
       - name: Verify real progress stream, budgets, cancellation and persistence
         shell: pwsh

@@ -78,8 +78,15 @@ func _process(delta: float) -> void:
 			connected = false
 			_sidecar_ready = false
 			backend_lost.emit()
-		# Try the already-running loopback service before starting a child.
-		if not _stopping and not _launch_attempted:
+			_launch_attempted = false
+			# Idle shutdown must not be interpreted as a request to relaunch.
+			# An opted-in mic or a pending explicit voice action may reconnect.
+			if _sidecar_waiters == 0 and not _persistent_listening_requested():
+				_sidecar_requested = false
+				return
+		# Try an existing service first. An owned process may still be
+		# draining its connections after an idle shutdown.
+		if not _stopping and not _launch_attempted and not _owned_process_running():
 			_launch_attempted = true
 			_start_backend_if_installed()
 		if not _stopping:
@@ -88,16 +95,29 @@ func _process(delta: float) -> void:
 				_retry = 1.0
 				_connect_ws()
 
+func _persistent_listening_requested() -> bool:
+	return str(_mode_payload.get("mode", "off")) in ["wake_word", "continuous"]
+
+func _owned_process_running() -> bool:
+	return backend_pid > 0 and OS.is_process_running(backend_pid)
+
+## File Intelligence calls the local STT endpoint for media attachments.
+## This does not open the microphone or change the saved listening mode.
+func prepare_file_transcription() -> bool:
+	if not _supports_windows_sidecar():
+		return false
+	return await _ensure_sidecar_ready()
+
 func _ensure_sidecar_ready() -> bool:
 	_sidecar_waiters += 1
 	request_sidecar()
 	var deadline := Time.get_ticks_msec() + 45000
 	while not _sidecar_ready and _sidecar_requested and not _stopping and Time.get_ticks_msec() < deadline:
-		if _launch_attempted and backend_pid <= 0 and socket.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+		if _launch_attempted and not _owned_process_running() and socket.get_ready_state() == WebSocketPeer.STATE_CLOSED:
 			break
 		await get_tree().process_frame
 	_sidecar_waiters -= 1
-	if not _sidecar_ready and _sidecar_waiters == 0 and str(_mode_payload.get("mode", "off")) not in ["wake_word", "continuous"]:
+	if not _sidecar_ready and _sidecar_waiters == 0 and not _persistent_listening_requested():
 		# A later explicit use may retry after a transient startup failure.
 		_sidecar_requested = false
 		_launch_attempted = false
@@ -124,7 +144,7 @@ func _start_backend_if_installed() -> void:
 	_configure_runtime_environment(packaged_root)
 	var portable := packaged_root.path_join("AuroraVoiceBackend/AuroraVoiceBackend.exe")
 	if FileAccess.file_exists(portable):
-		backend_pid = OS.create_process(portable, PackedStringArray(), false)
+		backend_pid = OS.create_process(portable, PackedStringArray(["--desktop-idle"]), false)
 		if backend_pid > 0: return
 
 	# Development / emergency / advanced-voice fallback: managed Python 3.11.
@@ -140,7 +160,7 @@ func _start_python_backend(root: String) -> bool:
 	var executable := pythonw if FileAccess.file_exists(pythonw) else python
 	if not FileAccess.file_exists(executable): return false
 	_configure_runtime_environment(root)
-	backend_pid = OS.create_process(executable, PackedStringArray([server]), false)
+	backend_pid = OS.create_process(executable, PackedStringArray([server, "--desktop-idle"]), false)
 	return backend_pid > 0
 
 func _xtts_enabled(root: String) -> bool:

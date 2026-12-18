@@ -600,18 +600,60 @@ def shutdown():
     return {"ok": True}
 
 
+DESKTOP_IDLE_SECONDS = 20 * 60
+
+
+class DesktopVoiceIdleSupervisor:
+    """Track actual HTTP work, plus explicitly active capture or playback."""
+
+    def __init__(self, app, pinned, idle_seconds=DESKTOP_IDLE_SECONDS, clock=time.monotonic):
+        self.app = app
+        self.pinned = pinned
+        self.idle_seconds = idle_seconds
+        self.clock = clock
+        self.active = 0
+        self.last_work = clock()
+
+    async def __call__(self, scope, receive, send):
+        # A standby settings/health probe or an open WebSocket is not work.
+        work = scope["type"] == "http" and scope.get("path") != "/health"
+        if work:
+            self.active += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            if work:
+                self.active -= 1
+                self.last_work = self.clock()
+
+    def expired(self) -> bool:
+        if self.active or self.pinned():
+            self.last_work = self.clock()
+            return False
+        return self.clock() - self.last_work >= self.idle_seconds
+
+
+async def run_desktop_voice(supervisor, server) -> None:
+    task = asyncio.create_task(server.serve())
+    while not task.done():
+        await asyncio.wait({task}, timeout=1.0)
+        if not task.done() and server.started and supervisor.expired():
+            # Uvicorn drains active requests and runs the normal audio cleanup.
+            server.should_exit = True
+            break
+    await task
+
+
 if __name__ == "__main__":
     import uvicorn
-    # PyInstaller builds the portable backend with --windowed. In that mode
-    # sys.stdout/sys.stderr are None, while Uvicorn's default colour formatter
-    # probes stream.isatty() during startup and crashes before binding localhost.
-    # Voice is a sidecar, so it must start without depending on a console.
-    uvicorn.run(
-        app,
-        host=HOST,
-        port=PORT,
-        log_level="warning",
-        log_config=None,
-        access_log=False,
-        use_colors=False,
-    )
+    # PyInstaller has no console; never probe sys.stdout.isatty() here.
+    options = dict(host=HOST, port=PORT, log_level="warning", log_config=None,
+                   access_log=False, use_colors=False)
+    if "--desktop-idle" in sys.argv[1:]:
+        def voice_pinned():
+            return mic.mode in ("continuous", "wake_word") or mic.tts_playing
+
+        managed = DesktopVoiceIdleSupervisor(app, voice_pinned)
+        asyncio.run(run_desktop_voice(managed, uvicorn.Server(uvicorn.Config(managed, **options))))
+    else:
+        uvicorn.run(app, **options)
