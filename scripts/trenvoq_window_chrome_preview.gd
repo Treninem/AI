@@ -214,7 +214,7 @@ static func _style_preview_account(main: Control) -> void:
 	arrow.icon = preload("res://assets/ui/caption/account-up.svg")
 	# A stable lane keeps the visible chevron on the guide, regardless
 	# of the account display name. Existing ellipsis and tooltip remain.
-	label.custom_minimum_size.x = 93.0
+	label.custom_minimum_size.x = 89.0
 
 
 static func _use_shared_wave(main: Control, sidebar: ColorRect) -> bool:
