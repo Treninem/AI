@@ -757,6 +757,10 @@ static func _fit_composer(main: Control) -> void:
 	popup.add_icon_item(KIT_ATTACHMENT, "Прикрепить файл", 1)
 	popup.set_item_icon_max_width(popup.get_item_index(1), 20)
 	popup.add_item("Инструменты…", 3)
+	popup.visibility_changed.connect(func():
+		if popup.visible:
+			_place_composer_menu_above.call_deferred(plus)
+	)
 	popup.id_pressed.connect(func(id: int):
 		if id == 1:
 			attach.pressed.emit()
@@ -771,6 +775,23 @@ static func _fit_composer(main: Control) -> void:
 	if hint != null:
 		entry.tooltip_text = hint.text
 		hint.hide()
+
+
+static func _place_composer_menu_above(button: MenuButton) -> void:
+	if not is_instance_valid(button) or not button.is_inside_tree():
+		return
+	var popup := button.get_popup()
+	if not popup.visible:
+		return
+	var target := popup.position
+	if popup.is_embedded():
+		var region := Rect2i(button.get_viewport().get_visible_rect())
+		target.x = clampi(target.x, region.position.x, maxi(region.position.x, region.end.x - popup.size.x))
+		target.y = maxi(region.position.y, roundi(button.get_global_rect().position.y) - popup.size.y - 5)
+	else:
+		var screen := DisplayServer.screen_get_usable_rect(popup.current_screen)
+		target.y = maxi(screen.position.y, roundi(button.get_screen_transform().origin.y) - popup.size.y - 5)
+	popup.position = target
 
 
 static func _install_composer_action(main: Control, actions: HBoxContainer, entry: TextEdit, send: Button) -> void:

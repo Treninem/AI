@@ -64,6 +64,14 @@ func _run() -> void:
 		and plus_popup.get_item_icon(0).resource_path.ends_with("/icon_attachment.svg")
 		and plus_popup.get_item_id(0) == 1 and plus_popup.get_item_id(1) == 3, "Composer popup does not reuse the theme or correct actions"):
 		return
+	plus.show_popup()
+	await process_frame
+	await process_frame
+	if not _require(plus_popup.visible and plus_popup.position.y + plus_popup.size.y <= roundi(plus.get_global_rect().position.y) - 4,
+		"Composer menu does not fit above +"):
+		return
+	plus_popup.hide()
+	await process_frame
 	var output := OS.get_environment("TRENVOQ_MENU_SCREENSHOT_DIR")
 	if not output.is_empty():
 		if not _require(DisplayServer.get_name() != "headless", "Screenshot requires a rendered window"):
