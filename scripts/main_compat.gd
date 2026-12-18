@@ -412,7 +412,13 @@ func _sync_inline_folder_button() -> void:
 		pick.add_theme_font_size_override(&"font_size", 12)
 		pick.clip_text = true
 		pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		pick.custom_minimum_size = Vector2(90, 24)
+		pick.custom_minimum_size = Vector2(100, 24)
+		for state: StringName in [&"normal", &"hover", &"pressed"]:
+			var skin := StyleBoxFlat.new()
+			skin.bg_color = Color.TRANSPARENT if state == &"normal" else Color("#412059")
+			skin.set_corner_radius_all(7)
+			skin.set_content_margin_all(3.0)
+			pick.add_theme_stylebox_override(state, skin)
 		pick.pressed.connect(_pick_inline_work_folder)
 		row.add_child(pick)
 		var remove := Button.new()
@@ -500,6 +506,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	chats.finish_work_status(origin, status_id, body, {"response_origin": "inline_work", "work_file": exported})
 	request_busy = false
 	if chats.active_chat_id == origin:
+		# This updates an existing bubble, so invalidate the append-only renderer.
+		_rendered_chat_id = ""
 		_render_active_chat()
 		_set_status("Работа завершена." if result.get("ok", false) else "Задача не выполнена.")
 	_refresh_chat_list()

@@ -218,6 +218,12 @@ func _run() -> void:
 		and not stored.is_empty() and stored[0].get("status") == AuroraWorkStore.STATE_COMPLETED,
 		"Actual Send in Work mode must save the task and write its result in the originating chat and selected folder"):
 		return
+	var rendered_result := false
+	for label in main.find_children("MessageContent", "RichTextLabel", true, false):
+		if not label.is_queued_for_deletion() and (label as RichTextLabel).text.contains("Проверочный результат задачи."):
+			rendered_result = true
+	if not _check(rendered_result, "Rendered Work result must replace the progress bubble, not just update stored history"):
+		return
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-результат-работы-в-чате.png")) == OK,
