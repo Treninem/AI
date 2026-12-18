@@ -53,7 +53,13 @@ static func install(main: Control) -> bool:
 	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
 	if sidebar_margin != null:
-		sidebar_margin.add_theme_constant_override(&"margin_top", 6)
+		sidebar_margin.add_theme_constant_override(&"margin_top", 0)
+	var search := sidebar_body.get_node_or_null("TrenvoqSidebarSearch") as PanelContainer
+	if search != null:
+		search.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var account := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	if account != null:
+		account.icon = preload("res://assets/ui/caption/account-up.svg")
 	sidebar_toggle.reparent(row, false)
 	row.move_child(sidebar_toggle, 0)
 	sidebar_toggle.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -169,6 +175,14 @@ static func _install_settings_join(bar: PanelContainer, popup: Window) -> void:
 	var solid := surface.get_theme_stylebox(&"panel") as StyleBoxFlat
 	if solid == null:
 		return
+	var outline := solid.duplicate() as StyleBoxFlat
+	outline.border_color = Color("#8024e3")
+	outline.border_width_left = 1
+	outline.border_width_right = 1
+	outline.border_width_bottom = 1
+	outline.corner_radius_bottom_left = 20
+	outline.corner_radius_bottom_right = 20
+	surface.add_theme_stylebox_override(&"panel", outline)
 	var inset := page.get_parent() as MarginContainer
 	inset.add_theme_constant_override(&"margin_top", 0)
 	page.add_theme_constant_override(&"separation", 3)

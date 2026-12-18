@@ -285,6 +285,17 @@ func _on_files_selected(paths: PackedStringArray) -> void:
 	_load_selected_project()
 	status_label.text = "Источники добавлены в проект"
 
+func submit_composer_text(value: String) -> bool:
+	var prompt := value.strip_edges()
+	if prompt.is_empty() or popup == null or run_button == null or run_button.disabled:
+		return false
+	show_work()
+	if manager.store.active_project_id.is_empty() or not popup.visible:
+		return false
+	prompt_edit.text = prompt
+	_run_work()
+	return true
+
 func _run_work() -> void:
 	var prompt := prompt_edit.text.strip_edges()
 	if prompt.is_empty():

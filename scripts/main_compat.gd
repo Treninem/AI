@@ -248,6 +248,18 @@ func _apply_owner_brand_art() -> void:
 		brand_row.move_child(owner, brand_text.get_index())
 
 var _desktop_empty_welcome: VBoxContainer
+const WELCOME_MODE_PREF := "user://trenvoq_welcome_mode.cfg"
+
+func _load_welcome_work_mode() -> bool:
+	var settings := ConfigFile.new()
+	return settings.load(WELCOME_MODE_PREF) == OK and settings.get_value("welcome", "last_mode", "chat") == "work"
+
+func _remember_welcome_work_mode(is_work: bool) -> void:
+	var settings := ConfigFile.new()
+	settings.set_value("welcome", "last_mode", "work" if is_work else "chat")
+	if settings.save(WELCOME_MODE_PREF) != OK:
+		push_warning("Не удалось сохранить последний режим нового чата.")
+
 
 func _add_welcome_state() -> void:
 	var desktop := _uses_violet_desktop()
@@ -292,7 +304,7 @@ func _add_welcome_state() -> void:
 	subtitle.add_theme_color_override("font_color", MUTED)
 	center.add_child(subtitle)
 	if panel != null:
-		_add_desktop_welcome_modes(center)
+		_add_desktop_welcome_modes(panel)
 
 func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	var work := get_node_or_null("WorkOverlay")
@@ -301,93 +313,77 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	var capsule := PanelContainer.new()
 	capsule.name = "WelcomeModeCapsule"
 	capsule.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = Color("#171027")
-	frame.border_color = Color("#d28aff")
-	frame.set_border_width_all(1)
-	frame.set_corner_radius_all(15)
-	frame.corner_detail = 10
-	frame.shadow_color = Color(0.61, 0.18, 1.0, 0.42)
-	frame.shadow_size = 5
-	frame.set_content_margin_all(1.0)
-	capsule.add_theme_stylebox_override(&"panel", frame)
+	capsule.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	center.add_child(capsule)
+	center.move_child(capsule, 0)
 	var chooser := HBoxContainer.new()
 	chooser.name = "WelcomeModeChooser"
 	chooser.add_theme_constant_override(&"separation", 0)
 	capsule.add_child(chooser)
 	var chat_mode := Button.new()
 	chat_mode.name = "WelcomeChatButton"
-	chat_mode.text = "Чат"
+	chat_mode.accessibility_name = "Чат"
 	chat_mode.tooltip_text = "Обычный вопрос"
 	var work_mode := Button.new()
 	work_mode.name = "WelcomeWorkButton"
-	work_mode.text = "Работа"
+	work_mode.accessibility_name = "Работа"
 	work_mode.tooltip_text = "Длительные задачи, проекты и результаты"
-	_style_welcome_mode_half(chat_mode, true, true)
-	_style_welcome_mode_half(work_mode, false, false)
+	_style_welcome_mode_half(chat_mode)
+	_style_welcome_mode_half(work_mode)
+	var select := func(is_work: bool):
+		chat_mode.icon = preload("res://assets/ui/capsule/chat-off.png") if is_work else preload("res://assets/ui/capsule/chat-on.png")
+		work_mode.icon = preload("res://assets/ui/capsule/work-on.png") if is_work else preload("res://assets/ui/capsule/work-off.png")
+	select.call(_load_welcome_work_mode())
 	chooser.add_child(chat_mode)
 	chooser.add_child(work_mode)
 	chat_mode.pressed.connect(func():
+		_remember_welcome_work_mode(false)
+		select.call(false)
 		if is_instance_valid(input):
 			input.grab_focus()
 	)
 	work_mode.pressed.connect(func():
-		var overlay := work as AuroraWorkOverlay
-		if overlay == null or overlay.popup == null:
-			return
-		var already_open := overlay.popup.visible
-		var chat_id := chats.active_chat_id
-		overlay.show_work()
-		if not already_open and overlay.popup.visible:
-			_style_welcome_mode_half(chat_mode, true, false)
-			_style_welcome_mode_half(work_mode, false, true)
-			overlay.popup.visibility_changed.connect(func():
-				_style_welcome_mode_half(chat_mode, true, true)
-				_style_welcome_mode_half(work_mode, false, false)
-				if not overlay.popup.visible and chats.active_chat_id == chat_id and input != null and input.is_visible_in_tree():
-					input.grab_focus.call_deferred()
-			, CONNECT_ONE_SHOT)
+		_remember_welcome_work_mode(true)
+		select.call(true)
+		if is_instance_valid(input):
+			input.grab_focus()
 	)
 
-func _style_welcome_mode_half(item: Button, left: bool, selected: bool) -> void:
-	item.custom_minimum_size = Vector2(90, 28)
-	item.add_theme_font_size_override(&"font_size", 13)
-	item.add_theme_constant_override(&"h_separation", 6)
-	item.add_theme_constant_override(&"icon_max_width", 16)
-	if item.icon == null:
-		item.icon = _welcome_mode_icon(left)
-	for state: StringName in [&"normal", &"hover", &"pressed"]:
-		var surface := StyleBoxFlat.new()
-		surface.bg_color = Color("#e8cbff") if selected else Color.TRANSPARENT
-		if state != &"normal":
-			surface.bg_color = Color("#f3ddff") if selected else Color("#4b2466")
-		surface.corner_radius_top_left = 14 if left else 0
-		surface.corner_radius_bottom_left = 14 if left else 0
-		surface.corner_radius_top_right = 0 if left else 14
-		surface.corner_radius_bottom_right = 0 if left else 14
-		surface.set_content_margin_all(2.0)
-		item.add_theme_stylebox_override(state, surface)
+func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
+	var work_mode := find_child("WelcomeWorkButton", true, false) as Button
+	if not _uses_violet_desktop() or not authorized_voice_text.is_empty() or work_mode == null \
+			or not work_mode.is_visible_in_tree() or not _load_welcome_work_mode():
+		await super._submit_current(authorized_voice_text, voice_origin)
+		return
+	if request_busy or file_processing_busy:
+		_set_status("Дождитесь окончания текущей обработки.")
+		return
+	if not pending_attachments.is_empty():
+		_set_status("В режиме «Работа» добавляйте файлы в проект. Черновик сохранён.")
+		return
+	var prompt := input.text.strip_edges()
+	if prompt.is_empty():
+		return
+	var work := get_node_or_null("WorkOverlay") as AuroraWorkOverlay
+	if work == null or not work.submit_composer_text(prompt):
+		_set_status("Не удалось запустить «Работу». Черновик сохранён.")
+		return
+	input.clear()
+	_set_status("Задача открыта в «Работе».")
+
+func _style_welcome_mode_half(item: Button) -> void:
+	item.custom_minimum_size = Vector2(112, 36)
+	item.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for state: StringName in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+		item.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	var focus := StyleBoxFlat.new()
 	focus.draw_center = false
-	focus.border_color = Color("#ad4bff") if selected else Color("#f7d8ff")
+	focus.border_color = Color("#f7d8ff")
 	focus.border_width_bottom = 2
-	focus.expand_margin_left = -12
-	focus.expand_margin_right = -12
+	focus.expand_margin_left = -16
+	focus.expand_margin_right = -16
 	focus.expand_margin_bottom = -3
 	item.add_theme_stylebox_override(&"focus", focus)
-	var ink := Color("#4f187b") if selected else Color("#faedff")
-	for color_name: StringName in [&"font_color", &"font_hover_color", &"font_pressed_color",
-		&"font_focus_color", &"icon_normal_color", &"icon_hover_color", &"icon_pressed_color", &"icon_focus_color"]:
-		item.add_theme_color_override(color_name, ink)
-
-func _welcome_mode_icon(left: bool) -> Texture2D:
-	var glyph := '<path d="M5 18l1-4a7 7 0 1 1 4 2z"/><path d="M8 11h0m3 0h0m3 0h0"/>' if left else '<rect x="3" y="7" width="14" height="10" rx="2"/><path d="M7 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-10 4 7 2 7-2"/>'
-	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 20 20"><g stroke="white" fill="none" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">%s</g></svg>' % glyph
-	var shape := Image.new()
-	if shape.load_svg_from_string(svg, 2.0) != OK:
-		return null
-	return ImageTexture.create_from_image(shape)
 
 var _closed_desktop_folders: Dictionary = {}
 
@@ -579,6 +575,30 @@ func _sync_empty_desktop_composer() -> void:
 	if move_composer:
 		composer.reparent(target, false)
 	_desktop_empty_welcome.visible = empty
+	var modes := panel.get_node_or_null("WelcomeModeCapsule") as Control
+	if modes != null:
+		modes.visible = empty
+	var surface := composer.find_child("ComposerPanel", true, false) as PanelContainer
+	if surface != null:
+		if not surface.has_meta(&"dock_panel_style"):
+			surface.set_meta(&"dock_panel_style", surface.get_theme_stylebox(&"panel"))
+		if empty:
+			surface.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
+		else:
+			surface.add_theme_stylebox_override(&"panel", surface.get_meta(&"dock_panel_style"))
+	if empty and move_composer:
+		var balance := _desktop_empty_welcome.get_node_or_null("WelcomeCenterBalance") as Control
+		if balance == null:
+			balance = Control.new()
+			balance.name = "WelcomeCenterBalance"
+			balance.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_desktop_empty_welcome.add_child(balance)
+		_desktop_empty_welcome.move_child(balance, _desktop_empty_welcome.get_child_count() - 1)
+		var height := 0.0
+		for heading: Control in [_desktop_empty_welcome.get_node("WelcomeProductLabel"),
+			_desktop_empty_welcome.get_node("WelcomePrompt"), _desktop_empty_welcome.get_node("WelcomeSubtitle")]:
+			height += heading.get_combined_minimum_size().y + _desktop_empty_welcome.get_theme_constant(&"separation")
+		balance.custom_minimum_size.y = height + 36.0 - _desktop_empty_welcome.get_theme_constant(&"separation")
 	messages.visible = not empty
 	if restore_focus:
 		input.grab_focus.call_deferred()

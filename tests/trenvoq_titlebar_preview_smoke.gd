@@ -2,6 +2,13 @@ extends SceneTree
 
 const Chrome = preload("res://scripts/trenvoq_window_chrome_preview.gd")
 
+class WorkFixtureAgent extends AgentCore:
+	var received := ""
+	func run_task(task: String, _context: Array = [], _guard: Callable = Callable()) -> String:
+		received = task
+		return "Проверочный результат задачи."
+
+
 func _init() -> void:
 	_run.call_deferred()
 
@@ -102,31 +109,87 @@ func _run() -> void:
 	new_chat.pressed.emit()
 	await process_frame
 	await process_frame
-	if not _check(chats.active_chat_id != initial_chat and composer.get_global_rect().get_center().y >= main.size.y * 0.40
-		and composer.get_global_rect().get_center().y <= main.size.y * 0.67,
+	if not _check(chats.active_chat_id != initial_chat and composer.get_global_rect().get_center().y >= main.size.y * 0.44
+		and composer.get_global_rect().get_center().y <= main.size.y * 0.57,
 		"New Chat must center the same composer instead of leaving it at the bottom"):
 		return
 	var mode := main.find_child("WelcomeWorkButton", true, false) as Button
+	var capsule := main.find_child("WelcomeModeCapsule", true, false) as Control
+	var prompt := main.find_child("WelcomePrompt", true, false) as Control
+	var composer_panel := main.find_child("ComposerPanel", true, false) as PanelContainer
 	var work := main.get_node_or_null("WorkOverlay") as AuroraWorkOverlay
 	var draft := main.get("input") as TextEdit
 	var empty_chat := chats.active_chat_id
 	draft.text = "Черновик не отправляется"
-	if not _check(mode != null and mode.is_visible_in_tree() and mode.get_global_rect().end.y <= composer.get_global_rect().position.y and work != null,
+	if not _check(mode != null and mode.is_visible_in_tree() and capsule != null and prompt != null
+		and capsule.get_global_rect().end.y < main.size.y * 0.20
+		and capsule.get_global_rect().end.y < prompt.get_global_rect().position.y
+		and composer_panel.get_theme_stylebox(&"panel") is StyleBoxEmpty and work != null,
 		"Work must be reachable directly above the new-chat composer"):
+		return
+	var chat_mode := main.find_child("WelcomeChatButton", true, false) as Button
+	chat_mode.pressed.emit()
+	await process_frame
+	var chat_rect := chat_mode.get_global_rect()
+	var work_rect := mode.get_global_rect()
+	if not _check(chat_mode.icon.resource_path.ends_with("chat-on.png") and mode.icon.resource_path.ends_with("work-off.png")
+		and chat_rect.size == work_rect.size and is_equal_approx(chat_rect.end.x, work_rect.position.x),
+		"Two equal capsule halves must touch and Chat selection must only swap art"):
 		return
 	mode.pressed.emit()
 	await process_frame
-	if not _check(work.popup.visible and chats.get_active_chat().get("messages", []).is_empty(),
-		"Work must open without submitting a message or replacing the current chat"):
+	if not _check(not work.popup.visible and chats.get_active_chat().get("messages", []).is_empty()
+		and chats.active_chat_id == empty_chat and draft.text == "Черновик не отправляется",
+		"Selecting Work must not open another window or submit a draft before Send"):
 		return
+	var current_agent: AgentCore = main.get("agent")
+	var stub := WorkFixtureAgent.new()
+	main.set("agent", stub)
+	main.get_node("AutonomySettings").set_master_enabled(true)
+	draft.text = "Составь короткий план проверки интерфейса"
+	draft.text_changed.emit()
+	var work_send := main.find_child("SendButton", true, false) as Button
+	work_send.pressed.emit()
+	await process_frame
+	await process_frame
+	var task_project := work.manager.store.get_active_project()
+	var tasks: Array = task_project.get("tasks", [])
+	if not _check(work.popup.visible and chats.active_chat_id == empty_chat
+		and chats.get_active_chat().get("messages", []).is_empty() and draft.text.is_empty()
+		and stub.received.contains("Составь короткий план проверки интерфейса") and not tasks.is_empty()
+		and tasks[0].get("status") == AuroraWorkStore.STATE_COMPLETED
+		and not str(tasks[0].get("artifact_path", "")).is_empty(),
+		"Actual Send in Work mode must persist a task and result, with no ordinary chat message"):
+		return
+	main.set("agent", current_agent)
+	stub.free()
 	var close_work := work.popup.find_child("WorkCloseButton", true, false) as Button
 	if not _check(close_work != null, "Work must have a return action"):
 		return
 	close_work.pressed.emit()
 	await process_frame
 	await process_frame
-	if not _check(not work.popup.visible and chats.active_chat_id == empty_chat and draft.text == "Черновик не отправляется",
-		"Closing Work must restore the same unsent draft and chat"):
+	if not _check(main.call("_load_welcome_work_mode") and chat_mode.icon.resource_path.ends_with("chat-off.png")
+		and mode.icon.resource_path.ends_with("work-on.png"), "Work state must persist after returning to the draft"):
+		return
+	new_chat.pressed.emit()
+	await process_frame
+	await process_frame
+	if not _check(chats.active_chat_id != empty_chat and not work.popup.visible
+		and chat_mode.get_global_rect() == chat_rect and mode.get_global_rect() == work_rect
+		and mode.icon.resource_path.ends_with("work-on.png"),
+		"New Chat must retain the remembered Work selection without auto-opening it or changing geometry"):
+		return
+	if not dir.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if not _check(root.get_texture().get_image().save_png(dir.path_join("TRENVOQ-новый-чат-выбрана-работа.png")) == OK,
+			"Could not capture Work selection"):
+			return
+	chat_mode.pressed.emit()
+	new_chat.pressed.emit()
+	await process_frame
+	if not _check(not main.call("_load_welcome_work_mode") and chat_mode.icon.resource_path.ends_with("chat-on.png")
+		and mode.icon.resource_path.ends_with("work-off.png"), "New Chat must also retain a later Chat selection"):
 		return
 	draft.clear()
 	draft.text_changed.emit()
@@ -172,8 +235,8 @@ func _run() -> void:
 		and settings.popup.size.y + settings.popup.position.y == roundi(root.get_visible_rect().end.y)
 		and back != null and back.is_visible_in_tree() and back.get_global_rect().position.y < 16.0
 		and file_button.get_global_rect().position.x < menu_x and navigation.get_theme_stylebox("panel") is StyleBoxEmpty
-		and row.is_visible_in_tree() and surface.border_width_left == 0 and surface.border_width_top == 0,
-		"Settings should appear under the first row, without an extra outline"):
+		and row.is_visible_in_tree() and surface.border_width_left == 1 and surface.border_width_right == 1 and surface.border_width_bottom == 1 and surface.border_width_top == 0,
+		"Settings should keep its outer frame without a horizontal seam or internal navigation frame"):
 		return
 	if not dir.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
@@ -191,7 +254,7 @@ func _run() -> void:
 	editor.text = "привет"
 	editor.text_changed.emit()
 	await process_frame
-	if not _check(composer.get_global_rect().get_center().y < main.size.y * 0.67 and editor.text == "привет",
+	if not _check(composer.get_global_rect().get_center().y < main.size.y * 0.57 and editor.text == "привет",
 		"Typing a draft must leave the field in the centered welcome state"):
 		return
 	send.pressed.emit()
