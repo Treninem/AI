@@ -49,8 +49,8 @@ func _run() -> void:
 		and speak.get_global_rect().position.x >= rating.get_global_rect().end.x
 		and reply.get_global_rect().position.x >= card.get_global_rect().end.x,
 		"Desktop layout must put answer tools below the card and reply outside right")
-	passed = _require(rating.icon.resource_path.ends_with("/icon_rating_like_flat.svg")
-		and rating.get_popup().get_item_icon(0) == rating.icon
+	passed = _require(rating.icon.resource_path.ends_with("/icon_rating_pair_flat.svg")
+		and rating.get_popup().get_item_icon(0).resource_path.ends_with("/icon_rating_like_flat.svg")
 		and rating.get_popup().get_item_icon(1).resource_path.ends_with("/icon_rating_dislike_flat.svg")
 		and copy.icon.resource_path.ends_with("/icon_copy.svg")
 		and speak.icon.resource_path.ends_with("/icon_speaker.svg")

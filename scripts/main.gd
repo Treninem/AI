@@ -47,6 +47,11 @@ var feedback_review_busy := false
 var pending_feedback_context: Dictionary = {}
 var pending_feedback_analysis: Dictionary = {}
 var pending_feedback_score := 0
+var pending_feedback_note := ""
+var pending_feedback_error := ""
+var feedback_heading_label: Label
+var feedback_correction_hint: Label
+var feedback_reanalyze_button: Button
 var _rendered_chat_id := ""
 var _rendered_message_count := 0
 
@@ -538,6 +543,7 @@ func _build_ui() -> void:
 	feedback_theme.set_constant("buttons_separation", "AcceptDialog", 8)
 	feedback_theme.set_constant("buttons_min_width", "AcceptDialog", 96)
 	feedback_dialog.theme = feedback_theme
+	feedback_dialog.dialog_hide_on_ok = false
 	feedback_dialog.confirmed.connect(_confirm_feedback_learning)
 	feedback_dialog.canceled.connect(_decline_feedback_learning)
 	add_child(feedback_dialog)
@@ -553,6 +559,7 @@ func _build_ui() -> void:
 	feedback_content.clip_contents = true
 	feedback_dialog.add_child(feedback_content)
 	var feedback_heading := Label.new()
+	feedback_heading_label = feedback_heading
 	feedback_heading.text = "Разбор оценки ответа"
 	feedback_heading.add_theme_font_size_override("font_size", 18)
 	feedback_heading.add_theme_color_override("font_color", WHITE)
@@ -572,6 +579,7 @@ func _build_ui() -> void:
 	feedback_review_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	feedback_scroll.add_child(feedback_review_text)
 	var correction_hint := Label.new()
+	feedback_correction_hint = correction_hint
 	correction_hint.text = "Что не так? Уточнение заменит предложенный личный опыт."
 	correction_hint.add_theme_font_size_override("font_size", 12)
 	correction_hint.add_theme_color_override("font_color", Color("#c7b5da"))
@@ -589,6 +597,15 @@ func _build_ui() -> void:
 	feedback_owner_correction.max_length = 500
 	_apply_input_style(feedback_owner_correction)
 	correction_area.add_child(feedback_owner_correction)
+	feedback_reanalyze_button = Button.new()
+	feedback_reanalyze_button.name = "FeedbackReanalyze"
+	feedback_reanalyze_button.text = "Разобрать заново"
+	feedback_reanalyze_button.accessibility_name = "Разобрать оценку заново"
+	_apply_button(feedback_reanalyze_button, false, false, true)
+	feedback_reanalyze_button.clip_text = false
+	feedback_reanalyze_button.pressed.connect(_reanalyze_pending_feedback)
+	feedback_reanalyze_button.hide()
+	correction_area.add_child(feedback_reanalyze_button)
 	# Reserve space for the heading and correction even after the hint wraps on resize.
 	var fit_feedback_content := func() -> void:
 		if feedback_content.size.x < 1.0:
@@ -964,49 +981,95 @@ func _on_message_feedback(message_id: String, requested_score: int) -> void:
 		return
 	var current: Dictionary = context.get("feedback", {})
 	var score := 0 if int(current.get("score", 0)) == requested_score else requested_score
-	agent.experience.retract_feedback(message_id)
-	if not chats.set_message_feedback(message_id, score):
-		_set_status("Не удалось сохранить оценку ответа", false, true)
-		return
-	_force_chat_rerender()
 	if score == 0:
+		if not chats.set_message_feedback(message_id, 0):
+			_set_status("Не удалось отменить оценку ответа", false, true)
+			return
+		agent.experience.retract_feedback(message_id)
+		_force_chat_rerender()
 		_set_status("Оценка ответа отменена", true)
 		return
+	pending_feedback_context = context.duplicate(true)
+	pending_feedback_context["message_id"] = message_id
+	pending_feedback_score = score
+	if score < 0:
+		_show_pending_feedback_review()
+		feedback_owner_correction.grab_focus.call_deferred()
+	else:
+		await _run_pending_feedback_review()
+
+func _run_pending_feedback_review(correction: String = "") -> void:
+	if pending_feedback_context.is_empty() or feedback_review_busy:
+		return
+	var message_id := str(pending_feedback_context.get("message_id", ""))
+	var score := pending_feedback_score
+	var original := pending_feedback_context.duplicate(true)
+	var previous := pending_feedback_analysis.duplicate(true)
+	if not chats.set_message_feedback(message_id, score, {}, "reviewing"):
+		_set_status("Не удалось связать разбор с исходным ответом", false, true)
+		return
 	feedback_review_busy = true
-	chats.set_message_feedback(message_id, score, {}, "reviewing")
+	pending_feedback_error = ""
+	feedback_dialog.get_ok_button().disabled = true
+	feedback_reanalyze_button.disabled = true
+	feedback_owner_correction.editable = false
+	feedback_review_text.text = "Анализирую замечание…"
 	_force_chat_rerender()
 	_set_status("Локально анализирую оценённый ответ; ничего не изменяю без подтверждения…")
-	var analysis := await agent.analyze_user_feedback(str(context.get("prompt", "")), str(context.get("answer", "")), score)
+	var analysis := await agent.analyze_user_feedback(str(original.get("prompt", "")), str(original.get("answer", "")),
+		score, pending_feedback_note, correction, previous)
 	feedback_review_busy = false
-	if not bool(analysis.get("ok", false)):
-		chats.set_message_feedback(message_id, score, analysis, "review_failed")
-		_force_chat_rerender()
-		_set_status("Оценка сохранена, но Core не подготовил честный разбор: " + str(analysis.get("error", "неизвестная ошибка")), false, true)
+	feedback_dialog.get_ok_button().disabled = false
+	feedback_reanalyze_button.disabled = false
+	feedback_owner_correction.editable = true
+	if pending_feedback_context.is_empty() or str(pending_feedback_context.get("message_id", "")) != message_id:
 		return
-	chats.set_message_feedback(message_id, score, analysis, "awaiting_confirmation")
-	pending_feedback_context = context
-	pending_feedback_context["message_id"] = message_id
+	if not bool(analysis.get("ok", false)):
+		pending_feedback_error = str(analysis.get("error", "Разбор не получился")).left(240)
+		chats.set_message_feedback(message_id, score, {}, "review_failed")
+		_force_chat_rerender()
+		_show_pending_feedback_review(correction if not previous.is_empty() else pending_feedback_note)
+		return
 	pending_feedback_analysis = analysis
-	pending_feedback_score = score
+	chats.set_message_feedback(message_id, score, {}, "awaiting_confirmation")
 	_force_chat_rerender()
 	_show_pending_feedback_review()
 
-func _show_pending_feedback_review() -> void:
-	feedback_owner_correction.clear()
-	var analysis := pending_feedback_analysis
-	feedback_review_text.text = "%s\n\nНаблюдение: %s\n\nПредлагаемый личный опыт: %s\n\nНичего не будет сохранено в опыт или обучение без вашего подтверждения." % [
-		str(analysis.get("summary", "Разбор готов")),
-		str(analysis.get("observed", "")),
-		str(analysis.get("proposed_lesson", ""))
-	]
-	feedback_dialog.popup(_feedback_review_bounds())
+func _reanalyze_pending_feedback() -> void:
+	if pending_feedback_score < 0 and not pending_feedback_analysis.is_empty() and not feedback_review_busy:
+		await _run_pending_feedback_review(feedback_owner_correction.text.strip_edges().left(500))
+
+func _show_pending_feedback_review(initial_text: String = "") -> void:
+	var waiting_note := pending_feedback_score < 0 and pending_feedback_analysis.is_empty()
+	var ready := not pending_feedback_analysis.is_empty()
+	feedback_owner_correction.text = initial_text
+	feedback_heading_label.text = "Что не так с ответом?" if waiting_note else "Разбор оценки ответа"
+	feedback_correction_hint.text = "Необязательно. Разбор учтёт твоё замечание." if waiting_note else (
+		"Если разбор неверный, уточни почему и нажми «Разобрать заново»." if pending_feedback_score < 0
+		else "Можно уточнить, какой личный опыт сохранить.")
+	feedback_owner_correction.placeholder_text = "Что не соответствует ответу?" if waiting_note else "Что неверно в разборе?"
+	feedback_owner_correction.accessibility_name = feedback_owner_correction.placeholder_text
+	feedback_reanalyze_button.visible = ready and pending_feedback_score < 0
+	feedback_dialog.cancel_button_text = "Отмена" if not ready else "Не сохранять"
+	feedback_dialog.ok_button_text = "Сохранить" if ready else "Разобрать"
+	feedback_dialog.get_ok_button().disabled = feedback_review_busy or (ready and not pending_feedback_error.is_empty())
+	if not pending_feedback_error.is_empty():
+		feedback_review_text.text = "Разбор не получился: " + pending_feedback_error + "\n\nМожно повторить или закрыть окно. Ничего не сохранено в личный опыт."
+	elif not ready:
+		feedback_review_text.text = "Напиши, что именно неверно или чего не хватило. Программа сверит замечание с исходным вопросом и ответом."
+	else:
+		var analysis := pending_feedback_analysis
+		feedback_review_text.text = "%s\n\nНаблюдение: %s\n\nПредлагаемый личный опыт: %s\n\nНичего не будет сохранено в опыт или обучение без вашего подтверждения." % [
+			str(analysis.get("summary", "Разбор готов")), str(analysis.get("observed", "")), str(analysis.get("proposed_lesson", ""))
+		]
+	if not feedback_dialog.visible:
+		feedback_dialog.popup(_feedback_review_bounds())
 	_fit_feedback_review_dialog.call_deferred()
 
 func _feedback_review_bounds() -> Rect2i:
 	var visible_rect := Rect2i(get_window().get_visible_rect())
 	var width := mini(550, maxi(280, visible_rect.size.x - 28))
 	var height := mini(354, maxi(210, visible_rect.size.y - 28))
-	feedback_dialog.ok_button_text = "Сохранить как личный опыт" if width >= 480 else "Сохранить"
 	var desired := Vector2i(width, height)
 	return Rect2i(visible_rect.position + (visible_rect.size - desired) / 2, desired)
 
@@ -1019,23 +1082,32 @@ func _fit_feedback_review_dialog() -> void:
 
 
 func _confirm_feedback_learning() -> void:
-	if pending_feedback_context.is_empty() or pending_feedback_analysis.is_empty():
+	if pending_feedback_context.is_empty() or feedback_review_busy:
+		return
+	if pending_feedback_analysis.is_empty():
+		if pending_feedback_score < 0:
+			pending_feedback_note = feedback_owner_correction.text.strip_edges().left(500)
+		await _run_pending_feedback_review()
+		return
+	if not pending_feedback_error.is_empty():
 		return
 	var prompt := str(pending_feedback_context.get("prompt", "")).strip_edges()
 	var lesson := str(pending_feedback_analysis.get("proposed_lesson", "")).strip_edges()
 	var message_id := str(pending_feedback_context.get("message_id", ""))
 	if not bool(pending_feedback_analysis.get("safe_to_save", false)):
-		chats.set_message_feedback(message_id, pending_feedback_score, pending_feedback_analysis, "declined")
+		chats.set_message_feedback(message_id, pending_feedback_score, {}, "declined")
+		feedback_dialog.hide()
 		_clear_pending_feedback()
 		_force_chat_rerender()
 		_set_status("Core пометил предложение как небезопасное — личный опыт не изменён", false, true)
 		return
 	var accepted_analysis := pending_feedback_analysis.duplicate(true)
 	var correction := feedback_owner_correction.text.strip_edges().left(500)
-	if not correction.is_empty():
+	if pending_feedback_score > 0 and not correction.is_empty():
 		lesson = correction
 		accepted_analysis["proposed_lesson"] = correction
 		accepted_analysis["lesson_source"] = "owner_correction"
+	agent.experience.retract_feedback(message_id)
 	if pending_feedback_score < 0:
 		agent.experience.record_failure(prompt, "Подтверждённый владельцем feedback: " + lesson, message_id)
 	else:
@@ -1049,21 +1121,25 @@ func _confirm_feedback_learning() -> void:
 			"source_feedback_id": message_id
 		})
 	chats.set_message_feedback(message_id, pending_feedback_score, accepted_analysis, "accepted")
+	feedback_dialog.hide()
 	_clear_pending_feedback()
 	_force_chat_rerender()
 	_set_status("Разбор сохранён только как личный опыт; веса и Core не изменялись", true)
 
 func _decline_feedback_learning() -> void:
-	if not pending_feedback_context.is_empty():
-		chats.set_message_feedback(str(pending_feedback_context.get("message_id", "")), pending_feedback_score, pending_feedback_analysis, "declined")
+	if not pending_feedback_context.is_empty() and (feedback_review_busy or not pending_feedback_analysis.is_empty() or not pending_feedback_error.is_empty()):
+		chats.set_message_feedback(str(pending_feedback_context.get("message_id", "")), pending_feedback_score, {}, "declined")
+	feedback_dialog.hide()
 	_clear_pending_feedback()
 	_force_chat_rerender()
-	_set_status("Оценка сохранена, предложенный опыт не применён", true)
+	_set_status("Личный опыт не изменён", true)
 
 func _clear_pending_feedback() -> void:
 	pending_feedback_context.clear()
 	pending_feedback_analysis.clear()
 	pending_feedback_score = 0
+	pending_feedback_note = ""
+	pending_feedback_error = ""
 	if is_instance_valid(feedback_owner_correction):
 		feedback_owner_correction.clear()
 

@@ -559,7 +559,7 @@ static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
 			right_pad = 8
 		composer.add_theme_constant_override(&"margin_left", left_pad)
 		composer.add_theme_constant_override(&"margin_right", right_pad)
-		composer.add_theme_constant_override(&"margin_bottom", 12)
+		composer.add_theme_constant_override(&"margin_bottom", 12 if welcome else 7)
 		composer.add_theme_constant_override(&"margin_top", 6)
 
 static func welcome_subtitle_width(main: Control, viewport: Vector2) -> float:
@@ -662,12 +662,14 @@ static func add_day_separator(list: VBoxContainer, message: Dictionary) -> void:
 		caption = "Вчера"
 	var line := HBoxContainer.new()
 	line.name = "TrenvoqDaySeparator"
+	line.custom_minimum_size.y = 36
 	line.set_meta(&"trenvoq_message_day", date)
 	line.add_theme_constant_override(&"separation", 8)
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	list.add_child(line)
 	_add_date_wing(line, Rect2(0, 0, 252, 48))
 	var pill := PanelContainer.new()
+	pill.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	var surface := StyleBoxFlat.new()
 	surface.bg_color = Color("#110923")
 	surface.border_color = Color("#642792")
@@ -696,6 +698,7 @@ static func _add_date_wing(row: HBoxContainer, region: Rect2) -> void:
 	wing.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	wing.stretch_mode = TextureRect.STRETCH_SCALE
 	wing.custom_minimum_size.y = 26
+	wing.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	wing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wing.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(wing)
@@ -713,7 +716,7 @@ static func _fit_composer(main: Control) -> void:
 	entry.placeholder_text = ""
 	entry.accessibility_name = "Текст сообщения"
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
-	entry.add_theme_font_size_override(&"font_size", 15)
+	entry.add_theme_font_size_override(&"font_size", 13)
 	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(34, 30))
 	attach.add_theme_constant_override(&"icon_max_width", 32)
 	apply_frameless_icon(send, KIT_SEND, Vector2(32, 30), true)
@@ -749,7 +752,7 @@ static func _fit_composer(main: Control) -> void:
 	dock.reparent(right_actions, false)
 	_install_composer_action(main, right_actions, entry, send)
 	var text_inset := StyleBoxEmpty.new()
-	text_inset.content_margin_top = 2.0
+	text_inset.content_margin_top = 3.0
 	entry.add_theme_stylebox_override(&"normal", text_inset)
 	entry.add_theme_stylebox_override(&"focus", text_inset)
 	entry.focus_entered.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface(true)))

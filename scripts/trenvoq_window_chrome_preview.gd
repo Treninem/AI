@@ -101,8 +101,8 @@ static func install(main: Control) -> bool:
 				var menu_style := menu.get_theme_stylebox(state).duplicate() as StyleBox
 				menu_style.set_content_margin(SIDE_LEFT, 2.5)
 				menu_style.set_content_margin(SIDE_RIGHT, 2.5)
-				menu_style.set_content_margin(SIDE_TOP, 5.0)
-				menu_style.set_content_margin(SIDE_BOTTOM, 5.0)
+				menu_style.set_content_margin(SIDE_TOP, 2.5)
+				menu_style.set_content_margin(SIDE_BOTTOM, 7.5)
 				menu.add_theme_stylebox_override(state, menu_style)
 			menu.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 			var measured_width := maxf(menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x,

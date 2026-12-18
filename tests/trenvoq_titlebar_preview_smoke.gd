@@ -130,7 +130,7 @@ func _run() -> void:
 	var voice_button := main.find_child("DesktopLiveVoiceButton", true, false) as Button
 	var send_button := main.find_child("SendButton", true, false) as Button
 	var mic_gap := voice_button.get_global_rect().position.x - microphone.get_global_rect().end.x
-	if not _check(docked.size.y <= 33.0 and mic_gap >= 0.0 and mic_gap <= 2.0
+	if not _check(docked.size.y <= 33.0 and editor_field.get_theme_font_size(&"font_size") == 13 and mic_gap >= 0.0 and mic_gap <= 2.0
 		and voice_button.get_global_rect() == send_button.get_global_rect(),
 		"One-line field must stay slim, with the microphone directly beside the shared Voice/Send slot"):
 		return
@@ -284,6 +284,7 @@ func _run() -> void:
 	var folder_field := main.find_child("TrenvoqComposerField", true, false) as Control
 	var unlink_button := main.find_child("UnlinkFolder", true, false) as Button
 	if not _check(folder_strip.get_global_rect().position.y >= folder_field.get_global_rect().end.y
+		and folder_strip.get_global_rect().position.y - folder_field.get_global_rect().end.y <= 5.0
 		and not folder_field.is_ancestor_of(folder_strip)
 		and folder_strip.get_theme_stylebox(&"panel") is StyleBoxEmpty
 		and unlink_button.icon != null and unlink_button.icon.resource_path.ends_with("icon_work_folder_bright.svg")

@@ -419,16 +419,23 @@ func _sync_inline_folder_button() -> void:
 		popup.set_item_icon_max_width(popup.get_item_index(WORK_FOLDER_MENU_ID), 17)
 	elif not is_work and item >= 0:
 		popup.remove_item(item)
-	var chip := composer.get_node_or_null("WorkFolderChip") as PanelContainer
+	var offset := composer.get_node_or_null("WorkFolderOffset") as MarginContainer
+	var chip := offset.get_node_or_null("WorkFolderChip") as PanelContainer if offset != null else null
 	if chip == null:
+		offset = MarginContainer.new()
+		offset.name = "WorkFolderOffset"
+		offset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		offset.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		offset.add_theme_constant_override(&"margin_top", -3)
+		composer.add_child(offset)
+		composer.move_child(offset, input_row.get_index() + 1)
 		chip = PanelContainer.new()
 		chip.name = "WorkFolderChip"
 		chip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		var inset := StyleBoxEmpty.new()
 		inset.content_margin_left = 8.0
 		chip.add_theme_stylebox_override(&"panel", inset)
-		composer.add_child(chip)
-		composer.move_child(chip, input_row.get_index() + 1)
+		offset.add_child(chip)
 		var row := HBoxContainer.new()
 		row.name = "Parts"
 		row.add_theme_constant_override(&"separation", 1)
@@ -480,7 +487,7 @@ func _sync_inline_folder_button() -> void:
 	pick.custom_minimum_size = Vector2(clampf(ceilf(label_width) + 2.0, 24.0, 144.0), 24.0)
 	pick.accessibility_name = "Рабочая папка: " + pick.text
 	pick.tooltip_text = "Сменить рабочую папку\n" + folder
-	chip.visible = is_work and not folder.is_empty()
+	offset.visible = is_work and not folder.is_empty()
 
 func _style_inline_work_folder_action(button: Button) -> void:
 	button.flat = true
@@ -957,11 +964,11 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	rating.name = "AssistantRatingMenu"
 	var thumbs_up := preload("res://assets/ui/trenvoq_kit/icon_rating_like_flat.svg")
 	var thumbs_down := preload("res://assets/ui/trenvoq_kit/icon_rating_dislike_flat.svg")
-	_configure_answer_tool(rating, thumbs_up, "Оценить ответ")
+	_configure_answer_tool(rating, preload("res://assets/ui/trenvoq_kit/icon_rating_pair_flat.svg"), "Оценить ответ")
 	if score != 0:
 		rating.add_theme_color_override(&"icon_normal_color", Color("#d6a5ff"))
 	feedback.add_child(rating)
-	rating.add_theme_constant_override(&"icon_max_width", 18)
+	rating.add_theme_constant_override(&"icon_max_width", 24)
 	var vote := rating.get_popup()
 	vote.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 	vote.add_radio_check_item("Хороший ответ", 1)
