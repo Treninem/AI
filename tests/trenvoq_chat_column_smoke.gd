@@ -109,14 +109,14 @@ func _run() -> void:
 		push_error("A completed answer must have no activity row, even when it contains a recorded step.")
 		quit(1)
 		return
-	if not line.visible or line.text != "Ход работы" or not disclosure.is_visible_in_tree() or disclosure.text != "›" or dots.text.is_empty() or not rows.is_ancestor_of(disclosure):
+	if not line.visible or line.text != "Ход работы" or not disclosure.is_visible_in_tree() or (disclosure.get_node("ActivityChevron") as Label).text != "›" or dots.text.is_empty() or not rows.is_ancestor_of(disclosure):
 
 		push_error("Tracked website must replace status, not dots")
 		quit(1)
 		return
 	for frame in 3:
 		await process_frame
-	if line.get_global_rect().position.x <= dots.get_global_rect().end.x or absf(line.get_global_rect().get_center().y - dots.get_global_rect().get_center().y) > 2.0 or line.get_global_rect().size.x < 55.0:
+	if line.get_global_rect().position.x <= dots.get_global_rect().end.x or absf(line.get_global_rect().get_center().y - dots.get_global_rect().get_center().y) > 2.0 or line.get_global_rect().size.x < 55.0 or disclosure.get_global_rect().size.x < 18.0:
 		push_error("Live action belongs immediately right of the dots on the same row.")
 		quit(1)
 		return
@@ -135,7 +135,7 @@ func _run() -> void:
 		quit(1)
 		return
 	disclosure.pressed.emit()
-	if not details.is_visible_in_tree() or disclosure.text != "⌄":
+	if not details.is_visible_in_tree() or (disclosure.get_node("ActivityChevron") as Label).text != "⌄":
 		push_error("Clicking the arrow must reveal the real step.")
 		quit(1)
 		return

@@ -1260,12 +1260,19 @@ func _activity_disclosure(node_name: String) -> Button:
 	var arrow := Button.new()
 	arrow.name = node_name
 	arrow.flat = true
-	arrow.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	arrow.custom_minimum_size = Vector2(18, 18)
 	arrow.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	arrow.add_theme_font_size_override(&"font_size", 12)
-	arrow.add_theme_color_override(&"font_color", Color("#d9cfe9"))
 	for state in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
 		arrow.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	var glyph := _activity_text()
+	glyph.name = "ActivityChevron"
+	glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	glyph.add_theme_font_size_override(&"font_size", 15)
+	glyph.add_theme_color_override(&"font_color", Color("#e6d5f7"))
+	arrow.add_child(glyph)
+	glyph.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	return arrow
 
 func _activity_text() -> Label:
@@ -1349,7 +1356,7 @@ func _install_desktop_thinking() -> void:
 		activity.tooltip_text = ""
 		arrow.visible = has_steps
 		if has_steps:
-			arrow.text = "⌄" if details_inset.visible else "›"
+			(arrow.get_node("ActivityChevron") as Label).text = "⌄" if details_inset.visible else "›"
 			arrow.accessibility_name = "Свернуть ход работы" if details_inset.visible else "Раскрыть ход работы"
 			details.text = "\n".join(_composer_activity_steps)
 	arrow.pressed.connect(func():
