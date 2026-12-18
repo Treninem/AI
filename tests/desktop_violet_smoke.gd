@@ -164,7 +164,7 @@ func _run() -> void:
 	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
 	passed = _require(drawer != null and toggle != null and title_bar != null and lane != null
 		and drawer.get_global_rect().position.y >= title_bar.get_global_rect().end.y + 3.0
-		and toggle.get_global_rect().position.is_equal_approx(lane.get_global_rect().position + Vector2(11, 9))
+		and toggle.get_global_rect().position.is_equal_approx(lane.get_global_rect().position + Vector2(5, 12))
 		and toggle.get_global_rect().end.y <= sidebar_new.get_global_rect().position.y,
 		"Sidebar frame must clear the title divider; new chat must sit below the toggle") and passed
 	if toggle != null and drawer != null:

@@ -160,9 +160,9 @@ static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
 	var toggle := Button.new()
 	toggle.name = "DesktopSidebarToggle"
 	toggle.focus_mode = Control.FOCUS_ALL
-	apply_frameless_icon(toggle, SIDEBAR_COLLAPSE_ICON, Vector2(36, 27))
-	toggle.position = Vector2(11, 9)
-	toggle.size = Vector2(36, 27)
+	apply_frameless_icon(toggle, SIDEBAR_COLLAPSE_ICON, Vector2(36, 24))
+	toggle.position = Vector2(5, 12)
+	toggle.size = Vector2(36, 24)
 	lane.add_child(toggle)
 	toggle.pressed.connect(func(): toggle_sidebar(main, sidebar))
 	var update := func():

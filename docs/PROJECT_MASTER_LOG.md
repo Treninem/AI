@@ -10436,3 +10436,5 @@ NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scope
 
 - Replace the empty collapsed strip with a slim bordered 48 px rail and position the fold toggle four pixels below and seven pixels left of its initial expanded-view position, consistently in both modes. Keep New Chat, Search, History, Account and Settings as icon-only controls with accessible names and tooltips.
 - Search and History reopen the full sidebar for their real controls; the other shortcuts invoke existing actions. The full view, drafts, conversation and mobile layout are unchanged.
+
+- Align the visible top-left corner of the sidebar toggle with the requested owner anchor in both modes. Godot capture at 1420×900 places it at approximately (20, 72).
