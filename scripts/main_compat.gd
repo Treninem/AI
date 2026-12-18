@@ -1007,7 +1007,7 @@ func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, mess
 		var lift := MarginContainer.new()
 		lift.name = "TrenvoqFeedbackInset"
 		lift.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lift.add_theme_constant_override(&"margin_top", -6)
+		lift.add_theme_constant_override(&"margin_top", -10)
 		lift.add_theme_constant_override(&"margin_bottom", 6)
 		message_list.add_child(lift)
 		feedback.reparent(lift, false)
@@ -1321,10 +1321,13 @@ func _install_desktop_thinking() -> void:
 	_desktop_thinking.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_desktop_thinking.add_theme_font_size_override(&"font_size", 19)
 	_desktop_thinking.add_theme_color_override(&"font_color", Color("#c478ff"))
+	var line_inset := MarginContainer.new()
+	line_inset.add_theme_constant_override(&"margin_top", -4)
+	_desktop_thinking_block.add_child(line_inset)
 	var row := HBoxContainer.new()
 	row.name = "DesktopThinkingLine"
 	row.add_theme_constant_override(&"separation", 6)
-	_desktop_thinking_block.add_child(row)
+	line_inset.add_child(row)
 	_desktop_thinking.custom_minimum_size.x = 34.0
 	row.add_child(_desktop_thinking)
 	var activity := _activity_text()

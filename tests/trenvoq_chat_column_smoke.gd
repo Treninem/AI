@@ -101,7 +101,7 @@ func _run() -> void:
 		push_error("Finished activity must be a plain disclosure, not a settings switch.")
 		quit(1)
 		return
-	if line.visible or not disclosure.is_visible_in_tree() or disclosure.text != "Открываю сайт: example.org ›" or dots.text.is_empty() or disclosure.get_parent().get_parent().get_parent() != rows:
+	if line.visible or not disclosure.is_visible_in_tree() or disclosure.text != "Открываю сайт: example.org ›" or dots.text.is_empty() or not rows.is_ancestor_of(disclosure):
 
 		push_error("Tracked website must replace status, not dots")
 		quit(1)
