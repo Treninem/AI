@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == '8fb54b32baf5a910ad0c09683b2aa012a9c811da' && github.event.head_commit.message == 'Check corrected Windows native bootstrap once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == 'bb990c6d5a1849858ac2e097677d09e0c3b3060f' && github.event.head_commit.message == 'Check corrected Windows resource fixture once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:

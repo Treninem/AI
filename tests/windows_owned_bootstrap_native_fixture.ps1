@@ -93,6 +93,61 @@ try {
         }
 '@)
     Put $register $text
+
+    # Compile the actual PE resource writer and its production internal
+    # reader into one unit, *before* any SCons work. Reference to a separate
+    # assembly would not make the reader's internal type/method accessible.
+    $nativeFiles=@(
+        'windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs',
+        'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs',
+        'windows_generation_pending_journal.cs','windows_generation_transfer_selection.cs',
+        'windows_managed_cache_storage.cs','windows_managed_cache_session.cs',
+        'windows_generation_materialize_stage.cs','windows_generation_sibling_preparation.cs',
+        'windows_generation_preparation_layout.cs','windows_generation_external_stage_pipeline.cs',
+        'windows_generation_external_inert.cs','windows_managed_dispatcher_owner.cs',
+        'windows_generation_preparation_dispatcher.cs','windows_generation_embedded_dispatcher_provision.cs'
+    )
+    $rcSources=@($nativeFiles | ForEach-Object { Join-Path (Join-Path $root 'update/native') $_ })
+    $rcSources+=Join-Path $root 'tests/fixtures/windows_generation_static_rcdata_fixture.cs'
+    foreach($entry in $rcSources) { Require (Test-Path -LiteralPath $entry -PathType Leaf) 'Missing exact resource fixture source' }
+    Add-Type -Path $rcSources
+    $writerType=[Trenvoq.Tests.StaticBridgeResourceFixture]
+    $readerType=$writerType.Assembly.GetType('Trenvoq.Update.Native.WindowsGenerationStagedAdmission+SiblingPreparation+PreparedLayout',$true)
+    Require ($readerType.Assembly -eq $writerType.Assembly -and $null -ne $readerType.GetMethod(
+        'ReadOwnedDispatcherResource',[Reflection.BindingFlags]'Static,NonPublic')) 'Production RCDATA reader is not in the exact fixture unit'
+    $helperBytes=[Trenvoq.Tests.StaticBridgeResourceFixture]::ReadPinnedHelper($helper.FullName,$HelperSha)
+    # The official archive SHA was pinned by the job. Probe numeric RCDATA and
+    # native VERSIONINFO on a throwaway copy of that PE, not on the editor or
+    # on a production/cached build. This runs the actual internal reader.
+    Require ($editor.EndsWith('_console.exe',[StringComparison]::OrdinalIgnoreCase)) 'Expected pinned official console editor'
+    $stockEditor=$editor.Substring(0,$editor.Length-12)+'.exe'
+    Require (Test-Path -LiteralPath $stockEditor -PathType Leaf) 'Missing matching pinned official editor PE'
+    $preflightFolder=Join-Path $work 'rcdata-preflight'
+    [void][IO.Directory]::CreateDirectory($preflightFolder)
+    $preflightImage=Join-Path $preflightFolder 'fixture-static-debug.exe'
+    [IO.File]::Copy($stockEditor,$preflightImage)
+    [Trenvoq.Tests.StaticBridgeResourceFixture]::EmbedBeforeExport($preflightImage,$helperBytes,$HelperSha)
+    [Trenvoq.Tests.StaticBridgeResourceFixture]::AssertExactResourceAndVersion($preflightImage,$helperBytes.Length,$HelperSha)
+    Require ($null -ne [IO.FileSystemAclExtensions].GetMethod('Create',[Type[]]@(
+        [IO.DirectoryInfo],[Security.AccessControl.DirectorySecurity]
+    ))) 'Protected directory creation API unavailable'
+    Write-Output 'TRENVOQ_WINDOWS_RCDATA_PREFLIGHT_OK same_assembly=true actual_reader=true native_version=1.5.0.5 exact_helper=true before_link=true'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures/windows_owned_bootstrap_native_probe.gd') -Destination (Join-Path $project 'probe.gd')
+    Put (Join-Path $project 'project.godot') @'
+config_version=5
+[application]
+config/name="TQOwnedBootstrapNativeFixture"
+run/main_scene="res://main.tscn"
+[editor]
+import/use_multiple_threads=false
+[rendering]
+renderer/rendering_method="gl_compatibility"
+'@
+    . (Join-Path $PSScriptRoot 'windows_bounded_process.ps1')
+    $quote=[char]34
+    $projectArgs=@('--headless','--path',($quote+$project+$quote))
+    $code=Invoke-AuroraBoundedProcess -FilePath $editor -ArgumentList ($projectArgs+@('--check-only','--script','res://probe.gd')) -Phase 'combined-owned-bootstrap-parse' -TimeoutSeconds 60
+    Require ($code -eq 0) 'Owned fixture GDScript preflight failed'
     Push-Location $source
     try {
         $nativeBuild=@('platform=windows','arch=x86_64','target=template_debug','d3d12=no',"custom_modules=$moduleDir",'-j4')
@@ -119,21 +174,8 @@ try {
     Require (Test-Path -LiteralPath $template -PathType Leaf) 'Missing exact static template'
     $templateCopy=Join-Path $drop 'fixture-static-debug.exe'
     [IO.File]::Copy($template,$templateCopy)
-    Add-Type -Path (Join-Path $root 'tests/fixtures/windows_generation_static_rcdata_fixture.cs')
-    $helperBytes=[Trenvoq.Tests.StaticBridgeResourceFixture]::ReadPinnedHelper($helper.FullName,$HelperSha)
     [Trenvoq.Tests.StaticBridgeResourceFixture]::EmbedBeforeExport($templateCopy,$helperBytes,$HelperSha)
 
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures/windows_owned_bootstrap_native_probe.gd') -Destination (Join-Path $project 'probe.gd')
-    Put (Join-Path $project 'project.godot') @'
-config_version=5
-[application]
-config/name="TQOwnedBootstrapNativeFixture"
-run/main_scene="res://main.tscn"
-[editor]
-import/use_multiple_threads=false
-[rendering]
-renderer/rendering_method="gl_compatibility"
-'@
     Put (Join-Path $project 'main.tscn') @'
 [gd_scene load_steps=2 format=3]
 [ext_resource type="Script" path="res://probe.gd" id="1"]
@@ -157,13 +199,10 @@ binary_format/architecture="x86_64"
 application/modify_resources=false
 '@
     Put (Join-Path $project 'export_presets.cfg') ($preset.Replace('@TEMPLATE@',$templateCopy.Replace('\','/')))
-    . (Join-Path $PSScriptRoot 'windows_bounded_process.ps1')
-    $quote=[char]34
-    $params=@('--headless','--path',($quote+$project+$quote))
-    $code=Invoke-AuroraBoundedProcess -FilePath $editor -ArgumentList ($params+@('--import')) -Phase 'combined-owned-bootstrap-import' -TimeoutSeconds 180
+    $code=Invoke-AuroraBoundedProcess -FilePath $editor -ArgumentList ($projectArgs+@('--import')) -Phase 'combined-owned-bootstrap-import' -TimeoutSeconds 180
     Require ($code -eq 0) 'Owned fixture import failed'
     $exe=Join-Path $drop 'AuroraFox.exe'
-    $code=Invoke-AuroraBoundedProcess -FilePath $editor -ArgumentList ($params+@('--export-debug','Fixture',($quote+$exe+$quote))) -Phase 'combined-owned-bootstrap-export' -TimeoutSeconds 180
+    $code=Invoke-AuroraBoundedProcess -FilePath $editor -ArgumentList ($projectArgs+@('--export-debug','Fixture',($quote+$exe+$quote))) -Phase 'combined-owned-bootstrap-export' -TimeoutSeconds 180
     Require ($code -eq 0 -and (Test-Path -LiteralPath $exe -PathType Leaf)) 'Owned fixture export failed'
     [Trenvoq.Tests.StaticBridgeResourceFixture]::AssertExactResourceAndVersion($exe,$helperBytes.Length,$HelperSha)
     $imageSha=(Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
