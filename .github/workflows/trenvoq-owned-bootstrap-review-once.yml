@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == '5e2057c18a5a56601b3c5ee53c5d08990413756e' && github.event.head_commit.message == 'Verify joined same-key Windows owner diagnostic once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == 'f62f55ff7b465554ae39305e57f8c52106f212cc' && github.event.head_commit.message == 'Verify joined helper key substitution correction once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:

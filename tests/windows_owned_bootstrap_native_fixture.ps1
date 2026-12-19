@@ -78,11 +78,15 @@ function New-OwnedResumeHelper([string]$temp,[string]$repo,[Security.Cryptograph
         [IO.File]::Copy((Join-Path (Join-Path $managedRoot 'dispatcher') $path),(Join-Path $projectTemp $path))
     }
     $source=[IO.File]::ReadAllText((Join-Path $managedRoot 'windows_generation_signed_inventory.cs'))
-    $anchor=[regex]'(ReleaseDerBase64\s*=\s*")[A-Za-z0-9+/=]+(")'
-    Require ($anchor.Matches($source).Count -eq 1) 'No exact managed key field to replace'
+    $anchor=[regex]'(ReleaseDerBase64\s*=\s*")([A-Za-z0-9+/=]+)(")'
+    $fields=$anchor.Matches($source)
+    Require ($fields.Count -eq 1) 'No exact managed key field to replace'
+    $value=$fields[0].Groups[2]
     $pub=[Convert]::ToBase64String($signer.ExportSubjectPublicKeyInfo())
-    $source=$anchor.Replace($source,('1'+$pub+'2'),1)
-    Require ($anchor.Match($source).Value.Contains($pub,[StringComparison]::Ordinal)) 'Helper fixture key source mismatch'
+    Require ($value.Success -and $value.Length -gt 0 -and $value.Value -cne $pub) 'Fixture key did not differ from pinned source'
+    $source=$source.Substring(0,$value.Index)+$pub+$source.Substring($value.Index+$value.Length)
+    $checkedFields=$anchor.Matches($source)
+    Require ($checkedFields.Count -eq 1 -and $checkedFields[0].Groups[2].Value -ceq $pub) 'Helper fixture key source mismatch'
     Put (Join-Path $sourceTemp 'windows_generation_signed_inventory.cs') $source
     $projectFile=Join-Path $projectTemp 'trenvoq_managed_dispatcher.csproj'
     Require (([IO.File]::ReadAllText($projectFile)).Contains('<TreatWarningsAsErrors>true</TreatWarningsAsErrors>',[StringComparison]::Ordinal)) 'NativeAOT audit guard removed'
