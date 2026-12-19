@@ -130,10 +130,13 @@ try {
         Require ($configuredTemplate -notmatch '["\r\n]') 'Scratch template path is not representable'
         $firstEdited = $templateSlot.Replace($firstEdited,{ param($item) 'custom_template/debug="' + $configuredTemplate + '"' },1)
         if ($rcdataMode) {
-            $versionSlot = [regex]::new('(?m)^\[preset\.0\.options\](?=\r?$)')
-            Require ($versionSlot.Matches($firstEdited).Count -eq 1 -and $firstEdited -notmatch '(?m)^application/(file_version|product_version)=') 'RCDATA fixture requires an unambiguous Windows version preset'
-            $versionFields = @('[preset.0.options]','application/file_version="1.5.0.5"','application/product_version="1.5.0.5"')
-            $firstEdited = $versionSlot.Replace($firstEdited,($versionFields -join [Environment]::NewLine),1)
+            # Godot 4.7.1's TemplateModifier replaces the entire PE resource
+            # table. Keep the owned, already stamped template's resources;
+            # never run Win32 resource rewriting after appending the PCK.
+            $resourceSlot = [regex]::new('(?m)^\[preset\.0\.options\](?=\r?$)')
+            Require ($resourceSlot.Matches($firstEdited).Count -eq 1 -and $firstEdited -notmatch '(?m)^application/modify_resources\s*=') 'Expected unambiguous scratch resource policy'
+            $resourceFields = @('[preset.0.options]','application/modify_resources=false')
+            $firstEdited = $resourceSlot.Replace($firstEdited,($resourceFields -join [Environment]::NewLine),1)
         }
     }
     [IO.File]::WriteAllText($presets,($firstEdited + $all.Substring($first.Length)),$utf8)

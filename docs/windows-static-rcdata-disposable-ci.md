@@ -38,3 +38,9 @@ writer companion, and the production resource-reader backend on the
 same checkout. No cross-run artifact, publication, upload, signer or
 credential is involved. Optional custody is removed after the job; the
 tested source stays in temporary storage only until the run ends.
+
+Only the disposable export opts out of Godot's later `application/modify_resources`
+pass, which replaces the complete resource table; the scratch template already
+has the fixed PE version and RCDATA. The production preset is unchanged. Before
+production packaging, apply approved branding/version ahead of RCDATA insertion
+and verify both in the final single EXE.
