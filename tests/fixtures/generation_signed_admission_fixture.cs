@@ -136,7 +136,7 @@ public static class TrenvoqSignedAdmissionFixture {
         Directory.CreateDirectory(unrelated);
         var installed = Path.Combine(root,Paths[0]); var planned = Path.Combine(stage,Paths[0]);
         File.Copy(first,installed); File.Copy(next,planned);
-        var protectedName = Path.Combine(root,"active");
+        var protectedName = Path.Combine(root,"old-root-protected");
         File.WriteAllText(protectedName,"old-fixture-pointer");
         var oldBytes = File.ReadAllBytes(installed);
         var candidate = new [] {File.ReadAllBytes(planned),new byte[] {11,12},new byte[] {13,14}};
@@ -155,20 +155,28 @@ public static class TrenvoqSignedAdmissionFixture {
             Reject(delegate { authorized.RunOwnedInert(foreignProfile.Handle,2000); },
                 "Trial scratch is not the selected private generation sibling");
             if (expectActualBoot) {
-                var ready = authorized.RunOwnedInert(scratch.Handle,18000);
+                var ready = authorized.RunInertJournaled(scratch.Handle,18000);
                 if (ready.ProcessId == 0 || ready.CreationFileTime <= 0 ||
                         ready.ManifestSha256 != Sha(latest) || ready.ReleaseVersion != Checked ||
                         !ready.CanonicalImage.EndsWith(@"generation-0000000000000009\AuroraFox.exe",StringComparison.Ordinal))
                     throw new IOException("Actual signed inert completion did not retain the expected identity");
             } else {
                 try {
-                    authorized.RunOwnedInert(scratch.Handle,2200);
+                    authorized.RunInertJournaled(scratch.Handle,2200);
                     throw new IOException("Benign silent signed process gained readiness");
                 } catch (TimeoutException) {
                     // Same production path did resume, but no actual peer proof,
                     // so only exact-child cleanup is allowed.
                 }
             }
+            if (authorized.RecoverInertPending() != WindowsGenerationStagedAdmission.PendingRecovery.NeedsFreshInertRun)
+                throw new IOException("Durable inert outcome attempted to admit product startup");
+            var pending = Path.Combine(root,".tq-generations","pending.v2");
+            var suffix = expectActualBoot ? "\ninert-observed\n" : "\nprepared\n";
+            if (!File.ReadAllText(pending).EndsWith(suffix,StringComparison.Ordinal))
+                throw new IOException("Wrong durable outcome of owned inert run");
+            if (File.Exists(Path.Combine(root,"active")))
+                throw new IOException("First bridge wrote an active pointer");
             Reject(delegate { authorized.RunOwnedInert(scratch.Handle,2000); },
                 "No unused signed inert run or bounded deadline");
             if (File.ReadAllText(protectedName) != "old-fixture-pointer")
@@ -176,6 +184,64 @@ public static class TrenvoqSignedAdmissionFixture {
             if (Directory.GetFiles(scoped,"*",SearchOption.AllDirectories).Length != 0)
                 throw new IOException("Inert run created files in isolated profile");
         }
+    }
+
+    public static void CheckPendingRecovery(string root,string first,string next,RSA fixtureKey) {
+        var store = Path.Combine(root,".tq-generations");
+        var stage = Path.Combine(store,Slot);
+        Directory.CreateDirectory(Path.Combine(stage,"api"));
+        Directory.CreateDirectory(Path.Combine(stage,"computer"));
+        var installed = Path.Combine(root,Paths[0]); var planned = Path.Combine(stage,Paths[0]);
+        File.Copy(first,installed); File.Copy(next,planned);
+        var candidate = new [] {File.ReadAllBytes(planned),new byte[] {11,12},new byte[] {13,14}};
+        File.WriteAllBytes(Path.Combine(stage,Paths[1]),candidate[1]);
+        File.WriteAllBytes(Path.Combine(stage,Paths[2]),candidate[2]);
+        var old = Bridge(File.ReadAllBytes(installed)); var oldSig = Sign(fixtureKey,old);
+        var latest = Latest(candidate); var latestSig = Sign(fixtureKey,latest);
+        var pending = Path.Combine(store,"pending.v2");
+        var leftover = Path.Combine(store,"pending-stage-interrupted");
+        var pointer = Path.Combine(root,"active");
+        File.WriteAllText(leftover,"partial stage file");
+        using (var anchored = Identity.Open(root,true,false))
+        using (var live = Identity.Open(installed,false,true))
+        using (var lease = new FileStream(Path.Combine(root,"owner.lease"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)) {
+            Func<WindowsGenerationStagedAdmission> open = () => WindowsGenerationStagedAdmission.OpenFirstFromBridge(
+                anchored.Handle,live.Handle,lease.SafeFileHandle,Slot,old,oldSig,latest,latestSig,Checked);
+            using (var before = open()) {
+                if (before.RecoverInertPending() != WindowsGenerationStagedAdmission.PendingRecovery.NoPending)
+                    throw new IOException("Recovery selected an interrupted uncommitted temp");
+                before.CheckpointInertPending();
+            }
+            // Fresh signed admission uses actual persisted NTFS record, no
+            // object reference from the previous in-process authority.
+            var committedPending = File.ReadAllText(pending);
+            using (var restarted = open()) {
+                if (restarted.RecoverInertPending() != WindowsGenerationStagedAdmission.PendingRecovery.NeedsFreshInertRun)
+                    throw new IOException("Valid pending intent did not require a fresh trial");
+                File.WriteAllText(pending,committedPending.Replace("\nprepared\n","\ninert-observed\n"));
+                if (restarted.RecoverInertPending() != WindowsGenerationStagedAdmission.PendingRecovery.NeedsFreshInertRun)
+                    throw new IOException("An untrusted durable phase changed admission");
+                File.WriteAllText(pending,"READY");
+                if (restarted.RecoverInertPending() != WindowsGenerationStagedAdmission.PendingRecovery.Hold)
+                    throw new IOException("Malformed pending record was not refused");
+                File.WriteAllText(pending,committedPending);
+                File.WriteAllText(pointer,"existing authoritative pointer must stay untouched");
+                if (restarted.RecoverInertPending() != WindowsGenerationStagedAdmission.PendingRecovery.Hold)
+                    throw new IOException("First bridge attempted to interpret existing active state");
+                Reject(delegate { restarted.CheckpointInertPending(); },
+                    "First-bridge pending journal cannot run with an active pointer");
+                if (File.ReadAllText(pointer) != "existing authoritative pointer must stay untouched" ||
+                        File.ReadAllText(pending) != committedPending)
+                    throw new IOException("Hold branch mutated durable state");
+                File.Delete(pointer);
+                restarted.CheckpointInertPending(); // replacement case, new nonce
+                if (File.ReadAllText(pending) == committedPending ||
+                        restarted.RecoverInertPending() != WindowsGenerationStagedAdmission.PendingRecovery.NeedsFreshInertRun)
+                    throw new IOException("Pending compare-and-replace did not write the new verified checkpoint");
+            }
+        }
+        if (File.Exists(pointer) || File.ReadAllText(leftover) != "partial stage file")
+            throw new IOException("Pending recovery promoted or adopted interrupted temporary content");
     }
 
 }

@@ -63,6 +63,9 @@ jobs:
               throw "Update gate failed: $($case.Key)"
             }
           }
+      - name: Verify styled update button resumes a short HTTP response
+        shell: pwsh
+        run: ./tests/windows_managed_https_range_button_smoke.ps1 -Godot $env:TRENVOQ_PILOT_GODOT
       - name: Verify packaging reuses only reviewed unchanged blobs
         shell: pwsh
         run: |

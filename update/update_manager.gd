@@ -37,6 +37,7 @@ const WINDOWS_COMPONENT_CANDIDATE_FEATURE := "trenvoq_component_candidate"
 const MANAGED_NATIVE_FEATURE := "trenvoq_managed_native_v2"
 const MANAGED_NATIVE_CLASS := &"TrenvoqWindowsManagedNative"
 const ManagedFeed = preload("res://update/windows_managed_github_feed.gd")
+const ManagedTransfer = preload("res://update/windows_managed_https_transfer.gd")
 var _managed_feed: ManagedFeed
 var _managed_lease := ""
 
@@ -307,10 +308,26 @@ func _install_managed_sidebar() -> Dictionary:
 	var authorization := _authorize_managed_sidebar()
 	if authorization.is_empty():
 		return _managed_refusal("Подписанное обновление не прошло повторную проверку.", true)
-	# Intentionally no transfer or apply call. Next reviewed native lane
-	# must consume the authorization here, independently check the whole
-	# request, pin files/cache, stage, and restrict recovery/activation.
-	return _managed_refusal("Установка через новый обновлятор пока недоступна.", true)
+	var service := _managed_native()
+	if service == null:
+		return _managed_refusal("Защищённое хранилище обновлений недоступно.", true)
+	for method in ManagedTransfer.NATIVE_METHODS:
+		if not ClassDB.class_has_method(MANAGED_NATIVE_CLASS, method, true):
+			return _managed_refusal("Защищённое хранилище обновлений недоступно.", true)
+	var lease := _managed_lease
+	var valid := func() -> bool:
+		return _sidebar_update_busy and is_instance_valid(service) and service == _managed_native() \
+			and _managed_lease == lease and _managed_feed != null and _managed_feed.is_current(lease)
+	var transfer := ManagedTransfer.new()
+	add_child(transfer)
+	var cached := await transfer.obtain(authorization, service, valid)
+	transfer.queue_free()
+	if not cached:
+		# No downloaded/applying flags; only the native cache may keep an
+		# incomplete part, and the next click must discover latest afresh.
+		return _fail("Загрузка прервана или не подтверждена. Попробуйте снова.", true)
+	# Intentionally no install authorization, native staging or activation.
+	return {"ok": true, "cached": true, "applying": false}
 
 func _valid_managed_identity(value: String) -> bool:
 	if value.length() != 64:

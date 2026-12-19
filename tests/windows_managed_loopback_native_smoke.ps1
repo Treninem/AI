@@ -27,7 +27,7 @@ try {
         [void][IO.Directory]::CreateDirectory($dir)
     }
     foreach ($name in @('update_manager.gd','windows_component_plan.gd','windows_component_previous.gd','windows_component_offer.gd','windows_component_download_candidate.gd',
-        'windows_component_preflight.gd','windows_component_readiness.gd','windows_component_handoff.gd','windows_managed_latest_plan.gd','windows_managed_feed_intake.gd','windows_managed_github_feed.gd','windows_managed_blob_cache.gd')) {
+        'windows_component_preflight.gd','windows_component_readiness.gd','windows_component_handoff.gd','windows_managed_latest_plan.gd','windows_managed_feed_intake.gd','windows_managed_github_feed.gd','windows_managed_blob_cache.gd','windows_managed_https_transfer.gd')) {
         Copy-Item -LiteralPath (Join-Path $repo ('update\'+$name)) -Destination (Join-Path $project ('update\'+$name))
     }
     Copy-Item -LiteralPath (Join-Path $repo 'startup\windows_generation_startup_admission.gd') -Destination (Join-Path $project 'startup')

@@ -11,9 +11,9 @@ using Inventory = Trenvoq.Update.Native.WindowsGenerationSignedInventory;
 
 namespace Trenvoq.Update.Native {
     // First production v2 stage authority, restricted to an authentic v1 .05
-    // installed root. No public factory, profile/model reads, downloads, file
-    // writes, pointer changes, process resume, or trust from Godot descriptors.
-    internal sealed class WindowsGenerationStagedAdmission : IDisposable {
+    // installed root. Only a contained inert trial and its pending journal; no
+    // profile/model reads, downloads, active-pointer writes or Main admission.
+    internal sealed partial class WindowsGenerationStagedAdmission : IDisposable {
         private readonly object sync = new object();
         private readonly List<SafeFileHandle> pins;
         private readonly SafeFileHandle heldLease, heldDirectory;
