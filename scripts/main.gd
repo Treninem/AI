@@ -1,5 +1,7 @@
 extends Control
 
+const Brand = preload("res://ui/display_brand.gd")
+
 const InstalledKnowledgePackSmokeScript = preload("res://scripts/installed_knowledge_pack_smoke.gd")
 const InstalledProductionKnowledgePackSmokeScript = preload("res://scripts/installed_production_knowledge_pack_smoke.gd")
 const INSTALLED_SMOKE_ENV := "AURORAFOX_INSTALLED_SMOKE_MODE"
@@ -30,20 +32,90 @@ var active_title: Label
 var file_dialog: FileDialog
 var pending_attachments: Array = []
 var attachment_bar: HFlowContainer
-var request_busy := false
+signal composer_request_state
+signal composer_activity_changed
+
+var _composer_activity_chat := ""
+var _composer_activity_steps: Array[String] = []
+
+func _record_composer_activity(label: String) -> void:
+	if not request_busy or composer_stop_pending() or _composer_activity_chat.is_empty():
+		return
+	if _composer_activity_steps.size() >= 24 or (not _composer_activity_steps.is_empty() and _composer_activity_steps.back() == label):
+		return
+	_composer_activity_steps.append(label)
+	composer_activity_changed.emit()
+
+func _record_web_activity(host: String) -> void:
+	# A validated destination from the transport, not from model output.
+	_record_composer_activity("Открываю сайт: " + host)
+
+
+var _composer_request_cancel: Dictionary = {}
+var request_busy := false:
+	set(value):
+		request_busy = value
+		if not value:
+			_composer_request_cancel = {}
+		composer_request_state.emit()
+
+func _begin_composer_request(can_stop: bool) -> void:
+	_composer_activity_chat = chats.active_chat_id
+	_composer_activity_steps.clear()
+	# A synchronous native plugin call exposes no cancellable transport.
+	var native = Engine.get_singleton("AuroraFoxRuntime") if OS.get_name() == "Windows" and Engine.has_singleton("AuroraFoxRuntime") else null
+	var interruptible := OS.get_name() in ["Windows", "Linux"] and (native == null or not native.has_method("chatLocal"))
+	_composer_request_cancel = {"cancelled": false} if can_stop and interruptible else {}
+	request_busy = true
+
+func can_cancel_composer_request() -> bool:
+	return request_busy and not _composer_request_cancel.is_empty() and not composer_stop_pending()
+
+func composer_stop_pending() -> bool:
+	return request_busy and bool(_composer_request_cancel.get("cancelled", false))
+
+func cancel_composer_request() -> void:
+	if not can_cancel_composer_request():
+		return
+	_composer_request_cancel["cancelled"] = true
+	_set_status("Останавливаю запрос…")
+	composer_request_state.emit()
+
+func _composer_cancel_check(token: Dictionary) -> bool:
+	return bool(token.get("cancelled", false))
+
+func _composer_execution_guard(_stage: String, _details: Dictionary, token: Dictionary) -> Dictionary:
+	return {"allowed": false, "reason": "cancelled"} if _composer_cancel_check(token) else {"allowed": true}
+
+func _finish_stopped_composer(was_working: bool) -> void:
+	if not _composer_activity_steps.is_empty() and not chats.get_chat(_composer_activity_chat).is_empty():
+		chats.add_message("assistant", "Остановлено вами.", [], {"composer_activity": _composer_activity_steps.duplicate()}, _composer_activity_chat)
+		if chats.active_chat_id == _composer_activity_chat:
+			_render_active_chat()
+	if was_working:
+		AuroraVoice.set_ai_working(false)
+		ai_working_finished.emit()
+	request_busy = false
+	_set_status("Запрос остановлен.")
 var file_processing_busy := false
 var core_recovery_busy := false
-var queued_voice_text := ""
 var rename_dialog: AcceptDialog
 var rename_input: LineEdit
 var rename_target_id := ""
 var security_review_dialog: ConfirmationDialog
 var security_scope_view: TextEdit
 var feedback_dialog: ConfirmationDialog
+var feedback_review_text: Label
+var feedback_owner_correction: LineEdit
 var feedback_review_busy := false
 var pending_feedback_context: Dictionary = {}
 var pending_feedback_analysis: Dictionary = {}
 var pending_feedback_score := 0
+var pending_feedback_note := ""
+var pending_feedback_error := ""
+var feedback_heading_label: Label
+var feedback_correction_hint: Label
+var feedback_reanalyze_button: Button
 var _rendered_chat_id := ""
 var _rendered_message_count := 0
 
@@ -91,6 +163,7 @@ func _ready() -> void:
 	if installed_smoke_mode:
 		call_deferred("_run_installed_knowledge_pack_smoke")
 		return
+	get_window().title = Brand.DISPLAY_NAME
 	theme = _build_global_theme()
 	add_child(ai)
 	add_child(memory)
@@ -113,8 +186,8 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var available := await ai.is_available()
 	_set_status(
-		"AuroraFox Core готов • %s • %d инструментов" % [ai.model, tools.tools.size()] if available
-		else "AuroraFox Core запускается — локальный чат останется основным режимом",
+		"Локальное ядро установлено • %d инструментов" % tools.tools.size() if available
+		else "Встроенный AI недоступен • текстовый интерфейс работает",
 		available
 	)
 
@@ -206,6 +279,7 @@ func _build_global_theme() -> Theme:
 
 func _build_ui() -> void:
 	var base := ColorRect.new()
+	base.name = "ChatCanvas"
 	base.color = BG
 	base.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -221,6 +295,7 @@ func _build_ui() -> void:
 	add_child(background)
 
 	var veil := ColorRect.new()
+	veil.name = "ChatBackgroundVeil"
 	veil.color = Color(0.01, 0.015, 0.028, 0.34)
 	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -271,7 +346,8 @@ func _build_ui() -> void:
 	brand_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	brand_row.add_child(brand_text)
 	var brand := Label.new()
-	brand.text = "AuroraFox"
+	brand.name = "ProductBrandLabel"
+	brand.text = Brand.DISPLAY_NAME
 	brand.add_theme_font_size_override("font_size", 23)
 	brand.add_theme_color_override("font_color", WHITE)
 	brand_text.add_child(brand)
@@ -311,6 +387,7 @@ func _build_ui() -> void:
 	search_row.add_child(search)
 
 	var history_title := Label.new()
+	history_title.name = "HistoryHeading"
 	history_title.text = "ИСТОРИЯ"
 	history_title.add_theme_font_size_override("font_size", 11)
 	history_title.add_theme_color_override("font_color", Color(0.58, 0.62, 0.72, 0.9))
@@ -455,7 +532,7 @@ func _build_ui() -> void:
 
 	input = TextEdit.new()
 	input.name = "MessageInput"
-	input.placeholder_text = "Сообщение AuroraFox…"
+	input.placeholder_text = "Сообщение для %s…" % Brand.DISPLAY_NAME
 	input.custom_minimum_size.y = 72
 	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
@@ -520,10 +597,92 @@ func _build_ui() -> void:
 	feedback_dialog.title = "Разбор оценки ответа"
 	feedback_dialog.ok_button_text = "Сохранить как личный опыт"
 	feedback_dialog.cancel_button_text = "Не сохранять"
-	feedback_dialog.min_size = Vector2i(420, 260)
+	feedback_dialog.min_size = Vector2i(280, 210)
+	feedback_dialog.borderless = true
+	feedback_dialog.force_native = false
+	feedback_dialog.wrap_controls = false
+	var feedback_theme := Theme.new()
+	feedback_theme.set_stylebox("panel", "AcceptDialog", _style(Color("#171024"), Color("#654698"), 16))
+	feedback_theme.set_constant("margin", "AcceptDialog", 12)
+	feedback_theme.set_constant("buttons_separation", "AcceptDialog", 8)
+	feedback_theme.set_constant("buttons_min_width", "AcceptDialog", 96)
+	feedback_dialog.theme = feedback_theme
+	feedback_dialog.dialog_hide_on_ok = false
 	feedback_dialog.confirmed.connect(_confirm_feedback_learning)
 	feedback_dialog.canceled.connect(_decline_feedback_learning)
 	add_child(feedback_dialog)
+	feedback_dialog.get_label().hide()
+	_apply_button(feedback_dialog.get_ok_button(), true, false, true)
+	_apply_button(feedback_dialog.get_cancel_button(), false, false, true)
+	# The shared compact button style clips text and consequently measures only padding.
+	feedback_dialog.get_ok_button().clip_text = false
+	feedback_dialog.get_cancel_button().clip_text = false
+	# The dialog owns the footer. Its content must not propagate the review's text height.
+	var feedback_content := Control.new()
+	feedback_content.name = "FeedbackReviewContent"
+	feedback_content.clip_contents = true
+	feedback_dialog.add_child(feedback_content)
+	var feedback_heading := Label.new()
+	feedback_heading_label = feedback_heading
+	feedback_heading.text = "Разбор оценки ответа"
+	feedback_heading.add_theme_font_size_override("font_size", 18)
+	feedback_heading.add_theme_color_override("font_color", WHITE)
+	feedback_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	feedback_content.add_child(feedback_heading)
+	feedback_heading.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	var feedback_scroll := ScrollContainer.new()
+	feedback_scroll.name = "FeedbackReviewScroll"
+	feedback_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	feedback_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	feedback_content.add_child(feedback_scroll)
+	feedback_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	feedback_review_text = Label.new()
+	feedback_review_text.add_theme_font_size_override("font_size", 14)
+	feedback_review_text.add_theme_color_override("font_color", WHITE)
+	feedback_review_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	feedback_review_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feedback_scroll.add_child(feedback_review_text)
+	var correction_hint := Label.new()
+	feedback_correction_hint = correction_hint
+	correction_hint.text = "Что не так? Уточнение заменит предложенный личный опыт."
+	correction_hint.add_theme_font_size_override("font_size", 12)
+	correction_hint.add_theme_color_override("font_color", Color("#c7b5da"))
+	correction_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var correction_area := VBoxContainer.new()
+	correction_area.add_theme_constant_override(&"separation", 4)
+	feedback_content.add_child(correction_area)
+	correction_area.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	correction_area.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	correction_area.add_child(correction_hint)
+	feedback_owner_correction = LineEdit.new()
+	feedback_owner_correction.name = "FeedbackOwnerCorrection"
+	feedback_owner_correction.placeholder_text = "Уточнить, что неверно (необязательно)"
+	feedback_owner_correction.accessibility_name = "Что не так в разборе?"
+	feedback_owner_correction.max_length = 500
+	_apply_input_style(feedback_owner_correction)
+	correction_area.add_child(feedback_owner_correction)
+	feedback_reanalyze_button = Button.new()
+	feedback_reanalyze_button.name = "FeedbackReanalyze"
+	feedback_reanalyze_button.text = "Разобрать заново"
+	feedback_reanalyze_button.accessibility_name = "Разобрать оценку заново"
+	_apply_button(feedback_reanalyze_button, false, false, true)
+	feedback_reanalyze_button.clip_text = false
+	feedback_reanalyze_button.pressed.connect(_reanalyze_pending_feedback)
+	feedback_reanalyze_button.hide()
+	correction_area.add_child(feedback_reanalyze_button)
+	# Reserve space for the heading and correction even after the hint wraps on resize.
+	var fit_feedback_content := func() -> void:
+		if feedback_content.size.x < 1.0:
+			return
+		var heading_height := feedback_heading.get_combined_minimum_size().y
+		var correction_height := correction_area.get_combined_minimum_size().y
+		feedback_heading.offset_bottom = heading_height
+		feedback_scroll.offset_top = heading_height + 8.0
+		correction_area.offset_top = -correction_height
+		feedback_scroll.offset_bottom = -correction_height - 8.0
+	feedback_content.resized.connect(fit_feedback_content, CONNECT_DEFERRED)
+	correction_area.minimum_size_changed.connect(fit_feedback_content, CONNECT_DEFERRED)
+	fit_feedback_content.call_deferred()
 
 	security_review_dialog = ConfirmationDialog.new()
 	security_review_dialog.name = "SecurityOwnerReviewDialog"
@@ -560,6 +719,8 @@ func _set_status(text: String, good := false, error := false) -> void:
 
 func _on_viewport_resized() -> void:
 	call_deferred("_fit_message_widths")
+	if is_instance_valid(feedback_dialog) and feedback_dialog.visible:
+		_fit_feedback_review_dialog.call_deferred()
 
 func _new_chat() -> void:
 	if request_busy or file_processing_busy:
@@ -583,10 +744,12 @@ func _refresh_chat_list(query: String = "") -> void:
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_theme_constant_override("separation", 4)
 		var id := str(chat.get("id", ""))
+		row.set_meta(&"chat_id", id)
 		var title_text := str(chat.get("title", "Новый чат"))
 		var active := id == chats.active_chat_id
 
 		var select := Button.new()
+		select.name = "ChatSelectButton"
 		select.text = title_text
 		select.tooltip_text = title_text
 		select.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -604,6 +767,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		row.add_child(select)
 
 		var rename := Button.new()
+		rename.name = "ChatRenameButton"
 		rename.icon = ICON_RENAME
 		rename.tooltip_text = "Переименовать чат"
 		rename.custom_minimum_size = Vector2(36, 40)
@@ -612,6 +776,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		row.add_child(rename)
 
 		var del := Button.new()
+		del.name = "ChatDeleteButton"
 		del.icon = ICON_DELETE
 		del.tooltip_text = "Удалить чат"
 		del.custom_minimum_size = Vector2(36, 40)
@@ -679,15 +844,34 @@ func _render_active_chat() -> void:
 func _fit_message_widths() -> void:
 	if message_list == null:
 		return
-	var width := _bubble_width()
+	var maximum := _bubble_width()
+	var adaptive := find_child("TrenvoqTitleBar", true, false) != null
 	for row in message_list.get_children():
 		var card := row.get_node_or_null("MessageCard") as PanelContainer
-		if card == null:
+		if card == null or row.is_queued_for_deletion():
 			continue
-		card.custom_minimum_size.x = width
 		var content := card.find_child("MessageContent", true, false) as RichTextLabel
-		if content != null:
-			content.custom_minimum_size.x = maxf(176.0, width - 44.0)
+		if adaptive and content != null:
+			_fit_desktop_card(card, content, maximum)
+		else:
+			card.custom_minimum_size.x = maximum
+			if content != null:
+				content.custom_minimum_size.x = maxf(176.0, maximum - 44.0)
+
+func _fit_desktop_card(card: PanelContainer, content: RichTextLabel, maximum: float) -> void:
+	maximum = minf(maximum, preload("res://scripts/trenvoq_desktop_layout.gd").message_card_room(self, get_viewport_rect().size, card))
+	var font := content.get_theme_font(&"normal_font")
+	var font_size := content.get_theme_font_size(&"normal_font_size")
+	var width := 0.0
+	for line in content.text.left(4096).split("\n"):
+		width = maxf(width, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
+		if width >= maximum:
+			break
+	var floor := 100.0 if bool(card.get_meta(&"author_is_user", false)) else 160.0
+	var text_inset := float(card.get_meta(&"text_horizontal_inset", 34.0))
+	var final_width := clampf(ceilf(width) + text_inset + 1.0, minf(floor, maximum), maximum)
+	card.custom_minimum_size.x = final_width
+	content.custom_minimum_size.x = maxf(34.0, final_width - text_inset)
 
 func _add_welcome_state() -> void:
 	var center := VBoxContainer.new()
@@ -723,6 +907,9 @@ func _bubble_width() -> float:
 	return minf(760.0, maxf(220.0, available * 0.72))
 
 func _add_message_card(message: Dictionary) -> void:
+	var adaptive := find_child("TrenvoqTitleBar", true, false) != null
+	if adaptive:
+		preload("res://scripts/trenvoq_desktop_layout.gd").add_day_separator(message_list, message)
 	var role := str(message.get("role", "assistant"))
 	var is_user := role == "user"
 	var row := HBoxContainer.new()
@@ -743,6 +930,7 @@ func _add_message_card(message: Dictionary) -> void:
 	var bubble_width := _bubble_width()
 	var card := PanelContainer.new()
 	card.name = "MessageCard"
+	card.set_meta(&"author_is_user", is_user)
 	card.custom_minimum_size.x = bubble_width
 	card.size_flags_horizontal = Control.SIZE_SHRINK_END if is_user else Control.SIZE_SHRINK_BEGIN
 	card.add_theme_stylebox_override("panel", _style(USER_BUBBLE if is_user else ASSISTANT_BUBBLE, Color(CYAN.r, CYAN.g, CYAN.b, 0.34) if is_user else Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.38), 18, 1))
@@ -757,7 +945,8 @@ func _add_message_card(message: Dictionary) -> void:
 	body.add_theme_constant_override("separation", 7)
 	margin.add_child(body)
 	var meta := Label.new()
-	meta.text = ("Вы" if is_user else "AuroraFox") + ("  •  " + str(message.get("time", "")) if not str(message.get("time", "")).is_empty() else "")
+	meta.name = "MessageSender"
+	meta.text = ("Вы" if is_user else Brand.DISPLAY_NAME) + ("  •  " + str(message.get("time", "")) if not str(message.get("time", "")).is_empty() else "")
 	meta.add_theme_font_size_override("font_size", 11)
 	meta.add_theme_color_override("font_color", CYAN if is_user else ACCENT)
 	body.add_child(meta)
@@ -768,13 +957,20 @@ func _add_message_card(message: Dictionary) -> void:
 	content.scroll_active = false
 	content.custom_minimum_size.x = maxf(176.0, bubble_width - 44.0)
 	content.text = str(message.get("content", ""))
-	content.add_theme_font_size_override("normal_font_size", 16)
+	content.add_theme_font_size_override("normal_font_size", 15 if adaptive else 16)
 	content.add_theme_color_override("default_color", WHITE)
 	body.add_child(content)
+	if adaptive:
+		content.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_fit_desktop_card(card, content, bubble_width)
 	var metadata: Dictionary = message.get("metadata", {})
 	if not is_user and str(metadata.get("response_origin", "")) == "deterministic_ui_greeting":
 		var origin := Label.new()
-		origin.text = "Быстрый системный ответ • AuroraFox Core не использовался"
+		origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
+		if adaptive:
+			origin.clip_text = true
+			origin.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			origin.tooltip_text = origin.text
 		origin.add_theme_font_size_override("font_size", 10)
 		origin.add_theme_color_override("font_color", MUTED)
 		body.add_child(origin)
@@ -850,50 +1046,133 @@ func _on_message_feedback(message_id: String, requested_score: int) -> void:
 		return
 	var current: Dictionary = context.get("feedback", {})
 	var score := 0 if int(current.get("score", 0)) == requested_score else requested_score
-	agent.experience.retract_feedback(message_id)
-	if not chats.set_message_feedback(message_id, score):
-		_set_status("Не удалось сохранить оценку ответа", false, true)
-		return
-	_force_chat_rerender()
 	if score == 0:
+		if not chats.set_message_feedback(message_id, 0):
+			_set_status("Не удалось отменить оценку ответа", false, true)
+			return
+		agent.experience.retract_feedback(message_id)
+		_force_chat_rerender()
 		_set_status("Оценка ответа отменена", true)
 		return
+	pending_feedback_context = context.duplicate(true)
+	pending_feedback_context["message_id"] = message_id
+	pending_feedback_score = score
+	if score < 0:
+		_show_pending_feedback_review()
+		feedback_owner_correction.grab_focus.call_deferred()
+	else:
+		await _run_pending_feedback_review()
+
+func _run_pending_feedback_review(correction: String = "") -> void:
+	if pending_feedback_context.is_empty() or feedback_review_busy:
+		return
+	var message_id := str(pending_feedback_context.get("message_id", ""))
+	var score := pending_feedback_score
+	var original := pending_feedback_context.duplicate(true)
+	var previous := pending_feedback_analysis.duplicate(true)
+	if not chats.set_message_feedback(message_id, score, {}, "reviewing"):
+		_set_status("Не удалось связать разбор с исходным ответом", false, true)
+		return
 	feedback_review_busy = true
-	chats.set_message_feedback(message_id, score, {}, "reviewing")
+	pending_feedback_error = ""
+	feedback_dialog.get_ok_button().disabled = true
+	feedback_reanalyze_button.disabled = true
+	feedback_owner_correction.editable = false
+	feedback_review_text.text = "Анализирую замечание…"
 	_force_chat_rerender()
 	_set_status("Локально анализирую оценённый ответ; ничего не изменяю без подтверждения…")
-	var analysis := await agent.analyze_user_feedback(str(context.get("prompt", "")), str(context.get("answer", "")), score)
+	var analysis := await agent.analyze_user_feedback(str(original.get("prompt", "")), str(original.get("answer", "")),
+		score, pending_feedback_note, correction, previous)
 	feedback_review_busy = false
-	if not bool(analysis.get("ok", false)):
-		chats.set_message_feedback(message_id, score, analysis, "review_failed")
-		_force_chat_rerender()
-		_set_status("Оценка сохранена, но Core не подготовил честный разбор: " + str(analysis.get("error", "неизвестная ошибка")), false, true)
+	feedback_dialog.get_ok_button().disabled = false
+	feedback_reanalyze_button.disabled = false
+	feedback_owner_correction.editable = true
+	if pending_feedback_context.is_empty() or str(pending_feedback_context.get("message_id", "")) != message_id:
 		return
-	chats.set_message_feedback(message_id, score, analysis, "awaiting_confirmation")
-	pending_feedback_context = context
-	pending_feedback_context["message_id"] = message_id
+	if not bool(analysis.get("ok", false)):
+		pending_feedback_error = str(analysis.get("error", "Разбор не получился")).left(240)
+		chats.set_message_feedback(message_id, score, {}, "review_failed")
+		_force_chat_rerender()
+		_show_pending_feedback_review(correction if not previous.is_empty() else pending_feedback_note)
+		return
 	pending_feedback_analysis = analysis
-	pending_feedback_score = score
+	chats.set_message_feedback(message_id, score, {}, "awaiting_confirmation")
 	_force_chat_rerender()
-	feedback_dialog.dialog_text = "%s\n\nНаблюдение: %s\n\nПредлагаемый личный опыт: %s\n\nНичего не будет сохранено в опыт или обучение без вашего подтверждения." % [
-		str(analysis.get("summary", "Разбор готов")),
-		str(analysis.get("observed", "")),
-		str(analysis.get("proposed_lesson", ""))
-	]
-	feedback_dialog.popup_centered(Vector2i(620, 420))
+	_show_pending_feedback_review()
+
+func _reanalyze_pending_feedback() -> void:
+	if pending_feedback_score < 0 and not pending_feedback_analysis.is_empty() and not feedback_review_busy:
+		await _run_pending_feedback_review(feedback_owner_correction.text.strip_edges().left(500))
+
+func _show_pending_feedback_review(initial_text: String = "") -> void:
+	var waiting_note := pending_feedback_score < 0 and pending_feedback_analysis.is_empty()
+	var ready := not pending_feedback_analysis.is_empty()
+	feedback_owner_correction.text = initial_text
+	feedback_heading_label.text = "Что не так с ответом?" if waiting_note else "Разбор оценки ответа"
+	feedback_correction_hint.text = "Необязательно. Разбор учтёт твоё замечание." if waiting_note else (
+		"Если разбор неверный, уточни почему и нажми «Разобрать заново»." if pending_feedback_score < 0
+		else "Можно уточнить, какой личный опыт сохранить.")
+	feedback_owner_correction.placeholder_text = "Что не соответствует ответу?" if waiting_note else "Что неверно в разборе?"
+	feedback_owner_correction.accessibility_name = feedback_owner_correction.placeholder_text
+	feedback_reanalyze_button.visible = ready and pending_feedback_score < 0
+	feedback_dialog.cancel_button_text = "Отмена" if not ready else "Не сохранять"
+	feedback_dialog.ok_button_text = "Сохранить" if ready else "Разобрать"
+	feedback_dialog.get_ok_button().disabled = feedback_review_busy or (ready and not pending_feedback_error.is_empty())
+	if not pending_feedback_error.is_empty():
+		feedback_review_text.text = "Разбор не получился: " + pending_feedback_error + "\n\nМожно повторить или закрыть окно. Ничего не сохранено в личный опыт."
+	elif not ready:
+		feedback_review_text.text = "Напиши, что именно неверно или чего не хватило. Программа сверит замечание с исходным вопросом и ответом."
+	else:
+		var analysis := pending_feedback_analysis
+		feedback_review_text.text = "%s\n\nНаблюдение: %s\n\nПредлагаемый личный опыт: %s\n\nНичего не будет сохранено в опыт или обучение без вашего подтверждения." % [
+			str(analysis.get("summary", "Разбор готов")), str(analysis.get("observed", "")), str(analysis.get("proposed_lesson", ""))
+		]
+	if not feedback_dialog.visible:
+		feedback_dialog.popup(_feedback_review_bounds())
+	_fit_feedback_review_dialog.call_deferred()
+
+func _feedback_review_bounds() -> Rect2i:
+	var visible_rect := Rect2i(get_window().get_visible_rect())
+	var width := mini(550, maxi(280, visible_rect.size.x - 28))
+	var height := mini(354, maxi(210, visible_rect.size.y - 28))
+	var desired := Vector2i(width, height)
+	return Rect2i(visible_rect.position + (visible_rect.size - desired) / 2, desired)
+
+func _fit_feedback_review_dialog() -> void:
+	if not feedback_dialog.visible:
+		return
+	var desired := _feedback_review_bounds()
+	feedback_dialog.size = desired.size
+	feedback_dialog.position = desired.position
+
 
 func _confirm_feedback_learning() -> void:
-	if pending_feedback_context.is_empty() or pending_feedback_analysis.is_empty():
+	if pending_feedback_context.is_empty() or feedback_review_busy:
+		return
+	if pending_feedback_analysis.is_empty():
+		if pending_feedback_score < 0:
+			pending_feedback_note = feedback_owner_correction.text.strip_edges().left(500)
+		await _run_pending_feedback_review()
+		return
+	if not pending_feedback_error.is_empty():
 		return
 	var prompt := str(pending_feedback_context.get("prompt", "")).strip_edges()
 	var lesson := str(pending_feedback_analysis.get("proposed_lesson", "")).strip_edges()
 	var message_id := str(pending_feedback_context.get("message_id", ""))
 	if not bool(pending_feedback_analysis.get("safe_to_save", false)):
-		chats.set_message_feedback(message_id, pending_feedback_score, pending_feedback_analysis, "declined")
+		chats.set_message_feedback(message_id, pending_feedback_score, {}, "declined")
+		feedback_dialog.hide()
 		_clear_pending_feedback()
 		_force_chat_rerender()
 		_set_status("Core пометил предложение как небезопасное — личный опыт не изменён", false, true)
 		return
+	var accepted_analysis := pending_feedback_analysis.duplicate(true)
+	var correction := feedback_owner_correction.text.strip_edges().left(500)
+	if pending_feedback_score > 0 and not correction.is_empty():
+		lesson = correction
+		accepted_analysis["proposed_lesson"] = correction
+		accepted_analysis["lesson_source"] = "owner_correction"
+	agent.experience.retract_feedback(message_id)
 	if pending_feedback_score < 0:
 		agent.experience.record_failure(prompt, "Подтверждённый владельцем feedback: " + lesson, message_id)
 	else:
@@ -906,22 +1185,28 @@ func _confirm_feedback_learning() -> void:
 			"confidence": clampf(float(pending_feedback_analysis.get("confidence", 0.6)), 0.35, 0.9),
 			"source_feedback_id": message_id
 		})
-	chats.set_message_feedback(message_id, pending_feedback_score, pending_feedback_analysis, "accepted")
+	chats.set_message_feedback(message_id, pending_feedback_score, accepted_analysis, "accepted")
+	feedback_dialog.hide()
 	_clear_pending_feedback()
 	_force_chat_rerender()
 	_set_status("Разбор сохранён только как личный опыт; веса и Core не изменялись", true)
 
 func _decline_feedback_learning() -> void:
-	if not pending_feedback_context.is_empty():
-		chats.set_message_feedback(str(pending_feedback_context.get("message_id", "")), pending_feedback_score, pending_feedback_analysis, "declined")
+	if not pending_feedback_context.is_empty() and (feedback_review_busy or not pending_feedback_analysis.is_empty() or not pending_feedback_error.is_empty()):
+		chats.set_message_feedback(str(pending_feedback_context.get("message_id", "")), pending_feedback_score, {}, "declined")
+	feedback_dialog.hide()
 	_clear_pending_feedback()
 	_force_chat_rerender()
-	_set_status("Оценка сохранена, предложенный опыт не применён", true)
+	_set_status("Личный опыт не изменён", true)
 
 func _clear_pending_feedback() -> void:
 	pending_feedback_context.clear()
 	pending_feedback_analysis.clear()
 	pending_feedback_score = 0
+	pending_feedback_note = ""
+	pending_feedback_error = ""
+	if is_instance_valid(feedback_owner_correction):
+		feedback_owner_correction.clear()
 
 func _force_chat_rerender() -> void:
 	_rendered_chat_id = ""
@@ -1005,77 +1290,122 @@ func _on_input_gui(event: InputEvent) -> void:
 
 func submit_voice_text(text: String) -> void:
 	var clean := text.strip_edges()
-	if clean.is_empty():
+	if clean.is_empty() or input == null:
 		return
-	if request_busy or file_processing_busy:
-		queued_voice_text = clean
+	# A transcript never replaces an existing draft or becomes a later
+	# user turn after the chat, voice session, or request has changed.
+	if request_busy or file_processing_busy or not input.text.strip_edges().is_empty() or not pending_attachments.is_empty():
+		_set_status("Голосовая реплика не отправлена. Черновик не изменён.")
 		return
-	if input == null:
-		return
-	input.text = clean
-	_submit_current()
+	_submit_current(clean, "voice_mic")
 
-func _submit_queued_voice() -> void:
-	if request_busy or file_processing_busy or queued_voice_text.is_empty():
-		return
-	var next := queued_voice_text
-	queued_voice_text = ""
-	submit_voice_text(next)
+func _take_desktop_reply_context() -> String:
+	return ""
 
-func _submit_current() -> void:
+func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if request_busy:
 		return
 	if file_processing_busy:
 		_set_status("Сначала заканчиваю локальный анализ вложений…")
 		return
-	var text := input.text.strip_edges()
+	var text := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else input.text.strip_edges()
 	if text.is_empty() and pending_attachments.is_empty():
 		return
-	request_busy = true
+	var scoped_chat := not authorized_voice_text.is_empty() or not (text == "/ollama" or text.begins_with("/ollama "))
+	var desktop := has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop"))
+	_begin_composer_request(desktop and scoped_chat)
+	var cancel_token := _composer_request_cancel
 	AuroraVoice.stop()
 	input.clear()
 	var shown := text
 	if shown.is_empty():
 		shown = "Проанализируй прикреплённые файлы."
 	var attachment_copy := pending_attachments.duplicate(true)
-	chats.add_message("user", shown, attachment_copy)
+	var reply_context := _take_desktop_reply_context()
+	var submitted_metadata: Dictionary = {} if reply_context.is_empty() else {"reply_quote": reply_context}
+	if authorized_voice_text.is_empty():
+		submitted_metadata["input_origin"] = "attachments_only" if text.is_empty() else "typed"
+	else:
+		submitted_metadata["input_origin"] = "voice_live" if voice_origin == "voice_live" else "voice_mic"
+	var explicit_helper := authorized_voice_text.is_empty() and (shown == "/ollama" or shown.begins_with("/ollama "))
+	if explicit_helper:
+		submitted_metadata["response_origin"] = "optional_local_ollama_prompt"
+	chats.add_message("user", shown, attachment_copy, submitted_metadata)
 	user_message_submitted.emit(shown)
 	pending_attachments.clear()
 	_refresh_attachment_bar()
 	_refresh_chat_list()
 	_render_active_chat()
+	# An explicit text command does not pass through web, agents or memory.
+	if explicit_helper:
+		await _submit_explicit_ollama(shown.trim_prefix("/ollama").strip_edges(), not attachment_copy.is_empty() or not reply_context.is_empty())
+		return
 	var work_state := "AI_READING" if not attachment_copy.is_empty() else "AI_WORKING"
+	ai_working_started.emit(work_state)
+	AuroraVoice.set_ai_working(true, work_state)
 	if not attachment_copy.is_empty():
 		_set_status("Локально разбираю вложения по вашей команде…")
 		for i in range(attachment_copy.size()):
 			var path := str(attachment_copy[i].get("path", ""))
 			if path.is_empty():
 				continue
+			_record_composer_activity("Читаю файл: " + path.get_file())
 			var analyzed := await attachments.analyze(path, shown, false)
+			if _composer_cancel_check(cancel_token):
+				_finish_stopped_composer(true)
+				return
 			if bool(analyzed.get("ok", false)):
 				attachment_copy[i] = analyzed
-	_set_status("AuroraFox думает…")
-	ai_working_started.emit(work_state)
-	AuroraVoice.set_ai_working(true, work_state)
-	var web_result := await public_web.process_user_message(shown)
+	_set_status("%s думает…" % Brand.DISPLAY_NAME)
+	var web_result: Dictionary
+	if public_web.has_method("process_user_message_tracked"):
+		web_result = await public_web.call("process_user_message_tracked", shown, _record_web_activity)
+	else:
+		web_result = await public_web.process_user_message(shown)
+	if _composer_cancel_check(cancel_token):
+		_finish_stopped_composer(true)
+		return
 	var web_context := str(web_result.get("context", "")) if bool(web_result.get("handled", false)) else ""
 	var task := shown + attachments.build_context(attachment_copy) + web_context
-	var answer := _fast_local_reply(shown, attachment_copy)
+	var quoted_context: Array = []
+	if not reply_context.is_empty():
+		# The quoted answer is prior assistant context, not part of the user task
+		# consumed by the planner, intent routing or durable task memory.
+		quoted_context = agent._active_chat_context()
+		quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\n" + reply_context})
+	var answer := _fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else ""
 	var response_origin := "deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core"
 	var core_failed := false
+	var core_startup_failed := false
+	var core_unavailable := false
 	if answer.is_empty():
-		answer = await agent.run_task(task)
+		var stop_check := Callable(self, "_composer_cancel_check").bind(cancel_token) if not cancel_token.is_empty() else Callable()
+		var execution_guard := Callable(self, "_composer_execution_guard").bind(cancel_token) if stop_check.is_valid() else Callable()
+		if stop_check.is_valid():
+			answer = await agent.run_task_scoped(task, quoted_context, execution_guard, stop_check)
+		else:
+			answer = await agent.run_task(task, quoted_context)
+	if _composer_cancel_check(cancel_token):
+		_finish_stopped_composer(true)
+		return
 	if answer.begins_with("Ошибка модели:"):
 		core_failed = true
-		response_origin = "core_startup_status"
-		# Never make the same user request wait through a second multi-minute
-		# startup attempt. Recovery continues independently and text chat remains
-		# responsive; the user can retry when the honest status becomes ready.
-		ai.retry_core_now()
-		if not core_recovery_busy:
+		var core_error := answer.trim_prefix("Ошибка модели:").strip_edges()
+		core_startup_failed = _is_core_startup_failure(core_error)
+		core_unavailable = _is_core_unavailable(core_error)
+		if core_startup_failed:
+			response_origin = "core_startup_status"
+		elif core_unavailable:
+			response_origin = "core_unavailable"
+		else:
+			response_origin = "core_request_error"
+		if core_startup_failed and not core_recovery_busy:
+			# Startup recovery is independent of this failed request. ADR-0003
+			# forbids retrying or relaunching a request that missed its deadline.
+			ai.retry_core_now()
 			core_recovery_busy = true
 			call_deferred("_recover_core_background")
-		answer = "Встроенный AI ещё запускается в фоне. Сообщение сохранено; повторите его через несколько секунд — устанавливать или настраивать ничего не нужно."
+		answer = _core_failure_message(core_error)
 	AuroraVoice.set_ai_working(false)
 	ai_working_finished.emit()
 	var runtime := ai.runtime_info()
@@ -1084,27 +1414,87 @@ func _submit_current() -> void:
 		"runtime": str(runtime.get("runtime", "AuroraFox Core")),
 		"active_model": str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
 		"app_version": _current_version(),
-		"core_failed": core_failed
+		"core_failed": core_failed,
+		"composer_activity": _composer_activity_steps.duplicate()
 	})
 	_render_active_chat()
 	_refresh_chat_list()
 	if core_failed:
-		_set_status("Текстовый интерфейс готов • Core запускается в фоне • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()])
+		if core_startup_failed:
+			_set_status("Текстовый интерфейс готов • Core запускается в фоне • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()])
+		elif core_unavailable:
+			_set_status("Встроенный AI недоступен • текстовый интерфейс работает")
+		else:
+			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
+	elif response_origin == "deterministic_ui_greeting":
+		# A canned greeting does not establish that the local backend can answer.
+		_set_status("Быстрый системный ответ • локальное ядро не использовалось" if ai.is_available()
+			else "Быстрый системный ответ • встроенный AI недоступен")
 	else:
 		_set_status("Готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
 	assistant_response_ready.emit(answer)
-	AuroraVoice.say(answer)
+	var voice_overlay := get_node_or_null("VoiceOverlay")
+	var live_still_active := (voice_overlay != null and voice_overlay.has_method("is_live_voice_active")
+		and bool(voice_overlay.call("is_live_voice_active")))
+	if not core_failed and voice_origin == "voice_live" and live_still_active:
+		AuroraVoice.say(answer)
 	request_busy = false
-	if not queued_voice_text.is_empty():
-		call_deferred("_submit_queued_voice")
+
+func _submit_explicit_ollama(question: String, has_extra_context: bool) -> void:
+	_set_status("Проверяю дополнительную локальную модель Ollama…")
+	var result := {"ok": false, "error": "Команда /ollama не принимает вложения или цитаты."} if has_extra_context else await ai.request_explicit_ollama_chat(question)
+	var ok := bool(result.get("ok", false))
+	var answer := str(result.get("content", "")) if ok else str(result.get("error", "Локальная Ollama недоступна."))
+	chats.add_message("assistant", answer, [], {
+		"response_origin": "optional_local_ollama" if ok else "optional_local_ollama_unavailable",
+		"runtime": "Ollama (локально)",
+		"active_model": str(result.get("model", "")),
+		"app_version": _current_version(),
+		"core_failed": not ok
+	})
+	_render_active_chat()
+	_refresh_chat_list()
+	_set_status("Ответ получен от дополнительной локальной модели Ollama" if ok else "Запрос к локальной Ollama не выполнен", ok)
+	assistant_response_ready.emit(answer)
+	request_busy = false
+
+func _is_core_startup_failure(error: String) -> bool:
+	var lower := error.to_lower()
+	return lower.begins_with("aurorafox core продолжает подготовку") \
+		or lower.begins_with("aurorafox core не успел подготовиться") \
+		or lower.begins_with("aurorafox core занят подготовкой") \
+		or lower.begins_with("фоновая подготовка aurorafox core") \
+		or lower.begins_with("не удалось запустить встроенный aurorafox core engine") \
+		or lower.begins_with("aurorafox core engine завершился во время загрузки")
+
+func _is_core_unavailable(error: String) -> bool:
+	var lower := error.to_lower()
+	return lower.begins_with("встроенный aurorafox core отсутствует") \
+		or lower.begins_with("встроенный aurorafox core engine отсутствует") \
+		or lower == "локальная модель aurorafox не установлена" \
+		or lower == "локальный core backend пока не подключён на этой платформе" \
+		or lower == "desktop core runtime is windows-only" \
+		or lower == "встроенное ядро aurorafox недоступно в этой android-сборке" \
+		or lower == "встроенный inference runtime не включен" \
+		or lower == "local android llm runtime unavailable" \
+		or lower == "local runtime unavailable"
+
+func _core_failure_message(error: String) -> String:
+	if _is_core_startup_failure(error):
+		return "Встроенный AI ещё запускается в фоне. Сообщение сохранено; повторите его через несколько секунд — устанавливать или настраивать ничего не нужно."
+	if _is_core_unavailable(error):
+		return "Встроенный AI недоступен в текущей установке. Ваше сообщение осталось в чате."
+	if error.begins_with("Core request deadline:"):
+		return "Встроенный AI не успел ответить вовремя. Сообщение сохранено; попробуйте повторить запрос."
+	return "Не удалось получить ответ от встроенного AI. Сообщение сохранено; попробуйте повторить запрос."
 
 func _recover_core_background() -> void:
 	var result := await ai.warmup()
 	core_recovery_busy = false
 	if bool(result.get("ok", false)):
-		_set_status("AuroraFox Core готов • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
+		_set_status("Локальное ядро готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
 	else:
-		_set_status("Текстовый режим доступен • AuroraFox Core продолжит восстановление при следующем запросе")
+		_set_status("Текстовый режим доступен • локальное ядро продолжит восстановление при следующем запросе")
 
 func _fast_local_reply(text: String, attachment_copy: Array) -> String:
 	if not attachment_copy.is_empty():
@@ -1113,7 +1503,7 @@ func _fast_local_reply(text: String, attachment_copy: Array) -> String:
 	while normalized.ends_with("!") or normalized.ends_with(".") or normalized.ends_with(","):
 		normalized = normalized.substr(0, normalized.length() - 1).strip_edges()
 	if normalized in ["привет", "здравствуй", "здравствуйте", "добрый день", "добрый вечер", "доброе утро", "hello", "hi"]:
-		return "Привет! Я AuroraFox. Чем могу помочь?"
+		return "Привет, чем могу помочь?"
 	return ""
 
 func _show_tools_info() -> void:

@@ -1,0 +1,50 @@
+[gd_resource type="Theme" load_steps=6 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/ui/trenvoq_kit/menu_checked.svg" id="1_checked"]
+[ext_resource type="Texture2D" path="res://assets/ui/trenvoq_kit/menu_unchecked.svg" id="2_unchecked"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.09804, 0.07451, 0.12941, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.14902, 0.11373, 0.18824, 1)
+corner_radius_top_left = 9
+corner_radius_top_right = 9
+corner_radius_bottom_left = 9
+corner_radius_bottom_right = 9
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hover"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.16471, 0.12941, 0.20000, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[sub_resource type="StyleBoxLine" id="StyleBoxLine_separator"]
+content_margin_left = 4.0
+content_margin_top = 0.0
+content_margin_right = 4.0
+content_margin_bottom = 0.0
+color = Color(0.14902, 0.11373, 0.18824, 1)
+thickness = 1
+
+[resource]
+PopupMenu/styles/panel = SubResource("StyleBoxFlat_panel")
+PopupMenu/styles/hover = SubResource("StyleBoxFlat_hover")
+PopupMenu/styles/separator = SubResource("StyleBoxLine_separator")
+PopupMenu/colors/font_color = Color(0.91373, 0.89412, 0.93333, 1)
+PopupMenu/colors/font_hover_color = Color(0.96863, 0.94902, 0.98824, 1)
+PopupMenu/colors/font_accelerator_color = Color(0.74510, 0.70196, 0.77647, 1)
+PopupMenu/colors/font_disabled_color = Color(0.62745, 0.58039, 0.67843, 1)
+PopupMenu/icons/checked = ExtResource("1_checked")
+PopupMenu/icons/unchecked = ExtResource("2_unchecked")

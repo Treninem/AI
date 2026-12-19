@@ -1,0 +1,945 @@
+extends RefCounted
+
+const WORDMARK: Texture2D = preload("res://assets/ui/trenvoq_desktop_wordmark.png")
+const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
+const SURFACE := &"ChatSurface"
+
+const KIT_UPDATE: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_update.png")
+const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.svg")
+const KIT_LIVE_VOICE: Texture2D = preload("res://assets/ui/trenvoq_kit/voice_assistant.png")
+const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
+const COMPOSER_SINGLE_LINE := 30
+const COMPOSER_MAX_EXTRA_LINES := 5
+const COMPOSER_HINTS := [
+	"Спроси что угодно",
+	"Попроси помочь с текстом",
+	"Разбери сложный вопрос",
+	"Придумай что-нибудь новое",
+]
+const COMPOSER_HINT_SECONDS := 5.0
+const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_chevron_down.svg")
+const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
+const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_clean.svg")
+const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
+const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
+
+const MIN_DESKTOP_WINDOW := Vector2i(420, 340)
+const AUTO_COLLAPSE_WIDTH := 860.0
+const SIDEBAR_PREFERENCE := &"trenvoq_sidebar_expanded"
+const SIDEBAR_PEEK := &"trenvoq_sidebar_peek"
+const SIDEBAR_RAIL_WIDTH := 36
+const SIDEBAR_COLLAPSED_LANE_WIDTH := 42
+const SIDEBAR_HEADER_GAP := 4
+const SIDEBAR_COLLAPSE_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_collapse.svg")
+const SIDEBAR_EXPAND_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_expand.svg")
+const SIDEBAR_SEARCH_ICON: Texture2D = preload("res://assets/ui/icon_search.svg")
+const SIDEBAR_HISTORY_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_history.svg")
+
+static func install(main: Control) -> HBoxContainer:
+	var body := main.find_child("RootLayout", false, false) as HBoxContainer
+	if body == null:
+		return null
+	_configure_desktop_window(main)
+	var shell := PanelContainer.new()
+	shell.name = "TrenvoqDesktopFrame"
+	shell.set_theme(THEME)
+	var border := StyleBoxFlat.new()
+	border.draw_center = false
+	border.border_color = Color("#8024e3")
+	border.set_border_width_all(1)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		border.set_content_margin(side, 3)
+	border.set_corner_radius_all(20)
+	shell.add_theme_stylebox_override(&"panel", border)
+	main.add_child(shell)
+	shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var inset := MarginContainer.new()
+	for edge in ["left", "right", "top", "bottom"]:
+		inset.add_theme_constant_override("margin_" + edge, 3)
+	shell.add_child(inset)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override(&"separation", 0)
+	inset.add_child(stack)
+	var bar := PanelContainer.new()
+	bar.name = "TrenvoqTitleBar"
+	bar.custom_minimum_size.y = 42
+	# The inner fill must follow the outer frame's radius minus the six-pixel inset.
+	var title_surface := THEME.get_stylebox(&"header", SURFACE).duplicate() as StyleBoxFlat
+	title_surface.corner_radius_top_left = 14
+	title_surface.corner_radius_top_right = 14
+	title_surface.anti_aliasing = true
+	bar.add_theme_stylebox_override(&"panel", title_surface)
+	stack.add_child(bar)
+	var bar_margin := MarginContainer.new()
+	bar_margin.add_theme_constant_override(&"margin_left", 16)
+	bar_margin.add_theme_constant_override(&"margin_right", 16)
+	bar.add_child(bar_margin)
+	var row := HBoxContainer.new()
+	row.name = "TrenvoqTitleRow"
+	row.add_theme_constant_override(&"separation", 12)
+	bar_margin.add_child(row)
+
+	var wordmark := TextureRect.new()
+	wordmark.name = "TrenvoqWordmark"
+	var framed := AtlasTexture.new()
+	framed.atlas = WORDMARK
+	# Keep the original file; fit the visible wordmark, not its transparent margins.
+	framed.region = Rect2(56, 138, 1936, 412)
+	wordmark.texture = framed
+	wordmark.custom_minimum_size = Vector2(188, 40)
+	wordmark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	wordmark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	wordmark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	wordmark.tooltip_text = "TRENVOQ AI"
+	wordmark.accessibility_name = "TRENVOQ AI"
+	row.add_child(wordmark)
+
+	body.reparent(stack, false)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var old_brand := main.find_child("BrandRow", true, false) as Control
+	if old_brand != null:
+		old_brand.hide()
+	var old_header := main.find_child("HeaderPanel", true, false) as Control
+	if old_header != null:
+		old_header.hide()
+	var status := main.find_child("MainStatus", true, false) as Label
+	if status != null:
+		status.reparent(row, false)
+		status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		status.add_theme_font_size_override(&"font_size", 11)
+	var sidebar := main.find_child("SidebarContent", true, false) as VBoxContainer
+	if sidebar != null:
+		sidebar.add_theme_constant_override(&"separation", 7)
+		_add_account_entry(main, sidebar)
+	var new_chat := main.find_child("NewChatButton", true, false) as Button
+	if new_chat != null:
+		new_chat.custom_minimum_size.y = 37
+		new_chat.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		new_chat.clip_text = false
+		style_compact_label(new_chat)
+		new_chat.icon = KIT_PLUS
+		new_chat.add_theme_constant_override(&"icon_max_width", 25)
+		new_chat.text = "Новый чат"
+		new_chat.accessibility_name = "Новый чат"
+		new_chat.add_theme_font_size_override(&"font_size", 14)
+	var search := main.find_child("ChatSearch", true, false) as LineEdit
+	if search != null:
+		_fit_sidebar_search(search)
+	var history_heading := main.find_child("HistoryHeading", true, false) as Label
+	if history_heading != null:
+		history_heading.hide()
+	var history := main.find_child("ChatList", true, false) as VBoxContainer
+	if history != null:
+		history.add_theme_constant_override(&"separation", 3)
+	var messages := main.find_child("MessageList", true, false) as VBoxContainer
+	if messages != null:
+		messages.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		messages.alignment = BoxContainer.ALIGNMENT_END
+		messages.add_theme_constant_override(&"separation", 10)
+
+	_install_sidebar_toggle(main, body)
+	_fit_composer(main)
+	fit(main, main.get_viewport_rect().size)
+	return row
+
+static func _configure_desktop_window(main: Control) -> void:
+	var window := main.get_window()
+	if window != main.get_tree().root:
+		return
+	window.borderless = false
+	window.unresizable = false
+	window.wrap_controls = false
+	window.min_size = MIN_DESKTOP_WINDOW
+	# A fixed logical canvas scales the entire interface down rather than
+	# reflowing it. Use the actual window extent, keeping menu zoom separate.
+	if DisplayServer.get_name() != "headless":
+		window.content_scale_size = Vector2i.ZERO
+
+
+static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
+	var sidebar := body.get_node_or_null("Sidebar") as Control
+	if sidebar == null:
+		return
+	var index := sidebar.get_index()
+	var lane := Control.new()
+	lane.name = "TrenvoqSidebarLane"
+	lane.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(lane)
+	body.move_child(lane, index)
+	sidebar.reparent(lane, false)
+	sidebar.custom_minimum_size.x = 0
+	sidebar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sidebar.offset_top = SIDEBAR_HEADER_GAP
+	var margin := sidebar.get_node_or_null("SidebarMargin") as MarginContainer
+	if margin != null:
+		margin.add_theme_constant_override(&"margin_top", 32)
+	var rail := _install_sidebar_rail(main, lane, sidebar)
+	# This stays outside both states; the compact icon lines up with its rail.
+	var toggle := Button.new()
+	toggle.name = "DesktopSidebarToggle"
+	toggle.focus_mode = Control.FOCUS_ALL
+	apply_frameless_icon(toggle, SIDEBAR_COLLAPSE_ICON, Vector2(36, 24))
+	toggle.position = Vector2(5, 12)
+	toggle.size = Vector2(36, 24)
+	lane.add_child(toggle)
+	toggle.pressed.connect(func(): toggle_sidebar(main, sidebar))
+	var update := func():
+		rail.visible = not sidebar.visible
+		toggle.position.x = 5.0 if sidebar.visible else (SIDEBAR_RAIL_WIDTH - toggle.size.x) * 0.5
+		toggle.icon = SIDEBAR_COLLAPSE_ICON if sidebar.visible else SIDEBAR_EXPAND_ICON
+		toggle.tooltip_text = "Свернуть боковую панель" if sidebar.visible else "Развернуть боковую панель"
+		toggle.accessibility_name = toggle.tooltip_text
+	sidebar.visibility_changed.connect(update)
+	update.call()
+
+
+static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control) -> PanelContainer:
+	var rail := PanelContainer.new()
+	rail.name = "TrenvoqSidebarIconRail"
+	lane.add_child(rail)
+	rail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rail.offset_top = SIDEBAR_HEADER_GAP
+	rail.offset_right = SIDEBAR_RAIL_WIDTH - SIDEBAR_COLLAPSED_LANE_WIDTH
+	var surface := StyleBoxFlat.new()
+	surface.bg_color = Color("#070415")
+	surface.border_color = Color("#7940ac")
+	surface.set_border_width_all(1)
+	surface.set_corner_radius_all(13)
+	surface.content_margin_left = 2
+	surface.content_margin_right = 2
+	surface.content_margin_top = 34
+	surface.content_margin_bottom = 15
+	rail.add_theme_stylebox_override(&"panel", surface)
+	var tools := VBoxContainer.new()
+	tools.add_theme_constant_override(&"separation", 6)
+	rail.add_child(tools)
+	# The supplied plus is offset inside its bitmap. Balance the transparent
+	# padding in this rail only so its painted centre matches the other glyphs.
+	var centered_plus := AtlasTexture.new()
+	centered_plus.atlas = KIT_PLUS
+	centered_plus.region = Rect2(Vector2.ZERO, KIT_PLUS.get_size())
+	centered_plus.margin = Rect2(0, 0, 12, 0)
+	var new_chat := _rail_button(tools, "SidebarIconNewChat", "Новый чат", centered_plus)
+	var search := _rail_button(tools, "SidebarIconSearch", "Поиск по чатам", SIDEBAR_SEARCH_ICON)
+	var history := _rail_button(tools, "SidebarIconHistory", "История чатов", SIDEBAR_HISTORY_ICON)
+	var spacer := Control.new()
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tools.add_child(spacer)
+	var profile := _rail_button(tools, "SidebarIconProfile", "Меню аккаунта", KIT_PROFILE)
+	var updater := _sidebar_updater(main)
+	if updater != null:
+		var update := _make_update_button(main, updater, "DesktopRailUpdateButton", Vector2(32, 34))
+		tools.add_child(update)
+		tools.move_child(update, profile.get_index())
+
+	_bind_rail_button(new_chat, main.find_child("NewChatButton", true, false) as Button)
+	var account_menu := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	if account_menu != null:
+		profile.pressed.connect(func():
+			var popup := account_menu.get_popup()
+			popup.popup()
+			_place_popup_above.call_deferred(popup, profile, true)
+		)
+	search.pressed.connect(func():
+		if not sidebar.visible:
+			toggle_sidebar(main, sidebar)
+		var search_field := main.find_child("ChatSearch", true, false) as LineEdit
+		if search_field != null:
+			search_field.call_deferred("grab_focus")
+	)
+	history.pressed.connect(func():
+		if not sidebar.visible:
+			toggle_sidebar(main, sidebar)
+		var first := main.find_child("ChatSelectButton", true, false) as Button
+		if first == null or not first.is_visible_in_tree():
+			first = main.find_child("NewChatButton", true, false) as Button
+		if first != null:
+			first.call_deferred("grab_focus")
+	)
+	return rail
+
+
+static func _rail_button(parent: VBoxContainer, stable_name: String, description: String, icon: Texture2D) -> Button:
+	var button := Button.new()
+	button.name = stable_name
+	button.tooltip_text = description
+	button.accessibility_name = description
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	apply_frameless_icon(button, icon, Vector2(32, 34))
+	button.add_theme_constant_override(&"icon_max_width", 32)
+	parent.add_child(button)
+	return button
+
+
+static func _bind_rail_button(shortcut: Button, actual: Button) -> void:
+	if actual == null:
+		shortcut.disabled = true
+		return
+	shortcut.pressed.connect(func():
+		if not actual.disabled:
+			actual.pressed.emit()
+	)
+
+
+static func _is_narrow(main: Control) -> bool:
+	return main.get_viewport_rect().size.x < AUTO_COLLAPSE_WIDTH
+
+
+static func toggle_sidebar(main: Control, sidebar: Control) -> void:
+	if _is_narrow(main):
+		# Narrow users may open an overlay temporarily for search/history.
+		# This must not overwrite their wide-layout preference.
+		main.set_meta(SIDEBAR_PEEK, not sidebar.visible)
+	else:
+		main.set_meta(SIDEBAR_PREFERENCE, not sidebar.visible)
+	fit(main, main.get_viewport_rect().size)
+	main.call_deferred("_on_viewport_resized")
+
+
+static func _occupied_sidebar_width(main: Control, viewport_width: float) -> int:
+	var sidebar := main.find_child("Sidebar", true, false) as Control
+	if sidebar != null and sidebar.visible and viewport_width >= AUTO_COLLAPSE_WIDTH:
+		return _sidebar_width(viewport_width)
+	return SIDEBAR_COLLAPSED_LANE_WIDTH if main.find_child("TrenvoqSidebarLane", true, false) != null else 0
+
+
+static func _fit_sidebar_visibility(main: Control, viewport: Vector2) -> void:
+	var sidebar := main.find_child("Sidebar", true, false) as Control
+	if sidebar == null:
+		return
+	var narrow := viewport.x < AUTO_COLLAPSE_WIDTH
+	if not narrow:
+		main.set_meta(SIDEBAR_PEEK, false)
+	sidebar.visible = bool(main.get_meta(SIDEBAR_PEEK, false)) if narrow else bool(main.get_meta(SIDEBAR_PREFERENCE, true))
+	# Keep the rest of the window in its compact layout when history is opened.
+	sidebar.offset_right = 244 - SIDEBAR_COLLAPSED_LANE_WIDTH if narrow and sidebar.visible else 0
+	sidebar.z_index = 2 if narrow and sidebar.visible else 0
+	var toggle := main.find_child("DesktopSidebarToggle", true, false) as Control
+	if toggle != null:
+		toggle.z_index = 3 if narrow and sidebar.visible else 1
+
+
+static func _fit_sidebar_search(search: LineEdit) -> void:
+	var inner := search.get_parent() as HBoxContainer
+	if inner == null:
+		return
+	var sidebar := inner.get_parent()
+	var position := inner.get_index()
+	var shell := PanelContainer.new()
+	shell.name = "TrenvoqSidebarSearch"
+	var frame := (THEME.get_stylebox(&"input", SURFACE) as StyleBoxFlat).duplicate() as StyleBoxFlat
+	frame.set_corner_radius_all(11)
+	frame.set_border_width_all(0)
+	frame.set_content_margin(SIDE_LEFT, 8)
+	frame.set_content_margin(SIDE_RIGHT, 7)
+	frame.set_content_margin(SIDE_TOP, 1)
+	frame.set_content_margin(SIDE_BOTTOM, 1)
+	shell.add_theme_stylebox_override(&"panel", frame)
+	sidebar.add_child(shell)
+	sidebar.move_child(shell, position)
+	inner.reparent(shell, false)
+	inner.add_theme_constant_override(&"separation", 6)
+	var glyph := inner.get_child(0) as Control
+	if glyph != null:
+		glyph.custom_minimum_size = Vector2(18, 18)
+		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	search.add_theme_font_size_override(&"font_size", 13)
+	var font := search.get_theme_font(&"font")
+	search.custom_minimum_size = Vector2(ceilf(font.get_string_size(search.placeholder_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x) + 9.0, 34)
+	for state in [&"normal", &"focus", &"read_only"]:
+		search.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	search.focus_entered.connect(func(): inner.modulate = Color("#eed9ff"))
+	search.focus_exited.connect(func(): inner.modulate = Color.WHITE)
+
+static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
+	var settings := main.get_node_or_null("SettingsOverlay")
+	var api := main.get_node_or_null("ApiSettings")
+	var gear := sidebar.get_node_or_null("SettingsButton") as Button
+	if settings == null or gear == null:
+		return
+	var account := Button.new()
+	account.name = "DesktopAccountButton"
+	account.text = "Аккаунт"
+	account.icon = KIT_PROFILE
+	account.add_theme_constant_override(&"icon_max_width", 25)
+	account.accessibility_name = "Меню аккаунта"
+	account.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	account.clip_text = true
+	account.custom_minimum_size.y = 34
+	account.add_theme_font_size_override(&"font_size", 14)
+	var account_row := HBoxContainer.new()
+	account_row.name = "DesktopAccountRow"
+	account_row.add_theme_constant_override(&"separation", 4)
+	var account_shell := PanelContainer.new()
+	account_shell.name = "TrenvoqSidebarAccount"
+	var frame := (THEME.get_stylebox(&"input", SURFACE) as StyleBoxFlat).duplicate() as StyleBoxFlat
+	frame.set_corner_radius_all(11)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		frame.set_content_margin(side, 1)
+	account_shell.add_theme_stylebox_override(&"panel", frame)
+	var footer := HBoxContainer.new()
+	footer.name = "TrenvoqSidebarFooter"
+	footer.add_theme_constant_override(&"separation", 4)
+	sidebar.add_child(footer)
+	sidebar.move_child(footer, gear.get_index())
+	gear.hide()
+	account_shell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(account_shell)
+	account_shell.add_child(account_row)
+	account.flat = true
+	account_row.add_child(account)
+	account.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	style_compact_label(account)
+	account.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var account_menu := MenuButton.new()
+	account_menu.name = "DesktopAccountMenu"
+	account_menu.accessibility_name = "Меню профиля"
+	account_menu.tooltip_text = "Меню профиля"
+	apply_frameless_icon(account_menu, KIT_DROPDOWN, Vector2(30, 36))
+	account_row.add_child(account_menu)
+	var popup := account_menu.get_popup()
+	popup.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
+	popup.add_separator(account.text)
+	popup.add_item("Профиль и память", 1)
+	popup.add_icon_item(KIT_GEAR, "Настройки", 2)
+	popup.set_item_icon_max_width(popup.get_item_index(2), 20)
+	account.pressed.connect(account_menu.show_popup)
+	popup.visibility_changed.connect(func():
+		if popup.visible:
+			_place_popup_above.call_deferred(popup, account_shell, true)
+	)
+	account_menu.get_popup().id_pressed.connect(func(id: int):
+		if id == 1:
+			settings.call("show_settings", "account")
+		elif id == 2:
+			settings.call("show_settings", "general")
+	)
+
+	if api != null and api.has_method("personal_state") and api.has_signal("personal_session_changed"):
+		var update := func(state: Dictionary):
+			var profile: Dictionary = state.get("account", {})
+			var display_name := str(profile.get("display_name", "")).strip_edges()
+			account.text = ("Аккаунт" if display_name.is_empty() else display_name)
+			account.tooltip_text = account.text + " · Меню аккаунта"
+			popup.set_item_text(0, account.text)
+		update.call(api.call("personal_state"))
+		api.connect("personal_session_changed", update)
+	var updater := _sidebar_updater(main)
+	var update_slot := Control.new()
+	update_slot.name = "TrenvoqSidebarUpdateSlot"
+	update_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	update_slot.custom_minimum_size = Vector2(40, 38)
+	footer.add_child(update_slot)
+	if updater != null:
+		var update_button := _make_update_button(main, updater, "DesktopSidebarUpdateButton", Vector2(36, 36))
+		update_slot.add_child(update_button)
+		update_button.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 1)
+
+
+static func _sidebar_updater(main: Control) -> Node:
+	if OS.get_name() != "Windows" and not bool(ProjectSettings.get_setting("aurorafox/testing/desktop_preview", false)):
+		return null
+	return main.get_node_or_null("/root/AuroraUpdate")
+
+
+static func _make_update_button(main: Control, updater: Node, stable_name: String, footprint: Vector2) -> Button:
+	var button := Button.new()
+	button.name = stable_name
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	apply_frameless_icon(button, KIT_UPDATE, footprint, true)
+	button.add_theme_constant_override(&"icon_max_width", 32)
+	var refresh := func():
+		button.visible = bool(updater.call("has_sidebar_update_offer"))
+		button.disabled = bool(updater.call("is_sidebar_update_busy"))
+		if button.disabled:
+			button.tooltip_text = "Загружаю и устанавливаю обновление"
+		else:
+			var info: Dictionary = updater.get("latest_info")
+			button.tooltip_text = "Установить обновление %s и перезапустить" % str(info.get("version", ""))
+		button.accessibility_name = button.tooltip_text
+	var refresh_busy := func(busy: bool):
+		refresh.call()
+		if busy:
+			main.call("_set_status", "Загружаю и проверяю обновление…")
+	button.pressed.connect(func():
+		var result: Dictionary = await updater.call("install_sidebar_update")
+		if is_instance_valid(main) and not bool(result.get("ok", false)):
+			main.call("_set_status", "Обновление не установлено: " + str(result.get("error", "")), false, true)
+	)
+	refresh.call()
+	# The desktop installs its containers by reparenting the sidebar. Wait
+	# until that is done before subscribing to the long-lived autoload.
+	var subscribe := func():
+		if not is_instance_valid(button) or not button.is_inside_tree() or not is_instance_valid(updater):
+			return
+		updater.connect("update_offer_changed", refresh)
+		updater.connect("sidebar_update_busy_changed", refresh_busy)
+		button.tree_exiting.connect(func():
+			if is_instance_valid(updater):
+				updater.disconnect("update_offer_changed", refresh)
+				updater.disconnect("sidebar_update_busy_changed", refresh_busy)
+		, CONNECT_ONE_SHOT)
+		refresh.call()
+	subscribe.call_deferred()
+	return button
+
+
+static func put_status_last(row: HBoxContainer) -> void:
+	var status := row.get_node_or_null("MainStatus")
+	if status != null:
+		row.move_child(status, row.get_child_count() - 1)
+
+static func fit(main: Control, viewport: Vector2) -> void:
+	_fit_sidebar_visibility(main, viewport)
+	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
+	var side_width := _occupied_sidebar_width(main, viewport.x)
+	var compact := lane != null and side_width == SIDEBAR_COLLAPSED_LANE_WIDTH
+	if lane != null:
+		lane.custom_minimum_size.x = side_width
+	fit_composer_margins(main, viewport)
+	var left_actions := main.find_child("TrenvoqComposerLeftActions", true, false) as HBoxContainer
+	if left_actions != null:
+		left_actions.add_theme_constant_override(&"separation", 0 if compact else 2)
+	var right_actions := main.find_child("TrenvoqComposerRightActions", true, false) as HBoxContainer
+	if right_actions != null:
+		right_actions.add_theme_constant_override(&"separation", 1)
+	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
+	if messages != null:
+		var pad := _conversation_column_pad(viewport.x, side_width)
+		var insets := Vector2i(pad, pad)
+		messages.add_theme_constant_override(&"margin_left", insets.x)
+		messages.add_theme_constant_override(&"margin_right", insets.y)
+		messages.add_theme_constant_override(&"margin_top", 8)
+		messages.add_theme_constant_override(&"margin_bottom", 15)
+	var welcome := main.find_child("WelcomeState", true, false) as Control
+	if welcome != null:
+		welcome.custom_minimum_size.y = minf(viewport.y * 0.46, 540.0)
+	var subtitle := main.find_child("WelcomeSubtitle", true, false) as Label
+	if subtitle != null:
+		subtitle.custom_minimum_size.x = welcome_subtitle_width(main, viewport)
+	var bar := main.find_child("TrenvoqTitleBar", true, false) as PanelContainer
+	if bar != null:
+		bar.custom_minimum_size.y = clampi(roundi(viewport.y * 0.0531), 42, 52)
+	var tiny := viewport.x < 600.0
+	var wordmark := main.find_child("TrenvoqWordmark", true, false) as TextureRect
+	if wordmark != null:
+		wordmark.custom_minimum_size.x = 76 if tiny else 188
+	var title_row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
+	if title_row != null:
+		title_row.add_theme_constant_override(&"separation", 3 if tiny else 12)
+		var status := title_row.get_node_or_null("MainStatus") as Label
+		if status != null:
+			status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			status.visible = not tiny
+
+static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
+	var side_width := _occupied_sidebar_width(main, viewport.x)
+	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer
+	if composer != null:
+		var main_width := viewport.x - 12.0 - side_width
+		var welcome := composer.get_parent().name == &"WelcomeState"
+		var pad := _conversation_column_pad(viewport.x, side_width)
+		if welcome:
+			pad = maxi(pad, roundi((main_width - 640.0) * 0.5))
+		else:
+			# The composer dock already insets the field 10 px on each side.
+			pad = maxi(0, pad - 10)
+		composer.add_theme_constant_override(&"margin_left", pad)
+		composer.add_theme_constant_override(&"margin_right", pad)
+		var work_folder := composer.find_child("WorkFolderOffset", true, false) as MarginContainer
+		var docked_work_folder := not welcome and work_folder != null and work_folder.visible
+		# Transfer the bottom spacing, without growing the dock or moving the transcript.
+		composer.add_theme_constant_override(&"margin_bottom", 12 if welcome else (0 if docked_work_folder else 7))
+		composer.add_theme_constant_override(&"margin_top", 13 if docked_work_folder else 6)
+		var composer_surface := composer.get_node_or_null("ComposerPanel") as PanelContainer
+		var inner := composer_surface.get_child(0) as MarginContainer if composer_surface != null and composer_surface.get_child_count() > 0 else null
+		if inner != null:
+			inner.add_theme_constant_override(&"margin_top", 16 if docked_work_folder else 8)
+			inner.add_theme_constant_override(&"margin_bottom", 0 if docked_work_folder else 8)
+		if work_folder != null:
+			work_folder.add_theme_constant_override(&"margin_top", -5 if docked_work_folder else -3)
+			work_folder.add_theme_constant_override(&"margin_bottom", 2 if docked_work_folder else 0)
+
+static func welcome_subtitle_width(main: Control, viewport: Vector2) -> float:
+	var room := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x) - 60.0
+	return maxf(0.0, minf(room, minf(560.0, viewport.x * 0.58)))
+
+
+static func _sidebar_width(viewport_width: float) -> int:
+	return clampi(roundi(viewport_width * 0.188) - 5, 176, 316)
+
+# Match the 736 px reference column on wide screens without starving compact windows.
+const CHAT_COLUMN_WIDTH := 736.0
+
+static func _conversation_column_pad(viewport_width: float, side_width: int) -> int:
+	var available := viewport_width - 12.0 - side_width
+	return maxi(8 if viewport_width < 600.0 else 12, roundi((available - CHAT_COLUMN_WIDTH) * 0.5))
+
+static func message_bubble_budget(main: Control, viewport: Vector2) -> float:
+	var side_width := _occupied_sidebar_width(main, viewport.x)
+	return viewport.x - 12.0 - side_width - 2.0 * _conversation_column_pad(viewport.x, side_width)
+
+static func message_card_room(main: Control, viewport: Vector2, card: PanelContainer) -> float:
+	var available := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x)
+	var scroll := main.get("message_scroll") as ScrollContainer
+	var margin := scroll.get_parent() as MarginContainer if scroll != null else null
+	if margin != null:
+		available -= margin.get_theme_constant("margin_left") + margin.get_theme_constant("margin_right")
+	if scroll != null:
+		available -= scroll.get_v_scroll_bar().get_combined_minimum_size().x + maxf(0, scroll.get_theme_constant("scrollbar_h_separation"))
+	var row := card.get_parent() as HBoxContainer
+	if row != null:
+		for sibling in row.get_children():
+			if sibling != card and sibling is Control and sibling.visible and not sibling.is_queued_for_deletion():
+				available -= sibling.get_combined_minimum_size().x + row.get_theme_constant("separation")
+	return maxf(0.0, floorf(available))
+
+static func apply_kit_button(button: Button, icon: Texture2D, min_size: Vector2, primary := false) -> void:
+	button.icon = icon
+	button.expand_icon = true
+	button.add_theme_constant_override(&"icon_max_width", int(min_size.x))
+	button.custom_minimum_size = min_size
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
+		var shape := StyleBoxFlat.new()
+		shape.draw_center = false
+		shape.set_corner_radius_all(11)
+		var accent: bool = state in [&"hover", &"pressed", &"focus"]
+		shape.set_border_width_all(1 if accent else 0)
+		shape.border_color = Color("#d29eff") if primary or state == &"focus" else Color("#7940ac")
+		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			shape.set_content_margin(side, 1)
+		button.add_theme_stylebox_override(state, shape)
+
+static func apply_frameless_icon(button: Button, icon: Texture2D, min_size: Vector2, accented := false) -> void:
+	apply_kit_button(button, icon, min_size)
+	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
+		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	button.add_theme_color_override(&"icon_normal_color", Color("#e6bcff") if accented else Color.WHITE)
+	button.add_theme_color_override(&"icon_hover_color", Color("#e2c8ff"))
+	button.add_theme_color_override(&"icon_focus_color", Color("#ba72ff"))
+	button.add_theme_color_override(&"icon_pressed_color", Color("#d797ff"))
+
+
+static func style_compact_label(button: Button, selected := false) -> void:
+	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
+		var shape := StyleBoxFlat.new()
+		shape.set_corner_radius_all(9)
+		shape.set_content_margin(SIDE_LEFT, 9.0)
+		shape.set_content_margin(SIDE_RIGHT, 9.0)
+		if state in [&"hover", &"focus", &"pressed"] or (selected and state == &"normal"):
+			shape.bg_color = Color("#211031")
+		else:
+			shape.draw_center = false
+		button.add_theme_stylebox_override(state, shape)
+
+
+static func add_day_separator(list: VBoxContainer, message: Dictionary) -> void:
+	var date := str(message.get("time", "")).left(10)
+	var parts := date.split("-")
+	if parts.size() != 3 or parts[0].length() != 4 or parts[1].length() != 2 or parts[2].length() != 2:
+		return
+	if not parts[0].is_valid_int() or not parts[1].is_valid_int() or not parts[2].is_valid_int():
+		return
+	if int(parts[1]) not in range(1, 13) or int(parts[2]) not in range(1, 32):
+		return
+	for i in range(list.get_child_count() - 1, -1, -1):
+		var prior := list.get_child(i)
+		if not prior.is_queued_for_deletion() and prior.has_meta(&"trenvoq_message_day"):
+			if prior.get_meta(&"trenvoq_message_day") == date:
+				return
+			break
+
+	var today := Time.get_date_string_from_system()
+	var yesterday := Time.get_date_string_from_unix_time(Time.get_unix_time_from_datetime_string(today + "T00:00:00") - 86400)
+	var caption := "%s.%s.%s" % [parts[2], parts[1], parts[0].right(2)]
+	if date == today:
+		caption = "Сегодня"
+	elif date == yesterday:
+		caption = "Вчера"
+	var line := HBoxContainer.new()
+	line.name = "TrenvoqDaySeparator"
+	line.custom_minimum_size.y = 36
+	line.set_meta(&"trenvoq_message_day", date)
+	line.add_theme_constant_override(&"separation", 8)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	list.add_child(line)
+	_add_date_wing(line, Rect2(0, 0, 252, 48))
+	var pill := PanelContainer.new()
+	pill.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var surface := StyleBoxFlat.new()
+	surface.bg_color = Color("#110923")
+	surface.border_color = Color("#642792")
+	surface.set_border_width_all(1)
+	surface.set_corner_radius_all(11)
+	pill.add_theme_stylebox_override(&"panel", surface)
+	line.add_child(pill)
+	var label := Label.new()
+	label.name = "TrenvoqDayLabel"
+	label.text = caption
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.custom_minimum_size = Vector2(85, 26)
+	label.add_theme_font_size_override(&"font_size", 12)
+	label.add_theme_color_override(&"font_color", Color("#e6d4fb"))
+	pill.add_child(label)
+	_add_date_wing(line, Rect2(388, 0, 252, 48))
+
+static func _add_date_wing(row: HBoxContainer, region: Rect2) -> void:
+	var atlas := AtlasTexture.new()
+	atlas.atlas = DATE_DIVIDER
+	atlas.region = region
+	var wing := TextureRect.new()
+	wing.texture = atlas
+	wing.self_modulate.a = 0.42
+	wing.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	wing.stretch_mode = TextureRect.STRETCH_SCALE
+	wing.custom_minimum_size.y = 26
+	wing.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	wing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wing.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(wing)
+
+static func _fit_composer(main: Control) -> void:
+	var composer := main.find_child("ComposerPanel", true, false) as PanelContainer
+	var row := main.find_child("InputRow", true, false) as HBoxContainer
+	var entry := main.find_child("MessageInput", true, false) as TextEdit
+	var attach := main.find_child("AttachButton", true, false) as Button
+	var send := main.find_child("SendButton", true, false) as Button
+	var dock := main.find_child("VoiceDock", true, false) as Control
+	if composer == null or row == null or entry == null or attach == null or send == null or dock == null:
+		return
+	composer.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
+	entry.placeholder_text = ""
+	entry.accessibility_name = "Текст сообщения"
+	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
+	entry.add_theme_font_size_override(&"font_size", 13)
+	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(34, 30))
+	attach.add_theme_constant_override(&"icon_max_width", 32)
+	apply_frameless_icon(send, KIT_SEND, Vector2(32, 30), true)
+	var send_glyph := AtlasTexture.new()
+	send_glyph.atlas = KIT_SEND
+	send_glyph.region = Rect2(13, 13, 38, 38)
+	send.icon = send_glyph
+	send.add_theme_constant_override(&"icon_max_width", 28)
+	send.size_flags_vertical = Control.SIZE_SHRINK_END
+	row.add_theme_constant_override(&"separation", 7)
+	var field_frame := PanelContainer.new()
+	field_frame.name = "TrenvoqComposerField"
+	field_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field_frame.size_flags_vertical = Control.SIZE_SHRINK_END
+	field_frame.add_theme_stylebox_override(&"panel", _composer_surface())
+	row.add_child(field_frame)
+	var content := HBoxContainer.new()
+	content.add_theme_constant_override(&"separation", 6)
+	field_frame.add_child(content)
+	var left_actions := HBoxContainer.new()
+	left_actions.name = "TrenvoqComposerLeftActions"
+	left_actions.add_theme_constant_override(&"separation", 2)
+	left_actions.size_flags_vertical = Control.SIZE_SHRINK_END
+	content.add_child(left_actions)
+	attach.reparent(left_actions, false)
+	attach.hide() # Desktop uses the same file picker from the + menu.
+	entry.reparent(content, false)
+	var right_actions := HBoxContainer.new()
+	right_actions.name = "TrenvoqComposerRightActions"
+	right_actions.size_flags_vertical = Control.SIZE_SHRINK_END
+	right_actions.add_theme_constant_override(&"separation", 1)
+	content.add_child(right_actions)
+	dock.reparent(right_actions, false)
+	_install_composer_action(main, right_actions, entry, send)
+	var text_inset := StyleBoxEmpty.new()
+	text_inset.content_margin_top = 3.0
+	entry.add_theme_stylebox_override(&"normal", text_inset)
+	entry.add_theme_stylebox_override(&"focus", text_inset)
+	entry.focus_entered.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface(true)))
+	entry.focus_exited.connect(func(): field_frame.add_theme_stylebox_override(&"panel", _composer_surface()))
+	var resize_input := func():
+		var visual_lines := 0
+		for i in range(entry.get_line_count()):
+			visual_lines += 1 + entry.get_line_wrap_count(i)
+		entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE + mini(COMPOSER_MAX_EXTRA_LINES, maxi(0, visual_lines - 1)) * maxi(15, entry.get_line_height())
+	entry.text_changed.connect(resize_input)
+	if entry.has_signal(&"text_set"):
+		entry.connect(&"text_set", resize_input)
+	entry.resized.connect(resize_input, CONNECT_DEFERRED)
+	attach.size_flags_vertical = Control.SIZE_SHRINK_END
+	dock.size_flags_vertical = Control.SIZE_SHRINK_END
+	var plus := MenuButton.new()
+	plus.name = "ComposerMore"
+	plus.icon = KIT_PLUS
+	plus.add_theme_constant_override(&"icon_max_width", 28)
+	plus.text = ""
+	plus.flat = true
+	plus.focus_mode = Control.FOCUS_ALL
+	plus.accessibility_name = "Вложения и инструменты"
+	plus.tooltip_text = "Вложения и инструменты"
+	plus.size_flags_vertical = Control.SIZE_SHRINK_END
+	apply_frameless_icon(plus, KIT_PLUS, Vector2(30, 30))
+	var popup := plus.get_popup()
+	popup.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
+	popup.add_icon_item(KIT_ATTACHMENT, "Прикрепить файл", 1)
+	popup.set_item_icon_max_width(popup.get_item_index(1), 20)
+	popup.add_item("Инструменты…", 3)
+	popup.visibility_changed.connect(func():
+		if popup.visible:
+			_place_composer_menu_above.call_deferred(plus)
+	)
+	popup.id_pressed.connect(func(id: int):
+		if id == 1:
+			attach.pressed.emit()
+		elif id == 3:
+			var settings := main.get_node_or_null("SettingsOverlay")
+			if settings != null:
+				settings.call("show_settings", "tools")
+	)
+	left_actions.add_child(plus)
+	_install_composer_hints(entry)
+	var hint := main.find_child("ComposerHint", true, false) as Label
+	if hint != null:
+		entry.tooltip_text = hint.text
+		hint.hide()
+
+
+static func _place_composer_menu_above(button: MenuButton) -> void:
+	if not is_instance_valid(button) or not button.is_inside_tree():
+		return
+	_place_popup_above(button.get_popup(), button)
+
+
+static func _place_popup_above(popup: PopupMenu, button: Control, align_left: bool = false) -> void:
+	if not is_instance_valid(popup) or not popup.visible or not is_instance_valid(button) or not button.is_visible_in_tree():
+		return
+	var target := popup.position
+	if popup.is_embedded():
+		if align_left:
+			target.x = roundi(button.get_global_rect().position.x)
+		var region := Rect2i(button.get_viewport().get_visible_rect())
+		target.x = clampi(target.x, region.position.x, maxi(region.position.x, region.end.x - popup.size.x))
+		target.y = maxi(region.position.y, roundi(button.get_global_rect().position.y) - popup.size.y - 5)
+	else:
+		var screen := DisplayServer.screen_get_usable_rect(popup.current_screen)
+		if align_left:
+			target.x = clampi(roundi(button.get_screen_transform().origin.x), screen.position.x, maxi(screen.position.x, screen.end.x - popup.size.x))
+		target.y = maxi(screen.position.y, roundi(button.get_screen_transform().origin.y) - popup.size.y - 5)
+	popup.position = target
+
+
+static func _install_composer_action(main: Control, actions: HBoxContainer, entry: TextEdit, send: Button) -> void:
+	var slot := Control.new()
+	slot.name = "TrenvoqComposerAction"
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.custom_minimum_size = send.custom_minimum_size
+	actions.add_child(slot)
+	send.reparent(slot, false)
+	send.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var voice := Button.new()
+	voice.name = "DesktopLiveVoiceButton"
+	voice.accessibility_name = "Голосовой чат"
+	voice.tooltip_text = "Начать голосовой чат"
+	apply_frameless_icon(voice, KIT_LIVE_VOICE, Vector2(32, 30))
+	slot.add_child(voice)
+	voice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var overlay := main.get_node_or_null("VoiceOverlay")
+	if overlay != null:
+		voice.pressed.connect(func(): overlay.call("toggle_live_voice"))
+	var stop := Button.new()
+	stop.name = "DesktopComposerStop"
+	stop.accessibility_name = "Остановить ответ"
+	stop.tooltip_text = "Остановить ответ"
+	apply_frameless_icon(stop, preload("res://assets/ui/trenvoq_kit/icon_composer_stop.png"), Vector2(32, 30))
+	stop.add_theme_constant_override(&"icon_max_width", 25)
+	slot.add_child(stop)
+	stop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stop.hide()
+	stop.pressed.connect(func(): main.call("cancel_composer_request"))
+	var refresh := func(): refresh_composer_action(main, entry, send, voice)
+	main.connect(&"composer_request_state", refresh)
+	entry.text_changed.connect(refresh)
+	entry.text_set.connect(refresh)
+	refresh.call()
+
+
+static func refresh_composer_action(main: Control, entry: TextEdit = null, send: Button = null, voice: Button = null) -> void:
+	if voice == null:
+		voice = main.find_child("DesktopLiveVoiceButton", true, false) as Button
+		if voice == null:
+			return
+		entry = main.find_child("MessageInput", true, false) as TextEdit
+		send = main.find_child("SendButton", true, false) as Button
+	var files: Array = main.get("pending_attachments")
+	var has_outgoing := not entry.text.is_empty() or not files.is_empty()
+	var stop := send.get_parent().get_node_or_null("DesktopComposerStop") as Button
+	var pending := bool(main.call("composer_stop_pending"))
+	var show_stop := stop != null and (pending or bool(main.call("can_cancel_composer_request")))
+	var next: Button = stop if show_stop else (send if has_outgoing else voice)
+	var held_focus := (voice.has_focus() or send.has_focus() or (stop != null and stop.has_focus())) and not next.has_focus()
+	if stop != null:
+		stop.disabled = pending
+		stop.tooltip_text = "Останавливаю…" if pending else "Остановить ответ"
+		stop.visible = next == stop
+	if has_outgoing and voice.visible:
+		var overlay := main.get_node_or_null("VoiceOverlay")
+		if overlay != null:
+			overlay.call("stop_live_voice")
+	send.visible = next == send
+	voice.visible = next == voice
+	if held_focus and not next.disabled:
+		next.grab_focus()
+
+
+static func _install_composer_hints(entry: TextEdit) -> void:
+	entry.add_theme_color_override(&"font_placeholder_color", Color(0.86, 0.80, 0.94, 0.57))
+	var timer := Timer.new()
+	timer.name = "TrenvoqComposerHintTimer"
+	timer.wait_time = COMPOSER_HINT_SECONDS
+	timer.process_mode = Node.PROCESS_MODE_PAUSABLE
+	entry.add_child(timer)
+	timer.set_meta(&"hint_index", 0)
+	var refresh := func():
+		if not entry.text.is_empty() or not entry.is_visible_in_tree() or not entry.editable:
+			entry.placeholder_text = ""
+			timer.stop()
+			return
+		if entry.size.x > 0.0 and entry.size.x < 200.0:
+			# Keep the hint on one line rather than drawing a second line's
+			# scrollbar in the minimum-size composer.
+			entry.placeholder_text = "Сообщение…"
+			timer.stop()
+			return
+		entry.placeholder_text = COMPOSER_HINTS[int(timer.get_meta(&"hint_index"))]
+		if timer.is_stopped():
+			timer.start()
+	timer.timeout.connect(func():
+		if entry.text.is_empty() and entry.is_visible_in_tree() and entry.editable:
+			timer.set_meta(&"hint_index", (int(timer.get_meta(&"hint_index")) + 1) % COMPOSER_HINTS.size())
+		refresh.call()
+	)
+	entry.text_changed.connect(refresh)
+	entry.text_set.connect(refresh)
+	entry.visibility_changed.connect(refresh)
+	entry.resized.connect(refresh, CONNECT_DEFERRED)
+	refresh.call()
+
+
+static func _composer_surface(focused := false) -> StyleBoxFlat:
+	# The owner sprite is retained as a reference. A painted border avoids
+	# compressing its glow into a sliver at the new one-line height.
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color("#130824")
+	box.border_color = Color("#b958fa") if focused else Color("#7940ac")
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(15)
+	box.shadow_color = Color(0.52, 0.12, 0.98, 0.30 if focused else 0.17)
+	box.shadow_size = 5
+	box.content_margin_left = 4.0
+	box.content_margin_right = 14.0
+	box.content_margin_top = 1.0
+	box.content_margin_bottom = 1.0
+	return box

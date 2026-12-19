@@ -3,6 +3,8 @@ extends Node
 
 signal update_check_started
 signal update_available(info: Dictionary)
+signal update_offer_changed
+signal sidebar_update_busy_changed(busy: bool)
 signal no_update(version: String)
 signal download_started(info: Dictionary)
 signal update_ready(info: Dictionary, package_path: String)
@@ -25,6 +27,17 @@ const PART_RETRY_MAX_SECONDS := 60.0
 const PART_TIMEOUT_MIN_SECONDS := 120.0
 const PART_TIMEOUT_MAX_SECONDS := 900.0
 const PART_MAX_BYTES := 512 * 1024 * 1024
+# Candidate-only until native activation, installed restart and rollback pass.
+const WINDOWS_COMPONENT_DOWNLOAD_ENABLED := false
+const WINDOWS_COMPONENT_APPLY_ENABLED := false
+const WINDOWS_COMPONENT_CANDIDATE_FEATURE := "trenvoq_component_candidate"
+const ComponentOffer = preload("res://update/windows_component_offer.gd")
+const ComponentPreflight = preload("res://update/windows_component_preflight.gd")
+const ComponentReadiness = preload("res://update/windows_component_readiness.gd")
+const ComponentHandoff = preload("res://update/windows_component_handoff.gd")
+const ComponentPrevious = preload("res://update/windows_component_previous.gd")
+const COMPONENT_CACHE_PREFIX := "win-component-v1-"
+const COMPONENT_DIR := UPDATES_DIR + "/components"
 
 const DEFAULT_SETTINGS := {
 	"auto_check": true,
@@ -32,13 +45,19 @@ const DEFAULT_SETTINGS := {
 	"auto_apply": true,
 	"channel": "stable",
 	"check_interval_hours": 1,
-	"last_check_unix": 0.0
+	"last_check_unix": 0.0,
+	"last_windows_auto_attempt": ""
 }
 
 var settings: Dictionary = DEFAULT_SETTINGS.duplicate(true)
 var current_version := "0.0.0"
 var latest_info: Dictionary = {}
 var downloaded_path := ""
+var _downloaded_identity := ""
+var _sidebar_update_busy := false
+var _component_signed_envelope := PackedByteArray()
+var _windows_auto_apply_pending := false
+var _windows_auto_apply_poll := 0.0
 var checking := false
 var downloading := false
 var _timer := 0.0
@@ -48,11 +67,15 @@ func _ready() -> void:
 	current_version = str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
 	_load_settings()
 	_ensure_dirs()
-	_confirm_windows_update_health()
 	set_process(true)
 	call_deferred("_initial_check")
 
 func _process(delta: float) -> void:
+	if _windows_auto_apply_pending:
+		_windows_auto_apply_poll += delta
+		if _windows_auto_apply_poll >= 1.0:
+			_windows_auto_apply_poll = 0.0
+			_try_windows_auto_apply()
 	if not bool(settings.get("auto_check", true)): return
 	_timer += delta
 	if _timer < 60.0: return
@@ -68,8 +91,8 @@ func _initial_check() -> void:
 		await check_for_updates(false)
 
 func check_for_updates(manual := true) -> Dictionary:
-	if checking:
-		return {"ok": false, "error": "update check already running"}
+	if checking or downloading or _sidebar_update_busy:
+		return _fail("Проверка или загрузка обновления уже выполняется", manual)
 	checking = true
 	if manual:
 		update_check_started.emit()
@@ -78,6 +101,7 @@ func check_for_updates(manual := true) -> Dictionary:
 	var code := int(manifest_response.get("code", 0))
 	if code == 404:
 		checking = false
+		_set_selected_update({})
 		settings["last_check_unix"] = Time.get_unix_time_from_system()
 		_save_settings()
 		_log("no published update manifest yet")
@@ -119,6 +143,7 @@ func check_for_updates(manual := true) -> Dictionary:
 		return _fail(str(signature_result.get("error", "Подпись update.json недоступна")), manual)
 	if not _verify_manifest_signature(manifest_bytes, signature_result.get("signature", PackedByteArray())):
 		checking = false
+		_set_selected_update({})
 		return _fail("Криптографическая подпись update.json недействительна. Обновление отклонено.", manual)
 	_log("update manifest RSA-SHA256 signature verified")
 	settings["last_check_unix"] = Time.get_unix_time_from_system()
@@ -131,33 +156,160 @@ func check_for_updates(manual := true) -> Dictionary:
 		return _fail("Некорректный update.json", manual)
 	var info: Dictionary = parsed
 	if str(info.get("channel", "stable")) != str(settings.get("channel", "stable")):
+		_set_selected_update({})
 		if manual: no_update.emit(current_version)
 		return {"ok": true, "available": false, "reason": "different_channel"}
 	var remote := str(info.get("version", "0.0.0"))
 	if _compare_versions(remote, current_version) <= 0:
-		latest_info = info
+		_set_selected_update({})
 		_log("no update current=%s remote=%s" % [current_version, remote])
 		if manual: no_update.emit(current_version)
 		return {"ok": true, "available": false, "version": remote}
+	if _component_profile():
+		checking = true
+		return await _check_verified_windows_component(info, manual, _signed_payload_digest(manifest_bytes), manifest_bytes, signature_result.get("signature", PackedByteArray()))
 	var asset := _platform_asset(info)
 	if asset.is_empty():
 		return _fail("Для этой платформы в релизе нет пакета обновления", manual)
 	if str(asset.get("url", "")).is_empty() or str(asset.get("sha256", "")).length() != 64:
 		return _fail("Релиз опубликован без корректного URL или SHA-256", manual)
-	latest_info = info
-	latest_info["selected_asset"] = asset
+	info = info.duplicate()
+	info.erase("windows_component_key")
+	info["selected_asset"] = asset
+	_set_selected_update(info)
 	_log("update available %s -> %s" % [current_version, remote])
 	update_available.emit(latest_info)
 	var response := {"ok": true, "available": true, "info": latest_info}
 	if bool(settings.get("auto_download", true)):
-		response["download"] = await download_update(manual)
+		if _uses_windows_update_button() and _has_matching_download():
+			if not manual:
+				_arm_windows_auto_apply()
+		elif _uses_windows_update_button():
+			response["download"] = await download_update(manual, not manual)
+		else:
+			response["download"] = await download_update(manual)
 	return response
 
-func download_update(manual := true) -> Dictionary:
+func _component_profile() -> bool:
+	return (WINDOWS_COMPONENT_DOWNLOAD_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE)) and OS.get_name() == "Windows" and not OS.has_feature("editor")
+
+func _signed_payload_digest(payload: PackedByteArray) -> String:
+	var ctx := HashingContext.new()
+	if ctx.start(HashingContext.HASH_SHA256) != OK or ctx.update(payload) != OK:
+		return ""
+	return ctx.finish().hex_encode()
+
+func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_digest := "",
+		manifest_bytes := PackedByteArray(), signature_bytes := PackedByteArray()) -> Dictionary:
+	var version := str(info.get("version", ""))
+	var recipe := ComponentOffer.prepare(info, current_version)
+	if recipe.get("action") != "verify_installed_inventory":
+		return _component_refusal(version, str(recipe.get("reason", "no_component_recipe")), manual)
+	var scanner := ComponentPreflight.new()
+	var proof := await scanner.scan(get_tree(), recipe)
+	var offer := ComponentOffer.qualify(recipe, proof)
+	var key := str(offer.get("cache_key", ""))
+	if offer.get("action") != "component_offer_for_qualified_applier" or not _valid_component_cache_key(key):
+		return _component_refusal(version, str(offer.get("reason", "invalid_component_offer")), manual)
+	checking = false
+	_set_selected_update({"version": recipe["target"], "selected_asset": offer["asset"],
+		"windows_component_key": key, "windows_component_plan": offer["plan"],
+		"windows_component_recipe": recipe["descriptor"], "windows_component_base_files": recipe["base_files"],
+		"windows_component_manifest": manifest_digest})
+	_component_signed_envelope = ComponentPrevious.encode(manifest_bytes, signature_bytes)
+	update_available.emit(latest_info)
+	var result := {"ok": true, "available": true, "info": latest_info}
+	if bool(settings.get("auto_download", true)) and not _has_matching_download():
+		result["download"] = await download_update(manual, false)
+	return result
+
+func _component_refusal(version: String, reason: String, manual: bool) -> Dictionary:
+	checking = false
+	_set_selected_update({})
+	_windows_auto_apply_pending = false
+	_log("component update not available; explicit direct GitHub download only: " + reason)
+	if manual:
+		update_error.emit("Маленькое обновление недоступно для этой установки. Полный пакет можно скачать вручную с GitHub.")
+	return {"ok": true, "available": true, "download_allowed": false, "reason": reason, "version": version, "release_page": RELEASE_PAGE_URL}
+
+func _valid_component_cache_key(key: String) -> bool:
+	if not key.begins_with(COMPONENT_CACHE_PREFIX) or key.length() != COMPONENT_CACHE_PREFIX.length() + 64:
+		return false
+	for c in key.substr(COMPONENT_CACHE_PREFIX.length()):
+		if not "0123456789abcdef".contains(c):
+			return false
+	return true
+
+func _uses_windows_update_button() -> bool:
+	return OS.get_name() == "Windows"
+
+
+func _update_identity(info: Dictionary) -> String:
+	var component_key := str(info.get("windows_component_key", ""))
+	if not component_key.is_empty():
+		return component_key if _component_profile() and _valid_component_cache_key(component_key) else ""
+	var asset: Dictionary = info.get("selected_asset", {})
+	var version := str(info.get("version", ""))
+	var expected := str(asset.get("sha256", "")).to_lower()
+	if version.is_empty() or expected.length() != 64:
+		return ""
+	return version + ":" + expected
+
+
+func _set_selected_update(info: Dictionary) -> void:
+	var previous := _update_identity(latest_info)
+	var next := _update_identity(info)
+	latest_info = info
+	_component_signed_envelope = PackedByteArray()
+	if previous != next:
+		_windows_auto_apply_pending = false
+		downloaded_path = ""
+		_downloaded_identity = ""
+		update_offer_changed.emit()
+
+
+func has_sidebar_update_offer() -> bool:
+	return not _update_identity(latest_info).is_empty() and _compare_versions(str(latest_info.get("version", "")), current_version) > 0
+
+
+func is_sidebar_update_busy() -> bool:
+	return _sidebar_update_busy
+
+
+func _has_matching_download() -> bool:
+	return (has_sidebar_update_offer() and not downloaded_path.is_empty()
+		and _downloaded_identity == _update_identity(latest_info) and FileAccess.file_exists(downloaded_path))
+
+
+func install_sidebar_update() -> Dictionary:
+	if not _uses_windows_update_button() or not has_sidebar_update_offer():
+		return _fail("Нет нового проверенного обновления Windows", true)
+	if checking or downloading or _sidebar_update_busy:
+		return _fail("Проверка или загрузка обновления уже выполняется", true)
+	_sidebar_update_busy = true
+	sidebar_update_busy_changed.emit(true)
+	var result := {"ok": true}
+	if not _has_matching_download():
+		result = await download_update(true, false)
+	if result.get("ok", false):
+		result = apply_downloaded_update(true)
+	# On success the Windows helper owns restart; keep the button disabled.
+	if not bool(result.get("applying", false)):
+		_sidebar_update_busy = false
+		sidebar_update_busy_changed.emit(false)
+	return result
+
+
+func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 	if downloading:
 		return {"ok": false, "error": "download already running"}
-	if latest_info.is_empty():
-		return {"ok": false, "error": "no update selected"}
+	if not has_sidebar_update_offer():
+		return {"ok": false, "error": "no newer update selected"}
+	var component_key := str(latest_info.get("windows_component_key", ""))
+	var component := not component_key.is_empty()
+	if component != _component_profile() or (component and not _valid_component_cache_key(component_key)):
+		return _fail("Загрузка полного пакета в этом режиме не выполняется.", manual)
+	var identity := _update_identity(latest_info)
 	var asset: Dictionary = latest_info.get("selected_asset", _platform_asset(latest_info))
 	if asset.is_empty(): return {"ok": false, "error": "no platform asset"}
 	var url := str(asset.get("url", ""))
@@ -165,33 +317,90 @@ func download_update(manual := true) -> Dictionary:
 	var ext := "apk" if OS.get_name() == "Android" else "zip"
 	var version := str(latest_info.get("version", "update"))
 	var relative := "%s/AuroraFox-%s.%s" % [UPDATES_DIR, version, ext]
+	if component:
+		relative = COMPONENT_DIR.path_join(component_key).path_join("overlay.zip")
 	var absolute := ProjectSettings.globalize_path(relative)
-	DirAccess.make_dir_recursive_absolute(absolute.get_base_dir())
+	var mkdir := DirAccess.make_dir_recursive_absolute(absolute.get_base_dir())
+	if component and mkdir != OK:
+		return _fail("Не удалось подготовить папку маленького обновления.", manual)
 	downloading = true
 	if manual:
 		download_started.emit(latest_info)
 	_log("download started url=%s manual=%s size=%d" % [url, manual, int(asset.get("size", 0))])
 	var parts = asset.get("parts", [])
 	var transfer: Dictionary
-	if parts is Array and not parts.is_empty():
+	if component:
+		if not parts is Array or parts.is_empty():
+			downloading = false
+			return _fail("Подписанное описание маленького обновления не содержит частей.", manual)
+		if _verified_file(absolute, int(asset.get("size", 0)), expected):
+			transfer = {"ok": true, "reused_overlay": true}
+		else:
+			transfer = await _download_chunked_asset(asset, version, absolute, component_key)
+	elif parts is Array and not parts.is_empty():
 		transfer = await _download_chunked_asset(asset, version, absolute)
 	else:
 		transfer = await _download_legacy_asset(url, int(asset.get("size", 0)), absolute)
 	downloading = false
 	if not bool(transfer.get("ok", false)):
 		return _fail(str(transfer.get("error", "Не удалось загрузить обновление")), manual)
+	if identity != _update_identity(latest_info):
+		return _fail("Выбранное обновление изменилось во время скачивания.", manual)
 	var actual := _sha256_file(absolute)
-	if actual.is_empty() or actual != expected:
+	if actual.is_empty() or actual != expected or (component and not _verified_file(absolute, int(asset.get("size", 0)), expected)):
 		DirAccess.remove_absolute(absolute)
 		return _fail("SHA-256 обновления не совпал. Собранный пакет удалён; проверенные части сохранены для повторной сборки.", manual)
 	downloaded_path = absolute
+	_downloaded_identity = identity
 	_log("download verified version=%s sha256=%s resumed_parts=%d" % [version, actual, int(transfer.get("resumed_parts", 0))])
-	update_ready.emit(latest_info, downloaded_path)
+	if not component:
+		update_ready.emit(latest_info, downloaded_path)
 	var response := {"ok": true, "path": downloaded_path, "sha256": actual, "verified": true, "resumed_parts": int(transfer.get("resumed_parts", 0))}
-	if bool(settings.get("auto_apply", true)) and not OS.has_feature("editor"):
-		_log("verified update is configured for automatic apply")
-		response["apply"] = apply_downloaded_update(manual)
+	if allow_auto_apply and not component and bool(settings.get("auto_apply", true)):
+		if _uses_windows_update_button():
+			_arm_windows_auto_apply()
+		elif not OS.has_feature("editor"):
+			_log("verified update is configured for automatic apply")
+			response["apply"] = apply_downloaded_update(manual)
 	return response
+
+func _arm_windows_auto_apply() -> void:
+	_windows_auto_apply_pending = (_uses_windows_update_button() and not _component_profile() and bool(settings.get("auto_apply", true))
+		and _has_matching_download() and str(settings.get("last_windows_auto_attempt", "")) != _downloaded_identity)
+	_windows_auto_apply_poll = 0.0
+
+func _windows_auto_apply_allowed_now() -> bool:
+	if OS.has_feature("editor") or not is_inside_tree():
+		return false
+	var scene := get_tree().current_scene
+	return scene != null and scene.has_method("can_auto_apply_update") and bool(scene.call("can_auto_apply_update"))
+
+func _try_windows_auto_apply() -> void:
+	if not _windows_auto_apply_pending:
+		return
+	if not bool(settings.get("auto_apply", true)) or not _has_matching_download():
+		_windows_auto_apply_pending = false
+		return
+	if checking or downloading or _sidebar_update_busy or not _windows_auto_apply_allowed_now():
+		return
+	_windows_auto_apply_pending = false
+	_sidebar_update_busy = true
+	sidebar_update_busy_changed.emit(true)
+	# A broken candidate can roll back and restart this same version. Never
+	# auto-loop the same package; the user can still retry it from the button.
+	var previous_attempt := str(settings.get("last_windows_auto_attempt", ""))
+	settings["last_windows_auto_attempt"] = _downloaded_identity
+	if not _save_settings():
+		settings["last_windows_auto_attempt"] = previous_attempt
+		_sidebar_update_busy = false
+		sidebar_update_busy_changed.emit(false)
+		_fail("Не удалось сохранить состояние автообновления; доступна ручная установка", false)
+		return
+	_log("Windows automatic update verified and idle; handing off")
+	var result := apply_downloaded_update(false)
+	if not bool(result.get("applying", false)):
+		_sidebar_update_busy = false
+		sidebar_update_busy_changed.emit(false)
 
 func _download_legacy_asset(url: String, size_bytes: int, absolute: String) -> Dictionary:
 	# Compatibility path for already published signed manifests. V1.5+ releases
@@ -221,13 +430,19 @@ func _download_legacy_asset(url: String, size_bytes: int, absolute: String) -> D
 		return {"ok": false, "error": "Ошибка загрузки обновления: %s" % _request_failure(transport, code)}
 	return {"ok": true, "resumed_parts": 0}
 
-func _download_chunked_asset(asset: Dictionary, version: String, absolute: String) -> Dictionary:
+func _download_chunked_asset(asset: Dictionary, version: String, absolute: String, component_key := "") -> Dictionary:
 	var validation := _validate_part_plan(asset)
 	if not bool(validation.get("ok", false)):
 		return validation
 	var parts: Array = asset.get("parts", [])
 	var part_dir := ProjectSettings.globalize_path("%s/%s.parts" % [UPDATES_DIR, _safe_component(version)])
-	DirAccess.make_dir_recursive_absolute(part_dir)
+	if not component_key.is_empty():
+		if not _valid_component_cache_key(component_key) or absolute != ProjectSettings.globalize_path(COMPONENT_DIR.path_join(component_key).path_join("overlay.zip")):
+			return {"ok": false, "error": "Путь маленького обновления не соответствует выбранной версии."}
+		part_dir = absolute.get_base_dir().path_join("parts")
+	var mkdir := DirAccess.make_dir_recursive_absolute(part_dir)
+	if not component_key.is_empty() and mkdir != OK:
+		return {"ok": false, "error": "Не удалось подготовить папку частей обновления."}
 	var resumed := 0
 	for index in range(parts.size()):
 		var part: Dictionary = parts[index]
@@ -305,40 +520,110 @@ func _download_part_once(url: String, size_bytes: int, target: String) -> Dictio
 	if offset < 0 or offset >= size_bytes:
 		DirAccess.remove_absolute(target)
 		offset = 0
-	var req := HTTPRequest.new()
-	req.timeout = _part_timeout_seconds(size_bytes)
-	add_child(req)
-	var headers := PackedStringArray(["User-Agent: AuroraFox-Updater/%s" % current_version])
+	var headers := PackedStringArray(["User-Agent: AuroraFox-Updater/%s" % current_version, "Accept-Encoding: identity"])
 	if offset > 0:
 		headers.append("Range: bytes=%d-" % offset)
-	var start_error := req.request(url, headers, HTTPClient.METHOD_GET)
-	if start_error != OK:
-		req.queue_free()
-		return {"ok": false, "error": "запрос части не запущен: %s" % error_string(start_error)}
-	var result: Array = await req.request_completed
-	req.queue_free()
-	var transport := int(result[0])
-	var code := int(result[1])
-	var response_headers: PackedStringArray = result[2]
-	var body: PackedByteArray = result[3]
-	if code not in [200, 206]:
-		return {"ok": false, "error": _request_failure(transport, code)}
-	var append := offset > 0 and code == 206
-	if append:
-		var content_range := _header_value(response_headers, "content-range")
-		if not content_range.to_lower().begins_with("bytes %d-" % offset):
-			return {"ok": false, "error": "сервер вернул неверный Content-Range для продолжения части"}
-	var mode := FileAccess.READ_WRITE if append else FileAccess.WRITE
-	var file := FileAccess.open(target, mode)
-	if file == null:
-		return {"ok": false, "error": "не удалось сохранить байты части обновления"}
-	if append:
-		file.seek_end()
-	file.store_buffer(body)
-	file.close()
-	if transport != HTTPRequest.RESULT_SUCCESS:
-		return {"ok": false, "error": "%s; полученные байты сохранены для Range-продолжения" % _request_failure(transport, code)}
-	return {"ok": true, "resumed_from": offset if append else 0, "bytes": body.size()}
+	var current_url := url
+	var parser := RegEx.create_from_string("^(https?)://([A-Za-z0-9.-]+)(?::([0-9]+))?(/[^#\\r\\n]*)?$")
+	var timeout_ms := int(_part_timeout_seconds(size_bytes) * 1000)
+	for _hop in range(6):
+		var parsed := parser.search(current_url)
+		if parsed == null or not _update_part_url_allowed(current_url):
+			return {"ok": false, "error": "недопустимый URL загрузки части"}
+		var scheme := parsed.get_string(1)
+		var host := parsed.get_string(2)
+		var port_text := parsed.get_string(3)
+		var port := int(port_text) if not port_text.is_empty() else (443 if scheme == "https" else 80)
+		var request_path := parsed.get_string(4)
+		var client := HTTPClient.new()
+		if port < 1 or port > 65535 or client.connect_to_host(host, port, TLSOptions.client() if scheme == "https" else null) != OK:
+			return {"ok": false, "error": "не удалось открыть соединение для части"}
+		var deadline := Time.get_ticks_msec() + timeout_ms
+		while client.get_status() in [HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING]:
+			if client.poll() != OK or Time.get_ticks_msec() >= deadline:
+				client.close()
+				return {"ok": false, "error": "ошибка соединения при загрузке части"}
+			await get_tree().process_frame
+		if client.get_status() != HTTPClient.STATUS_CONNECTED or client.request(HTTPClient.METHOD_GET, request_path if not request_path.is_empty() else "/", headers) != OK:
+			client.close()
+			return {"ok": false, "error": "запрос части не запущен"}
+		deadline = Time.get_ticks_msec() + timeout_ms
+		while client.get_status() == HTTPClient.STATUS_REQUESTING:
+			if client.poll() != OK or Time.get_ticks_msec() >= deadline:
+				client.close()
+				return {"ok": false, "error": "не получены заголовки части"}
+			if client.get_status() == HTTPClient.STATUS_REQUESTING:
+				await get_tree().process_frame
+		if not client.has_response():
+			client.close()
+			return {"ok": false, "error": "сервер не ответил на запрос части"}
+		var code := client.get_response_code()
+		var response_headers := client.get_response_headers()
+		if code in [301, 302, 303, 307, 308]:
+			var location := _header_value(response_headers, "location")
+			client.close()
+			if location.begins_with("//"):
+				current_url = scheme + ":" + location
+			elif location.begins_with("/"):
+				current_url = scheme + "://" + host + (":" + port_text if not port_text.is_empty() else "") + location
+			else:
+				current_url = location
+			continue
+		if code not in [200, 206]:
+			client.close()
+			return {"ok": false, "error": _request_failure(HTTPRequest.RESULT_SUCCESS, code)}
+		var append := offset > 0 and code == 206
+		if code == 206:
+			var content_range := _header_value(response_headers, "content-range").to_lower()
+			if not append or content_range != "bytes %d-%d/%d" % [offset, size_bytes - 1, size_bytes]:
+				client.close()
+				return {"ok": false, "error": "сервер вернул неверный Content-Range для продолжения части"}
+		var start := offset if append else 0
+		var content_length := client.get_response_body_length()
+		var encoding := _header_value(response_headers, "content-encoding").to_lower()
+		if (content_length >= 0 and content_length != size_bytes - start) or encoding not in ["", "identity"]:
+			client.close()
+			return {"ok": false, "error": "сервер вернул неожиданный размер или кодировку части"}
+		var file := FileAccess.open(target, FileAccess.READ_WRITE if append else FileAccess.WRITE)
+		if file == null:
+			client.close()
+			return {"ok": false, "error": "не удалось сохранить байты части обновления"}
+		if append:
+			file.seek_end()
+		var received := 0
+		deadline = Time.get_ticks_msec() + timeout_ms
+		while client.get_status() == HTTPClient.STATUS_BODY and Time.get_ticks_msec() < deadline:
+			var progressed := false
+			# Bound frame work and buffer size; persist already-read bytes even if
+			# the socket closes before the promised Content-Length is delivered.
+			for _read in range(16):
+				if client.get_status() != HTTPClient.STATUS_BODY:
+					break
+				var chunk := client.read_response_body_chunk()
+				if chunk.is_empty():
+					break
+				if received + chunk.size() > size_bytes - start or not file.store_buffer(chunk):
+					file.close()
+					client.close()
+					return {"ok": false, "error": "не удалось безопасно сохранить часть обновления"}
+				progressed = true
+				received += chunk.size()
+			if progressed:
+				deadline = Time.get_ticks_msec() + timeout_ms
+			if client.get_status() != HTTPClient.STATUS_BODY:
+				break
+			if client.poll() != OK:
+				break
+			await get_tree().process_frame
+		file.close()
+		client.close()
+		if received != size_bytes - start:
+			return {"ok": false, "error": "загрузка прервана; полученные байты сохранены для продолжения", "bytes": received}
+		return {"ok": true, "resumed_from": start, "bytes": received}
+	return {"ok": false, "error": "слишком много перенаправлений при загрузке части"}
+
+func _update_part_url_allowed(url: String) -> bool:
+	return url.begins_with("https://")
 
 func _header_value(headers: PackedStringArray, wanted: String) -> String:
 	var prefix := wanted.to_lower() + ":"
@@ -398,14 +683,55 @@ func _safe_component(value: String) -> String:
 	return out if not out.is_empty() else "update"
 
 func apply_downloaded_update(manual := true) -> Dictionary:
-	if latest_info.is_empty() or downloaded_path.is_empty() or not FileAccess.file_exists(downloaded_path):
-		return {"ok": false, "error": "verified update package is missing"}
+	# Overlay activation is a separate cycle; never use full directory replace.
+	if _component_profile() or latest_info.has("windows_component_key"):
+		if not (WINDOWS_COMPONENT_APPLY_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE)) or not _component_profile() or not _has_matching_download():
+			return _fail("Маленький пакет проверен, но его установка пока отключена.", manual)
+		return _start_component_activation(manual)
+	if not _has_matching_download():
+		return _fail("Нет файла, соответствующего выбранному подписанному обновлению", manual)
 	update_applying.emit(latest_info)
 	if OS.get_name() == "Windows":
 		return _apply_windows_update(manual)
 	if OS.get_name() == "Android":
 		return _apply_android_update(manual)
 	return _fail("Автообновление пока поддерживает Windows и Android", manual)
+
+func _start_component_activation(manual: bool) -> Dictionary:
+	var nonce := Crypto.new().generate_random_bytes(32).hex_encode()
+	var request := ComponentHandoff.make_request(latest_info, str(latest_info.get("windows_component_manifest", "")), nonce)
+	if request.is_empty() or not _verified_file(downloaded_path, request["package_bytes"], request["package_sha256"]):
+		return _fail("Маленький пакет не прошёл последнюю проверку перед установкой.", manual)
+	var previous := ComponentPrevious.find_authentic_predecessor(OS.get_executable_path(), current_version, _verify_manifest_signature)
+	if not previous.is_empty():
+		request["previous"] = previous
+	if _component_signed_envelope.is_empty():
+		return _fail("Не удалось сохранить исходное подписанное описание маленького обновления.", manual)
+	var started := ComponentHandoff.start(request, downloaded_path, _component_signed_envelope)
+	if started.is_empty():
+		return _fail("Не удалось запустить помощник маленького обновления.", manual)
+	_sidebar_update_busy = true
+	sidebar_update_busy_changed.emit(true)
+	update_applying.emit(latest_info)
+	_wait_component_owner_handoff.call_deferred(started, manual)
+	return {"ok": true, "applying": true, "waiting_for_helper": true}
+
+func _wait_component_owner_handoff(job: Dictionary, manual: bool) -> void:
+	var deadline := Time.get_ticks_msec() + 180000
+	var pid := int(job.get("pid", -1))
+	while is_inside_tree() and pid > 0 and OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
+		if ComponentHandoff.ready(job) and OS.is_process_running(pid):
+			_log("windows component owner handed off after signed staging and scoped lease")
+			get_tree().quit()
+			return
+		await get_tree().create_timer(0.10).timeout
+	# A helper never begins mutation until this application exits. Don't exit
+	# if readiness was not confirmed, and don't permit repeated active requests.
+	if pid > 0 and OS.is_process_running(pid):
+		OS.kill(pid)
+	_sidebar_update_busy = false
+	sidebar_update_busy_changed.emit(false)
+	_fail("Установка маленького обновления не началась. Текущая версия не заменялась.", manual)
 
 func set_auto_check(value: bool) -> void:
 	settings["auto_check"] = value
@@ -417,6 +743,8 @@ func set_auto_download(value: bool) -> void:
 
 func set_auto_apply(value: bool) -> void:
 	settings["auto_apply"] = value
+	if _uses_windows_update_button():
+		_arm_windows_auto_apply()
 	_save_settings()
 
 func set_check_interval_hours(value: int) -> void:
@@ -529,6 +857,8 @@ func _verify_manifest_signature(payload: PackedByteArray, signature: PackedByteA
 	return Crypto.new().verify(HashingContext.HASH_SHA256, digest, signature, key)
 
 func _apply_windows_update(visible_errors := true) -> Dictionary:
+	if _component_profile() or latest_info.has("windows_component_key"):
+		return _fail("Полная замена папки запрещена для маленького пакета.", visible_errors)
 	if OS.has_feature("editor"):
 		return _fail("Установка обновления отключена при запуске из редактора Godot", visible_errors)
 	var helper_res := "res://update/windows_updater.ps1"
@@ -540,6 +870,10 @@ func _apply_windows_update(visible_errors := true) -> Dictionary:
 	var health := ProjectSettings.globalize_path(UPDATES_DIR + "/health-%s.ok" % str(latest_info.get("version", "next")))
 	if FileAccess.file_exists(health): DirAccess.remove_absolute(health)
 	var expected := str(latest_info.get("selected_asset", {}).get("sha256", ""))
+	var expected_version := str(latest_info.get("version", ""))
+	var nonce := Crypto.new().generate_random_bytes(32).hex_encode()
+	if expected_version.is_empty() or not _is_update_health_nonce(nonce):
+		return _fail("Не удалось подготовить подтверждение запуска Windows", visible_errors)
 	var args := PackedStringArray([
 		"-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
 		"-File", ProjectSettings.globalize_path(helper_user),
@@ -548,7 +882,9 @@ func _apply_windows_update(visible_errors := true) -> Dictionary:
 		"-ParentPid", str(OS.get_process_id()),
 		"-ExeName", exe_name,
 		"-ExpectedSha256", expected,
-		"-HealthFile", health
+		"-HealthFile", health,
+		"-ExpectedVersion", expected_version,
+		"-HealthNonce", nonce
 	])
 	var pid := OS.create_process("powershell.exe", args, false)
 	if pid <= 0: return _fail("Не удалось запустить updater helper", visible_errors)
@@ -621,18 +957,90 @@ func _copy_text_resource(source: String, target: String) -> bool:
 	dst.close()
 	return true
 
-func _confirm_windows_update_health() -> void:
-	if OS.get_name() != "Windows": return
+# Only the normal Windows main-scene startup coordinator calls this. The helper
+# can safely keep its legacy marker format, but the autoload is no longer proof
+# that the replacement application has loaded or restored its preferences.
+func confirm_windows_update_after_startup(main: Node) -> void:
+	if OS.get_name() != "Windows":
+		return
 	var args := OS.get_cmdline_user_args()
-	for i in range(args.size() - 1):
-		if args[i] == "--aurora-update-health":
-			var health := str(args[i + 1])
-			var f := FileAccess.open(health, FileAccess.WRITE)
-			if f != null:
-				f.store_string("ok %s %s" % [current_version, Time.get_datetime_string_from_system()])
-				f.close()
-				_log("post-update health marker written")
-			return
+	var component_claim := ComponentReadiness.prepare(args, current_version, OS.get_executable_path())
+	if not component_claim.is_empty():
+		await _publish_update_health_when_ready(main, component_claim["receipt"], component_claim["nonce"])
+		return
+	var canonical := ProjectSettings.globalize_path(UPDATES_DIR + "/health-%s.ok" % current_version)
+	var receipt := _decode_windows_update_receipt_args(args, canonical)
+	if receipt.is_empty():
+		return
+	await _publish_update_health_when_ready(main, canonical, str(receipt.get("nonce", "")))
+
+func _windows_update_path_key(value: String) -> String:
+	return value.replace("\\", "/").to_lower()
+
+func _decode_windows_update_receipt_args(args: PackedStringArray, canonical: String) -> Dictionary:
+	if canonical.is_empty() or args.size() < 2 or args[0] != "--aurora-update-health":
+		return {}
+	var expected := _windows_update_path_key(canonical)
+	if args.size() == 6 and args[2] == "--aurora-update-version" and args[4] == "--aurora-update-nonce":
+		if _windows_update_path_key(args[1]) != expected or args[3] != current_version or not _is_update_health_nonce(args[5]):
+			return {}
+		return {"nonce": args[5]}
+	if args.size() == 2 and _windows_update_path_key(args[1]) == expected:
+		return {"nonce": ""}
+	# 1.5.0.3 used an unquoted Start-Process argument. Match only the exact
+	# tokenization of the app-owned expected path; never join external input.
+	var fixed_tokens := expected.replace("\t", " ").split(" ", false)
+	if args.size() - 1 != fixed_tokens.size():
+		return {}
+	for i in range(fixed_tokens.size()):
+		if _windows_update_path_key(args[i + 1]) != fixed_tokens[i]:
+			return {}
+	return {"nonce": ""}
+
+func _is_update_health_nonce(nonce: String) -> bool:
+	if nonce.length() != 64: return false
+	for character in nonce:
+		if not "0123456789abcdef".contains(character):
+			return false
+	return true
+
+func _post_update_startup_ready(main: Node) -> bool:
+	if not is_inside_tree() or not is_instance_valid(main) or main != get_tree().current_scene:
+		return false
+	if not main.is_node_ready() or main.get("installed_smoke_mode") != false or not (main.get("input") is TextEdit):
+		return false
+	var autonomy := main.get_node_or_null("AutonomySettings") as AutonomySettingsManager
+	var guard := main.get_node_or_null("UpdateAutonomyGuard") as UpdateAutonomyGuard
+	if autonomy == null or not autonomy.startup_preferences_applied or guard == null:
+		return false
+	if guard.updater != self or guard.coordinator != autonomy.coordinator or guard.core_pipeline != autonomy.core_pipeline:
+		return false
+	if autonomy.coordinator.autonomous_enabled:
+		var timer: Timer = autonomy.coordinator._timer
+		return timer != null and not timer.is_stopped() and not autonomy.coordinator._state_recovery_blocked
+	return true
+
+func _publish_update_health_when_ready(main: Node, health: String, nonce := "") -> bool:
+	if health.is_empty() or (not nonce.is_empty() and not _is_update_health_nonce(nonce)): return false
+	var deadline := Time.get_ticks_msec() + 12000
+	while not _post_update_startup_ready(main):
+		if not is_inside_tree() or not is_instance_valid(main) or Time.get_ticks_msec() >= deadline:
+			return false
+		await get_tree().process_frame
+	if FileAccess.file_exists(health): return false
+	var temporary := health + ".tmp-" + str(OS.get_process_id())
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if file == null: return false
+	var receipt := "ok|%s|%s|%d" % [current_version, nonce, OS.get_process_id()] if not nonce.is_empty() else "ok %s %s" % [current_version, Time.get_datetime_string_from_system()]
+	var written := file.store_string(receipt)
+	file.flush()
+	written = written and file.get_error() == OK
+	file.close()
+	if not written or DirAccess.rename_absolute(temporary, health) != OK:
+		DirAccess.remove_absolute(temporary)
+		return false
+	_log("post-update health marker written after main and autonomy startup")
+	return true
 
 func _ensure_dirs() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(UPDATES_DIR))
@@ -646,12 +1054,16 @@ func _load_settings() -> void:
 		for key in DEFAULT_SETTINGS.keys():
 			if parsed.has(key): settings[key] = parsed[key]
 
-func _save_settings() -> void:
+func _save_settings() -> bool:
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	var ok := false
 	if f != null:
-		f.store_string(JSON.stringify(settings, "  "))
+		ok = f.store_string(JSON.stringify(settings, "  "))
+		f.flush()
+		ok = ok and f.get_error() == OK
 		f.close()
 	settings_changed.emit(settings.duplicate(true))
+	return ok
 
 func _fail(message: String, visible: bool) -> Dictionary:
 	_log("ERROR " + message)

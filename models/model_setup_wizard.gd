@@ -270,10 +270,7 @@ func _toggle_fallback(enabled: bool) -> void:
 	var ai := _main_ai()
 	if ai != null:
 		ai.set_ollama_fallback(enabled)
-	var memory_store := _main_memory()
-	if memory_store != null:
-		memory_store.set_legacy_semantic_compat_enabled(enabled)
-	detail_label.text = "Legacy Ollama compatibility включена для чата и семантической памяти." if enabled else "Полностью локальный режим: Ollama compatibility отключена."
+	detail_label.text = "Для отдельного запроса напишите /ollama и вопрос. Обычный чат и память остаются на встроенном ядре." if enabled else "Полностью локальный режим: Ollama compatibility отключена."
 
 func _on_download_started(_profile: String, expected_bytes: int) -> void:
 	progress.value = 0

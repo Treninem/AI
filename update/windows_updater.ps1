@@ -4,11 +4,52 @@ param(
     [Parameter(Mandatory=$true)][int]$ParentPid,
     [Parameter(Mandatory=$true)][string]$ExeName,
     [Parameter(Mandatory=$true)][string]$ExpectedSha256,
-    [Parameter(Mandatory=$true)][string]$HealthFile
+    [Parameter(Mandatory=$true)][string]$HealthFile,
+    [string]$ExpectedVersion = '',
+    [string]$HealthNonce = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+# Keep this process on the modules that ship with its own PowerShell.
+# Inherited PowerShell 7/user paths are not used by the Windows update helper.
+$systemModules = [IO.Path]::Combine($PSHOME, 'Modules')
+$env:PSModulePath = $systemModules
+
+function Get-UpdateSha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
+function Test-UpdateHealthReceipt([string]$Path, [string]$Version, [string]$Nonce, [int]$ProcessId) {
+    try {
+        $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $expected = "ok|$Version|$Nonce|$ProcessId"
+        if ($item.Length -ne $expected.Length) { return $false }
+        $buffer = New-Object byte[] ($expected.Length + 1)
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            $count = 0
+            while ($count -lt $buffer.Length) {
+                $read = $stream.Read($buffer, $count, $buffer.Length - $count)
+                if ($read -eq 0) { break }
+                $count += $read
+            }
+            return $count -eq $expected.Length -and [Text.Encoding]::ASCII.GetString($buffer, 0, $count) -ceq $expected
+        } finally { $stream.Dispose() }
+    } catch { return $false }
+}
 
 function Write-UpdateLog([string]$Message) {
     try {
@@ -82,7 +123,7 @@ function Preserve-LocalRuntime([string]$OldRoot, [string]$NewRoot) {
                         if (Test-Path -LiteralPath $destination -PathType Leaf) {
                             $existing = Get-Item -LiteralPath $destination -ErrorAction Stop
                             if ($existing.Length -eq $entry.Length) {
-                                $same = (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+                                $same = (Get-UpdateSha256 $entry.FullName) -eq (Get-UpdateSha256 $destination)
                             }
                         }
                         if ($same) {
@@ -124,8 +165,10 @@ function Start-AuroraProcess([string]$Executable, [string[]]$Arguments = @(), [s
     }
     $params = @{
         FilePath = $Executable
-        ArgumentList = $Arguments
     }
+    # Windows Start-Process rejects an explicitly supplied empty ArgumentList.
+    # Rollback has no arguments; the candidate still needs its health arguments.
+    if ($Arguments -and $Arguments.Count -gt 0) { $params.ArgumentList = $Arguments }
     if ($PassThru) { $params.PassThru = $true }
     return Start-Process @params
 }
@@ -139,25 +182,34 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $staging = Join-Path $parentDir ($name + '.__new_' + $stamp)
 $backup = Join-Path $parentDir ($name + '.__old_' + $stamp)
 $newExe = Join-Path $InstallDir $ExeName
+$previousActive = $true
+$parentExited = $false
 
 Write-UpdateLog "Updater started package=$Package install=$InstallDir parent=$ParentPid"
 
 try {
+    $boundReceipt = -not [string]::IsNullOrEmpty($ExpectedVersion) -or -not [string]::IsNullOrEmpty($HealthNonce)
+    if ($boundReceipt -and ($ExpectedVersion -cnotmatch '^\d{1,8}(\.\d{1,8}){3}$' -or $HealthNonce -cnotmatch '^[a-f0-9]{64}$')) {
+        throw 'Invalid version or nonce for update health receipt'
+    }
     # Godot launches this helper from its own install directory. PowerShell's
     # Set-Location does not update the native process working directory, which
     # would keep the installation locked during Move-Item.
     [Environment]::CurrentDirectory = $parentDir
     Set-Location -LiteralPath $parentDir
     if (-not (Test-Path -LiteralPath $Package -PathType Leaf)) { throw 'Update package is missing' }
-    $actual = (Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actual = Get-UpdateSha256 $Package
     if ($actual -ne $ExpectedSha256) { throw "SHA-256 mismatch: $actual" }
 
-    if (-not (Wait-ForExit -ProcessId $ParentPid)) { throw 'AuroraFox did not exit in time' }
+    $archive = Join-Path $systemModules 'Microsoft.PowerShell.Archive\Microsoft.PowerShell.Archive.psd1'
+    Import-Module -Name $archive -ErrorAction Stop
+    $parentExited = Wait-ForExit -ProcessId $ParentPid
+    if (-not $parentExited) { throw 'AuroraFox did not exit in time' }
     Stop-AuroraRuntimeProcesses -Root $InstallDir
 
     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $staging | Out-Null
-    Expand-Archive -LiteralPath $Package -DestinationPath $staging -Force
+    Microsoft.PowerShell.Archive\Expand-Archive -LiteralPath $Package -DestinationPath $staging -Force
 
     if (-not (Test-Path -LiteralPath (Join-Path $staging $ExeName))) {
         $entries = @(Get-ChildItem -LiteralPath $staging -Force)
@@ -180,6 +232,7 @@ try {
     for ($attempt = 1; $attempt -le 5; $attempt++) {
         try {
             Move-Item -LiteralPath $InstallDir -Destination $backup -ErrorAction Stop
+            $previousActive = $false
             break
         } catch {
             if ($attempt -eq 5) { throw }
@@ -193,30 +246,61 @@ try {
     } catch {
         if (Test-Path -LiteralPath $InstallDir) { Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue }
         Move-Item -LiteralPath $backup -Destination $InstallDir
+        $previousActive = $true
         throw
     }
 
-    if (-not (Test-Path -LiteralPath $newExe)) { throw 'Updated executable disappeared after switch' }
-    Write-UpdateLog 'Launching updated AuroraFox for health confirmation'
-    $newProcess = Start-AuroraProcess -Executable $newExe -Arguments @('--', '--aurora-update-health', $HealthFile) -PassThru
+    $newProcess = $null
+    try {
+        if (-not (Test-Path -LiteralPath $newExe -PathType Leaf)) { throw 'Updated executable disappeared after switch' }
+        Write-UpdateLog 'Launching updated AuroraFox for health confirmation'
+        $healthArgument = $HealthFile
+        # Start-Process joins an argument array on Windows. The native executable
+        # needs explicit quotes for a file path containing whitespace; the .cmd
+        # fixture path is quoted by Start-AuroraProcess itself.
+        if ([IO.Path]::GetExtension($newExe).ToLowerInvariant() -notin @('.cmd', '.bat') -and $HealthFile -match '\s') {
+            $healthArgument = '"' + $HealthFile + '"'
+        }
+        $launchArguments = @('--', '--aurora-update-health', $healthArgument)
+        if ($boundReceipt) {
+            $launchArguments += @('--aurora-update-version', $ExpectedVersion, '--aurora-update-nonce', $HealthNonce)
+        }
+        $newProcess = Start-AuroraProcess -Executable $newExe -Arguments $launchArguments -PassThru
 
-    $deadline = (Get-Date).AddSeconds(45)
-    $healthy = $false
-    while ((Get-Date) -lt $deadline) {
-        if (Test-Path -LiteralPath $HealthFile) { $healthy = $true; break }
-        if ($newProcess -and $newProcess.HasExited) { break }
-        Start-Sleep -Milliseconds 350
-    }
-
-    if (-not $healthy) {
-        Write-UpdateLog 'Health check failed, rolling back'
+        $deadline = (Get-Date).AddSeconds(45)
+        $healthy = $false
+        while ((Get-Date) -lt $deadline) {
+            if ($boundReceipt) {
+                if ($newProcess -and -not $newProcess.HasExited -and (Test-UpdateHealthReceipt $HealthFile $ExpectedVersion $HealthNonce $newProcess.Id)) {
+                    $healthy = $true
+                    break
+                }
+            } elseif (Test-Path -LiteralPath $HealthFile -PathType Leaf) {
+                # An older Update button supplies no bound receipt arguments.
+                $healthy = $true
+                break
+            }
+            if ($newProcess -and $newProcess.HasExited) { break }
+            Start-Sleep -Milliseconds 350
+        }
+        if (-not $healthy) { throw 'Updated AuroraFox did not pass startup health check' }
+    } catch {
+        $startupError = $_.Exception.Message
+        Write-UpdateLog "Startup failed, rolling back: $startupError"
         try { if ($newProcess -and -not $newProcess.HasExited) { Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue } } catch {}
-        Start-Sleep -Milliseconds 500
-        if (Test-Path -LiteralPath $InstallDir) { Remove-Item -LiteralPath $InstallDir -Recurse -Force }
-        Move-Item -LiteralPath $backup -Destination $InstallDir
-        $oldExe = Join-Path $InstallDir $ExeName
-        if (Test-Path -LiteralPath $oldExe) { Start-AuroraProcess -Executable $oldExe | Out-Null }
-        throw 'Updated AuroraFox did not pass startup health check; rollback completed'
+        Stop-AuroraRuntimeProcesses -Root $InstallDir
+        if ($boundReceipt -and (Test-Path -LiteralPath $HealthFile -PathType Leaf)) {
+            Remove-Item -LiteralPath $HealthFile -Force -ErrorAction SilentlyContinue
+        }
+
+        # Do not destroy the failed tree until the old tree is back in place.
+        # If either move fails, the backup remains intact for offline recovery.
+        if (Test-Path -LiteralPath $InstallDir) {
+            Move-Item -LiteralPath $InstallDir -Destination $staging -ErrorAction Stop
+        }
+        Move-Item -LiteralPath $backup -Destination $InstallDir -ErrorAction Stop
+        $previousActive = $true
+        throw "Updated AuroraFox startup failed; rollback completed: $startupError"
     }
 
     Write-UpdateLog 'Update health check passed'
@@ -236,10 +320,25 @@ catch {
     }
     try {
         if ((Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $InstallDir)) {
-            Move-Item -LiteralPath $backup -Destination $InstallDir
+            Move-Item -LiteralPath $backup -Destination $InstallDir -ErrorAction Stop
+            $previousActive = $true
         }
     } catch {
         Write-UpdateLog ("Rollback recovery failed: " + $_.Exception.Message)
+    }
+    if ($previousActive -and (Test-Path -LiteralPath $newExe -PathType Leaf)) {
+        try {
+            # Godot quits immediately after handoff. Recover even when verification
+            # failed before any swap, but do not launch a duplicate of a live parent.
+            if ($parentExited -or (Wait-ForExit -ProcessId $ParentPid -TimeoutSec 15)) {
+                Start-AuroraProcess -Executable $newExe | Out-Null
+                Write-UpdateLog 'Previous AuroraFox restarted after update failure'
+            } else {
+                Write-UpdateLog 'Previous AuroraFox process is still running'
+            }
+        } catch {
+            Write-UpdateLog ("Previous AuroraFox did not restart: " + $_.Exception.Message)
+        }
     }
     exit 1
 }

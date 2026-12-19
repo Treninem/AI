@@ -7,7 +7,7 @@ signal gateway_error(message: String)
 
 const SETTINGS_PATH := "user://api_gateway.json"
 
-@export var enabled := true
+@export var enabled := false
 @export_range(1024, 65535, 1) var port := 8768
 @export var host := "127.0.0.1"
 @export_range(2.0, 60.0, 1.0) var poll_seconds := 5.0
@@ -26,19 +26,26 @@ func _ready() -> void:
 	_timer.one_shot = false
 	_timer.timeout.connect(_poll)
 	add_child(_timer)
-	_timer.start()
-	call_deferred("_bootstrap")
+	if enabled:
+		_timer.start()
+		call_deferred("_bootstrap")
 
 func _bootstrap() -> void:
 	await _poll()
-	if enabled and not online:
-		start_gateway()
 
 func set_enabled(value: bool) -> void:
 	enabled = value
 	_save_settings()
-	if enabled:
+	if _timer != null:
+		if enabled:
+			_timer.start()
+		else:
+			_timer.stop()
+	if enabled and not online:
 		start_gateway()
+
+func refresh_status() -> void:
+	await _poll()
 
 func set_port(value: int) -> void:
 	port = clampi(value, 1024, 65535)
@@ -162,7 +169,8 @@ func _load_settings() -> void:
 	file.close()
 	if not data is Dictionary:
 		return
-	enabled = bool(data.get("enabled", enabled))
+	var saved_enabled = data.get("enabled", false)
+	enabled = saved_enabled is bool and saved_enabled
 	port = clampi(int(data.get("port", port)), 1024, 65535)
 	host = "127.0.0.1"
 

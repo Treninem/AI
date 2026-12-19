@@ -147,8 +147,6 @@ var _cancel_requested := false
 
 func _ready() -> void:
 	_export_owner_limits_to_environment()
-	if OS.get_name() == "Windows":
-		_start_backend_if_installed()
 
 func owner_limits() -> Dictionary:
 	_load_owner_limits()
@@ -219,8 +217,9 @@ func _exit_tree() -> void:
 		if plugin != null:
 			plugin.call("cancelAnalyzeLocalFile", _active_android_job_id)
 		_active_android_job_id = ""
-	if OS.get_name() == "Windows" and backend_pid > 0:
-		OS.kill(backend_pid)
+	if OS.get_name() == "Windows":
+		# The app-owned idle supervisor will drain active parsing and writes,
+		# then exit. Do not send a shutdown request to an unknown fixed port.
 		backend_pid = 0
 
 func health() -> Dictionary:
@@ -256,9 +255,11 @@ func health() -> Dictionary:
 		}
 	if OS.get_name() != "Windows":
 		return {"ok": false, "error": "File Intelligence is not available on this platform", "platform": OS.get_name()}
-	var status := await _request("/health", HTTPClient.METHOD_GET, {}, _client_timeout("client_health_timeout_seconds"))
+	var status := await _request("/health", HTTPClient.METHOD_GET, {}, _client_timeout("client_health_timeout_seconds"), false, false)
 	if bool(status.get("ok", false)):
 		status["cancellation_supported"] = true
+	elif bool(status.get("connection_unavailable", false)) and runtime_is_installed():
+		return {"ok": false, "standby": true, "runtime_installed": true}
 	return status
 
 func analyze_file(path: String, question := "", visual := true, max_chars := 160000) -> Dictionary:
@@ -355,12 +356,17 @@ func installer_path() -> String:
 func restart_backend() -> void:
 	if OS.get_name() != "Windows":
 		return
-	if backend_pid > 0:
-		OS.kill(backend_pid)
+	_export_owner_limits_to_environment()
+	if backend_pid > 0 and not OS.is_process_running(backend_pid):
 		backend_pid = 0
-	_start_backend_if_installed()
+	# A live parser may own a document job or a cache write even if the
+	# local client stopped waiting. New limits take effect on its next
+	# on-demand launch; the app-owned parser drains and exits when idle.
 
 func _start_backend_if_installed() -> void:
+	if backend_pid > 0 and OS.is_process_running(backend_pid):
+		return
+	backend_pid = 0
 	_export_owner_limits_to_environment()
 	var found := _find_runtime()
 	if found.is_empty():
@@ -378,7 +384,7 @@ func _start_backend_if_installed() -> void:
 	var previous_pythonpath := OS.get_environment("PYTHONPATH") if had_pythonpath else ""
 	if inject_vendor:
 		OS.set_environment("PYTHONPATH", vendor)
-	backend_pid = OS.create_process(executable, PackedStringArray([str(found.get("service", ""))]), false)
+	backend_pid = OS.create_process(executable, PackedStringArray([str(found.get("service", "")), "--desktop-idle"]), false)
 	if inject_vendor:
 		if had_pythonpath:
 			OS.set_environment("PYTHONPATH", previous_pythonpath)
@@ -531,16 +537,18 @@ func _new_http_request(timeout: float) -> HTTPRequest:
 	add_child(req)
 	return req
 
-func _request(path: String, method: HTTPClient.Method, payload: Dictionary, timeout: float, track_analysis := false) -> Dictionary:
+func _request(path: String, method: HTTPClient.Method, payload: Dictionary, timeout: float, track_analysis := false, allow_launch := true) -> Dictionary:
 	var last_error := ""
+	var connection_unavailable := false
 	for attempt in range(2):
 		if track_analysis and _cancel_requested:
 			return {"ok": false, "cancelled": true, "error": "File analysis cancelled"}
 		var req := _new_http_request(timeout)
 		var headers := PackedStringArray(["Content-Type: application/json"])
 		var body := "" if payload.is_empty() else JSON.stringify(payload)
-		var err := req.request(BASE_URL + path, headers, method, body)
+		var err := req.request(_desktop_service_url() + path, headers, method, body)
 		if err != OK:
+			connection_unavailable = err == ERR_CANT_CONNECT
 			last_error = "File Intelligence request error: %s" % error_string(err)
 			req.queue_free()
 		else:
@@ -570,8 +578,9 @@ func _request(path: String, method: HTTPClient.Method, payload: Dictionary, time
 				last_error = "File Intelligence returned an incomplete HTTP response"
 			else:
 				var code := int(result[1])
+				connection_unavailable = int(result[0]) == HTTPRequest.RESULT_CANT_CONNECT
 				var raw := (result[3] as PackedByteArray).get_string_from_utf8()
-				var parsed = JSON.parse_string(raw)
+				var parsed = JSON.parse_string(raw) if not raw.is_empty() else null
 				if code >= 200 and code < 300 and parsed is Dictionary:
 					return parsed
 				if code > 0:
@@ -579,12 +588,31 @@ func _request(path: String, method: HTTPClient.Method, payload: Dictionary, time
 						return {"ok": false, "http": code, "error": str(parsed.get("detail", parsed.get("error", raw)))}
 					return {"ok": false, "http": code, "error": raw.substr(0, 4000)}
 				last_error = "File Intelligence backend is not ready"
-		if attempt == 0 and OS.get_name() == "Windows" and runtime_is_installed():
-			if backend_pid <= 0:
-				_start_backend_if_installed()
-			await get_tree().create_timer(0.9).timeout
-	return {"ok": false, "error": last_error if not last_error.is_empty() else "File Intelligence unavailable"}
+		if attempt != 0 or not allow_launch or not connection_unavailable or not _desktop_service_supported() or not runtime_is_installed():
+			break
+		_start_backend_if_installed()
+		if not await _wait_desktop_service_ready(track_analysis):
+			break
+	if track_analysis and _cancel_requested:
+		return {"ok": false, "cancelled": true, "error": "File analysis cancelled"}
+	return {"ok": false, "connection_unavailable": connection_unavailable, "error": last_error if not last_error.is_empty() else "File Intelligence unavailable"}
 
+func _desktop_service_url() -> String:
+	return BASE_URL
+
+func _desktop_service_supported() -> bool:
+	return OS.get_name() == "Windows"
+
+func _wait_desktop_service_ready(track_analysis: bool) -> bool:
+	var deadline := Time.get_ticks_msec() + 15000
+	while Time.get_ticks_msec() < deadline:
+		if track_analysis and _cancel_requested:
+			return false
+		var ready := await _request("/ready", HTTPClient.METHOD_GET, {}, 0.8, false, false)
+		if bool(ready.get("ok", false)) and ready.get("backend") == "AuroraFileIntelligence":
+			return true
+		await get_tree().create_timer(0.25).timeout
+	return false
 func _native_budget_snapshot(values: Dictionary) -> Dictionary:
 	var snapshot := values.duplicate(true)
 	for key in ["android_xls_file_bytes", "android_xls_directory_entries", "android_xls_directory_depth", "android_xls_shared_strings", "android_xls_sheets"]:

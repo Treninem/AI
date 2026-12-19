@@ -3,9 +3,11 @@ extends SceneTree
 class FileClientRouteProbe extends FileIntelligenceClient:
 	var captured_path := ""
 	var captured_timeout := -1.0
-	func _request(path: String, _method: HTTPClient.Method, _payload: Dictionary, timeout: float, _track_analysis := false) -> Dictionary:
+	var captured_allow_launch := true
+	func _request(path: String, _method: HTTPClient.Method, _payload: Dictionary, timeout: float, _track_analysis := false, allow_launch := true) -> Dictionary:
 		captured_path = path
 		captured_timeout = timeout
+		captured_allow_launch = allow_launch
 		return {"ok": true}
 
 class ProjectIndexRouteProbe extends ProjectIndexClient:
@@ -234,7 +236,7 @@ func _run() -> void:
 	voice_logger.free()
 	for suffix in ["", ".1"]: DirAccess.remove_absolute(ProjectSettings.globalize_path("user://owner_voice_logger_fixture.log" + suffix))
 	var native_tools := AndroidFileToolBridge.new()
-	native_tools.client.free()
+	assert(native_tools.client == null)
 	var text_core := TextOnlyCore.new()
 	for component in [text_core.experience, text_core.cognition, text_core.dream_cycle, text_core.team]: text_core.add_child(component)
 	var unobserved := UnobservedComputerUI.new()
@@ -430,9 +432,9 @@ func _run() -> void:
 		var route_probe := FileClientRouteProbe.new()
 		route_probe.owner_limits_path = operation_path
 		await route_probe.health()
-		assert(route_probe.captured_path == "/health" and route_probe.captured_timeout == 9.0)
+		assert(route_probe.captured_path == "/health" and route_probe.captured_timeout == 9.0 and not route_probe.captured_allow_launch)
 		await route_probe.tree("user://", 1)
-		assert(route_probe.captured_path == "/tree" and route_probe.captured_timeout == 91.0)
+		assert(route_probe.captured_path == "/tree" and route_probe.captured_timeout == 91.0 and route_probe.captured_allow_launch)
 		await route_probe.search_cache("fixture", 1)
 		assert(route_probe.captured_path == "/cache/search" and route_probe.captured_timeout == 45.0)
 		await route_probe.clear_cache()

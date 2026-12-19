@@ -1,5 +1,6 @@
 extends SceneTree
 
+const PRODUCT_HEADER_ICON := "res://assets/ui/trenvoq_app_icon.png"
 const OWNER_AVATAR_MASTER := "res://assets/ui/aurorafox_avatar_master.png"
 const OWNER_BACKGROUND_MASTER := "res://assets/ui/aurorafox_background_master.png"
 
@@ -56,7 +57,7 @@ func _assert_personal_surfaces(main: Control) -> bool:
 	return true
 
 func _assert_knowledge_surfaces(main: Control) -> bool:
-	var popup := main.find_child("KnowledgeBasePopup", true, false) as PopupPanel
+	var popup := main.find_child("KnowledgeBasePopup", true, false) as Window
 	var close := main.find_child("KnowledgeCloseButton", true, false) as Button
 	var cancel := main.find_child("KnowledgeCancelImportButton", true, false) as Button
 	var actions := main.find_child("KnowledgeActions", true, false)
@@ -87,8 +88,8 @@ func _assert_owner_art(main: Control, mobile: bool) -> bool:
 	if avatar == null or background == null or brand_row == null:
 		_fail("Owner-approved AuroraFox art is missing", 59)
 		return false
-	if avatar.texture == null or avatar.texture.resource_path != OWNER_AVATAR_MASTER:
-		_fail("Owner avatar is not the canonical master asset", 63)
+	if avatar.texture == null or avatar.texture.resource_path != PRODUCT_HEADER_ICON:
+		_fail("BrandRow is not using the approved TRENVOQ AI icon", 63)
 		return false
 	if not background.texture is AtlasTexture:
 		_fail("Owner background is not using focal AtlasTexture cropping", 64)
@@ -117,6 +118,17 @@ func _assert_owner_art(main: Control, mobile: bool) -> bool:
 	return true
 
 func _assert_core_layout(main: Control, mobile := false) -> bool:
+	var android_bridge := main.get_node_or_null("AndroidFileTools") as AndroidFileToolBridge
+	var windows_bridge := main.get_node_or_null("DeveloperRuntimeTools") as DeveloperRuntimeToolBridge
+	if android_bridge == null or windows_bridge == null:
+		_fail("Platform-specific tool bridges are missing", 85)
+		return false
+	if (android_bridge.client != null) != (OS.get_name() == "Android"):
+		_fail("Android file helper must only be allocated on Android", 86)
+		return false
+	if (windows_bridge.runtime != null) != (OS.get_name() == "Windows"):
+		_fail("Developer Godot helper must only be allocated on Windows", 87)
+		return false
 	var required := [
 		"RootLayout", "Sidebar", "SidebarMobileNavSlot", "NewChatButton", "ChatSearch", "ChatHistoryScroll", "ChatList",
 		"MainPanel", "HeaderPanel", "HeaderMargin", "MobileNavSlot", "MainHeaderActions", "AvatarSlot", "MessageScroll", "MessageList", "MessagesMargin", "ComposerMargin",
@@ -171,8 +183,8 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 		return false
 
 	var settings_pages := main.find_child("SettingsPages", true, false) as TabContainer
-	if settings_pages == null or settings_pages.tabs_visible or settings_pages.get_child_count() < 7:
-		_fail("Settings must contain seven category pages including account/memory", 30)
+	if settings_pages == null or settings_pages.tabs_visible or settings_pages.get_child_count() < 8:
+		_fail("Settings must contain eight category pages including account/memory and developer tools", 30)
 		return false
 	var settings_overlay := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
 	if settings_overlay == null:
@@ -201,7 +213,7 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 
 	var computer_toggle := main.find_child("ComputerAgentToggle", true, false) as CheckButton
 	var computer_auto := main.find_child("ComputerAgentAuto", true, false) as CheckButton
-	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as PopupPanel
+	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as Window
 	if computer_toggle == null or computer_auto == null or computer_popup == null:
 		_fail("Computer Agent settings panel is incomplete", 33)
 		return false
@@ -219,11 +231,11 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 			_fail("Dead model-management button leaked into normal UI", 36)
 			return false
 
-	var nav_names := ["SettingsNav_general", "SettingsNav_voice", "SettingsNav_files", "SettingsNav_autonomy", "SettingsNav_tools", "SettingsNav_updates", "SettingsNav_account"]
+	var nav_names := ["SettingsNav_general", "SettingsNav_voice", "SettingsNav_files", "SettingsNav_autonomy", "SettingsNav_tools", "SettingsNav_updates", "SettingsNav_developer", "SettingsNav_account"]
 	if mobile:
 		var selector := main.find_child("SettingsMobileNavigation", true, false) as OptionButton
-		if selector == null or selector.item_count != 7:
-			_fail("Mobile settings must expose one seven-page category selector", 37)
+		if selector == null or selector.item_count != 8:
+			_fail("Mobile settings must expose one eight-page category selector", 37)
 			return false
 		if main.find_child("SettingsMobileNavigationScroll", true, false) != null:
 			_fail("Legacy horizontally scrolling settings ribbon leaked back into mobile UI", 38)
@@ -231,7 +243,7 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 		if selector.custom_minimum_size.y < 44.0 or selector.custom_minimum_size.y > 60.0 or selector.size_flags_horizontal != Control.SIZE_EXPAND_FILL:
 			_fail("Mobile settings page selector has unsafe geometry", 39)
 			return false
-		var expected_keys := ["general", "voice", "files", "autonomy", "tools", "updates", "account"]
+		var expected_keys := ["general", "voice", "files", "autonomy", "tools", "updates", "developer", "account"]
 		for i in range(selector.item_count):
 			if selector.get_item_text(i).strip_edges().is_empty() or str(selector.get_item_metadata(i)) != expected_keys[i]:
 				_fail("Mobile settings selector contains an unreadable or mismatched page", 40)
@@ -304,7 +316,7 @@ func _exercise_work_header(main: Control) -> bool:
 	overlay.show_work()
 	await process_frame
 	await process_frame
-	var popup := main.find_child("AuroraWorkPopup", true, false) as PopupPanel
+	var popup := main.find_child("AuroraWorkPopup", true, false) as Window
 	if popup == null or not popup.visible:
 		_fail("Work popup did not open", 91)
 		return false
@@ -347,8 +359,8 @@ func _exercise_chat(main: Control) -> bool:
 	OwnerResourcePolicy._cached.chat_title_chars = previous_title_cap
 	main.get("rename_dialog").hide()
 	store.add_message("user", "Проверка ровной пользовательской карточки")
-	store.add_message("assistant", "Проверка ответа AuroraFox без временной картинки рядом с сообщением.")
-	store.rename_chat(store.active_chat_id, "Очень длинное название чата для проверки безопасного поведения заголовка AuroraFox без наложений")
+	store.add_message("assistant", "Проверка ответа TRENVOQ AI без временной картинки рядом с сообщением.")
+	store.rename_chat(store.active_chat_id, "Очень длинное название чата для проверки безопасного поведения заголовка TRENVOQ AI без наложений")
 	main.call("_render_active_chat")
 	await process_frame
 	await process_frame
@@ -362,15 +374,35 @@ func _exercise_chat(main: Control) -> bool:
 	if _visible_placeholder_fox(main):
 		_fail("Assistant message rendered temporary avatar artwork", 62)
 		return false
-	var feedback_controls := main.find_children("FeedbackControls", "HBoxContainer", true, false)
+	var feedback_controls := main.find_children("FeedbackControls*", "HBoxContainer", true, false)
 	if feedback_controls.size() < 2:
 		_fail("Assistant answers do not expose compact feedback controls", 95)
 		return false
 	for controls in feedback_controls:
 		var positive := controls.find_child("FeedbackPositive", true, false) as Button
 		var negative := controls.find_child("FeedbackNegative", true, false) as Button
-		if positive == null or negative == null or positive.text != "+" or negative.text != "−":
-			_fail("Feedback controls are missing accessible + / − actions", 96)
+		if positive == null or negative == null:
+			_fail("Feedback controls are missing accessible actions", 96)
+			return false
+		var desktop := main.find_child("TrenvoqTitleBar", true, false) != null
+		if desktop:
+			var rating := controls.get_node_or_null("AssistantRatingMenu") as MenuButton
+			var copy := controls.get_node_or_null("AssistantCopyAnswer") as Button
+			var speak := controls.get_node_or_null("AssistantSpeakAnswer") as Button
+			var visible_actions := controls.get_children().filter(func(node): return node is BaseButton and node.visible)
+			if rating == null or copy == null or speak == null or visible_actions != [copy, rating, speak]:
+				_fail("Desktop answers must expose only the rating, copy and speak actions", 96)
+				return false
+			for action: Button in [rating, copy, speak]:
+				if action.icon == null or not action.text.is_empty() or action.tooltip_text.is_empty() or action.accessibility_name.is_empty() or action.focus_mode != Control.FOCUS_ALL:
+					_fail("An answer action is missing its icon or accessible label", 96)
+					return false
+			var votes := rating.get_popup()
+			if votes.item_count != 2 or votes.get_item_id(0) != 1 or votes.get_item_id(1) != 2 or not votes.is_item_radio_checkable(0) or not votes.is_item_radio_checkable(1) or votes.get_item_text(0) != "Хороший ответ" or votes.get_item_text(1) != "Плохой ответ" or votes.id_pressed.get_connections().is_empty() or copy.pressed.get_connections().is_empty() or speak.pressed.get_connections().is_empty():
+				_fail("Desktop answer menu is missing a wired rating or the adjacent actions", 96)
+				return false
+		elif positive.text != "+" or negative.text != "−":
+			_fail("Mobile feedback is missing its existing accessible + / − actions", 96)
 			return false
 		if positive.tooltip_text.is_empty() or negative.tooltip_text.is_empty():
 			_fail("Feedback controls do not explain their actions", 97)
@@ -385,6 +417,39 @@ func _exercise_chat(main: Control) -> bool:
 	store.rename_chat(store.active_chat_id, "UI smoke chat")
 	return str(store.get_active_chat().get("title", "")) == "UI smoke chat"
 
+func _verify_settings_navigation(main: Control) -> bool:
+	var settings := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
+	settings.show_settings()
+	await process_frame
+	await process_frame
+	var nav := settings.popup.find_child("SettingsNavigation", true, false) as VBoxContainer
+	var panel := settings.popup.find_child("SettingsNavigationPanel", true, false) as Control
+	var developer := nav.get_node("SettingsNav_developer") as Button
+	var account := nav.get_node("SettingsNav_account") as Button
+	if panel.custom_minimum_size.x != 212.0 or developer.get_index() != nav.get_child_count() - 1 or account.get_index() != developer.get_index() - 2 or nav.get_child(developer.get_index() - 1).name != &"SettingsDeveloperSpacer":
+		_fail("Desktop settings width or Account/Developer order regressed", 91)
+		return false
+	for child in nav.get_children():
+		if not child is Button:
+			continue
+		var button := child as Button
+		if button.size.y < 31.0 or button.size.y > 36.0 or not is_equal_approx(button.size.x, nav.size.x) or button.size.x < button.get_combined_minimum_size().x or button.alignment != HORIZONTAL_ALIGNMENT_LEFT:
+			_fail("Desktop settings nav row clipped or geometry regressed: " + button.name, 92)
+			return false
+	var shown := nav.get_combined_minimum_size().y
+	var expected_drop := developer.get_combined_minimum_size().y + nav.get_theme_constant("separation")
+	var account_y := account.position.y
+	developer.hide()
+	await process_frame
+	await process_frame
+	if not is_equal_approx(shown - nav.get_combined_minimum_size().y, expected_drop) or not is_equal_approx(account_y, account.position.y):
+		_fail("Hiding Developer left a row gap or displaced Account", 93)
+		return false
+	developer.show()
+	settings.popup.hide()
+	print("TRENVOQ_SETTINGS_NAV_COMPACT_OK width=", panel.custom_minimum_size.x, " hidden_drop=", expected_drop)
+	return true
+
 func _run_desktop(packed: PackedScene) -> bool:
 	ProjectSettings.set_setting("aurorafox/testing/mobile_preview", false)
 	root.content_scale_size = Vector2i(960, 640)
@@ -392,6 +457,8 @@ func _run_desktop(packed: PackedScene) -> bool:
 	root.add_child(main)
 	await create_timer(1.1).timeout
 	if not _assert_core_layout(main, false):
+		return false
+	if not await _verify_settings_navigation(main):
 		return false
 	if not await _exercise_computer_contract(main):
 		return false
@@ -470,7 +537,7 @@ func _run_mobile_preview(packed: PackedScene) -> bool:
 	return true
 
 func _run() -> void:
-	for asset in [OWNER_AVATAR_MASTER, OWNER_BACKGROUND_MASTER]:
+	for asset in [PRODUCT_HEADER_ICON, OWNER_AVATAR_MASTER, OWNER_BACKGROUND_MASTER]:
 		if load(asset) == null:
 			_fail("Owner-approved AuroraFox asset cannot be loaded: " + asset, 2)
 			return

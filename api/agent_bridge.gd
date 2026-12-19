@@ -187,8 +187,10 @@ func _feedback_from_api(agent: AgentCore, memory: MemoryStore, payload: Dictiona
 	var corrected := str(payload.get("corrected_answer", "")).strip_edges()
 	var note := str(payload.get("note", ""))
 	var conversation_id := str(payload.get("conversation_id", ""))
-	var metadata: Dictionary = payload.get("metadata", {})
-	var share_for_learning := bool(metadata.get("share_for_learning", false))
+	var raw_metadata = payload.get("metadata", {})
+	var metadata: Dictionary = raw_metadata if raw_metadata is Dictionary else {}
+	var opt_in = metadata.get("share_for_learning", false)
+	var share_for_learning: bool = opt_in is bool and opt_in
 
 	# Feedback remains private by default. Only an explicit opt-in promotes raw
 	# request/answer/correction data into shared AuroraFox learning stores.

@@ -1,10 +1,13 @@
 class_name SelfImprovementOverlay
 extends Node
 
+const Brand = preload("res://ui/display_brand.gd")
+const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
+
 const HISTORY_PATH := "user://self_improvement_history.json"
 const HISTORY_LIMIT := 100
 
-var popup: PopupPanel
+var popup: Window
 var goal_input: TextEdit
 var status_label: Label
 var proposal_view: RichTextLabel
@@ -26,7 +29,11 @@ func show_center() -> void:
 	_refresh_extensions()
 	_sync_autonomy_status()
 	_fit_popup()
-	popup.popup_centered()
+	if popup is PopupPanel:
+		popup.popup_centered()
+	else:
+		PersistentDialog.open(popup, get_window(), popup.size, Vector2i(640, 520),
+			OS.get_name() == "Windows" and not OS.has_feature("editor"))
 
 func _fit_popup() -> void:
 	var viewport := get_viewport().get_visible_rect().size
@@ -73,11 +80,26 @@ func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 120
 	add_child(layer)
-	popup = PopupPanel.new()
+	var mobile := OS.get_name() == "Android" or bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false))
+	popup = PopupPanel.new() if mobile else Window.new()
 	popup.name = "SelfImprovementPopup"
 	popup.size = Vector2i(860, 800)
-	popup.add_theme_stylebox_override("panel", _panel_style())
+	popup.visible = false
+	if popup is PopupPanel:
+		popup.add_theme_stylebox_override("panel", _panel_style())
+	else:
+		popup.title = "Центр самообучения"
+		popup.borderless = true
+		popup.close_requested.connect(func(): popup.hide())
 	layer.add_child(popup)
+	if not popup is PopupPanel:
+		var background := Panel.new()
+		background.name = "SelfImprovementWindowBackground"
+		background.add_to_group("desktop_popup_background")
+		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		background.add_theme_stylebox_override("panel", _panel_style())
+		popup.add_child(background)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -95,13 +117,23 @@ func _build_ui() -> void:
 	box.add_theme_constant_override("separation", 12)
 	scroll.add_child(box)
 
+	var header := HBoxContainer.new()
+	box.add_child(header)
 	var title := Label.new()
-	title.text = "Самоулучшение AuroraFox"
+	title.text = "Центр самообучения"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title.add_theme_font_size_override("font_size", 26)
-	box.add_child(title)
+	header.add_child(title)
+	var close := Button.new()
+	close.name = "SelfImprovementCloseButton"
+	close.text = "Закрыть"
+	close.pressed.connect(func(): popup.hide())
+	_apply_main_button(close)
+	header.add_child(close)
 
 	var autonomous := Label.new()
-	autonomous.text = "AuroraFox может создавать несколько изолированных вариантов улучшения, отдельно проверять каждый и выбирать только прошедший обязательные тесты результат."
+	autonomous.text = "%s создаёт отдельные варианты для проверки и отбрасывает те, что не прошли обязательные тесты." % Brand.DISPLAY_NAME
 	autonomous.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(autonomous)
 
@@ -152,12 +184,6 @@ func _build_ui() -> void:
 	extension_list.add_theme_constant_override("separation", 9)
 	box.add_child(extension_list)
 
-	box.add_child(HSeparator.new())
-	var close := Button.new()
-	close.text = "Закрыть"
-	close.pressed.connect(func(): popup.hide())
-	_apply_main_button(close)
-	box.add_child(close)
 
 func _run_tournament_now() -> void:
 	if busy:
@@ -168,7 +194,11 @@ func _run_tournament_now() -> void:
 		status_label.text = "Автономный контур ещё не подключён."
 		return
 	if OS.get_name() not in ["Windows", "Android"]:
-		status_label.text = "Автоматический турнир мутаций поддерживается в Windows и Android сборках AuroraFox."
+		status_label.text = "Автоматический турнир мутаций поддерживается в Windows и Android сборках %s." % Brand.DISPLAY_NAME
+		return
+	var master := coordinator.master_ticket()
+	if master < 0:
+		status_label.text = "Автономность остановлена. Включите её в настройках."
 		return
 	_set_busy(true)
 	proposal_view.clear()
@@ -182,7 +212,9 @@ func _run_tournament_now() -> void:
 		var population := clampi(int(coordinator.mutation_population_size), SelfImprover.MIN_MUTATIONS, SelfImprover.MAX_MUTATIONS)
 		status_label.text = "Запускаю турнир из %d+ разных мутаций для заданной цели…" % population
 		var tournament: Dictionary = await improver.run_mutation_tournament(custom_goal, population)
-		if tournament.get("ok", false):
+		if not coordinator.master_ticket_valid(master):
+			tournament = {"ok": false, "error": "Автономность остановлена. Результат не активирован."}
+		elif tournament.get("ok", false):
 			var manager := _extensions()
 			if manager == null:
 				tournament = {"ok": false, "error": "RuntimeExtensionManager не подключён", "tournament": tournament}

@@ -37,9 +37,12 @@ func setup(memory_store: MemoryStore, tool_registry: ToolRegistry) -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(LOG_PATH.get_base_dir()))
 	_load_source_health()
 
-func collect(query: String) -> Dictionary:
+func collect(query: String, allowed: Callable = Callable()) -> Dictionary:
 	if _busy:
 		return {"ok": false, "error": "Research collector is already running"}
+	var guard_required := not allowed.is_null()
+	if not _collection_allowed(allowed, guard_required):
+		return {"ok": false, "stage": "autonomy_stop", "error": "Research stopped before collecting sources"}
 	_busy = true
 	_request_errors.clear()
 	_request_error_count = 0
@@ -55,10 +58,20 @@ func collect(query: String) -> Dictionary:
 	# explicit user-controlled Knowledge/import flow. Only the bounded, scrubbed
 	# external query leaves the device; the original local query remains local.
 	items.append_array(await _collect_github(external_query))
+	if not _collection_allowed(allowed, guard_required):
+		return _cancel_collection()
 	items.append_array(await _collect_stackoverflow(external_query))
+	if not _collection_allowed(allowed, guard_required):
+		return _cancel_collection()
 	items.append_array(await _collect_reddit("LocalLLaMA"))
+	if not _collection_allowed(allowed, guard_required):
+		return _cancel_collection()
 	items.append_array(await _collect_reddit("MachineLearning"))
+	if not _collection_allowed(allowed, guard_required):
+		return _cancel_collection()
 	items.append_array(await _collect_arxiv(external_query))
+	if not _collection_allowed(allowed, guard_required):
+		return _cancel_collection()
 
 	# Observation-only boundary: every external item is logged for audit/curation,
 	# but no item is allowed to reach long-term memory/Core Knowledge here. This
@@ -100,6 +113,19 @@ func collect(query: String) -> Dictionary:
 	_busy = false
 	research_completed.emit(report)
 	return report
+
+func _collection_allowed(guard: Callable, required: bool) -> bool:
+	if not required:
+		return true
+	if not guard.is_valid():
+		return false
+	var allowed = guard.call()
+	return allowed is bool and allowed
+
+func _cancel_collection() -> Dictionary:
+	_collection_deadline_msec = 0
+	_busy = false
+	return {"ok": false, "stage": "autonomy_stop", "error": "Research stopped; observations were not retained or sent for learning"}
 
 func _collect_github(query: String) -> Array:
 	var encoded := query.uri_encode()

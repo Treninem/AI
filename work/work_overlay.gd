@@ -1,7 +1,7 @@
 class_name AuroraWorkOverlay
 extends Node
 
-var popup: PopupPanel
+var popup: Window
 var manager: AuroraWorkManager
 var project_select: OptionButton
 var title_edit: LineEdit
@@ -59,7 +59,8 @@ func show_work() -> void:
 		return
 	_refresh_projects()
 	_fit_popup()
-	popup.popup_centered()
+	var desktop_dialog := preload("res://scripts/trenvoq_persistent_dialog.gd")
+	desktop_dialog.open(popup, get_window(), popup.size, Vector2i(720, 560))
 
 func _fit_popup() -> void:
 	var viewport := get_viewport().get_visible_rect().size
@@ -72,11 +73,21 @@ func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 125
 	add_child(layer)
-	popup = PopupPanel.new()
+	popup = Window.new()
 	popup.name = "AuroraWorkPopup"
 	popup.size = Vector2i(1180, 780)
-	popup.add_theme_stylebox_override("panel", _panel_style())
+	popup.visible = false
+	popup.title = "Работа TRENVOQ AI"
+	popup.borderless = true
+	popup.close_requested.connect(func(): popup.hide())
 	layer.add_child(popup)
+	var background := Panel.new()
+	background.name = "WorkWindowBackground"
+	background.add_to_group("desktop_popup_background")
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	background.add_theme_stylebox_override("panel", _panel_style())
+	popup.add_child(background)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -92,7 +103,7 @@ func _build_ui() -> void:
 	header.add_theme_constant_override("separation", 10)
 	root.add_child(header)
 	var heading := Label.new()
-	heading.text = "Работа AuroraFox"
+	heading.text = "Работа TRENVOQ AI"
 	heading.add_theme_font_size_override("font_size", 28)
 	heading.add_theme_color_override("font_color", Color("f4f6ff"))
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -166,7 +177,7 @@ func _build_ui() -> void:
 	right_scroll.add_child(right)
 	_add_label(right, "Длинная задача", 18)
 	prompt_edit = TextEdit.new()
-	prompt_edit.placeholder_text = "Опиши конечный результат. AuroraFox будет работать через AgentCore, память, инструменты и файлы проекта."
+	prompt_edit.placeholder_text = "Опиши конечный результат. TRENVOQ AI будет работать через AgentCore, память, инструменты и файлы проекта."
 	prompt_edit.custom_minimum_size.y = 160
 	prompt_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	right.add_child(prompt_edit)
@@ -207,7 +218,8 @@ func _build_ui() -> void:
 	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	file_dialog.use_native_dialog = true
 	file_dialog.files_selected.connect(_on_files_selected)
-	add_child(file_dialog)
+	file_dialog.transient = true
+	popup.add_child(file_dialog)
 
 func _refresh_projects() -> void:
 	project_select.clear()
@@ -251,6 +263,10 @@ func _load_selected_project() -> void:
 		progress_bar.value = float(latest.get("progress", 0))
 		status_label.text = str(latest.get("message", latest.get("status", "")))
 		result_edit.text = str(latest.get("result", ""))
+	else:
+		progress_bar.value = 0
+		status_label.text = "Готово к работе"
+		result_edit.clear()
 
 func _save_project() -> void:
 	var id := manager.store.active_project_id
@@ -269,6 +285,17 @@ func _on_files_selected(paths: PackedStringArray) -> void:
 	_load_selected_project()
 	status_label.text = "Источники добавлены в проект"
 
+func submit_composer_text(value: String) -> bool:
+	var prompt := value.strip_edges()
+	if prompt.is_empty() or popup == null or run_button == null or run_button.disabled:
+		return false
+	show_work()
+	if manager.store.active_project_id.is_empty() or not popup.visible:
+		return false
+	prompt_edit.text = prompt
+	_run_work()
+	return true
+
 func _run_work() -> void:
 	var prompt := prompt_edit.text.strip_edges()
 	if prompt.is_empty():
@@ -277,25 +304,34 @@ func _run_work() -> void:
 	_save_project()
 	run_button.disabled = true
 	progress_bar.value = 2
-	status_label.text = "Запускаю задачу AuroraFox…"
-	var result: Dictionary = await manager.run_task(manager.store.active_project_id, prompt, output_edit.text)
+	status_label.text = "Запускаю задачу TRENVOQ AI…"
+	var project_id := manager.store.active_project_id
+	var result: Dictionary = await manager.run_task(project_id, prompt, output_edit.text)
 	run_button.disabled = false
+	if manager.store.active_project_id != project_id:
+		return
 	if result.get("ok", false):
 		result_edit.text = str(result.get("result", ""))
 		status_label.text = "Готово • %s" % str(result.get("artifact_path", ""))
 	else:
 		status_label.text = str(result.get("error", "Ошибка выполнения задачи"))
 
-func _on_task_progress(_project_id: String, _task_id: String, progress: int, message: String) -> void:
+func _on_task_progress(project_id: String, _task_id: String, progress: int, message: String) -> void:
+	if manager.store.active_project_id != project_id:
+		return
 	progress_bar.value = progress
 	status_label.text = message
 
-func _on_task_finished(_project_id: String, _task_id: String, artifact_path: String) -> void:
+func _on_task_finished(project_id: String, _task_id: String, artifact_path: String) -> void:
+	if manager.store.active_project_id != project_id:
+		return
 	progress_bar.value = 100
 	status_label.text = "Готово • %s" % artifact_path
 	_load_selected_project()
 
-func _on_task_failed(_project_id: String, _task_id: String, message: String) -> void:
+func _on_task_failed(project_id: String, _task_id: String, message: String) -> void:
+	if manager.store.active_project_id != project_id:
+		return
 	progress_bar.value = 100
 	status_label.text = message
 

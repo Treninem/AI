@@ -22,10 +22,6 @@ func _apply() -> void:
 	if panel is PopupPanel:
 		(panel as PopupPanel).add_theme_stylebox_override("panel", _panel_style())
 		(panel as PopupPanel).transparent_bg = false
-	else:
-		var background := panel.get_node_or_null("SettingsWindowBackground") as Panel
-		if background != null:
-			background.add_theme_stylebox_override("panel", _panel_style())
 	if overlay.has_method("_fit_popup"):
 		overlay.call("_fit_popup")
 	_hide_legacy_model_management(panel)
@@ -106,8 +102,12 @@ func _fix_mobile_navigation(panel: Window) -> void:
 
 func _apply_controls(node: Node) -> void:
 	for child in node.get_children():
+		if child is Window:
+			continue
 		if child is Label:
 			var label := child as Label
+			if not _is_mobile_layout() and not label.has_theme_font_size_override("font_size"):
+				label.add_theme_font_size_override("font_size", 14)
 			label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.42))
 			label.add_theme_constant_override("shadow_offset_x", 1)
 			label.add_theme_constant_override("shadow_offset_y", 1)
@@ -116,16 +116,28 @@ func _apply_controls(node: Node) -> void:
 			line.add_theme_stylebox_override("normal", _input_style(false))
 			line.add_theme_stylebox_override("focus", _input_style(true))
 			line.add_theme_color_override("font_color", Color("f4f7ff"))
-			line.add_theme_color_override("font_placeholder_color", Color("8592a8"))
+			line.add_theme_color_override("font_placeholder_color", Color("#b7a8cc"))
 		elif child is TextEdit:
 			var edit := child as TextEdit
 			edit.add_theme_stylebox_override("normal", _input_style(false))
 			edit.add_theme_stylebox_override("focus", _input_style(true))
 			edit.add_theme_color_override("font_color", Color("f4f7ff"))
-			edit.add_theme_color_override("font_placeholder_color", Color("8592a8"))
+			edit.add_theme_color_override("font_placeholder_color", Color("#b7a8cc"))
 		elif child is Button:
 			var button := child as Button
-			if not button.name.begins_with("SettingsNav_"):
+			if not _is_mobile_layout() and (button.name.begins_with("SettingsNav_") or button.name.begins_with("SettingsSearchResult") or button.name == &"SettingsDoneButton"):
+				continue
+			if not _is_mobile_layout():
+				button.add_theme_font_size_override("font_size", 13)
+			if not button.name.begins_with("SettingsNav_") and not _is_mobile_layout():
+				button.add_theme_stylebox_override("normal", _button_style(Color("#211334"), Color("#68468c")))
+				button.add_theme_stylebox_override("hover", _button_style(Color("#34204e"), Color("#a477da")))
+				button.add_theme_stylebox_override("pressed", _button_style(Color("#3a1c60"), Color("#c38bea")))
+				button.add_theme_stylebox_override("focus", _button_style(Color(0.10, 0.08, 0.18, 1.0), Color("#cd9aff")))
+				button.add_theme_color_override("font_color", Color("#f4edf9"))
+				button.add_theme_color_override("font_hover_color", Color("#fff9ff"))
+				button.add_theme_color_override("font_pressed_color", Color("#fff9ff"))
+			elif not button.name.begins_with("SettingsNav_"):
 				button.add_theme_stylebox_override("normal", _button_style(Color(0.058, 0.064, 0.105, 1.0), Color(0.28, 0.44, 0.68, 0.66)))
 				button.add_theme_stylebox_override("hover", _button_style(Color(0.105, 0.08, 0.19, 1.0), Color(0.48, 0.77, 1.0, 0.90)))
 				button.add_theme_stylebox_override("pressed", _button_style(Color(0.14, 0.07, 0.22, 1.0), Color(0.66, 0.53, 1.0, 0.94)))
@@ -133,7 +145,7 @@ func _apply_controls(node: Node) -> void:
 				button.add_theme_color_override("font_color", Color("f4f7ff"))
 			button.clip_text = false
 			if button.get_parent() is HFlowContainer:
-				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 40.0)
+				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 40.0 if _is_mobile_layout() else 30.0)
 				button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		_apply_controls(child)
 
@@ -149,14 +161,17 @@ func _panel_style() -> StyleBoxFlat:
 
 func _input_style(focused: bool) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.035, 0.041, 0.068, 1.0)
-	style.border_color = Color(0.46, 0.76, 1.0, 0.86) if focused else Color(0.22, 0.31, 0.48, 0.76)
+	style.bg_color = Color(0.035, 0.041, 0.068, 1.0) if _is_mobile_layout() else Color("#150d23")
+	if _is_mobile_layout():
+		style.border_color = Color(0.46, 0.76, 1.0, 0.86) if focused else Color(0.22, 0.31, 0.48, 0.76)
+	else:
+		style.border_color = Color("#c491f0") if focused else Color("#69478a")
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(12)
 	style.content_margin_left = 11
 	style.content_margin_right = 11
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
+	style.content_margin_top = 8 if _is_mobile_layout() else 5
+	style.content_margin_bottom = 8 if _is_mobile_layout() else 5
 	return style
 
 func _button_style(fill: Color, border: Color) -> StyleBoxFlat:
@@ -167,6 +182,6 @@ func _button_style(fill: Color, border: Color) -> StyleBoxFlat:
 	style.set_corner_radius_all(12)
 	style.content_margin_left = 12
 	style.content_margin_right = 12
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
+	style.content_margin_top = 8 if _is_mobile_layout() else 5
+	style.content_margin_bottom = 8 if _is_mobile_layout() else 5
 	return style

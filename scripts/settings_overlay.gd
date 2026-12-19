@@ -1,6 +1,21 @@
 class_name AuroraSettingsOverlay
 extends Node
 
+const Brand = preload("res://ui/display_brand.gd")
+
+const SETTINGS_NAV_FACE = preload("res://assets/fonts/settings/SofiaSansCondensed-700.ttf")
+const SETTINGS_SUBHEAD_FACE = preload("res://assets/fonts/settings/Exo2-700.ttf")
+const SETTINGS_NOTE_FACE = preload("res://assets/fonts/settings/Jura-500.ttf")
+var _settings_readable_notes: FontVariation
+var _settings_subheadings: FontVariation
+
+func _settings_face(font: Font, glyph_gap: int, word_gap: int) -> FontVariation:
+	var face := FontVariation.new()
+	face.base_font = font
+	face.spacing_glyph = glyph_gap
+	face.spacing_space = word_gap
+	return face
+
 const BG := Color(0.018, 0.022, 0.038, 0.995)
 const SURFACE := Color(0.043, 0.050, 0.078, 0.985)
 const SURFACE_HOVER := Color(0.074, 0.086, 0.132, 0.995)
@@ -8,11 +23,27 @@ const BORDER := Color(0.30, 0.36, 0.50, 0.52)
 const ACCENT := Color("a98aff")
 const CYAN := Color("45d8ff")
 const GREEN := Color("64ff9d")
-const MUTED := Color("8d98ad")
+const MUTED := Color("bfb2d3")
 const WHITE := Color("f3f6ff")
 const WARNING := Color("ffbd75")
+const DESKTOP_NAV_ICONS := {
+	"general": preload("res://assets/ui/trenvoq_kit/icon_settings_clean.svg"),
+	"voice": preload("res://assets/ui/trenvoq_kit/icon_microphone.svg"),
+	"files": preload("res://assets/ui/trenvoq_kit/icon_attachment.svg"),
+	"autonomy": preload("res://assets/ui/trenvoq_kit/sidebar_history.svg"),
+	"tools": preload("res://assets/ui/icon_computer.svg"),
+	"updates": preload("res://assets/ui/trenvoq_kit/sidebar_update_tray.svg"),
+	"developer": preload("res://assets/ui/trenvoq_kit/icon_developer_code.svg"),
+	"account": preload("res://assets/ui/trenvoq_kit/icon_profile_outline.svg"),
+}
 
 var popup: Window
+var _settings_search: LineEdit
+var _settings_search_results: VBoxContainer
+var _settings_search_nav: VBoxContainer
+var _settings_search_flash: Panel
+var _settings_search_tween: Tween
+var _settings_search_epoch := 0
 var page_stack: TabContainer
 var nav_buttons: Array[Button] = []
 var nav_keys: Array[String] = []
@@ -31,6 +62,9 @@ var project_select: OptionButton
 func _ready() -> void:
 	_build_ui()
 	_bind_runtime_signals()
+	if not _is_mobile_layout():
+		get_viewport().size_changed.connect(_fit_popup)
+		popup.visibility_changed.connect(_desktop_visibility_changed)
 
 func _bind_runtime_signals() -> void:
 	var updater := _update_manager()
@@ -44,6 +78,9 @@ func _bind_runtime_signals() -> void:
 	var voice := _voice_manager()
 	if voice != null and voice.has_signal("backend_status"):
 		voice.connect("backend_status", Callable(self, "_on_voice_backend_status"))
+	var autonomy := _autonomy_settings()
+	if autonomy != null:
+		autonomy.settings_changed.connect(func(_settings: Dictionary) -> void: _sync_improvement_status())
 
 func _on_update_available(info: Dictionary) -> void:
 	if update_status != null:
@@ -119,14 +156,9 @@ func show_settings(initial_page := "general") -> void:
 	if _is_mobile_layout():
 		popup.popup_centered()
 	else:
-		# A normal native window remains open when the user clicks the chat.
-		# Do not use PopupPanel here: it closes on outside input by design.
-		var centered_offset := (get_window().size - popup.size) / 2
-		# Native Windows use absolute screen coordinates. Embedded subwindows
-		# (editor/Linux visual CI) use parent-local coordinates; adding the OS
-		# window position there shifts the Settings surface outside a compact
-		# 960x640 viewport and clips its right/bottom edges.
-		popup.position = get_window().position + centered_offset if popup.force_native else centered_offset
+		if not get_window().gui_embed_subwindows:
+			push_error("Desktop Settings requires embedded subwindows")
+			return
 		popup.show()
 		popup.grab_focus()
 	# Health probes can involve a slow local Core or file runtime. Paint the
@@ -147,10 +179,30 @@ func _fit_popup() -> void:
 			maxi(500, int(viewport.y - 20.0))
 		)
 	else:
-		popup.size = Vector2i(
-			maxi(720, mini(1040, int(viewport.x - 48.0))),
-			maxi(560, mini(820, int(viewport.y - 48.0)))
-		)
+		var bounds := Rect2i(get_viewport().get_visible_rect())
+		# Optional titlebar preview keeps the menu above this page; the standard
+		# Settings route continues using the entire ordinary viewport.
+		var preview_bar := get_meta(&"preview_caption_bar", null) as Control if has_meta(&"preview_caption_bar") else null
+		if is_instance_valid(preview_bar):
+			var top_gap := clampi(ceili(preview_bar.get_global_rect().end.y) - bounds.position.y, 0, maxi(0, bounds.size.y - 1))
+			bounds.position.y += top_gap
+			bounds.size.y -= top_gap
+		popup.size = bounds.size.max(Vector2i.ONE)
+		popup.position = bounds.position
+		var nav_panel := popup.find_child("SettingsNavigationPanel", true, false) as Control
+		if nav_panel != null:
+			nav_panel.custom_minimum_size.x = 166.0 if bounds.size.x < 660 else 212.0
+
+
+func _desktop_visibility_changed() -> void:
+	if popup.visible:
+		return
+	_settings_search_epoch += 1
+	_clear_settings_search_flash()
+
+func _close_settings() -> void:
+	popup.hide()
+
 
 func _style(fill: Color, border := BORDER, radius := 14) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -165,7 +217,7 @@ func _style(fill: Color, border := BORDER, radius := 14) -> StyleBoxFlat:
 	return style
 
 func _panel_style() -> StyleBoxFlat:
-	var style := _style(BG, Color(0.34, 0.50, 0.78, 0.72), 20)
+	var style := _style(BG, Color(0.34, 0.50, 0.78, 0.72), 20) if _is_mobile_layout() else _style(Color("#10091c"), Color("#8961b4"), 18)
 	style.shadow_color = Color(0, 0, 0, 0.68)
 	style.shadow_size = 18
 	return style
@@ -182,21 +234,31 @@ func _build_ui() -> void:
 	if popup is PopupPanel:
 		(popup as PopupPanel).add_theme_stylebox_override("panel", _panel_style())
 	else:
-		popup.title = "Настройки AuroraFox"
-		popup.force_native = OS.get_name() == "Windows" and not OS.has_feature("editor")
-		# The app draws its own complete header. Removing duplicated native chrome
-		# avoids the empty white strip seen on Windows while retaining a real window.
+		popup.title = "Настройки %s" % Brand.DISPLAY_NAME
+		popup.force_native = false
+		popup.wrap_controls = false
 		popup.borderless = true
 		popup.transient = false
 		popup.exclusive = false
-		popup.close_requested.connect(func(): popup.hide())
+		popup.close_requested.connect(_close_settings)
+		popup.window_input.connect(_on_settings_window_input)
+	# Scope type to this window; its theme is not inherited by the chat.
+	var settings_theme := Theme.new()
+	settings_theme.default_font = _settings_face(SETTINGS_NAV_FACE, 0, 0)
+	_settings_subheadings = _settings_face(SETTINGS_SUBHEAD_FACE, 0, -1)
+	_settings_readable_notes = _settings_face(SETTINGS_NOTE_FACE, 0, -1)
+	popup.theme = settings_theme
 	layer.add_child(popup)
 	if not popup is PopupPanel:
 		var background := Panel.new()
 		background.name = "SettingsWindowBackground"
 		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		background.add_theme_stylebox_override("panel", _panel_style())
+		var screen_style := _panel_style()
+		screen_style.set_corner_radius_all(0)
+		screen_style.set_border_width_all(0)
+		screen_style.shadow_size = 0
+		background.add_theme_stylebox_override("panel", screen_style)
 		popup.add_child(background)
 
 	var legacy_sink := VBoxContainer.new()
@@ -208,14 +270,13 @@ func _build_ui() -> void:
 
 	var outer := MarginContainer.new()
 	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var edge := 14 if _is_mobile_layout() else 20
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		outer.add_theme_constant_override(side, edge)
+		outer.add_theme_constant_override(side, 14 if _is_mobile_layout() else (5 if side == "margin_top" else 12))
 	popup.add_child(outer)
 
 	var root := VBoxContainer.new()
 	root.name = "SettingsRoot"
-	root.add_theme_constant_override("separation", 14)
+	root.add_theme_constant_override("separation", 14 if _is_mobile_layout() else 8)
 	outer.add_child(root)
 
 	var header := HBoxContainer.new()
@@ -227,24 +288,52 @@ func _build_ui() -> void:
 	heading_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(heading_box)
 	var title := Label.new()
+	title.name = "SettingsTitle"
 	title.text = "Настройки"
-	title.add_theme_font_size_override("font_size", 28 if not _is_mobile_layout() else 24)
+	title.add_theme_font_size_override("font_size", 22 if not _is_mobile_layout() else 24)
 	title.add_theme_color_override("font_color", WHITE)
 	heading_box.add_child(title)
 	var version := Label.new()
-	version.text = "AuroraFox %s • Godot %s" % [ProjectSettings.get_setting("application/config/version", "0.0.0"), Engine.get_version_info().get("string", "4.7.1")]
-	version.add_theme_font_size_override("font_size", 12)
+	version.name = "SettingsProductVersion"
+	version.text = "%s %s" % [Brand.DISPLAY_NAME, ProjectSettings.get_setting("application/config/version", "0.0.0")]
+	if _is_mobile_layout():
+		version.text += " • Godot %s" % Engine.get_version_info().get("string", "4.7.1")
+	version.add_theme_font_override("font", _settings_readable_notes)
+	version.add_theme_font_size_override("font_size", 13)
 	version.add_theme_color_override("font_color", MUTED)
 	heading_box.add_child(version)
 
 	var done := Button.new()
 	done.name = "SettingsDoneButton"
-	done.text = "Готово"
+	done.text = "Готово" if _is_mobile_layout() else "← Вернуться в приложение"
 	done.custom_minimum_size = Vector2(96, 42)
-	done.pressed.connect(func(): popup.hide())
+	done.pressed.connect(_close_settings)
 	done.add_theme_stylebox_override("normal", _style(Color(0.11, 0.075, 0.18, 0.98), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.72), 12))
 	done.add_theme_stylebox_override("hover", _style(Color(0.17, 0.10, 0.28, 1.0), Color(CYAN.r, CYAN.g, CYAN.b, 0.86), 12))
 	header.add_child(done)
+	if not _is_mobile_layout():
+		header.move_child(done, 0)
+		done.custom_minimum_size = Vector2(0, 30)
+		done.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		done.add_theme_font_size_override("font_size", 13)
+		done.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		done.add_theme_stylebox_override("hover", _desktop_nav_style(Color("#241437")))
+
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var balance := Control.new()
+		balance.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		header.add_child(balance)
+		var update_balance := func() -> void:
+			var side_width := done.get_combined_minimum_size().x
+			var heading_width := heading_box.get_combined_minimum_size().x
+			var row_gap := header.get_theme_constant(&"separation")
+			var fits := header.size.x >= side_width * 2.0 + heading_width + row_gap * 2.0
+			balance.custom_minimum_size.x = side_width
+			balance.visible = fits
+		header.resized.connect(update_balance)
+		done.minimum_size_changed.connect(update_balance)
+		update_balance.call_deferred()
 
 	if _is_mobile_layout():
 		_build_mobile_navigation(root)
@@ -259,33 +348,82 @@ func _build_ui() -> void:
 	project_picker.access = FileDialog.ACCESS_FILESYSTEM
 	project_picker.use_native_dialog = true
 	project_picker.dir_selected.connect(_on_project_selected)
-	add_child(project_picker)
+	if _is_mobile_layout():
+		add_child(project_picker)
+	else:
+		project_picker.transient = true
+		project_picker.exclusive = true
+		popup.add_child(project_picker)
+
+func _on_settings_window_input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo or event.keycode != KEY_ESCAPE:
+		return
+	if project_picker != null and project_picker.visible:
+		return
+	popup.set_input_as_handled()
+	_close_settings()
 
 func _build_desktop_navigation(root: VBoxContainer) -> void:
 	var body := HBoxContainer.new()
 	body.name = "SettingsBody"
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 16)
+	body.add_theme_constant_override("separation", 12)
 	root.add_child(body)
 
 	var nav_panel := PanelContainer.new()
 	nav_panel.name = "SettingsNavigationPanel"
 	nav_panel.custom_minimum_size.x = 212
-	nav_panel.add_theme_stylebox_override("panel", _style(Color(0.028, 0.034, 0.057, 0.94), Color(0.22, 0.27, 0.39, 0.52), 16))
+	nav_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	body.add_child(nav_panel)
 	var nav_margin := MarginContainer.new()
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		nav_margin.add_theme_constant_override(side, 10)
+		nav_margin.add_theme_constant_override(side, 0)
 	nav_panel.add_child(nav_margin)
+	var nav_column := VBoxContainer.new()
+	nav_column.add_theme_constant_override("separation", 6)
+	nav_margin.add_child(nav_column)
+	_settings_search = LineEdit.new()
+	_settings_search.name = "SettingsSearch"
+	_settings_search.placeholder_text = "Поиск"
+	_settings_search.right_icon = preload("res://assets/ui/icon_search.svg")
+	_settings_search.clear_button_enabled = true
+	_settings_search.custom_minimum_size.y = 31
+	_settings_search.icon_expand_mode = LineEdit.EXPAND_MODE_FIT_TO_TEXT
+	_settings_search.add_theme_font_size_override(&"font_size", 12)
+	_settings_search.text_changed.connect(_refresh_settings_search)
+	nav_column.add_child(_settings_search)
+	var navigation_scroll := ScrollContainer.new()
+	navigation_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	navigation_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nav_column.add_child(navigation_scroll)
+	var nav_content := VBoxContainer.new()
+	nav_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nav_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	navigation_scroll.add_child(nav_content)
 	var nav := VBoxContainer.new()
 	nav.name = "SettingsNavigation"
-	nav.add_theme_constant_override("separation", 6)
-	nav_margin.add_child(nav)
+	nav.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nav.add_theme_constant_override("separation", 3)
+	nav_content.add_child(nav)
+	_settings_search_nav = nav
+	_settings_search_results = VBoxContainer.new()
+	_settings_search_results.name = "SettingsSearchResults"
+	_settings_search_results.hide()
+	nav_content.add_child(_settings_search_results)
 	_build_nav_buttons(nav)
+	var developer := nav.get_node_or_null("SettingsNav_developer")
+	if developer != null:
+		var spring := Control.new()
+		spring.name = "SettingsDeveloperSpacer"
+		spring.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		spring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		nav.add_child(spring)
+		nav.move_child(spring, developer.get_index())
 
 	page_stack = TabContainer.new()
 	page_stack.name = "SettingsPages"
 	page_stack.tabs_visible = false
+	page_stack.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	page_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(page_stack)
@@ -301,7 +439,7 @@ func _build_mobile_navigation(root: VBoxContainer) -> void:
 	mobile_nav.add_theme_stylebox_override("normal", _style(Color(0.035, 0.041, 0.068, 0.98), Color(0.30, 0.42, 0.62, 0.70), 12))
 	mobile_nav.add_theme_stylebox_override("hover", _style(SURFACE_HOVER, Color(CYAN.r, CYAN.g, CYAN.b, 0.72), 12))
 	mobile_nav.add_theme_stylebox_override("focus", _style(Color(0.055, 0.048, 0.09, 0.99), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.88), 12))
-	for item in [["general", "Основное"], ["voice", "Голос"], ["files", "Файлы и проекты"], ["autonomy", "Автономность"], ["tools", "Инструменты"], ["updates", "Обновления"]]:
+	for item in [["general", "Основное"], ["voice", "Голос"], ["files", "Файлы и проекты"], ["autonomy", "Автономность"], ["tools", "Инструменты"], ["updates", "Обновления"], ["developer", "Для разработчика"]]:
 		mobile_nav.add_item(str(item[1]))
 		mobile_nav.set_item_metadata(mobile_nav.item_count - 1, str(item[0]))
 	mobile_nav.item_selected.connect(_on_mobile_nav_selected)
@@ -326,43 +464,88 @@ func _build_nav_buttons(parent: Container) -> void:
 	_add_nav_button(parent, "autonomy", "Автономность")
 	_add_nav_button(parent, "tools", "Инструменты")
 	_add_nav_button(parent, "updates", "Обновления")
+	_add_nav_button(parent, "developer", "Для разработчика")
 
 func _add_nav_button(parent: Container, key: String, text: String) -> void:
 	var button := Button.new()
 	button.name = "SettingsNav_" + key
 	button.text = text
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.custom_minimum_size = Vector2(0, 44)
+	button.custom_minimum_size = Vector2(0, 31)
+	button.icon = DESKTOP_NAV_ICONS.get(key)
+	button.expand_icon = true
+	button.add_theme_constant_override(&"icon_max_width", 14)
+	button.add_theme_constant_override(&"h_separation", 7)
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button.tooltip_text = text
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.pressed.connect(func(): _select_page(key))
 	parent.add_child(button)
+	var developer := parent.get_node_or_null("SettingsNav_developer")
+	if key != "developer" and developer != null:
+		var spacer := parent.get_node_or_null("SettingsDeveloperSpacer")
+		parent.move_child(button, spacer.get_index() if spacer != null else developer.get_index())
 	nav_buttons.append(button)
 	nav_keys.append(key)
 	_style_nav_button(button, false)
 
 func _style_nav_button(button: Button, selected: bool) -> void:
-	var fill := Color(0.10, 0.065, 0.17, 0.98) if selected else Color(0.025, 0.031, 0.052, 0.72)
-	var border := Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.72) if selected else Color(0.22, 0.27, 0.39, 0.45)
-	button.add_theme_stylebox_override("normal", _style(fill, border, 11))
-	button.add_theme_stylebox_override("hover", _style(SURFACE_HOVER, Color(CYAN.r, CYAN.g, CYAN.b, 0.58), 11))
-	button.add_theme_stylebox_override("pressed", _style(Color(0.14, 0.09, 0.23, 1.0), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.90), 11))
-	button.add_theme_color_override("font_color", WHITE if selected else Color("c3ccdc"))
-	button.add_theme_font_size_override("font_size", 14)
+	var fill := Color("#a76af524") if selected else Color.TRANSPARENT
+	button.add_theme_stylebox_override("normal", _desktop_nav_style(fill))
+	button.add_theme_stylebox_override("hover", _desktop_nav_style(fill))
+	button.add_theme_stylebox_override("pressed", _desktop_nav_style(Color("#a76af334")))
+	var keyboard_focus := _desktop_nav_style(Color.TRANSPARENT)
+	keyboard_focus.bg_color = Color("#a76af518")
+	button.add_theme_stylebox_override("focus", keyboard_focus)
+	var label_color := WHITE if selected else Color("#ded2ecdc")
+	var icon_color := Color.WHITE if selected else Color(1.0, 1.0, 1.0, 0.74)
+	button.add_theme_color_override("font_color", label_color)
+	button.add_theme_color_override("font_hover_color", label_color)
+	button.add_theme_color_override("icon_normal_color", icon_color)
+	button.add_theme_color_override("icon_hover_color", icon_color)
+	button.add_theme_color_override("icon_pressed_color", Color.WHITE)
+	button.add_theme_font_size_override("font_size", 13)
+
+func _desktop_nav_style(fill: Color) -> StyleBoxFlat:
+	var style := _style(fill, Color.TRANSPARENT, 7)
+	style.set_border_width_all(0)
+	style.content_margin_left = 7
+	style.content_margin_right = 4
+	style.content_margin_top = 3
+	style.content_margin_bottom = 3
+	return style
 
 func _build_pages() -> void:
 	if page_stack == null:
 		return
-	_build_general_page(_page("general", "Основное", "Состояние AuroraFox Core и локальных модулей."))
+	_build_general_page(_page("general", "Основное", "Состояние локального ИИ и модулей TRENVOQ AI."))
 	_build_voice_page(_page("voice", "Голос", "Микрофон, озвучивание и параметры локального голоса."))
 	_build_files_page(_page("files", "Файлы и проекты", "Локальный разбор файлов и доступ к выбранным рабочим папкам."))
 	_build_autonomy_page(_page("autonomy", "Автономность", "Управление обучением, циклами анализа и проверенными улучшениями."))
-	_build_tools_page(_page("tools", "Инструменты", "Отдельные рабочие поверхности AuroraFox без лишних кнопок в чате."))
+	_build_tools_page(_page("tools", "Инструменты", "Отдельные рабочие поверхности %s без лишних кнопок в чате." % Brand.DISPLAY_NAME))
 	_build_updates_page(_page("updates", "Обновления", "Проверенные stable-обновления и безопасное применение пакетов."))
+	_build_developer_page(_page("developer", "Для разработчика", "Служебные параметры тестовой сборки. Для обычной работы менять их не нужно."))
+
+func _scroll_style(fill: Color, radius: int) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.set_corner_radius_all(radius)
+	style.set_content_margin(SIDE_LEFT, 4)
+	style.set_content_margin(SIDE_RIGHT, 4)
+	return style
 
 func _page(key: String, title_text: String, subtitle_text: String) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
 	scroll.name = "SettingsPage_" + key
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	if not _is_mobile_layout():
+		var bar := scroll.get_v_scroll_bar()
+		bar.add_theme_stylebox_override(&"scroll", _scroll_style(Color("#1a112b"), 2))
+		bar.add_theme_stylebox_override(&"grabber", _scroll_style(Color("#734ba1"), 4))
+		bar.add_theme_stylebox_override(&"grabber_highlight", _scroll_style(Color("#a471d9"), 4))
+		bar.add_theme_stylebox_override(&"grabber_pressed", _scroll_style(Color("#c28bfa"), 4))
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	page_stack.add_child(scroll)
@@ -376,21 +559,120 @@ func _page(key: String, title_text: String, subtitle_text: String) -> VBoxContai
 	scroll.add_child(margin)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 12)
+	box.add_theme_constant_override("separation", 12 if _is_mobile_layout() else 8)
 	margin.add_child(box)
 
 	var title := Label.new()
 	title.text = title_text
-	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_font_size_override("font_size", 24 if _is_mobile_layout() else 20)
 	title.add_theme_color_override("font_color", WHITE)
 	box.add_child(title)
 	var subtitle := Label.new()
 	subtitle.text = subtitle_text
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	subtitle.add_theme_font_override("font", _settings_readable_notes)
 	subtitle.add_theme_font_size_override("font_size", 13)
 	subtitle.add_theme_color_override("font_color", MUTED)
 	box.add_child(subtitle)
 	return box
+
+static func _settings_search_normalize(value: String) -> String:
+	return value.strip_edges().to_lower().replace("ё", "е").replace("оллама", "ollama")
+
+func _refresh_settings_search(query_text: String) -> void:
+	var query := _settings_search_normalize(query_text)
+	_settings_search_epoch += 1
+	for previous in _settings_search_results.get_children():
+		_settings_search_results.remove_child(previous)
+		previous.queue_free()
+	_settings_search_results.visible = not query.is_empty()
+	_settings_search_nav.visible = query.is_empty()
+	if query.is_empty() or page_stack == null:
+		return
+	var hits := 0
+	for key in nav_indices:
+		var scroller := page_stack.get_child(int(nav_indices[key])) as ScrollContainer
+		if scroller == null:
+			continue
+		for node in scroller.find_children("*", "Control", true, false):
+			var control := node as Control
+			if not _settings_search_indexable(control, scroller):
+				continue
+			var caption := str(control.get_meta(&"settings_search_caption", ""))
+			if caption.is_empty() and control is Button and not control is OptionButton and not control is MenuButton:
+				caption = (control as Button).text
+			var title := _settings_search_normalize(caption)
+			if title.is_empty() or not query in title:
+				continue
+			hits += 1
+			var result := Button.new()
+			result.name = "SettingsSearchResult"
+			result.text = caption
+			result.tooltip_text = caption
+			result.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			result.clip_text = true
+			result.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			result.custom_minimum_size.y = 28
+			_style_nav_button(result, false)
+			result.pressed.connect(_open_settings_search_hit.bind(str(key), scroller, control))
+			_settings_search_results.add_child(result)
+	if hits == 0:
+		var empty := Label.new()
+		empty.text = "Ничего не найдено"
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty.add_theme_color_override(&"font_color", MUTED)
+		_settings_search_results.add_child(empty)
+
+func _settings_search_indexable(target: Control, scroller: ScrollContainer) -> bool:
+	var ancestor: Node = target
+	while ancestor != null and ancestor != scroller:
+		if ancestor is Control and not (ancestor as Control).visible:
+			return false
+		ancestor = ancestor.get_parent()
+	return ancestor == scroller
+
+func _open_settings_search_hit(key: String, scroller: ScrollContainer, target: Control) -> void:
+	_settings_search_epoch += 1
+	var epoch := _settings_search_epoch
+	_select_page(key)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not popup.visible or epoch != _settings_search_epoch or not is_instance_valid(target) or not target.is_visible_in_tree():
+		return
+	var offset := roundi(target.get_global_rect().position.y - scroller.get_global_rect().position.y)
+	scroller.scroll_vertical = maxi(0, scroller.scroll_vertical + offset - 12)
+	await get_tree().process_frame
+	if not popup.visible or epoch != _settings_search_epoch or not is_instance_valid(target) or not target.is_visible_in_tree():
+		return
+	_flash_settings_search_hit(target)
+
+func _flash_settings_search_hit(target: Control) -> void:
+	_clear_settings_search_flash()
+	var marker := Panel.new()
+	marker.name = "SettingsSearchHighlight"
+	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	marker.z_index = 5
+	var outline := StyleBoxFlat.new()
+	outline.draw_center = false
+	outline.set_border_width_all(2)
+	outline.set_corner_radius_all(9)
+	outline.border_color = Color("#d59fff")
+	marker.add_theme_stylebox_override(&"panel", outline)
+	target.add_child(marker)
+	marker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settings_search_flash = marker
+	_settings_search_tween = create_tween()
+	_settings_search_tween.tween_property(marker, "modulate:a", 0.0, 0.85)
+	_settings_search_tween.tween_callback(_clear_settings_search_flash)
+
+func _clear_settings_search_flash() -> void:
+	if _settings_search_tween != null:
+		_settings_search_tween.kill()
+		_settings_search_tween = null
+	if is_instance_valid(_settings_search_flash):
+		_settings_search_flash.queue_free()
+	_settings_search_flash = null
 
 func _select_page(key: String) -> void:
 	if page_stack == null or not nav_indices.has(key):
@@ -407,77 +689,102 @@ func _select_page(key: String) -> void:
 func _add_card(parent: VBoxContainer, title_text: String, subtitle_text := "") -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", _style(SURFACE, Color(0.25, 0.30, 0.43, 0.54), 16))
+	panel.set_meta(&"settings_search_caption", title_text)
+	var card_style := _style(SURFACE, Color(0.25, 0.30, 0.43, 0.54), 16)
+	if not _is_mobile_layout():
+		card_style = _style(Color("#150e22"), Color("#3b294f"), 0)
+		card_style.set_border_width_all(0)
+		card_style.border_width_bottom = 1
+		for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+			card_style.set_content_margin(side, 0)
+	panel.add_theme_stylebox_override("panel", card_style)
 	parent.add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 14)
+		margin.add_theme_constant_override(side, 14 if _is_mobile_layout() else 9)
 	panel.add_child(margin)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 9)
+	box.add_theme_constant_override("separation", 9 if _is_mobile_layout() else 5)
 	margin.add_child(box)
 	var title := Label.new()
 	title.text = title_text
-	title.add_theme_font_size_override("font_size", 17)
+	title.add_theme_font_override("font", _settings_subheadings)
+	title.add_theme_font_size_override("font_size", 17 if _is_mobile_layout() else 15)
 	title.add_theme_color_override("font_color", WHITE)
 	box.add_child(title)
 	if not subtitle_text.is_empty():
 		var subtitle := Label.new()
 		subtitle.text = subtitle_text
 		subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		subtitle.add_theme_font_size_override("font_size", 12)
+		subtitle.add_theme_font_override("font", _settings_readable_notes)
+		subtitle.add_theme_font_size_override("font_size", 13)
 		subtitle.add_theme_color_override("font_color", MUTED)
 		box.add_child(subtitle)
 	return box
 
+func _fold_section(parent: VBoxContainer, title: String, subtitle: String, button_id: String) -> VBoxContainer:
+	var card := _add_card(parent, title, subtitle)
+	var details := VBoxContainer.new()
+	details.name = button_id + "Details"
+	details.visible = false
+	details.add_theme_constant_override(&"separation", 9)
+	var toggle := Button.new()
+	toggle.name = button_id
+	toggle.text = "Показать параметры"
+	toggle.toggle_mode = true
+	toggle.toggled.connect(func(expanded: bool) -> void:
+		details.visible = expanded
+		toggle.text = "Скрыть параметры" if expanded else "Показать параметры"
+	)
+	card.add_child(toggle)
+	card.add_child(details)
+	return details
+
 func _build_general_page(page: VBoxContainer) -> void:
-	_build_owner_resource_limits(page)
-	var core := _add_card(page, "AuroraFox Core", "Собственный локальный Core является основным интеллектом приложения. Отдельная внешняя модель для обычной работы не требуется.")
+	var core := _add_card(page, "Локальный ИИ TRENVOQ AI", "Встроенная модель отвечает на устройстве без внешнего API.")
 	core_status = Label.new()
 	core_status.name = "SettingsCoreStatus"
 	core_status.text = "Проверяю локальный Core…"
 	core_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	core.add_child(core_status)
 
-	var local := _add_card(page, "Локальные модули", "Если дополнительный модуль временно недоступен, основной чат продолжает работать через AuroraFox Core.")
+	var local := _add_card(page, "Локальные модули", "Если дополнительный модуль недоступен, основной чат продолжает работать через локальный ИИ.")
 	voice_status = Label.new()
 	voice_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	local.add_child(voice_status)
-	file_status = Label.new()
-	file_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	local.add_child(file_status)
 	var refresh := Button.new()
-	refresh.text = "Обновить состояние"
-	refresh.pressed.connect(func(): await _sync_status())
+	refresh.text = "Проверить локальный ИИ и голос"
+	refresh.pressed.connect(_refresh_local_status)
 	local.add_child(refresh)
 
 func _build_voice_page(page: VBoxContainer) -> void:
 	var voice := _voice_manager()
-	var basic := _add_card(page, "Основные параметры", "Все параметры применяются к локальному голосовому модулю AuroraFox.")
-	if voice == null:
+	var voice_supported := voice != null and OS.get_name() in ["Windows", "Android"]
+	var basic := _add_card(page, "Основные параметры", "Все параметры применяются к локальному голосовому модулю %s." % Brand.DISPLAY_NAME)
+	if not voice_supported:
 		var unavailable := Label.new()
-		unavailable.text = "Голосовой runtime сейчас не подключён. Основной чат продолжает работать."
+		unavailable.text = "Голосовой модуль ещё не входит в эту сборку Linux. Текстовый чат работает независимо." if OS.get_name() == "Linux" else "Голосовой модуль не подключён. Текстовый чат работает независимо."
 		unavailable.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		unavailable.add_theme_color_override("font_color", WARNING)
 		basic.add_child(unavailable)
 
 	var voice_enabled := CheckButton.new()
-	voice_enabled.text = "Включить голос AuroraFox"
+	voice_enabled.text = "Включить голос %s" % Brand.DISPLAY_NAME
 	voice_enabled.button_pressed = bool(_voice_value("enabled", true))
-	voice_enabled.disabled = voice == null
+	voice_enabled.disabled = not voice_supported
 	voice_enabled.toggled.connect(_set_voice_enabled)
 	basic.add_child(voice_enabled)
 
 	var speak := CheckButton.new()
 	speak.text = "Озвучивать ответы"
 	speak.button_pressed = bool(_voice_value("auto_speak", true))
-	speak.disabled = voice == null
+	speak.disabled = not voice_supported
 	speak.toggled.connect(_set_auto_speak)
 	basic.add_child(speak)
-	basic.add_child(_slider_row("Громкость", float(_voice_value("volume", 0.86)), 0.0, 1.0, 0.01, _set_voice_volume, voice == null))
-	basic.add_child(_slider_row("Скорость речи", float(_voice_value("speed", 1.0)), 0.82, 1.20, 0.01, func(v): _set_voice_setting("speed", v), voice == null))
-	basic.add_child(_slider_row("Механический оттенок", float(_voice_value("mechanical_amount", 0.035)), 0.0, 0.10, 0.005, func(v): _set_voice_setting("mechanical_amount", v), voice == null))
+	basic.add_child(_slider_row("Громкость", float(_voice_value("volume", 0.86)), 0.0, 1.0, 0.01, _set_voice_volume, not voice_supported))
+	basic.add_child(_slider_row("Скорость речи", float(_voice_value("speed", 1.0)), 0.82, 1.20, 0.01, func(v): _set_voice_setting("speed", v), not voice_supported))
+	basic.add_child(_slider_row("Механический оттенок", float(_voice_value("mechanical_amount", 0.035)), 0.0, 0.10, 0.005, func(v): _set_voice_setting("mechanical_amount", v), not voice_supported))
 
 	var mic := _add_card(page, "Микрофон")
 	var mic_row := HBoxContainer.new()
@@ -488,8 +795,8 @@ func _build_voice_page(page: VBoxContainer) -> void:
 	mic_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mic_row.add_child(mic_label)
 	var mic_mode := OptionButton.new()
-	mic_mode.disabled = voice == null
-	var modes := [["Выкл.", "off"], ["Fox / Лиса", "wake_word"], ["Постоянный диалог", "continuous"], ["Push-to-talk", "push_to_talk"]]
+	mic_mode.disabled = not voice_supported
+	var modes := [["Выкл.", "off"], ["«Эй, помощник»", "wake_word"], ["Постоянный диалог", "continuous"], ["Удерживать для разговора", "push_to_talk"]]
 	var current_mode := str(_voice_value("mic_mode", "wake_word"))
 	for i in range(modes.size()):
 		mic_mode.add_item(str(modes[i][0]))
@@ -502,11 +809,17 @@ func _build_voice_page(page: VBoxContainer) -> void:
 	var prepare := Button.new()
 	prepare.text = "Подготовить или восстановить голосовой модуль"
 	prepare.visible = _desktop_features()
+	prepare.disabled = OS.get_name() != "Windows"
+	if prepare.disabled:
+		prepare.tooltip_text = "Установщик голосового модуля доступен в Windows."
 	prepare.pressed.connect(func(): _show_setup_node("VoiceSetup"))
 	mic.add_child(prepare)
 
 func _build_files_page(page: VBoxContainer) -> void:
 	var files := _add_card(page, "File Intelligence", "Локальный разбор документов, таблиц, презентаций и других поддерживаемых файлов.")
+	file_status = Label.new()
+	file_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	files.add_child(file_status)
 	var file_buttons := HFlowContainer.new()
 	file_buttons.add_theme_constant_override("h_separation", 8)
 	file_buttons.add_theme_constant_override("v_separation", 8)
@@ -514,22 +827,55 @@ func _build_files_page(page: VBoxContainer) -> void:
 	var prepare_files := Button.new()
 	prepare_files.text = "Подготовить модуль"
 	prepare_files.visible = _desktop_features()
+	prepare_files.disabled = OS.get_name() != "Windows"
+	if prepare_files.disabled:
+		prepare_files.tooltip_text = "Установщик File Intelligence доступен в Windows."
 	prepare_files.pressed.connect(func(): _show_setup_node("FileSetup"))
 	file_buttons.add_child(prepare_files)
 	var clear_files := Button.new()
 	clear_files.text = "Очистить кэш"
-	clear_files.pressed.connect(_clear_file_cache)
+	clear_files.disabled = OS.get_name() not in ["Windows", "Android"]
+	if clear_files.disabled:
+		clear_files.tooltip_text = "Кэш расширенного разбора файлов не используется в этой сборке Linux."
+	var clear_confirm := ConfirmationDialog.new()
+	clear_confirm.title = "Очистить кэш разбора файлов?"
+	clear_confirm.dialog_text = "Будут удалены временные результаты разбора. Исходные файлы и база знаний останутся."
+	clear_confirm.ok_button_text = "Очистить кэш"
+	clear_confirm.cancel_button_text = "Отмена"
+	clear_confirm.transient = true
+	clear_confirm.exclusive = true
+	popup.add_child(clear_confirm)
+	clear_confirm.confirmed.connect(_clear_file_cache)
+	clear_files.pressed.connect(func(): clear_confirm.popup_centered(Vector2i(430, 180)))
 	file_buttons.add_child(clear_files)
 	var refresh_files := Button.new()
 	refresh_files.text = "Проверить состояние"
 	refresh_files.pressed.connect(_refresh_file_status)
 	file_buttons.add_child(refresh_files)
+	var verify_file := Button.new()
+	verify_file.name = "SettingsLocalFileCheck"
+	verify_file.text = "Проверить выбранный файл…"
+	file_buttons.add_child(verify_file)
+	var result_label := Label.new()
+	result_label.name = "SettingsLocalFileCheckResult"
+	result_label.text = "Проверка читает только начало выбранного файла. Ничего не импортируется и не отправляется."
+	result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	files.add_child(result_label)
+	var verify_picker := FileDialog.new()
+	verify_picker.name = "SettingsLocalFilePicker"
+	verify_picker.title = "Выбрать файл для локальной проверки"
+	verify_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	verify_picker.access = FileDialog.ACCESS_FILESYSTEM
+	verify_picker.transient = true
+	verify_picker.exclusive = true
+	popup.add_child(verify_picker)
+	verify_file.pressed.connect(func(): verify_picker.popup_centered_ratio(0.82))
+	verify_picker.file_selected.connect(func(path: String):
+		var probe := preload("res://scripts/local_file_probe.gd")
+		result_label.text = str(probe.inspect(path, OS.get_name()).get("message", "Проверка недоступна"))
+	)
 
-	if _desktop_features():
-		_build_file_intelligence_limits(page)
-		_build_core_wait_limits(page)
-
-	var projects := _add_card(page, "Проекты и кодовая база", "AuroraFox получает доступ только к папкам, которые пользователь выбрал явно. Индекс хранится локально.")
+	var projects := _add_card(page, "Проекты и кодовая база", "%s получает доступ только к выбранным вами папкам. Индекс хранится локально." % Brand.DISPLAY_NAME)
 	project_select = OptionButton.new()
 	project_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	projects.add_child(project_select)
@@ -547,15 +893,16 @@ func _build_files_page(page: VBoxContainer) -> void:
 	project_buttons.add_child(add_project)
 	var reindex := Button.new()
 	reindex.text = "Обновить индекс"
+	reindex.disabled = OS.get_name() != "Windows"
 	reindex.pressed.connect(_index_selected_project)
 	project_buttons.add_child(reindex)
 	var remove_project := Button.new()
 	remove_project.text = "Убрать доступ"
 	remove_project.pressed.connect(_remove_selected_project)
 	project_buttons.add_child(remove_project)
-	if not _desktop_features():
+	if OS.get_name() != "Windows":
 		var platform_hint := Label.new()
-		platform_hint.text = "Управление доверенными папками проекта выполняется в Windows-клиенте."
+		platform_hint.text = "Папку можно сохранить в локальном списке доверенных. Индексирование содержимого доступно только в Windows-клиенте."
 		platform_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		platform_hint.add_theme_font_size_override("font_size", 12)
 		platform_hint.add_theme_color_override("font_color", MUTED)
@@ -586,7 +933,7 @@ func _build_file_intelligence_limits(page: VBoxContainer) -> void:
 		"ocr_max_input_pixels": 64000000,
 		"ocr_max_render_pixels": 8000000
 	}
-	var card := _add_card(page, "Пределы File Intelligence", "Защитные пределы локального парсера принадлежат владельцу. Новые задания Android получают сохранённые пределы; Windows-backend автоматически перезапускается.")
+	var card := _fold_section(page, "Пределы File Intelligence", "Размеры документов и архивов, чтение PDF и распознавание текста.", "SettingsFileLimitsToggle")
 	var file_mb := _owner_number_row(card, "Максимальный файл, МиБ", float(limits.get("max_file_bytes", 1024 * 1024 * 1024)) / 1048576.0, 1.0 / 1048576.0, 0.000001)
 	var text_chars := _owner_number_row(card, "Текст по умолчанию, символов", float(limits.get("max_text_chars", 160000)), 1.0, 1000.0)
 	var request_chars := _owner_number_row(card, "Текст одного запроса, символов", float(limits.get("request_max_text_chars", 500000)), 1.0, 1000.0)
@@ -638,7 +985,7 @@ func _build_file_intelligence_limits(page: VBoxContainer) -> void:
 			advanced_fields[key] = _owner_number_row(card, advanced_labels[key], float(limits.get(key, FileIntelligenceClient.OWNER_LIMIT_DEFAULTS[key])), float(FileIntelligenceClient.OWNER_LIMIT_MINIMUMS.get(key, 1)), 1.0)
 	var state := Label.new()
 	state.name = "SettingsFileLimitsStatus"
-	state.text = "Новые задания используют сохранённые пределы. Windows применяет пределы парсера после перезапуска backend."
+	state.text = "Сохранённые пределы Windows применит при следующем запуске модуля; текущую обработку не прерываем."
 	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	state.add_theme_font_size_override("font_size", 12)
 	state.add_theme_color_override("font_color", MUTED)
@@ -687,7 +1034,7 @@ func _build_file_intelligence_limits(page: VBoxContainer) -> void:
 			state.text = str(result.get("error", "Пределы не сохранены."))
 			state.add_theme_color_override("font_color", WARNING)
 			return
-		state.text = "Сохранено. Новые задания используют эти пределы."
+		state.text = "Сохранено. На Windows действующий модуль применит пределы при следующем запуске."
 		state.add_theme_color_override("font_color", GREEN)
 	)
 	actions.add_child(apply)
@@ -736,41 +1083,34 @@ func _build_autonomy_page(page: VBoxContainer) -> void:
 	var settings := autonomy.get_settings() if autonomy != null else {}
 	var master := CheckButton.new()
 	master.text = "Автономное обучение и развитие"
-	master.button_pressed = bool(settings.get("master_enabled", true))
+	master.button_pressed = bool(settings.get("master_enabled", false))
 	master.disabled = autonomy == null
 	master.toggled.connect(func(v): if autonomy != null: autonomy.set_master_enabled(v))
 	autonomy_card.add_child(master)
 	var learning := CheckButton.new()
 	learning.text = "Пополнять Core Knowledge из проверенных исследований"
-	learning.button_pressed = bool(settings.get("autonomous_learning", true))
+	learning.button_pressed = bool(settings.get("autonomous_learning", false))
 	learning.disabled = autonomy == null
 	learning.toggled.connect(func(v): if autonomy != null: autonomy.set_autonomous_learning(v))
 	autonomy_card.add_child(learning)
 	var cycles := CheckButton.new()
 	cycles.text = "Запускать автономные циклы анализа"
-	cycles.button_pressed = bool(settings.get("autonomous_cycles", true))
+	cycles.button_pressed = bool(settings.get("autonomous_cycles", false))
 	cycles.disabled = autonomy == null
 	cycles.toggled.connect(func(v): if autonomy != null: autonomy.set_autonomous_cycles(v))
 	autonomy_card.add_child(cycles)
 	var hot := CheckButton.new()
 	hot.text = "Активировать только прошедшие проверки runtime-улучшения"
-	hot.button_pressed = bool(settings.get("hot_improvements", true))
+	hot.button_pressed = bool(settings.get("hot_improvements", false))
 	hot.disabled = autonomy == null
 	hot.toggled.connect(func(v): if autonomy != null: autonomy.set_hot_improvements(v))
 	autonomy_card.add_child(hot)
 	var core := CheckButton.new()
 	core.text = "Создавать проверяемые кандидаты изменения ядра"
-	core.button_pressed = bool(settings.get("core_candidates", true))
+	core.button_pressed = bool(settings.get("core_candidates", false))
 	core.disabled = autonomy == null
 	core.toggled.connect(func(v): if autonomy != null: autonomy.set_core_candidates(v))
 	autonomy_card.add_child(core)
-	var dev_apply := CheckButton.new()
-	dev_apply.text = "В dev/editor автоматически применять проверенного кандидата"
-	dev_apply.button_pressed = bool(settings.get("auto_apply_dev_checkout", true))
-	dev_apply.disabled = autonomy == null
-	dev_apply.visible = OS.has_feature("editor")
-	dev_apply.toggled.connect(func(v): if autonomy != null: autonomy.set_auto_apply_dev_checkout(v))
-	autonomy_card.add_child(dev_apply)
 
 	var status_card := _add_card(page, "Состояние")
 	improvement_status = Label.new()
@@ -788,22 +1128,17 @@ func _build_tools_page(page: VBoxContainer) -> void:
 	knowledge_button.pressed.connect(func(): _open_surface("KnowledgeBase", "show_knowledge_base"))
 	knowledge.add_child(knowledge_button)
 
-	_build_web_policy_card(page)
-
 	if _desktop_features():
 		var computer := _add_card(page, "Компьютерный режим", "Отдельное явное разрешение на экран, мышь и клавиатуру. Без включения доступа действия запрещены.")
 		var computer_button := Button.new()
 		computer_button.text = "Настроить компьютерный режим"
+		computer_button.disabled = OS.get_name() != "Windows" and not bool(ProjectSettings.get_setting("aurorafox/testing/desktop_preview", false))
+		if computer_button.disabled:
+			computer_button.tooltip_text = "Управление компьютером пока доступно только в Windows."
 		computer_button.pressed.connect(func(): _open_surface("ComputerOverlay", "show_computer_panel"))
 		computer.add_child(computer_button)
 
-		var work := _add_card(page, "Работа", "Длинные задачи, проекты и готовые результаты без перегрузки основного чата.")
-		var work_button := Button.new()
-		work_button.text = "Открыть Работу"
-		work_button.pressed.connect(func(): _open_surface("WorkOverlay", "show_work"))
-		work.add_child(work_button)
-
-		var api := _add_card(page, "API и интеграции", "Локальные ключи и подключение приложений к тому же AgentCore и памяти AuroraFox.")
+		var api := _add_card(page, "API и интеграции", "Локальные ключи и подключение приложений к тому же AgentCore и памяти %s." % Brand.DISPLAY_NAME)
 		var api_button := Button.new()
 		api_button.text = "Открыть API и интеграции"
 		api_button.pressed.connect(func(): _open_surface("ApiSettings", "show_api_settings"))
@@ -811,10 +1146,92 @@ func _build_tools_page(page: VBoxContainer) -> void:
 	else:
 		var mobile_note := _add_card(page, "Мобильная версия", "На Android здесь показываются только реально поддерживаемые локальные инструменты. Desktop-only функции не рисуются пустыми кнопками.")
 		var note := Label.new()
-		note.text = "Компьютерный режим, Work и локальный API доступны в Windows-клиенте."
+		note.text = "«Работа» и локальный API доступны в настольной версии. Управление компьютером пока поддерживается в Windows."
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		note.add_theme_color_override("font_color", MUTED)
 		mobile_note.add_child(note)
+
+func _add_optional_ollama_card(page: VBoxContainer) -> void:
+	var main := get_parent()
+	var ai := main.get("ai") as AIClient if main != null else null
+	var card := _add_card(page, "Помощник Ollama", "Необязательно. Обычный чат использует встроенный ИИ. Команда /ollama и вопрос передают локальной Ollama только этот вопрос, без истории и вложений.")
+	if ai == null:
+		var unavailable := Label.new()
+		unavailable.text = "Помощник не подключён."
+		card.add_child(unavailable)
+		return
+	var current_model := Label.new()
+	current_model.text = "Модель для отдельных запросов: %s" % ai.compatibility_model
+	card.add_child(current_model)
+	var switch := CheckButton.new()
+	switch.name = "SettingsOptionalOllama"
+	switch.text = "Разрешить отдельные запросы Ollama"
+	switch.button_pressed = ai.ollama_fallback_enabled()
+	var light: bool = bool(DesktopLocalRuntime.current_memory_profile().light_memory)
+	switch.disabled = light
+	if light:
+		switch.set_pressed_no_signal(false)
+		switch.tooltip_text = "В режиме малой памяти используется только встроенный ИИ."
+	card.add_child(switch)
+	var state := Label.new()
+	state.name = "SettingsOptionalOllamaStatus"
+	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	state.text = "Отдельные запросы выключены в режиме малой памяти. Проверка ничего не скачивает." if light else "Проверка покажет, запущена ли Ollama и есть ли нужная модель."
+	card.add_child(state)
+	var check := Button.new()
+	check.name = "SettingsCheckOptionalOllama"
+	check.text = "Проверить локальную модель"
+	card.add_child(check)
+	switch.toggled.connect(func(enabled: bool) -> void:
+		ai.set_ollama_fallback(enabled)
+	)
+	check.pressed.connect(func() -> void:
+		if check.disabled:
+			return
+		check.disabled = true
+		state.text = "Проверяю локальную Ollama…"
+		var result := await ai.ollama_status()
+		if not is_instance_valid(check):
+			return
+		check.disabled = false
+		state.text = _optional_ollama_status_text(result, ai.compatibility_model)
+	)
+
+static func _optional_ollama_status_text(result: Dictionary, model_name: String) -> String:
+	if bool(result.get("ok", false)):
+		return "Модель %s найдена и проверена." % model_name
+	if bool(result.get("model_installed", false)):
+		return "Модель %s найдена, но не прошла проверку размера или целостности." % model_name
+	if bool(result.get("circuit_open", false)):
+		return "Ollama временно недоступна после ошибки. Попробуйте чуть позже."
+	if str(result.get("error", "")) == "optional_ollama_requires_loopback":
+		return "Проверьте адрес Ollama: он должен указывать на этот компьютер."
+	if bool(result.get("server", false)):
+		if str(result.get("error", "")) != "Configured optional Ollama model is not installed":
+			return "Не удалось прочитать список моделей Ollama."
+		return "Ollama работает, но модель %s не установлена." % model_name
+	if int(result.get("http", 0)) > 0:
+		return "Ollama ответила ошибкой. Не удалось проверить модель."
+	return "Не удалось подключиться к Ollama. Встроенный ИИ работает отдельно."
+
+func _build_developer_page(page: VBoxContainer) -> void:
+	# The test build intentionally shows this tab. A hidden tab or chat
+	# keyword must not be used as authorization in a public release.
+	_build_owner_resource_limits(page)
+	_build_web_policy_card(page)
+	if _desktop_features():
+		_build_core_wait_limits(page)
+		_build_file_intelligence_limits(page)
+		_add_optional_ollama_card(page)
+		if OS.has_feature("editor"):
+			var autonomy := _autonomy_settings()
+			var development := _add_card(page, "Локальная разработка", "Параметры рабочего дерева проекта. Не применяются в пользовательской сборке.")
+			var dev_apply := CheckButton.new()
+			dev_apply.text = "Применять проверенного кандидата к локальной копии"
+			dev_apply.button_pressed = autonomy != null and bool(autonomy.get_settings().get("auto_apply_dev_checkout", false))
+			dev_apply.disabled = autonomy == null
+			dev_apply.toggled.connect(func(value): if autonomy != null: autonomy.set_auto_apply_dev_checkout(value))
+			development.add_child(dev_apply)
 
 func _build_web_policy_card(page: VBoxContainer) -> void:
 	var reader := _public_web_manager()
@@ -825,7 +1242,7 @@ func _build_web_policy_card(page: VBoxContainer) -> void:
 		"max_response_bytes": int(ProjectSettings.get_setting("aurorafox/web/max_response_bytes", 4 * 1024 * 1024)),
 		"request_timeout_seconds": float(ProjectSettings.get_setting("aurorafox/web/request_timeout_seconds", 20.0))
 	}
-	var card := _add_card(page, "Публичные ссылки", "Прочитанные по вашей команде страницы сохраняются в приватной Knowledge. Эти защитные пределы можно менять; при достижении предела Fox сообщает причину и ждёт вашего решения.")
+	var card := _fold_section(page, "Публичные ссылки", "Ограничения чтения страниц, которые вы попросили открыть.", "SettingsWebLimitsToggle")
 	var url_count := _owner_number_row(card, "Ссылок в одном сообщении", float(limits.get("max_urls_per_message", 3)), 1.0, 1.0)
 	var redirects := _owner_number_row(card, "Перенаправлений", float(limits.get("max_redirects", 5)), 0.0, 1.0)
 	var response_mb := _owner_number_row(card, "Размер страницы или файла, МиБ", float(limits.get("max_response_bytes", 4 * 1024 * 1024)) / (1024.0 * 1024.0), 1.0 / 1048576.0, 0.000001)
@@ -906,7 +1323,10 @@ func _owner_number_row(parent: VBoxContainer, label_text: String, value: float, 
 	field.min_value = minimum
 	field.max_value = 4096.0
 	field.allow_greater = true
-	field.step = step
+	# Keep exact integer values in the field; only the arrows use the
+	# coarse step. A step of 1000 with a minimum of 1 rounded 160000 to 160001.
+	field.step = 1.0 if is_equal_approx(step, roundf(step)) and is_equal_approx(minimum, roundf(minimum)) else step
+	field.custom_arrow_step = step
 	field.value = value
 	row.add_child(field)
 	return field
@@ -951,6 +1371,11 @@ func _build_updates_page(page: VBoxContainer) -> void:
 	auto_apply.disabled = updater == null
 	auto_apply.toggled.connect(func(v): _set_update_option("set_auto_apply", v))
 	card.add_child(auto_apply)
+	if OS.get_name() == "Windows":
+		var install_hint := Label.new()
+		install_hint.text = "При включённой автоустановке TRENVOQ AI скачает подписанное обновление и перезапустится, когда не занят и нет черновика. Значок также позволяет запустить установку вручную."
+		install_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		card.add_child(install_hint)
 	update_status = Label.new()
 	update_status.text = "Канал: stable" if updater != null else "Модуль обновлений не подключён"
 	update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -996,19 +1421,19 @@ func _slider_row(label_text: String, initial: float, minimum: float, maximum: fl
 
 func _show_setup_node(name: String) -> void:
 	var main := get_parent()
-	if main == null:
+	if main == null or OS.get_name() != "Windows":
 		return
 	var node := main.get_node_or_null(name)
 	if node == null:
 		return
 	if node.has_method("show_setup"):
-		popup.hide()
-		node.call("show_setup")
+		_open_surface(name, "show_setup")
 		return
-	var setup_popup = node.get("popup")
-	if setup_popup is PopupPanel:
-		popup.hide()
-		setup_popup.popup_centered()
+	var child = node.get("popup")
+	if child is Window:
+		var dialog := preload("res://scripts/trenvoq_persistent_dialog.gd")
+		dialog.open(child, get_window(), child.size)
+		_return_from_surface(child)
 
 func _open_surface(node_name: String, method_name: String) -> void:
 	var main := get_parent()
@@ -1017,10 +1442,32 @@ func _open_surface(node_name: String, method_name: String) -> void:
 	var node := main.get_node_or_null(node_name)
 	if node == null or not node.has_method(method_name):
 		return
-	popup.hide()
 	node.call(method_name)
+	var child = node.get("popup")
+	if child is Window and child.visible:
+		_return_from_surface(child)
+
+func _return_from_surface(child: Window) -> void:
+	var key := "general"
+	for candidate: String in nav_indices:
+		if int(nav_indices[candidate]) == page_stack.current_tab:
+			key = candidate
+			break
+	popup.hide()
+	# Moving into a sub-window must not lose the parent's location. Show the
+	# same page only after the child has explicitly closed.
+	child.visibility_changed.connect(func() -> void:
+		if not child.visible:
+			show_settings.call_deferred(key)
+	, CONNECT_ONE_SHOT)
 
 func _sync_status() -> void:
+	await _refresh_local_status()
+	await _refresh_file_status()
+	await _refresh_index_status()
+	_sync_improvement_status()
+
+func _refresh_local_status() -> void:
 	var voice := _voice_manager()
 	if voice_status != null:
 		var ready := false
@@ -1029,24 +1476,31 @@ func _sync_status() -> void:
 		voice_status.text = "Голосовой модуль: %s" % ("готов" if ready else "не подключён")
 		voice_status.add_theme_color_override("font_color", GREEN if ready else MUTED)
 	await _sync_core_status()
-	await _refresh_file_status()
-	await _refresh_index_status()
-	_sync_improvement_status()
 
 func _sync_core_status() -> void:
 	if core_status == null:
 		return
 	var main := get_parent()
 	if main == null:
-		core_status.text = "AuroraFox Core: интерфейс не подключён"
+		core_status.text = "Локальный ИИ: интерфейс не подключён"
 		return
 	var ai = main.get("ai")
 	if not ai is AIClient:
-		core_status.text = "AuroraFox Core: клиент не подключён"
+		core_status.text = "Локальный ИИ: клиент не подключён"
 		return
 	var available: bool = bool(await ai.is_available())
-	core_status.text = "AuroraFox Core: готов и используется как основной локальный интеллект" if available else "AuroraFox Core: запускается; внешний AI не подменяет основной режим"
-	core_status.add_theme_color_override("font_color", GREEN if available else WARNING)
+	var readiness := _core_readiness_label(available, ai.runtime_info())
+	core_status.text = readiness[0]
+	core_status.add_theme_color_override("font_color", readiness[1])
+
+static func _core_readiness_label(available: bool, info: Dictionary) -> Array:
+	if not available:
+		return ["Локальный ИИ недоступен. Проверьте наличие движка и модели.", WARNING]
+	if not str(info.get("last_local_error", "")).is_empty():
+		return ["Локальный ИИ установлен, но последний запрос завершился ошибкой.", WARNING]
+	if not str(info.get("last_model_path", "")).is_empty():
+		return ["Локальный ИИ ответил в этом сеансе.", GREEN]
+	return ["Локальный ИИ установлен. В этом сеансе ещё не проверялся.", MUTED]
 
 func _refresh_file_status() -> void:
 	if file_status == null:
@@ -1059,8 +1513,17 @@ func _refresh_file_status() -> void:
 		file_status.text = "File Intelligence: менеджер не подключён"
 		return
 	var result: Dictionary = await manager.intelligence.health()
+	if bool(result.get("standby", false)):
+		file_status.text = "Разбор файлов установлен и запустится при работе с файлом."
+		return
 	if not result.get("ok", false):
-		file_status.text = "File Intelligence: требуется подготовка" if _desktop_features() else "File Intelligence: Android runtime недоступен"
+		match OS.get_name():
+			"Windows":
+				file_status.text = "Разбор файлов: требуется подготовка модуля."
+			"Android":
+				file_status.text = "Разбор файлов: модуль Android недоступен."
+			_:
+				file_status.text = "В этой сборке Linux чат читает обычные текстовые вложения (например, TXT, Markdown и CSV). Расширенный разбор вложений недоступен. База знаний работает отдельно."
 		return
 	if not _desktop_features():
 		file_status.text = "File Intelligence: Android native • PDF/DOCX/XLSX/PPTX/ZIP • image-only OCR пока ограничен"
@@ -1071,6 +1534,8 @@ func _refresh_file_status() -> void:
 		]
 
 func _clear_file_cache() -> void:
+	if OS.get_name() not in ["Windows", "Android"]:
+		return
 	var main := get_parent()
 	if main == null:
 		return
@@ -1103,7 +1568,7 @@ func _refresh_project_list() -> void:
 		project_select.add_item("Нет доверенных папок")
 		project_select.set_item_disabled(0, true)
 		if project_status != null:
-			project_status.text = "Выбери локальную папку проекта для индексирования." if _desktop_features() else "Доверенные папки проекта настраиваются в Windows-клиенте."
+			project_status.text = "Выбери локальную папку проекта для индексирования." if OS.get_name() == "Windows" else ("Можно добавить папку в локальный список доверенных." if _desktop_features() else "Управление доверенными папками доступно в настольном клиенте.")
 	else:
 		_refresh_index_status()
 
@@ -1125,9 +1590,14 @@ func _on_project_selected(path: String) -> void:
 		if str(project_select.get_item_metadata(i)) == bridge.access.normalize(path):
 			project_select.selected = i
 			break
-	await _index_selected_project()
+	if OS.get_name() == "Windows":
+		await _index_selected_project()
+	else:
+		project_status.text = "Папка добавлена в локальный список. Индексирование в этой сборке недоступно."
 
 func _index_selected_project() -> void:
+	if OS.get_name() != "Windows":
+		return
 	var root := _selected_project()
 	var bridge := _project_bridge()
 	if root.is_empty() or bridge == null:
@@ -1139,10 +1609,13 @@ func _index_selected_project() -> void:
 	if result.get("ok", false):
 		project_status.text = "Индекс готов: %d файлов • обновлено %d • %d мс" % [int(result.get("total_files", 0)), int(result.get("updated_files", 0)), int(result.get("elapsed_ms", 0))]
 	else:
-		project_status.text = "Ошибка индекса: %s" % str(result.get("error", "unknown"))
+		project_status.text = "Индекс проектов не подключён в этой сборке Linux." if OS.get_name() == "Linux" else "Ошибка индекса: %s" % str(result.get("error", "unknown"))
 
 func _refresh_index_status() -> void:
 	if project_status == null:
+		return
+	if OS.get_name() != "Windows":
+		project_status.text = "Индекс проектов доступен в Windows-клиенте."
 		return
 	var root := _selected_project()
 	var bridge := _project_bridge()
@@ -1157,7 +1630,8 @@ func _remove_selected_project() -> void:
 	var bridge := _project_bridge()
 	if root.is_empty() or bridge == null:
 		return
-	await bridge.index.clear(root)
+	if OS.get_name() == "Windows":
+		await bridge.index.clear(root)
 	bridge.access.remove_root(root)
 	_refresh_project_list()
 
@@ -1189,8 +1663,8 @@ func _sync_improvement_status() -> void:
 	var mode := "управление автономностью ещё подключается"
 	if autonomy != null:
 		var state := autonomy.status()
-		mode = "автономность включена" if bool(state.get("master_enabled", true)) else "автономность полностью остановлена пользователем"
-	improvement_status.text = "%s • runtime-расширения %d/%d • sandbox-проверка: %s" % [mode, active, items.size(), "Godot 4.7.1 / Windows" if _desktop_features() else "кандидаты ядра не применяются на этой платформе"]
+		mode = "автономность включена" if bool(state.get("master_enabled", false)) else "автономность полностью остановлена пользователем"
+	improvement_status.text = "%s • runtime-расширения %d/%d • sandbox-проверка: %s" % [mode, active, items.size(), "изолированная проверка кандидатов Windows" if OS.get_name() == "Windows" else "проверка кандидатов ядра доступна только в Windows"]
 
 func _open_self_improvement() -> void:
 	_open_surface("SelfImprovementCenter", "show_center")
@@ -1209,11 +1683,11 @@ func _check_updates() -> void:
 
 
 func _build_core_wait_limits(page: VBoxContainer) -> void:
-	var card := _add_card(page, "Ожидание локального Core (Windows)", "Прогресс обработки текста и новые токены продлевают ожидание. Пинг не считается прогрессом. Ноль отключает соответствующий предел; отмена остаётся доступна.")
+	var card := _fold_section(page, "Ожидание ответа локального ИИ", "Тайм-ауты и объём ответа на Windows и Linux. Ноль отключает предел; запрос можно отменить.", "SettingsCoreWaitToggle")
 	var limits := CoreWaitPolicy.limits()
 	var stall := _owner_number_row(card, "Без прогресса, секунд", float(limits.stall_timeout_seconds), 0, 1)
 	var total := _owner_number_row(card, "Всего на запрос, секунд (0 — без предела)", float(limits.total_timeout_seconds), 0, 1)
-	var bytes := _owner_number_row(card, "Объём потокового ответа, МиБ (0 — без предела)", float(limits.response_max_bytes) / 1048576.0, 0, 1)
+	var bytes := _owner_number_row(card, "Объём потокового ответа, МиБ (0 — без предела)", float(limits.response_max_bytes) / 1048576.0, 0, 0.000001)
 	var state := Label.new()
 	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	card.add_child(state)

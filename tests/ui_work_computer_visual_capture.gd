@@ -1,4 +1,4 @@
-extends SceneTree
+extends "res://tests/ui_real_input_smoke.gd"
 
 const OUT_DIR := "res://artifacts/ui"
 const MANIFEST_PATH := OUT_DIR + "/work_computer_acceptance_manifest.json"
@@ -6,10 +6,6 @@ const MANIFEST_PATH := OUT_DIR + "/work_computer_acceptance_manifest.json"
 var _head_sha := ""
 var _records: Array = []
 var _clicks: Array = []
-
-func _init() -> void:
-	_head_sha = OS.get_environment("AURORA_UI_HEAD_SHA").strip_edges()
-	call_deferred("_run")
 
 func _fail(message: String, code: int) -> bool:
 	push_error(message)
@@ -77,18 +73,9 @@ func _instantiate(packed: PackedScene, size: Vector2i) -> Control:
 	return main
 
 func _open_tools(main: Control) -> AuroraSettingsOverlay:
-	var settings := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
-	if settings == null:
-		_fail("SettingsOverlay missing", 7)
-		return null
-	var settings_button := main.find_child("SettingsButton", true, false) as Button
-	if not await _press(settings_button, "Настройки"):
-		return null
-	if not await _wait_visible(settings.popup, "SettingsPopup"):
-		return null
-	var tools := settings.popup.find_child("SettingsNav_tools", true, false) as Button
-	if not await _press(tools, "Настройки → Инструменты"):
-		return null
+	var settings := await _open_tools_real(main)
+	if settings != null:
+		_clicks.append("Аккаунт → Настройки → Инструменты")
 	return settings
 
 func _assert_popup_geometry(popup: Window, viewport_size: Vector2i, label: String) -> bool:
@@ -131,13 +118,13 @@ func _capture(name: String, surface: String, size: Vector2i, popup: Window) -> b
 
 func _capture_work(main: Control, size: Vector2i, suffix: String) -> bool:
 	_clicks.clear()
-	var settings := await _open_tools(main)
-	if settings == null:
+	var file_menu := main.find_child("DesktopFileMenu", true, false) as MenuButton
+	if not await _real_click(file_menu, "Файл"):
 		return false
-	var open_work := _button_by_text(settings.popup, "Открыть Работу")
-	if not await _press(open_work, "Инструменты → Открыть Работу"):
+	if not await _click_popup_item(file_menu.get_popup(), "Файл", "Работа", 1):
 		return false
-	var work_popup := main.find_child("AuroraWorkPopup", true, false) as PopupPanel
+	_clicks.append("Файл → Работа")
+	var work_popup := main.find_child("AuroraWorkPopup", true, false) as Window
 	if not await _wait_visible(work_popup, "AuroraWorkPopup"):
 		return false
 	for action_name in ["WorkNewProjectButton", "WorkCloseButton"]:
@@ -161,9 +148,12 @@ func _capture_computer(main: Control, size: Vector2i, suffix: String) -> bool:
 	if settings == null:
 		return false
 	var open_computer := _button_by_text(settings.popup, "Настроить компьютерный режим")
-	if not await _press(open_computer, "Инструменты → Настроить компьютерный режим"):
+	if not await _ensure_target_in_scroll(open_computer, "Инструменты → Настроить компьютерный режим"):
 		return false
-	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as PopupPanel
+	if not await _real_click(open_computer, "Инструменты → Настроить компьютерный режим"):
+		return false
+	_clicks.append("Инструменты → Настроить компьютерный режим")
+	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as Window
 	if not await _wait_visible(computer_popup, "ComputerAgentPopup"):
 		return false
 	var toggle := computer_popup.find_child("ComputerAgentToggle", true, false) as CheckButton
@@ -181,7 +171,7 @@ func _capture_computer(main: Control, size: Vector2i, suffix: String) -> bool:
 		return false
 	return true
 
-func _run_size(packed: PackedScene, size: Vector2i, suffix: String) -> bool:
+func _capture_size(packed: PackedScene, size: Vector2i, suffix: String) -> bool:
 	var main := await _instantiate(packed, size)
 	if main == null:
 		return _fail("Main scene instantiate failed", 18)
@@ -207,15 +197,16 @@ func _write_manifest() -> bool:
 	return true
 
 func _run() -> void:
+	_head_sha = OS.get_environment("AURORA_UI_HEAD_SHA").strip_edges()
 	if not _prepare_output():
 		return
 	var packed := load("res://main.tscn") as PackedScene
 	if packed == null:
 		_fail("main.tscn could not be loaded", 20)
 		return
-	if not await _run_size(packed, Vector2i(1440, 900), "wide"):
+	if not await _capture_size(packed, Vector2i(1440, 900), "wide"):
 		return
-	if not await _run_size(packed, Vector2i(960, 640), "compact"):
+	if not await _capture_size(packed, Vector2i(960, 640), "compact"):
 		return
 	if not _write_manifest():
 		return

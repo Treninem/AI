@@ -121,7 +121,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'XTTS-v2/TorchCodec/FFmpeg import validation failed.' }
     }
 
-    Set-Stage 'wake_word' 42 'Preparing local Fox wake-word model'
+    Set-Stage 'wake_word' 42 'Preparing the local voice activation model'
     if (-not (Test-Path $voskDir)) {
         Invoke-WebRequest -Uri 'https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip' -OutFile $voskZip
         Expand-Archive -Path $voskZip -DestinationPath $models -Force

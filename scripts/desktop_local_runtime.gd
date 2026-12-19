@@ -5,7 +5,9 @@ const HOST := "127.0.0.1"
 const PORT := 8766
 const BASE_URL := "http://127.0.0.1:8766"
 const MODEL_ALIAS := "AuroraFox-Core"
-const STARTUP_ATTEMPTS := 480
+const STARTUP_TIMEOUT_MS := 120000
+const STARTUP_PROBE_MAX_SECONDS := 1.0
+const STARTUP_BACKOFF_MAX_SECONDS := 0.25
 const JOINED_WARMUP_ATTEMPTS := 120
 const DEFAULT_CHAT_MAX_TOKENS := 768
 const TERSE_CHAT_MAX_TOKENS := 128
@@ -15,12 +17,141 @@ const DEFAULT_PARALLEL_SLOTS := 1
 const DEFAULT_THREADS := 4
 const DEFAULT_BATCH_SIZE := 64
 const DEFAULT_UBATCH_SIZE := 32
+# Windows and Linux report byte counts; allow for usable RAM below the hardware label.
+const LIGHT_MEMORY_CEILING := 4608 * 1024 * 1024
+
+static func memory_profile(physical_bytes: int) -> Dictionary:
+	var light := physical_bytes > 0 and physical_bytes <= LIGHT_MEMORY_CEILING
+	return {
+		"light_memory": light,
+		"context_size": DEFAULT_CONTEXT_SIZE,
+		"parallel_slots": DEFAULT_PARALLEL_SLOTS,
+		"threads": 2 if light else DEFAULT_THREADS,
+		"batch_size": 32 if light else DEFAULT_BATCH_SIZE,
+		"ubatch_size": 16 if light else DEFAULT_UBATCH_SIZE,
+		"prompt_cache_ram_mib": 0 if light else null
+	}
+
+static func effective_memory_bytes(physical_bytes: int, scoped_limits: Array[String]) -> int:
+	var effective := physical_bytes
+	for entry in scoped_limits:
+		var limit := entry.strip_edges()
+		if not limit.is_valid_int():
+			continue
+		var bytes := int(limit)
+		if bytes > 0 and (effective <= 0 or bytes < effective):
+			effective = bytes
+	return effective
+
+static func _linux_memory_limits() -> Array[String]:
+	var limits: Array[String] = []
+	var membership := FileAccess.open("/proc/self/cgroup", FileAccess.READ)
+	if membership == null:
+		return limits
+	while not membership.eof_reached():
+		var fields := membership.get_line().split(":", true, 2)
+		if fields.size() != 3:
+			continue
+		var mount := ""
+		var limit_file := ""
+		if fields[0] == "0" and fields[1].is_empty():
+			mount = "/sys/fs/cgroup"
+			limit_file = "memory.max"
+		elif "memory" in fields[1].split(","):
+			mount = "/sys/fs/cgroup/memory"
+			limit_file = "memory.limit_in_bytes"
+		else:
+			continue
+		var path := fields[2].simplify_path()
+		if not path.begins_with("/"):
+			continue
+		# A parent cgroup can impose a stricter ceiling than this process group.
+		while true:
+			var candidate := mount.path_join(path.trim_prefix("/")).path_join(limit_file)
+			var limit := FileAccess.open(candidate, FileAccess.READ)
+			if limit != null:
+				limits.append(limit.get_line())
+				limit.close()
+			if path == "/":
+				break
+			path = path.get_base_dir()
+	membership.close()
+	return limits
+
+static func current_memory_profile() -> Dictionary:
+	var physical := int(OS.get_memory_info().get("physical", 0))
+	var effective := effective_memory_bytes(physical, _linux_memory_limits()) if OS.get_name() == "Linux" else physical
+	return memory_profile(effective)
 
 var server_pid := 0
 var active_model := ""
 var starting := false
 var _active_streams: Array[HTTPClient] = []
 var _stream_cancel_epoch := 0
+const IDLE_RELEASE_MSEC := 20 * 60 * 1000
+var _idle_timer: Timer
+var _active_core_uses := 0
+var _last_core_use_msec := 0
+var _owned_process_start := ""
+
+func _ready() -> void:
+	_idle_timer = Timer.new()
+	_idle_timer.one_shot = true
+	_idle_timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	_idle_timer.ignore_time_scale = true
+	_idle_timer.timeout.connect(_on_idle_timeout)
+	add_child(_idle_timer)
+
+func _begin_core_use() -> void:
+	_active_core_uses += 1
+	_last_core_use_msec = Time.get_ticks_msec()
+	if is_instance_valid(_idle_timer):
+		_idle_timer.stop()
+
+func _finish_core_use() -> void:
+	_active_core_uses = maxi(0, _active_core_uses - 1)
+	_last_core_use_msec = Time.get_ticks_msec()
+	_arm_idle_release()
+
+func _arm_idle_release() -> void:
+	if not is_instance_valid(_idle_timer) or _active_core_uses > 0 or starting or server_pid <= 0:
+		return
+	var remaining := IDLE_RELEASE_MSEC - (Time.get_ticks_msec() - _last_core_use_msec)
+	_idle_timer.start(maxf(0.001, float(remaining) / 1000.0))
+
+func _idle_release_due(now_msec: int) -> bool:
+	return server_pid > 0 and not starting and _active_core_uses == 0 and _active_streams.is_empty() \
+		and now_msec - _last_core_use_msec >= IDLE_RELEASE_MSEC
+
+func _on_idle_timeout() -> void:
+	if _idle_release_due(Time.get_ticks_msec()):
+		# This timer does not probe /health or launch a worker. Release only the
+		# PID returned by our own create_process() call, with Linux identity checked.
+		stop()
+	elif _active_core_uses == 0 and _active_streams.is_empty():
+		_arm_idle_release()
+
+func _linux_process_start(pid: int) -> String:
+	if OS.get_name() != "Linux" or pid <= 0:
+		return ""
+	var file := FileAccess.open("/proc/%d/stat" % pid, FileAccess.READ)
+	if file == null:
+		return ""
+	var stat := file.get_line()
+	file.close()
+	var end_name := stat.rfind(")")
+	if end_name < 0:
+		return ""
+	var fields := stat.substr(end_name + 2).split(" ", false)
+	# Field 22, process start time. The slice starts at field 3.
+	return fields[19] if fields.size() > 19 else ""
+
+func _owned_process_matches() -> bool:
+	if server_pid <= 0:
+		return false
+	if OS.get_name() == "Linux" and (_owned_process_start.is_empty() or _linux_process_start(server_pid) != _owned_process_start):
+		return false
+	return OS.is_process_running(server_pid)
 
 func _exit_tree() -> void:
 	# Tree teardown is the one path that must always terminate an owned process,
@@ -28,14 +159,16 @@ func _exit_tree() -> void:
 	stop(true)
 
 func is_available() -> bool:
-	return OS.get_name() == "Windows" and not engine_path().is_empty()
+	return not engine_path().is_empty()
 
 func engine_path() -> String:
-	if OS.get_name() != "Windows": return ""
+	var platform := OS.get_name()
+	if platform != "Windows" and platform != "Linux": return ""
+	var executable := "llama-server.exe" if platform == "Windows" else "llama-server"
 	for root in _candidate_roots():
-		var direct := root.path_join("engine/llama-server.exe")
-		if FileAccess.file_exists(direct): return direct
-		var nested := _find_server_recursive(root.path_join("engine"), 2)
+		var direct := root.path_join("engine").path_join(executable)
+		if _valid_engine_file(direct): return direct
+		var nested := _find_server_recursive(root.path_join("engine"), executable, 2)
 		if not nested.is_empty(): return nested
 	return ""
 
@@ -47,10 +180,21 @@ func installer_path() -> String:
 	return ""
 
 func chat(model_path: String, messages: Array, options: Dictionary = {}) -> Dictionary:
-	if OS.get_name() != "Windows": return {"ok": false, "runtime": "aurora_core_desktop", "error": "Desktop Core runtime is Windows-only"}
+	_begin_core_use()
+	var result := await _chat_with_core(model_path, messages, options)
+	_finish_core_use()
+	return result
+
+func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -> Dictionary:
+	if OS.get_name() not in ["Windows", "Linux"]: return {"ok": false, "runtime": "aurora_core_desktop", "error": "Desktop Core runtime is not supported on this platform"}
 	var absolute_model := ProjectSettings.globalize_path(model_path) if model_path.begins_with("user://") or model_path.begins_with("res://") else model_path
 	if not FileAccess.file_exists(absolute_model): return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core отсутствует или повреждён. Восстановите установку AuroraFox.", "model_path": model_path}
+	var stop_check: Callable = options.get("stop_check", Callable())
+	if stop_check.is_valid() and bool(stop_check.call()):
+		return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "model_failure": false, "retryable": false, "cancelled": true}
 	var ready := await ensure_server(absolute_model)
+	if stop_check.is_valid() and bool(stop_check.call()):
+		return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "model_failure": false, "retryable": false, "cancelled": true}
 	if not bool(ready.get("ok", false)): return ready
 	var structured_request := _is_strict_structured_request(messages)
 	# A strict JSON plan may say "только строгий JSON"; the broad terse
@@ -87,7 +231,7 @@ func chat(model_path: String, messages: Array, options: Dictionary = {}) -> Dict
 	# endpoint. Apply it only when the caller explicitly asks for strict JSON.
 	if structured_request:
 		payload["response_format"] = {"type": "json_object"}
-	var response := await _request_progress_json(payload, stall_timeout, total_timeout, response_bytes)
+	var response := await _request_progress_json(payload, stall_timeout, total_timeout, response_bytes, PORT, stop_check)
 	if not bool(response.get("ok", false)): return response
 	var data: Dictionary = response.get("data", {})
 	var choices: Array = data.get("choices", [])
@@ -99,6 +243,12 @@ func chat(model_path: String, messages: Array, options: Dictionary = {}) -> Dict
 	return {"ok": true, "runtime": "aurora_core_desktop", "content": str(message.get("content", "")), "raw": data, "model": MODEL_ALIAS, "model_path": model_path, "max_tokens": max_tokens, "terse_request": terse_request, "structured_request": structured_request}
 
 func ensure_server(model_absolute_path: String) -> Dictionary:
+	_begin_core_use()
+	var result := await _ensure_server(model_absolute_path)
+	_finish_core_use()
+	return result
+
+func _ensure_server(model_absolute_path: String) -> Dictionary:
 	if not is_available():
 		return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core Engine отсутствует или повреждён", "installer": installer_path()}
 
@@ -114,41 +264,73 @@ func ensure_server(model_absolute_path: String) -> Dictionary:
 
 	starting = true
 	var exe := engine_path()
+	var profile := current_memory_profile()
 	var args := PackedStringArray([
 		"-m", model_absolute_path,
 		"--host", HOST,
 		"--port", str(PORT),
-		"--ctx-size", str(DEFAULT_CONTEXT_SIZE),
-		"--parallel", str(DEFAULT_PARALLEL_SLOTS),
-		"--threads", str(DEFAULT_THREADS),
-		"--threads-batch", str(DEFAULT_THREADS),
-		"--batch-size", str(DEFAULT_BATCH_SIZE),
-		"--ubatch-size", str(DEFAULT_UBATCH_SIZE),
+		"--ctx-size", str(profile.context_size),
+		"--parallel", str(profile.parallel_slots),
+		"--threads", str(profile.threads),
+		"--threads-batch", str(profile.threads),
+		"--batch-size", str(profile.batch_size),
+		"--ubatch-size", str(profile.ubatch_size),
 		"--alias", MODEL_ALIAS,
 		"--jinja"
 	])
+	# On small machines don't keep extra prompt snapshots in RAM. The active
+	# conversation's KV and the mmap'd weights still belong to llama.cpp.
+	if bool(profile.light_memory):
+		args.append_array(PackedStringArray(["--cache-ram", str(profile.prompt_cache_ram_mib)]))
 	# Opt-in CI synthetic benchmark log; normal private chat enables no file log.
 	var benchmark_log := OS.get_environment("AURORAFOX_BENCHMARK_CORE_LOG_PATH")
 	if not benchmark_log.is_empty():
 		args.append_array(PackedStringArray(["--log-file", benchmark_log]))
 	server_pid = OS.create_process(exe, args, false)
+	_owned_process_start = _linux_process_start(server_pid)
 	if server_pid <= 0:
 		starting = false
 		return {"ok": false, "runtime": "aurora_core_desktop", "error": "Не удалось запустить встроенный AuroraFox Core Engine", "engine": exe}
 	active_model = model_absolute_path
-	for _attempt in range(STARTUP_ATTEMPTS):
-		if server_pid <= 0 or not OS.is_process_running(server_pid):
-			starting = false
-			server_pid = 0
-			return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core Engine завершился во время загрузки встроенного AI"}
-		var health := await _request_json("/health", HTTPClient.METHOD_GET, {}, 1.0)
-		if bool(health.get("ok", false)):
-			starting = false
-			return {"ok": true, "runtime": "aurora_core_desktop", "engine": exe, "pid": server_pid}
-		await get_tree().create_timer(0.25).timeout
+	var launched_pid := server_pid
+	var health_state := await _wait_for_start_health(launched_pid, _startup_ticks_ms() + STARTUP_TIMEOUT_MS)
+	if health_state == "cancelled":
+		return {"ok": false, "runtime": "aurora_core_desktop", "error": "Подготовка AuroraFox Core отменена", "failure_scope": "cancelled", "model_failure": false, "retryable": false}
 	starting = false
+	if health_state == "ready":
+		return {"ok": true, "runtime": "aurora_core_desktop", "engine": exe, "pid": launched_pid}
+	if health_state == "exited":
+		server_pid = 0
+		return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core Engine завершился во время загрузки встроенного AI"}
 	stop()
 	return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core не успел подготовиться за 120 секунд"}
+
+func _startup_ticks_ms() -> int:
+	return Time.get_ticks_msec()
+
+func _wait_for_start_health(launched_pid: int, deadline_ms: int) -> String:
+	while true:
+		# A stopped or replaced launch must not accept a late /health from
+		# another process, reset its state, or kill it on this deadline.
+		if not starting or server_pid != launched_pid:
+			return "cancelled"
+		if not _owned_process_matches():
+			return "exited"
+		var remaining_ms := deadline_ms - _startup_ticks_ms()
+		if remaining_ms <= 0:
+			return "timeout"
+		var health := await _request_json("/health", HTTPClient.METHOD_GET, {}, minf(STARTUP_PROBE_MAX_SECONDS, remaining_ms / 1000.0))
+		if not starting or server_pid != launched_pid:
+			return "cancelled"
+		if not _owned_process_matches():
+			return "exited"
+		remaining_ms = deadline_ms - _startup_ticks_ms()
+		if remaining_ms <= 0:
+			return "timeout"
+		if bool(health.get("ok", false)):
+			return "ready"
+		await get_tree().create_timer(minf(STARTUP_BACKOFF_MAX_SECONDS, remaining_ms / 1000.0), true, false, true).timeout
+	return "timeout"
 
 func _wait_for_existing_start(model_absolute_path: String) -> Dictionary:
 	for _attempt in range(JOINED_WARMUP_ATTEMPTS):
@@ -183,7 +365,10 @@ func stop(force := false) -> void:
 	# teardown remains available through force=true from _exit_tree().
 	if starting and not force:
 		return
-	if server_pid > 0 and OS.is_process_running(server_pid): OS.kill(server_pid)
+	if _owned_process_matches(): OS.kill(server_pid)
+	if is_instance_valid(_idle_timer):
+		_idle_timer.stop()
+	_owned_process_start = ""
 	server_pid = 0
 	active_model = ""
 	starting = false
@@ -205,12 +390,8 @@ func runtime_info() -> Dictionary:
 		"request_wait_policy": "confirmed_progress",
 		"owner_wait_limits": CoreWaitPolicy.limits(),
 		"owner_generation_tokens": {"chat": OwnerResourcePolicy.value("chat_max_tokens"), "terse": OwnerResourcePolicy.value("terse_max_tokens")},
-		"context_size": DEFAULT_CONTEXT_SIZE,
-		"parallel_slots": DEFAULT_PARALLEL_SLOTS,
-		"threads": DEFAULT_THREADS,
-		"batch_size": DEFAULT_BATCH_SIZE,
-		"ubatch_size": DEFAULT_UBATCH_SIZE
-	}
+	}.merged(current_memory_profile())
+
 
 func _is_explicit_terse_request(messages: Array) -> bool:
 	var prompt := ""
@@ -278,7 +459,12 @@ func _candidate_roots() -> Array[String]:
 		ProjectSettings.globalize_path("res://core_runtime")
 	]
 
-func _find_server_recursive(root: String, depth: int) -> String:
+func _valid_engine_file(path: String) -> bool:
+	if not FileAccess.file_exists(path): return false
+	if OS.get_name() != "Linux": return true
+	return (FileAccess.get_unix_permissions(path) & 0x49) != 0
+
+func _find_server_recursive(root: String, executable: String, depth: int) -> String:
 	if depth < 0 or not DirAccess.dir_exists_absolute(root): return ""
 	var dir := DirAccess.open(root)
 	if dir == null: return ""
@@ -289,11 +475,11 @@ func _find_server_recursive(root: String, depth: int) -> String:
 		if name in [".", ".."]: continue
 		var is_dir := dir.current_is_dir()
 		var full := root.path_join(name)
-		if not is_dir and name.to_lower() == "llama-server.exe":
+		if not is_dir and name.to_lower() == executable and _valid_engine_file(full):
 			dir.list_dir_end()
 			return full
 		if is_dir and depth > 0:
-			var found := _find_server_recursive(full, depth - 1)
+			var found := _find_server_recursive(full, executable, depth - 1)
 			if not found.is_empty():
 				dir.list_dir_end()
 				return found
@@ -301,7 +487,7 @@ func _find_server_recursive(root: String, depth: int) -> String:
 	return ""
 
 
-func _request_progress_json(payload: Dictionary, stall_seconds: float, total_seconds: float, byte_budget: int, port: int = PORT) -> Dictionary:
+func _request_progress_json(payload: Dictionary, stall_seconds: float, total_seconds: float, byte_budget: int, port: int = PORT, stop_check: Callable = Callable()) -> Dictionary:
 	var client := HTTPClient.new()
 	var stream := CoreProgressStream.new()
 	stream.configure(Time.get_ticks_msec(), stall_seconds, total_seconds, byte_budget)
@@ -315,7 +501,7 @@ func _request_progress_json(payload: Dictionary, stall_seconds: float, total_sec
 	var err := client.connect_to_host(HOST, port)
 	if err != OK: failure = "Core connection failed: %s" % error_string(err)
 	while failure.is_empty() and not stream.done:
-		if epoch != _stream_cancel_epoch:
+		if epoch != _stream_cancel_epoch or (stop_check.is_valid() and bool(stop_check.call())):
 			failure = "Core request cancelled"
 			scope = "cancelled"
 			break

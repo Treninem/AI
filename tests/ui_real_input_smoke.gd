@@ -65,19 +65,7 @@ func _ensure_target_in_scroll(control: Control, label: String) -> bool:
 	print("UI_REAL_SCROLL %s scroll=%d" % [label, scroll.scroll_vertical])
 	return true
 
-func _real_click(button: Button, label: String) -> bool:
-	if button == null:
-		return _fail("Real-input target missing: " + label, 4)
-	if button.disabled or not button.is_visible_in_tree():
-		return _fail("Real-input target unavailable: " + label, 5)
-	if button.size.x < 2.0 or button.size.y < 2.0:
-		return _fail("Real-input target has invalid hit area: " + label, 6)
-
-	var received := {"pressed": false}
-	var listener := func(): received["pressed"] = true
-	button.pressed.connect(listener)
-
-	var position := _control_screen_center(button)
+func _move_pointer(position: Vector2) -> void:
 	var motion := InputEventMouseMotion.new()
 	motion.position = position
 	motion.global_position = position
@@ -85,6 +73,8 @@ func _real_click(button: Button, label: String) -> bool:
 	await process_frame
 	await create_timer(0.03).timeout
 
+
+func _click_at(position: Vector2) -> void:
 	var down := InputEventMouseButton.new()
 	down.button_index = MOUSE_BUTTON_LEFT
 	down.button_mask = MOUSE_BUTTON_MASK_LEFT
@@ -103,6 +93,23 @@ func _real_click(button: Button, label: String) -> bool:
 	Input.parse_input_event(up)
 	await process_frame
 	await create_timer(0.10).timeout
+
+
+func _real_click(button: Button, label: String) -> bool:
+	if button == null:
+		return _fail("Real-input target missing: " + label, 4)
+	if button.disabled or not button.is_visible_in_tree():
+		return _fail("Real-input target unavailable: " + label, 5)
+	if button.size.x < 2.0 or button.size.y < 2.0:
+		return _fail("Real-input target has invalid hit area: " + label, 6)
+
+	var received := {"pressed": false}
+	var listener := func(): received["pressed"] = true
+	button.pressed.connect(listener)
+
+	var position := _control_screen_center(button)
+	await _move_pointer(position)
+	await _click_at(position)
 
 	if is_instance_valid(button) and button.pressed.is_connected(listener):
 		button.pressed.disconnect(listener)
@@ -131,13 +138,63 @@ func _instantiate(packed: PackedScene, size: Vector2i) -> Control:
 	await process_frame
 	return main
 
+func _open_settings_from_account(main: Control) -> bool:
+	var dropdown := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	var opener: Button = dropdown
+	if dropdown == null:
+		return _fail("Desktop account menu missing", 23)
+	if not dropdown.is_visible_in_tree():
+		opener = main.find_child("SidebarIconProfile", true, false) as Button
+	if not await _real_click(opener, "Меню аккаунта"):
+		return false
+	var popup := dropdown.get_popup()
+	return await _click_popup_item(popup, "Меню аккаунта", "Настройки", 0)
+
+func _click_popup_item(popup: PopupMenu, menu_label: String, item_label: String, rows_after: int) -> bool:
+	if not await _wait_visible(popup, menu_label):
+		return false
+	await process_frame # Let the sidebar finish positioning the account popup.
+	if not popup.is_embedded():
+		return _fail(menu_label + " is not embedded in the pointer test viewport", 24)
+	var item_index := popup.item_count - 1 - rows_after
+	if item_index < 0 or popup.get_item_text(item_index) != item_label or popup.is_item_disabled(item_index):
+		return _fail("Expected enabled item in %s: %s" % [menu_label, item_label], 25)
+
+	# PopupMenu items are not Control nodes. Derive their center from the
+	# bottom panel margin and actual font/icon metrics of the trailing rows.
+	var panel := popup.theme.get_stylebox(&"panel", &"PopupMenu")
+	var font := popup.theme.get_font(&"font", &"PopupMenu")
+	var font_size := popup.theme.get_font_size(&"font_size", &"PopupMenu")
+	var separation := popup.theme.get_constant(&"v_separation", &"PopupMenu")
+	var y := float(popup.size.y) - panel.get_margin(SIDE_BOTTOM)
+	for row in range(popup.item_count - 1, item_index - 1, -1):
+		if popup.is_item_separator(row):
+			return _fail("Unexpected separator after " + item_label, 26)
+		var height := font.get_height(font_size)
+		var icon := popup.get_item_icon(row)
+		if icon != null:
+			var icon_width_limit := popup.get_item_icon_max_width(row)
+			var scale := minf(1.0, float(icon_width_limit) / maxf(1.0, icon.get_width())) if icon_width_limit > 0 else 1.0
+			height = maxf(height, icon.get_height() * scale)
+		y -= (height * 0.5 if row == item_index else height + separation)
+	var position := popup.get_screen_transform() * Vector2(popup.size.x * 0.5, y)
+	var activated := {"index": -1}
+	var listener := func(index: int): activated["index"] = index
+	popup.index_pressed.connect(listener, CONNECT_ONE_SHOT)
+	await _move_pointer(position)
+	await _click_at(position)
+	if popup.visible or int(activated["index"]) != item_index:
+		return _fail("Pointer did not activate %s → %s" % [menu_label, item_label], 27)
+	print("UI_REAL_CLICK %s → %s position=%s" % [menu_label, item_label, str(position)])
+	return true
+
+
 func _open_tools_real(main: Control) -> AuroraSettingsOverlay:
 	var settings := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
-	var settings_button := main.find_child("SettingsButton", true, false) as Button
 	if settings == null:
 		_fail("SettingsOverlay missing in real-input smoke", 8)
 		return null
-	if not await _real_click(settings_button, "Настройки"):
+	if not settings.popup.visible and not await _open_settings_from_account(main):
 		return null
 	if not await _wait_visible(settings.popup, "SettingsPopup"):
 		return null
@@ -154,15 +211,12 @@ func _assert_window_inside(window: Window, size: Vector2i, label: String) -> boo
 	return true
 
 func _exercise_work(main: Control, size: Vector2i) -> bool:
-	var settings := await _open_tools_real(main)
-	if settings == null:
+	var file_menu := main.find_child("DesktopFileMenu", true, false) as MenuButton
+	if not await _real_click(file_menu, "Файл"):
 		return false
-	var open_work := _button_by_text(settings.popup, "Открыть Работу")
-	if not await _ensure_target_in_scroll(open_work, "Инструменты → Открыть Работу"):
+	if not await _click_popup_item(file_menu.get_popup(), "Файл", "Работа", 1):
 		return false
-	if not await _real_click(open_work, "Инструменты → Открыть Работу"):
-		return false
-	var work_popup := main.find_child("AuroraWorkPopup", true, false) as PopupPanel
+	var work_popup := main.find_child("AuroraWorkPopup", true, false) as Window
 	if not await _wait_visible(work_popup, "AuroraWorkPopup"):
 		return false
 	if not _assert_window_inside(work_popup, size, "Work popup"):
@@ -184,7 +238,7 @@ func _exercise_computer(main: Control, size: Vector2i) -> bool:
 		return false
 	if not await _real_click(open_computer, "Инструменты → Настроить компьютерный режим"):
 		return false
-	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as PopupPanel
+	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as Window
 	if not await _wait_visible(computer_popup, "ComputerAgentPopup"):
 		return false
 	if not _assert_window_inside(computer_popup, size, "Computer popup"):
@@ -220,6 +274,15 @@ func _run_size(packed: PackedScene, size: Vector2i) -> bool:
 	var main := await _instantiate(packed, size)
 	if main == null:
 		return _fail("Main scene instantiate failed", 15)
+	if size.x <= 960:
+		var dropdown := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+		if dropdown != null and dropdown.is_visible_in_tree():
+			var toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
+			if not await _real_click(toggle, "Свернуть боковую панель"):
+				return false
+		var compact_profile := main.find_child("SidebarIconProfile", true, false) as Button
+		if compact_profile == null or not compact_profile.is_visible_in_tree():
+			return _fail("Compact account profile button is unavailable", 28)
 	if not await _exercise_work(main, size):
 		return false
 	if not await _exercise_computer(main, size):

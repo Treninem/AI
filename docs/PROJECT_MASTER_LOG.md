@@ -10315,3 +10315,617 @@ DONE: owner preference recorded in the one canonical master journal; no code, mo
 REMAINING: future implementation and acceptance of hybrid learning / safe adapter or weight candidate path.
 BLOCKERS: no blocker to recording this decision; compute feasibility, dataset quality/privacy and hardware-specific training are future implementation gates, not current release blockers.
 NEXT: when the V1.6.1/V1.7.2 learning lane is activated, create a separate scoped CLAIM and technical design/tests for dataset curation, LoRA feasibility, comparative evaluation and authorized promotion.
+
+### ACTIVE CLAIM — DOT-2026-12-18-V15-RECOVERY-FIRST-SLICE
+
+- STATUS: ACTIVE on isolated integration branch; main and source snapshots are read-only for this batch.
+- ROADMAP_RELEASE: V1.5.0.x stabilization. SCOPE_CLASS: CRITICAL for the error/status and Voice lifecycle fixes; PARALLEL_NON_BLOCKING for Inspector-editable UI styling.
+- ROADMAP_SECTION: Canonical Roadmap §4; Web TZ §8, §12, §25, §27, §42, §45, §51.
+- ADR_REFS: ADR-0003 confirmed-progress request behavior; ADR-0001 Voice non-blocking; ADR-0002 no new autonomy or learning scope.
+- STARTING_HEAD: a9d971cd59dee706459e002e17a3eb15fc1e854e.
+- CLAIM_RECONCILIATION: historical PR107/119 and the September UI/Voice claims are not rewritten. In this integration branch, take only the observed chat failure presentation/retry boundary from PR119 and only the desktop style resources/settings-toggle ownership from the prior UI lane. Android Voice scope is limited to stale capture-result handling; Voice Python, CI workflows, release, version and Android package configuration remain outside the claim.
+- OWNED_PATHS: focused chat error presentation and regression, Android capture monitor and Voice regression, desktop theme/style and its regression, this journal; engineering memory only for substantiated discoveries.
+- DEPENDENCIES: GitHub and Godot checks. Real installed Windows Core, updater and Android microphone verification require appropriate device/package acceptance; no shipping gate is waived.
+- NON_BLOCKERS: no Knowledge scale migration, weight changes, new capabilities, Android packaging changes, release or production update in this isolated batch.
+- INTENDED_BUMP: BUILD later, only after integration and release gates; no version change now.
+- ACCEPTANCE_GATES: clean import; focused regressions including a reproduced failure; check real UI/control entry points where supported; exact-SHA CI; device checks remain separately identified.
+
+### ACTIVE CLAIM ADDENDUM — AF-183 JSONL PREFILTER
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization. SCOPE_CLASS: CRITICAL baseline of Knowledge response latency; no persistent FTS migration in this change.
+- ROADMAP_SECTION: Canonical Roadmap §4; Web TZ §17, §45. ADR_REFS: ADR-0002 bounded context; ADR-0003 benchmark limits remain unchanged.
+- STARTING_HEAD: a9d971cd59dee706459e002e17a3eb15fc1e854e. OWNED_PATHS: scripts/knowledge_store.gd and a focused native Knowledge prefilter smoke.
+- CLAIM_RECONCILIATION: incorporate only the first-stage guard tested against PR108 (28e713c); PR108/other Knowledge owners retain indexing and full-pack restart work. Do not copy archived FTS experiments or change the search scoring contract.
+- ACCEPTANCE_GATES: real JSONL pack search, escaping and Cyrillic, provenance/limits and cross-regression. DEPENDENCIES: Godot. NON_BLOCKERS: no dependence on external providers; full-pack p95 and persistent-index work are separate open gates. INTENDED_BUMP: BUILD later, when the release gates pass.
+
+### ACTIVE CLAIM ADDENDUM — OWNER DISPLAY BRAND TRENVOQ AI
+
+- OWNER DECISION: new display name exactly TRENVOQ AI, plus owner-provided app icon, 2026-12-18.
+- ROADMAP_RELEASE: V1.5.0.x stabilization. SCOPE_CLASS: PARALLEL_NON_BLOCKING. ROADMAP_SECTION: Canonical Roadmap §4; Web TZ §26–32.
+- ADR_REFS: ADR-0002 preserve platform capability and recovery boundaries; signed update identity unchanged.
+- STARTING_HEAD: a9d971cd59dee706459e002e17a3eb15fc1e854e. OWNED_PATHS: visible title and user-facing UI labels, approved display icon assets and existing icon configuration, focused branding smoke.
+- CLAIM_RECONCILIATION: owner explicitly supplies new app artwork; use it for the app icon only. Do not remove the assistant avatar or change storage, config/name, executable/update identity, Android applicationId/signature, model IDs or endpoints.
+- DEPENDENCIES: existing Godot project and real-scene branding regression. NON_BLOCKERS: no full visual redesign, repackaging, update, platform re-signing or release in this slice. INTENDED_BUMP: later release process only.
+- ACCEPTANCE_GATES: exact visible brand, actual app icon, original alpha, native icon resolution variants, and verified legacy data/path identity.
+
+### 2026-12-18 — First isolated recovery and owner branding batch
+
+- BASE: main a9d971cd59dee706459e002e17a3eb15fc1e854e; only integration/aurorafox-v15-recovery-20261218.
+- EVIDENCE: reviewed Web TZ §§0–51 and all 11 snapshot inventories; 426 inventory links verified and 13 historical deletions recorded. PR107/108/119/120/121 were open at preflight. Existing archive .gdignore excluded 49 historical PNG source files in a clean import; live resources imported. No wholesale branch merge.
+- DONE: AF-185/PR119 narrow reconciliation: chat distinguishes startup, deadline, unavailable and generic Core errors; no automatic recovery for completed-request errors, no technical TTS, prompt retained, successful replies still use normal Voice. This is not a speed or model-quality fix.
+- DONE: AF-184/#109 narrow Android capture lifetime protection: invalidate outstanding results on mic mode change, including Off→On; normal wake/transcript/barge-in survives the guard. Does not close real-device echo acceptance.
+- DONE: AF-183 first-stage JSONL prefilter before parse; conservatively retain relevant escaping/Unicode and test provenance and limits. It still scans the complete file; permanent FTS/rebuild and full-package latency remain open.
+- DONE: editable Godot desktop Theme resource, preserve native Settings toggles, visible TRENVOQ AI title/controls and approved product icon. Source PNG exact SHA256 c3510fd2eebbbea87bd1f68bcec0bfa3ec3a859471430b362c06c84156cfea26; generated Windows multi-resolution ICO and 192px Android launcher PNG. Old artwork files and chat background retained; project storage name AuroraFox, user://, runtime IDs, Android applicationId/signature, executable names, version and update endpoints unchanged.
+- LOCAL PASS (Linux Godot 4.7.1 a13da4feb): clean import; focused chat deadline, desktop branding, desktop theme (11 switches), desktop/mobile structure, owner art, Android capture lifetime, voice consent, JSONL prefilter (eight test scripts); additional Knowledge registry, semantic memory, pack-installer, Core progress and UI smoke passed during tranche development. Pytest 40 passed (Voice, branding and legacy recovery contracts).
+- VISUAL PASS: existing ui_visual_capture.gd rendered 25 actual viewport captures at five sizes (1440×900, 1280×720, 960×640, 720×1280, 480×960); Android viewports here are Linux previews, not Android device results. Existing ObjectDB/resource cleanup warnings and one nonblocking Python dependency warning are not waived release gates.
+- STATUS: local source verification complete; exact published SHA CI and installed Windows/Android are pending/not executed. No version bump, merge, publishing, update or physical microphone/inference acceptance. CURRENT CLAIM: keep open for same-SHA CI; do not mark full V1.5 release complete.
+- NEXT: inspect the integration PR runs on the published head. Before merging, reproduce ordinary request latency/profile phases on Windows 8 GiB; then selectively integrate memory admission/short-answer routing and persistent FTS without overlapping PR107/108, verify installed-version/user-data update and Android separately.
+
+### 2026-12-18 — TRENVOQ AI desktop style and original owner backgrounds
+
+- CLAIM: DOT-2026-12-18-TRENVOQ-VIOLET; V1.5.0.x, Roadmap §4, Web TZ §26–32, ADR-0002 compatibility boundaries. SCOPE_CLASS: PARALLEL_NON_BLOCKING. STARTING_HEAD: published integration d6cd2d4914d7659f42bd3c4aaae3e777d0076ae3.
+- DONE: editable dark-purple Godot theme for desktop chat, focus, message cards, composer, sidebar and send action. Applied the two distinct owner-supplied PNGs as original desktop layers behind all interactive controls. Retain the former artwork and mobile styling. Moved the existing Evolution launcher to the sidebar to avoid the composer; no policy, permissions, gates or Evolution runtime behavior changes.
+- VERIFIED OWNER ASSETS (SHA-256): main background 3f66bfcabfa0b0532c8ed6fe19bbe7d75e13aca818922a745322428e13fd01a4; sidebar e39c1f643d6064dca3368e7b96b4b97fa0589ee91ee6c2a5c48fed356abe58b5. No reconstruction/embedded screenshots, personal chat contents, or fake menu navigation.
+- LOCAL PASS: Godot 4.7.1 import, desktop theme smoke including both nonintercepting artwork layers, visible keyboard focus and real connected launcher. The 25-frame visual matrix passed at five sizes on the code tree 0cb0e6a2ef7dfb009e55176ad7515a6bcad55f9c before this journal-only addition. Visually reviewed actual desktop app rendering. Pytest branding, UI CI and Evolution contracts: 33 passed. Existing teardown warnings persist; Android viewport previews are not device tests.
+- OPEN: folder hierarchy and native-style top menu from the wider mockup are not implemented. GitHub CI, installed Windows and Android device acceptance remain separate gates. No merge, release, version change, storage migration or change to existing package identifiers and update URLs.
+
+### 2026-12-18 — TRENVOQ AI Desktop: fit the working layout to the owner reference
+
+- CLAIM: DOT-2026-12-18-TRENVOQ-REFERENCE-LAYOUT; V1.5.0.x, Roadmap §4 and Web TZ §26–32, ADR-0002 compatibility boundaries; PARALLEL_NON_BLOCKING. STARTING_HEAD: integration 1ad81d107c97c8bdda9e9b48a9aefe7a456f4770.
+- DONE: fitted 1671×941 desktop reference proportions and compact 960×640 layout; authentic full-width wordmark/title menu (File, Edit, View, Help), matched sidebar divider and message lane, compact sidebar, live account and bottom settings, fixed composer positions and shrink sizing. Same controls for local chat, attachments, mic and send; Work and Evolution available through their existing launchers in the real menus. Kept OS chrome instead of imitating system buttons.
+- DONE: folders use an optional name on existing ChatStore records and render above recent chats. Move/create via the chat action menu, clear the folder by saving a blank name, search still filters chats, and folders can collapse. No user information or placeholder project history copied from the supplied image. No package ID, updater, account API or mobile layout changes. Wordmark uses the exact supplied file (SHA-256 eaeade32bcf8e362f4d729f316db6ae55faa7200569a905a72dd836c8c4b30c0); view-only crop removes transparent margins.
+- VERIFIED LOCAL: Godot 4.7.1 import, typed desktop interaction regression including explicit View→Evolution and chat folder create/persist/collapse/remove, 25-frame visual suite plus exact-size 1671×941 and compact 960×640 geometry captures; code tree 4d741a7fa653adf0003f704291c103617f87c704 before this journal-only addition. The first compact visual test exposed off-screen composer controls after resizing from wide; the updated lane calculation was retested wide→compact. Existing shutdown diagnostics are not a release waiver.
+- CI ON PARENT 1ad81d1: UI Visual passed; Core/Voice and Integration Gate flagged immutable archive snapshots in the master-log contract. Core Benchmarks bootstrap did not reach its quality thresholds when the baseline artifact download returned no artifact. This is separate from the desktop fit and needs an independent fix and recheck. Latest candidate CI and installed Windows/Android are not verified; no merge or release.
+
+### 2026-12-18 — TRENVOQ AI Desktop: separate message alignment guides
+
+- CLAIM: DOT-2026-12-18-TRENVOQ-MESSAGE-EDGES, desktop geometry only; PARALLEL_NON_BLOCKING; integration parent df1a5fe4cc465964beaecd9ea0279f1dda8a671f. The owner's red marks are guides, not artwork.
+- DONE: assistant cards use the left chat guide and user cards the right guide; keep prior bubble widths and mobile behavior. No changes to backgrounds, assets, controls, runtime, or saved chat history.
+- LOCAL PASS (Godot 4.7.1): real message widget edges at 1420×900 measured x=322 and x=1355, matching both guide marks. The reference geometry gate also passes at 1671×941 and 960×640. Exact-candidate CI is separate; no merge or release.
+
+### 2026-12-18 — TRENVOQ AI Desktop: owner sprite cutouts and message actions
+
+- CLAIM: DOT-2026-12-18-TRENVOQ-OWNER-KIT; isolated integration parent bbd5f7db04bcc0c1ab77ea10be9e0b35f1ae0859. No signed release, package ID, updater, or mobile layout changes.
+- SOURCE: cropped 26 tiles from the owner's chosen RGBA sheet (SHA-256 40bced71996b61f3618acff9ab8abb1b59df7cd856dfd978893c73e512492bd6), with tight alpha bounds and exact per-pixel verification against each source rectangle. Where faint neighbouring halos touch, the delivery manifest identifies crop sides and alpha; no recolouring or erasure was applied. Imported only the required buttons and the separate supplied vector divider (SHA-256 047ce91f4e74da8b91c46c4b1ffdd0cf44369a4b234a430e9e4cc9b3ceb212a3).
+- DONE: transparent composer backing with blank placeholder, independent attachment and mic controls, capped multi-line draft growth, preserved outer message alignment, dates rendered only from actual timestamps. Like/dislike retain existing handlers and appear under assistant cards; reply sits to the right, is chat-scoped and cancellable, and sends only on explicit submit. The reply is saved as quote metadata and passed as prior assistant context, not appended to the task text read by planning or memory.
+- LOCAL PASS (Godot 4.7.1): focused desktop kit/quote controls and desktop/mobile UI smoke on final styling, integrated Godot visual matrix rendered all 25 screenshots before the final narrow mic style hook; legacy teardown warnings remain. Local screenshot test validates actual UI dispatch and chat persistence, not inference on another device. Exact-candidate CI is separate.
+
+### 2026-12-18 — TRENVOQ AI Desktop: annotated controls and compact composer
+
+- CLAIM: DOT-2026-12-18-TRENVOQ-ANNOTATED-CONTROLS, desktop-only presentation and local chat actions; integration parent 71a5519e01e3ccb449396d31d9827eb4e2b4e4ba. Preserve mobile, package identity and existing message anchors. No merge or release.
+- DONE: use exact owner sprite cuts for input/control art with independently scaled composer corners; short user and assistant cards fit the text, long cards wrap and grow. The blank composer is one line by default, grows upward on wrapping or newlines, and caps its vertical growth. Attachment, mic and send are separate. Plus opens real attachment and tools entries; profile and dropdown link to real account/settings.
+- DONE: align sidebar controls and reduce active-row outline/glow. Keep the date separator inside the scrolling transcript with no decorative star. Use approved transparent glyphs on assistant replies and votes; show reply and local forward beside the card only at pointer hover or keyboard focus. Forward stages a quote/draft in a user-selected local chat and never auto-sends or overwrites a pending draft. Thinking dots cycle 1–2–3–1 only on active work and do not enter history.
+- LOCAL PASS (Godot 4.7.1): desktop action, layout and branding checks and prior 25-frame visual suite; latest narrow composer pass rechecked active geometry and application input. Separate exact-SHA CI, installed platforms and model inference remain separate. Existing offline voice and shutdown logs are not release gates waived by this UI pass.
+
+### 2026-12-18 — Preserve clean outlines on compact input
+
+- The short height distorted the owner pixel strip when rendered as a nine-slice and focused TextEdit painted a second fill. Retain the supplied sprite in assets; render the matching violet field as one rounded, resolution-independent Godot style with its own focused outline.
+- Verified on the real Godot viewport: text entry is 32 px for one line and 84 px for three lines, grows upward with fixed bottom; hover still reveals the adjacent reply/forward actions while the transcript scrolls. Focused composer and action tests pass. No changes to text or reply behavior, mobile, CI, packaging or release.
+
+### 2026-12-18 — Desktop composer control positions
+
+- Desktop only: attach remains outside on the left; plus sits just inside the input field on the left, and mic/send sit inside on its right. Removed the extra send-button rim, preserving visible violet icon focus and the existing action. No change to message anchors, chat behavior, mobile or release.
+- Godot 4.7.1: desktop/mobile UI, desktop actions and layout smokes passed, reference geometry passed at 1671×941, 1420×900 and 960×640, and real pointer submission plus the one-line→three-line draft was checked. The text area remains 32 px for one line and 84 px for three at the tested viewport. This is not a model inference or installed Windows acceptance.
+
+### 2026-12-18 — Compact sidebar labels and frameless composer glyphs
+
+- In the violet desktop layout only, nudge the start of the composer and its plus left; align microphone and send farther right without changing the editable height, background or bubble anchors. Use the supplied frameless glyphs for microphone, send, account chevron and settings, retaining hover/focus color and action bindings.
+- Keep the new-chat label, search, one-line chat names and account at content width; leave the account group's outline and remove the separate chevron outline. This visual pass targets the Godot source build and is not an installed Windows or live microphone acceptance check.
+
+### 2026-12-18 — Rounded title bar and six-line desktop composer
+
+- Match the inner title bar to the outer top corners, align its content, and lift the unframed feedback pair by six pixels while keeping message alignment and hit areas intact.
+- Increase the violet desktop composer limit to six visible lines. Godot screenshots confirm growth upward at 2, 3, 4, 5 and 6 lines, with the lower edge fixed. Additional text scrolls in the field. No changes to the background, mobile layout or voice implementation.
+
+### 2026-12-18 — Full-width sidebar rows and frameless attachment
+
+- Restore desktop search, recent-chat and account widths; keep each chat title on a single compact line, with ellipsis for overflow and no added outline. Replace the asymmetric settings outline with a clean frameless gear.
+- Move the attachment button inside the composer before the plus, preserving its file-dialog action, and nudge only the microphone glyph to the right while keeping send centered at its prior position. No changes to the background, chat content, mobile layout or voice backend.
+
+### 2026-12-18 — Collapsible desktop sidebar
+
+- Lower the sidebar artwork four pixels below the title divider. Add one accessible desktop toggle above New Chat, and share its behavior with the View menu. When collapsed, the sidebar leaves a 62 px rail with just that toggle; when reopened, it returns to the original width.
+- Verified by clicking twice in the Godot source build: the same toggle stays in place, the chat expands into the freed space, and the draft and reply quote remain intact. Mobile behavior, background art and chat operations are unchanged.
+
+### 2026-12-18 — Compact composer tools and rotating placeholder
+
+- Move the attachment and plus closer to the left edge and reduce their internal spacing without moving the right-side controls. The empty desktop field displays one translucent native placeholder at a time, rotating among four Russian hints every five seconds.
+- Placeholder text never becomes a draft or an outgoing message. Rotation pauses while a draft is present and resumes once cleared. No changes to the backdrop, chat presentation, mobile layout or inference.
+
+### 2026-12-18 — Keep an icon rail when the sidebar is collapsed
+
+- Replace the empty collapsed strip with a slim bordered 48 px rail and position the fold toggle four pixels below and seven pixels left of its initial expanded-view position, consistently in both modes. Keep New Chat, Search, History, Account and Settings as icon-only controls with accessible names and tooltips.
+- Search and History reopen the full sidebar for their real controls; the other shortcuts invoke existing actions. The full view, drafts, conversation and mobile layout are unchanged.
+
+- Align the visible top-left corner of the sidebar toggle with the requested owner anchor in both modes. Godot capture at 1420×900 places it at approximately (20, 72).
+
+- Refine the collapsed desktop view: narrow the icon rail to 42 px, optically align the glyphs, extend the composer left, and tighten its controls at both ends without moving Send. Leave the expanded geometry unchanged.
+
+- Narrow only the visible collapsed rail to 36 px and keep all glyphs on its centerline. Preserve the existing horizontal allocation for the transcript and composer so their positions do not move.
+
+### 2026-12-18 — Voice wave and Send share the desktop action slot
+
+- Import the owner's transparent wave asset unchanged. Show it only for an empty composer; entering any text or attaching a file immediately shows Send in the same slot. Keep the existing dictation microphone separate.
+- Wire the wave to an explicit session using the installed local voice runtime. Only active, current-chat sessions accept transcribed turns; ending, changing chats, typing, editing voice settings or losing the backend closes the session without changing saved microphone settings. An unavailable backend is reported honestly. The Godot source build verifies the action swap and offline behavior; real microphones and installed Windows voice are not accepted by this test.
+
+### 2026-12-18 — Adapt the desktop menus to TRENVOQ AI
+
+- Keep the existing File actions and add Ctrl+N. Edit now routes undo/redo, clipboard, selected-text deletion and selection to the focused composer/search field; Settings is also reachable from Edit.
+- View now changes actual interface scale, restores 100%, and switches fullscreen while remembering the previous window mode. Help shows the available shortcuts locally. Keep existing working sidebar, Evolution Engine and About entries; no placeholder console, browser or temporary-chat items were added.
+
+### 2026-12-18 — Match title dropdowns to the violet UI
+
+- Keep all title-menu commands unchanged. Use an opaque deep-violet surface, brighter selection, thin dividers and distinct checked/unchecked icons for the four dropdowns. The text palette offers about 6.7:1 or better for normal, accelerator, selected and disabled labels against their applicable backgrounds.
+
+### 2026-12-18 — Repair archive contract and Windows Core benchmark bootstrap
+
+- Preserve archived journals as historical evidence without treating them as parallel active masters. The canonical archive subtree alone is excluded; similarly named and active paths still fail the contract.
+- On Windows, an unavailable optional benchmark baseline must not leave the discovery step with the prior gh failure status. Hard limits still run; API discovery failures and the real benchmark gate are not waived. Focused Python contract and regression suite: 22 passed locally; remote Windows evidence remains pending.
+
+### 2026-12-18 — Windows update button next to Settings
+
+- Windows background discovery offers only a newer signed stable package and does not download it silently. Add the owner's violet update icon by Settings, including the collapsed rail. A click verifies the download, hands off to the existing Windows restart/rollback helper, and prevents duplicate installs. An up-to-date app has no update icon. Android's signed update path and saved identities remain unchanged.
+- Windows-flow fixtures (including corrupt package, repeat click, and restart on the current version), Godot visual states, and 17 Python compatibility checks passed locally. The published v1.5.0.2 stable manifest verifies with the pinned public key. No production release or actual Windows restart was run.
+
+### 2026-12-18 — Diagnose local chat generation and correct status
+
+- Submitted four messages through the actual Godot composer: scripted greeting succeeds without a model; arithmetic, explanation and advice hit Core-unavailable. The isolated Linux source build has no GGUF and no bundled Linux Core backend. Do not equate this evidence with failure of an installed Windows runtime.
+- The scripted greeting no longer paints the unavailable Core as ready. Update the Windows CI contract to recognize the existing one-call route and still require separately attributed reply context. Local Godot regression and 34 targeted Python assertions pass; native Windows validation is separate.
+
+### 2026-12-18 — TRENVOQ AI: desktop UI acceptance and Linux Core
+
+- Worked from the existing draft integration branch, not from scratch. The desktop click report is [TRENVOQ_DESKTOP_UI_ACCEPTANCE_2026-12-18.md](TRENVOQ_DESKTOP_UI_ACCEPTANCE_2026-12-18.md).
+- Linux x86_64 local export boots the same Godot project and CPU Core protocol; verified a persisted live answer through native keyboard and mouse input in the exported app. The engine is loopback-only, pinned model and runtime payloads are not committed. Separate measured prompts still produced two wrong answers; no latency or Windows parity sign-off.
+- Fixed focus callback lifecycle, oversized Knowledge and collapsed Work windows, stale Work result on project change, and panel dismissal on outside input. Settings links return to the originating tab, desktop choosers remain explicit, and Windows-only Linux controls no longer pretend to launch an installer. Restyled desktop Settings, unified Account cards, grouped advanced controls and fixed coarse numeric step corrupting displayed integer values.
+- The full owner baseline (original log and addendum) remains in scope alongside the 52-section web handoff. Original p95 targets, offline coverage, Knowledge tiers, file evidence and accessibility requirements are not replaced by the handoff's shorter summary.
+- No merge, production release, update installation, live account action, incoming data migration or weight upload was performed.
+
+### 2026-12-18 — Native desktop resize and compact chat
+
+- Replaced the hard 960×640 size floor and fixed logical desktop canvas. The OS frame remains draggable, the window has a 420×340 minimum, and the wide UI reflows and centers in the available chat area. Below 860 logical pixels the sidebar becomes an icon rail; widening restores its prior manual state. Compact input shows an unwrapped short hint, draft/send stays visible, and the expanded composer keeps its usual controls.
+- Tall dialogs such as Settings open separately on the current screen when the parent is too small to contain them; retained existing behavior at ordinary desktop sizes and on mobile. Native Linux click at the 420×340 chat opened the 720×560 Settings window and Escape closed it.
+- Godot 4.7.1/Linux Xfwm validation: native maximize, F11 to fullscreen and back, restore, pointer-drag below the minimum, type in the compact composer, and drag wide again. Responsive geometry, desktop violet UI, and settings/work/knowledge pointer suites passed. No native Windows acceptance or release upload.
+
+### 2026-12-18 — TRENVOQ developer settings and safe autonomy review
+
+- Split advanced runtime/owner settings out of ordinary tabs into an intentionally visible 「Для разработчика」 tab. No chat backdoor, developer password, new account flow, or public release. The branded voice UI now says «Эй, помощник»; both transcript activation paths reject the retired phrase. Real acoustic wake accuracy and Windows device behavior are not attested by synthetic transcription tests.
+- Verified bundled model hash and two genuine answers in the exported Linux chat, and corrected the Settings readiness label so checking Settings never implies that inference has already run. Standalone Linux source runs without side-by-side payload correctly report missing Core.
+- Fixed geometry for Self-Learning Center and separate Evolution Engine, verified staging/confirm/cancel/return to disabled in actual Linux GUI without activating a job. Tightened stop behavior across asynchronous cycle and source collection stages. No changes were automatically applied to the user's workspace.
+- Ran scoped fixtures for trusted-file indexing, local documents, Work, Knowledge, API isolation and update integrity. Linux Windows-only limitations are made explicit instead of falsely presenting them as running. Full outcomes: [TRENVOQ functional check](TRENVOQ_FUNCTION_CHECK_2026-12-18.md). The separate 100-question Russian inference run is reported separately.
+
+### 2026-12-18 — 100 Russian prompts through the real local chat
+
+- [Questions, raw replies, methods and graded results](benchmarks/trenvoq-ru-100/report.md): 100 distinct Russian prompts in nine topics, all 100 returned from the pinned local Core with external fallback off; 70 semantically correct, 27 wrong and 3 mixed. Five otherwise correct replies also deviated from the requested language or format.
+- Median 2.68 s, p95 3.63 s, maximum 9.09 s in this run. Bulk execution used the real source chat submission path with the same model/runtime as the exported Linux build, fresh chat per question but shared profile memory. Two isolated-profile follow-ups were still wrong; this does not establish memory as the cause or change the 100-question score.
+
+### 2026-12-18 — Keep PTZ queue, add optional help and light desktop provisioning
+
+- Owner clarified that PTZ is a standing main queue and chat-driven fixes are a separate stream. [Current queue and checkpoints](TRENVOQ_WORK_QUEUE.md) preserve already open requirements; no release was declared.
+- Linux Lite export includes the SHA-256-verified CPU artifacts but not model weights. Added the user-space first-run Core launcher with SHA-256 verification, atomic activation, bounded transfer and local-file install. Wrong-payload and cached-model checks exercised. Added single-slot desktop low-memory profile and optional-helper resource gating; 4 GiB full-device and native Windows acceptance remain open.
+- Optional Ollama is OFF by default, explicit loopback-only single-question command. Real local HTTP fixture checked ON/OFF, exact model, digest refusal and isolation. Public official registry identifies the default 8B manifest; its model layer is 5,225,374,496 bytes, so it was not installed on the limited environment or treated as viable on 4 GiB. Normal Core uses no external provider. Added reviewed local note workflow and strict boolean API consent. No automated training, public upload, or unconfirmed remote service connection.
+- Compared manifest SHA-256s on all 54 public Bot-Knowledge packs at the pinned commit. Added read-only staging preflight; this does not conflate bot guidance with weights, private memory, or trusted executable skills. A compatibility importer and revisioned distribution to consenting users remain follow-up work.
+
+### 2026-12-18 — Release idle desktop resources without interrupting jobs
+
+- Desktop Core has a monotonic one-shot 20-minute timer, protected by active requests and warm-up. Never stops an external server; later inference starts a new child. File Intelligence starts on demand and a desktop-launched service shuts itself down after 20 quiet minutes, ignoring availability probes and waiting for in-flight work to finish. Changing file settings no longer force-stops a running operation.
+- On a fresh profile the local gateway does not auto-start or poll, and Windows voice doesn't start a companion or request a microphone at launch. Persisted explicit opt-ins are retained. The voice bridge no longer sends shutdown to an independently running service. Automatic post-use voice shutdown is not implemented. No new blanket stop was added to Work, training, or software updates.
+- Linux source, main scene in headless Godot: process proportional memory 234619 KiB before first use (Core absent), 2678342 KiB combined once loaded, and 235521 KiB after accelerating the 20-minute deadline (Core absent). Two real Russian prompts across the restart returned «Белый.» and «Париж». This is not a GUI/OS total, a Windows/4 GiB device test, or a full wall-clock idle run. Fixtures cover idle edge and active hold, file lazy startup/ASGI lifecycle, voice consent/lazy launch, and API opt-in. The same fixtures were wired into the pull request workflow.
+- Retain the single disk-backed model and release its process rather than forcing swap. Active context and computation still need RAM. The referenced [kimi-k3-in-c](https://github.com/FareedKhan-dev/kimi-k3-in-c) demonstrates storage streaming, but its documented high-memory configuration is not evidence that it fits a 4 GiB PC. Keep native Windows performance and broader process audit open.
+
+### 2026-12-18 — Verify Bot-Knowledge and reduce noisy context for quoted definitions
+
+- Offline integrity audit verified all 54 packages at Bot-Knowledge commit 4286695cd47f71b875fc24b350994afce02767d1. A separate local fixture imported 40 manually reviewed Russian linguistic reference cards (33 facts, 7 examples, zero instructions/skills/algorithms/templates). The actual local chat answered a known expression using those records. The remaining packs were not bulk imported, and the owner's Windows profile and private knowledge were not read or modified.
+- Explicit Russian definition questions with one quote now use whole-phrase matches when available, at most three; otherwise the previous general search, owner limits, arithmetic bypass and provenance remain. One local probe against the reviewed package reduced injected knowledge from six rows/2414 characters to one/400 characters and the bundled Core answered correctly in 10.3 seconds including cold start. This is a single Linux probe, not general model quality, total prompt, or Windows performance.
+- Local tests cover literal selection, fallback, word boundaries and unchanged arithmetic; also passed the existing search prefilter, chat context and Knowledge registry fixtures. Added the regression to Core/Voice CI. No release or network inference was triggered by the probe.
+
+### 2026-12-18 — Guard local voice authorship and prepare a mentor pilot
+
+- Issue #109 remains open. Removed late automatic replay of recognized speech; voice input cannot replace a typed draft or an attachment. A one-shot recognition is scoped to the chat where it was requested, an off microphone and active app playback drop unsolicited recognition, and persisted turns carry their local input origin (typed, attachments-only, mic, or live session). No existing history was edited and no external sends were attempted.
+- Local candidate tests passed source attribution, off mic, in-playback rejection, stale chat, draft preservation, no replay, voice startup, idle voice settings and the basic desktop UI. A separate Evolution menu check fails on both this change and its exact parent. No acoustic, full installed Windows or Android acceptance was done; do not close #109.
+- Added a Russian mentor pilot with matched A/B banks: recall without context, retrieval with source evidence, and transfer to held-out rule and Rust examples. Six scoring fixtures pass; no actual pre/post lesson score or learned weights are claimed. Keep raw assistant answers separate from reviewed course material.
+
+### 2026-12-18 — Reduce needless chat writes and trial compact storage
+
+- No-op title or folder changes now skip full JSON serialization and disk writes. A local Godot test checked unchanged and changed settings, reloaded a synthetic message and confirmed a deliberate folder clear. No data migration. Existing atomic replacement limitations and Windows failure-mode testing remain separate.
+- Added a cold-copy tool that gzip-compresses exported text, verifies a streaming SHA-256 round-trip, and publishes only to a new path. It neither deletes nor changes a chat/database original. The 40-card sample round-tripped exactly, from 15446 to 3847 bytes. This is measured archive size, not a reduction in a live profile.
+- Added an offline FTS5 shortlist prototype. On 30,000 synthetic rows, selective Python searches were 0.8–2.2 ms vs. 219–282 ms with scanning; the index adds about 19 MB to 35 MB of JSONL. On the 40-card public fixture, seven ascending-shortlist comparisons using the actual Godot scorer preserved complete result arrays. Short, stale and damaged-index cases fall back in the prototype. No runtime routing, production data changes or Windows parity claim. Retain the native scorer and verify end-to-end search, storage and device impact before enabling the index in the app.
+
+### 2026-12-18 — Keep identical Knowledge excerpts out of chat prompts
+
+- Chat now renders an identical excerpt of the same kind once, keeping the labels for all matching sources in the selected results. Ranking, source ownership, file imports and existing data are unchanged. Near matches and records with different rendered text are not merged.
+- Actual JSONL imports into a clean Linux/Godot profile verified one shared excerpt and one distinct excerpt, with both shared source labels. The existing Knowledge registry, transaction rollback, and chat-context smokes also passed. No claim about total memory or latency savings on Windows.
+- A normal import now rebinds an existing file alias to a different already-indexed source if it is an exact byte match and the alias has no stored rows of its own. A real Godot import regression reproduced 2 -> 3 stored rows before the fix; after the fix it stays at 2, both canonical sources are retained, and the normalized and structured stores keep identical checksums. No repair or migration of existing orphan rows. Added to Core/Voice CI.
+
+### 2026-12-18 — Windows preview: icon, interrupted download, and bounded Linux memory
+
+- Real Godot loopback baseline lost all progress after the connection closed at 62.5%. The package downloader now persists chunks as they arrive, keeps partial content on disconnect, and resumes only with an exact matching HTTP Content-Range. A local fixture interrupted the same part twice, observed offsets 163840 and 225280, retained Range through a redirect, rejected a false range, and verified the final SHA-256. Production still requires HTTPS and signed per-part and package hashes. Existing signed-manifest/setup path is unchanged. No completed Windows in-place upgrade or production download is claimed.
+- The Windows Setup build now uses the same approved ICO as the app; icon path/dimensions are covered locally. Native Windows installer rendering awaits CI.
+- Linux chooses the light Core profile from the smallest valid physical/cgroup memory limit. Synthetic 16 GiB/4 GiB hierarchy selected the light profile. No Windows behavior change or actual 4 GiB device acceptance.
+- Verified all individual interruption positions from 1 through 99 percent of a deterministic part; retained the exact offsets and SHA-256 in all 99 cases. This fixture uses real loopback HTTP; the signed production channel retains HTTPS and mandatory integrity checks.
+- With Windows auto-download and auto-apply enabled, polling verifies a newer signed release and hands it to the existing native restart helper once the main scene is idle. Draft, reply, file, voice, and active-work protection run before the hand-off. A persisted attempted-package identity blocks retry loops after rollback; manual retry remains available. Godot fixtures tested the hand-off, not a native Windows process restart.
+- Version 1.5.0.3 (Android version code 100011) identifies the integration preview candidate only. No tag, release, or latest-channel change. Build an exact-SHA Windows installer and verify hashes; then prove a signed stable update on a real Windows profile before publishing. Any later stable release intended to supersede the preview must use a higher version.
+
+### ACTIVE CLAIM — DOT-2026-12-18-EVOLUTION-INPUT-REGRESSION
+
+- ROADMAP_RELEASE: V1.7.2.0
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING
+- ROADMAP_SECTION: §10 Experience-driven Evolution; web TZ §21
+- ADR_REFS: ADR-0002
+- STARTING_HEAD: 557f4e01cd3666e9c62691bfc70fd0eae1120bf8 (integration only)
+- INTENDED_BUMP: D if required at release; no preview bump in this slice
+- OWNED_PATHS: tests/evolution_panel_real_input.gd; evolution_engine/integration/user_control_surface.gd only if a real product defect is reproduced
+- DEPENDENCIES: existing opt-in, explicit approval and rollback lifecycle
+- NON_BLOCKERS: current V1.5 Windows packaging, updater, Knowledge storage
+- ACCEPTANCE_GATES: reproduce the late dashboard input failure in isolated Linux Godot; preserve autonomy OFF, no external activation, existing stop and recovery behavior; report native Windows acceptance separately.
+
+- Exact baseline 557f4e0: [Integration Gate](https://github.com/Treninem/AI/actions/runs/50216807197), [Core/Voice](https://github.com/Treninem/AI/actions/runs/50216806950), [Visual UI](https://github.com/Treninem/AI/actions/runs/50216807227) and [Evolution](https://github.com/Treninem/AI/actions/runs/50216806977) succeeded. [Knowledge stress](https://github.com/Treninem/AI/actions/runs/50216806938) passed a generated 1 GiB JSONL import and restart under the CI's 1.5 GiB process RSS cap without Ollama or another runtime; not proof of a curated 1 GiB release corpus or a 4 GiB device acceptance.
+- [Linux Lite preview](https://github.com/Treninem/AI/actions/runs/50216806956#artifacts) published an unexpired exact-SHA artifact (archive SHA-256 `9ad3e3b355f2b20fc9163ac8d7d47bdd9d5ac846f6b86dd72b63f4918e489935`). [Windows](https://github.com/Treninem/AI/actions/runs/50216806970) was building at this checkpoint; standalone process contract passed, no installer or stable feed change observed.
+- CHECKPOINT COMPLETE (tests only; owned paths released): the original Linux/Xorg Godot 4.7.1 menu/input test passed at 1280×900. Added an outside-dialog pointer press/release that leaves the Evolution panel open and verified explicit «Закрыть» dismisses it. Rendered repeat passed menu, stage, cancel, confirm, return to Level 0 and no jobs marker. Existing teardown graphics warnings remain. No production code, workflow, version or release mutation. Next: verify separate narrow-window and native installed Windows behavior, then add rendered coverage to the visual CI if portable.
+
+### ACTIVE CLAIM — DOT-2026-12-18-OFFLINE-INDEX-UNICODE-PARITY
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization, isolated experiment only
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING
+- ROADMAP_SECTION: Knowledge retrieval performance and fallback; chat storage queue
+- ADR_REFS: none (no product architecture change)
+- STARTING_HEAD: 8e43c17ecf71c53b043c5180b9ec2d5e7b15800e
+- INTENDED_BUMP: NONE
+- OWNED_PATHS: tools/storage/knowledge_fts5_prototype.py, tests/test_storage_fts5_prototype.py
+- DEPENDENCIES: existing JSONL source and Godot scorer remain authoritative
+- NON_BLOCKERS: current Windows installer, native Windows benchmarks
+- ACCEPTANCE_GATES: reproduce real scorer differences on isolated non-private data, recover exact ordered results, verify source remains unchanged and quantify disk/latency; never enable live use here.
+- CHECKPOINT COMPLETE (offline experiment; owned paths released): the original trigram shortlist missed Greek final sigma and Turkish dotted capital I in 4 of 42 ordered comparisons (21 queries × limits 1 and 6) through Godot 4.7.1. In v2, uncertain rows are retained and unsupported queries use the scan; 42/42 matched with source bytes unchanged. Two Python regressions passed. Stale and damaged indexes still fall back. The live app was not modified.
+- On 30,000 synthetic rows, selective Python median 1.72–2.13 ms vs. 226.61–268.17 ms; a broad query was slower at 304.73 vs. 239.48 ms. The 35,239,889-byte JSONL needed a 19,030,016-byte sidecar (54% extra space); sparse public sample needed 102,400 bytes for 47,014 bytes of input. The Python timing is not app latency. Next: bound broad matching cost on a copy, then test whole retrieval, memory and storage on Windows before enabling anything. No weights or user profiles touched.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-UPDATE-RESTART-ROLLBACK
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL for a future signed stable Windows auto-update; not needed to download the already verified preview
+- ROADMAP_SECTION: Windows upgrade/rollback and exact-SHA package acceptance
+- ADR_REFS: none (retain release trust boundary and existing swap)
+- STARTING_HEAD: 7040b120efb3eff7c7b1f6deede3f644c8ce2a1e
+- INTENDED_BUMP: D, deferred until full release acceptance
+- OWNED_PATHS: update/windows_updater.ps1, tests/windows_update_restart_native_smoke.ps1, .github/workflows/windows-package-ci.yml (only isolated fixture hook)
+- DEPENDENCIES: existing expected-hash validation, app parent exit, backup and startup health handshake
+- NON_BLOCKERS: no public release, no production key, no owner Windows profile
+- ACCEPTANCE_GATES: demonstrate old folder recovery after native Windows new-process launch failure and after missing health; healthy replacement succeeds; keep content outside synthetic install untouched. Accept anything not run under Windows only as preparatory evidence.
+- Prior candidate [557f4e0 Windows Package CI](https://github.com/Treninem/AI/actions/runs/50216806970) passed installed-app startup, voice/services fixtures, historical installer bridges and SHA-256 generation; the Windows preview delivered to the owner is not a signed stable update. The later [7040b12 package run](https://github.com/Treninem/AI/actions/runs/50227817296) also passed. Neither exercised the native ZIP updater after a failed restart.
+- Identified a missing rollback route: if process launch threw after the directory swap, the old helper only restored a backup when the install path was absent. The native helper now uses one rollback path for unable-to-launch and missing health, stages the failed tree until the old tree is restored, restarts the previous executable, and passes a quoted health filename to a native EXE when it contains spaces.
+- Added exact-SHA Windows CI coverage with a private temporary install, known local ZIP digests, paths with spaces, a stale-marker fixture, and healthy, missing-health and invalid-executable cases. No public/test release keys and no stable feed mutation. Verified PowerShell 7.4.13 parser on Linux and clean diff; native CI is pending. This tests the real native swap/helper with miniature executable fixtures, not a released signed download, a full app standby handshake, or an owner-profile migration. Owned paths released for independent work; claim awaits native evidence.
+
+### ACTIVE CLAIM — DOT-2026-12-18-OFFLINE-INDEX-WIDE-QUERY-FALLBACK
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization (test-only storage lane)
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING
+- ROADMAP_SECTION: Knowledge performance with equivalent results
+- ADR_REFS: none (prototype remains offline)
+- STARTING_HEAD: b96f5e06cbdff97181aa8fa9b3fdec4d85e2b11a
+- INTENDED_BUMP: NONE
+- OWNED_PATHS: tools/storage/knowledge_fts5_prototype.py, tests/test_storage_fts5_prototype.py, tools/storage/README.md
+- DEPENDENCIES: canonical JSONL, v2 multilingual superset and original scorer unchanged
+- NON_BLOCKERS: Windows packaging, migration and production activation
+- ACCEPTANCE_GATES: abort a wide shortlist before scoring it; full fallback must preserve result order and source data. Compare selective and broad timing on a temporary corpus, not deployed latency.
+- CHECKPOINT COMPLETE (offline experiment; owned paths released): the v2 prototype reads at most its row budget plus one before scoring. A wide or uncertain shortlist falls back to one full source scan; accepted offsets are restored to source order. Out-of-range/duplicate offsets fall back instead of returning partial results. The budget is 12.5% of corpus count, at least 64 and at most 2,048 offsets. It is not a wall-clock guarantee for SQLite.
+- Five offline regressions passed, including dense Russian matches, many unsupported rows, and damaged offsets. In a separate warm synthetic 30,000-row run, all result arrays matched the full scan. A common term now takes the scan path instead of scoring 30,000 index candidates (median 283 ms after vs. 368 ms before, direct scan 328 ms with sequential-run variance); a selective six-row term measured 0.57 ms. The corpus was 32,779,028 bytes and the index 25,284,608 bytes (77% extra). Neither native latency nor 4 GiB device acceptance is implied. Keep runtime disabled; next compare a representative real corpus, end-to-end memory and disk cost.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-UPDATE-NATIVE-DIAGNOSTICS
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL for stable automatic Windows updates
+- ROADMAP_SECTION: exact-SHA Windows restart and rollback
+- ADR_REFS: none
+- STARTING_HEAD: 76d1d78614c0add525b4eeab1944c0465f084d7d
+- INTENDED_BUMP: NONE for this test-only slice
+- OWNED_PATHS: tests/windows_update_restart_native_smoke.ps1
+- DEPENDENCIES: Windows Package CI process-contract fixture
+- NON_BLOCKERS: no change to updater protocol, previously downloadable preview, production signing or latest
+- ACCEPTANCE_GATES: emit the synthetic helper transcript before fixture cleanup; do not make a failing test pass by weakening assertions. Use exact Windows CI to isolate the pre-switch error.
+- [b96f5e0 Windows runner](https://github.com/Treninem/AI/actions/runs/50239483328/job/154948364286): the healthy control exited 1 before the installer directory switch, so the launch-failure/rollback cases were not reached. The original smoke deleted its temporary helper transcript on failure; exact cause was not observable. Print the isolated fixture transcript before the existing assertions, keeping cleanup and all release gates enabled. Continue after the exact-SHA native job exposes the failing phase.
+
+### 2026-12-18 — Measure compact transfer of the pinned public Knowledge catalog
+
+- Verified [Treninem/Bot-Knowledge 4286695](https://github.com/Treninem/Bot-Knowledge/tree/4286695cd47f71b875fc24b350994afce02767d1) again from a read-only archive: 54 packs and the manifest matched, total 8,346,401 bytes. Gzip level 6 independently per manifest/pack totaled 1,755,479 bytes (79.0% smaller, excludes transport headers); one gzip TAR was 1,680,402 bytes. Verified the full archive restored exactly by SHA-256 and all pack hashes matched again. The largest independently compressed pack was 469,174 bytes.
+- Across the 2,649 structured question/answer records, exact pairs and exact questions were unique after NFC and whitespace normalization. This is not a semantic duplicate, factual-quality, or training assessment, and dialogue policies and fixture cases were not imported.
+- Recommendation for the authorized future distribution layer: compress independent versioned packs for transfer/cache, accept only verified hashes and visible consent, and keep the active store and weights unchanged. Independent files cost ~75 KB more in this sample but an update to one pack need not replace every file. No production format, network sync, or user's files changed. Next compare signed-manifest handling and atomic install on a throwaway profile before adopting a transport.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-UPDATE-SYSTEM-MODULES
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL for stable automatic Windows updates
+- ROADMAP_SECTION: exact-SHA Windows restart and pre-switch recovery
+- ADR_REFS: none (preserve signature/hash, normal staging and rollback)
+- STARTING_HEAD: d94e52234c6918c935e6eddd8b636c6cab14f9c1
+- INTENDED_BUMP: D after later full Windows acceptance
+- OWNED_PATHS: update/windows_updater.ps1, tests/windows_update_restart_native_smoke.ps1, engineering memory and master log
+- DEPENDENCIES: Windows PowerShell, its system archive module, existing verified expected package SHA-256
+- NON_BLOCKERS: no mutation to release channel, installer, keys or owner profile
+- ACCEPTANCE_GATES: retain a streaming SHA-256 check; start previous executable if verification fails after the parent has exited; exercise inherited module paths, bad digest, healthy restart and both rollbacks in the isolated native job.
+- [Native diagnostic job](https://github.com/Treninem/AI/actions/runs/50260413737/job/155017403401) failed before the directory switch because Windows PowerShell could not resolve Get-FileHash. [Microsoft documents the matching inherited module-path behavior](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_psmodulepath?view=powershell-5.1); the runner's exact inherited variable had not been logged.
+- Helper now hashes from a .NET file stream and selects its own system modules in its process only. Archive extraction keeps the Windows built-in archive module. The expected signed digest is still required and is compared before any swap; on failure the previous app restarts only after the parent is gone and only if the previous tree is still active/restored. Added a wrong-hash restart case and empty inherited module path case without modifying registry or shell profiles.
+- Linux PowerShell 7.4.13 parser passed for helper and native test; streaming SHA-256 matched the known `abc` vector. Exact CI still required on Windows. Do not equate the portable ZIP with a disposable user profile: the delivered 557f4e0 preview retains the internal AuroraFox user-data identity.
+
+- ACTIVE continuation of the same Windows updater claim, exact HEAD c636dd4a9213bd4fd8d4850a7a837f196e051ba4 (main a9d971cd59dee706459e002e17a3eb15fc1e854e). [Native job](https://github.com/Treninem/AI/actions/runs/50265027235/job/155032815399) passed the healthy swap with an empty inherited module path. Missing-health rollback restored the previous tree, but process binding rejected an empty ArgumentList. Packaging was skipped and the failed-launch and wrong-digest cases were not reached. Same owned paths and gates; narrow next change is to omit the native Start-Process argument parameter when no arguments exist, retaining the nonempty health-check argument.
+- Rollback restart fix: omit the optional native process argument key only for an empty list; the new binary still receives the quoted health path. The old native fixture now writes its receipt only on a zero-argument restart. Both PowerShell scripts parsed on Linux 7.4.13; clean diff. Exact Windows restart and all four scenarios still pending; no app-mode restoration or signed release is claimed.
+- PROGRESS_COMPLETE: 50%
+- PROGRESS_REMAINING: 50%
+- DONE: Linux parser check, native healthy control on the preceding exact SHA, and source fix for the exact rollback binding defect.
+- REMAINING: four native fixture cases on the new exact head; full signed application-to-application and standby checks are separate release gates.
+- BLOCKERS: Linux cannot verify native Windows restoration/relaunch; await the new process-contract job.
+- NEXT: inspect the native marker and reasons, then move toward an app-to-app readiness gate; no release version bump here.
+
+### 2026-12-18 — Verify one public Knowledge record in normal chat context
+
+- Exact code tree: [8a48225](https://github.com/Treninem/AI/commit/8a4822563188e099937dde06f379b06f8e14bf19). From the pinned Bot-Knowledge commit `4286695cd47f71b875fc24b350994afce02767d1`, verified SHA-256 `72f646ad213b44d417e8f2f37c854272cfb77c014722c4ffdde43701f61e6345` for `packs/ru/idioms_context_guidance_qa.json`. Reviewed and adapted only question and answer from `bk_idiom_out_of_place`, retaining source metadata, not directives, variants or policies. Nothing was imported into a real profile or published back to the catalog.
+- Three fresh Godot 4.8 headless process starts on an isolated copy: (1) baseline one user message and zero sources; after AIClient import the production chat context builder supplied exactly one matching, source-attributed fact and a data-only warning, and did not add it to an unrelated query; (2) restart retained the same source ID and exact hit, then transactional removal returned to zero sources and the original context shape; (3) another restart confirmed removal persisted. This tested the real context builder used by AIClient.chat, not a model response or GUI. Godot teardown reported two ObjectDB instances. No model present for this test.
+- Independent storage/index and catalog regression set: 14 passed. [Exact code SHA Linux Lite job](https://github.com/Treninem/AI/actions/runs/50273560388/job/155061708705) passed and produced its 58,825,037-byte CI artifact; this is not a new numbered release or a Windows build. No production index, shared sync, model update or weight publication.
+- PROGRESS_COMPLETE: 25%
+- PROGRESS_REMAINING: 75%
+- DONE: one reviewed record through import, attributed chat retrieval, restart and removal; verified catalog and index tests unchanged.
+- REMAINING: multi-record retrieval and judged held-out factual answer tests with pinned model; reviewed pack promotion, privacy controls, live performance and native device acceptance.
+- BLOCKERS: pinned weight not staged for this context test; no user input required.
+- NEXT: stage the existing pinned Core only in a disposable profile and compare the same Russian held-out queries before/after a small reviewed import; use attributable matches and exact expected facts, not file count.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-DOWNLOAD-BRAND
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING, owner-approved visible branding correction
+- ROADMAP_SECTION: adaptive desktop UI and Windows packaging
+- ADR_REFS: none; preserve installed identity and signed-update compatibility
+- STARTING_HEAD: 0b860fcf4cfc8bb7e8f92f7ff50762a5750d17fa
+- INTENDED_BUMP: D after native package acceptance; no version change in this batch
+- OWNED_PATHS: build/AuroraFox.iss, Windows Package and updater-repair-validation workflows, tests/test_update_backward_compat.py
+- DEPENDENCIES: installer producer and downstream selectors must agree
+- NON_BLOCKERS: old immutable GitHub artifact names, installed storage and signed-release paths
+- ACCEPTANCE_GATES: visible installer, new shortcuts and CI downloads use TRENVOQ AI; preserve AppId, native executable, install directory and release protocol; pass compatibility tests and exact Windows packaging.
+- Candidate renames the visible setup labels, install prompts, newly created shortcuts and versioned CI downloads to TRENVOQ AI; matched repair workflow selectors updated. The installed EXE, application directory, uninstaller AppId and signed stable asset contracts are unchanged. Existing artifacts and shortcuts are not renamed in place. Legacy shortcut migration requires an isolated installation test, not broad deletion.
+- PROGRESS_COMPLETE: 65%
+- PROGRESS_REMAINING: 35%
+- DONE: 25 backward-compatibility and release-identity contract tests passed; both YAML workflows parsed.
+- REMAINING: native Inno installer, exact artifact names and historical migration CI; check installer/shortcut display on a clean Windows profile.
+- BLOCKERS: none pending native CI; no public installer delivery on an already delivered version.
+- NEXT: read exact Windows Package result and do not alter stable or the earlier preview link.
+
+### ACTIVE CLAIM — DOT-2026-12-18-VOICE-START-BRAND
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING chat request
+- ROADMAP_SECTION: Voice startup and branding
+- ADR_REFS: ADR-0001 (voice remains optional and nonblocking)
+- STARTING_HEAD: 871accd40530711614499c06fb00b810ed5f3434
+- INTENDED_BUMP: D after runtime and packaging acceptance
+- OWNED_PATHS: voice/voice_manager.gd, scripts/agent_core.gd, scripts/ai_client.gd, tests/voice_smoke.gd, tests/test_voice_configs.py
+- DEPENDENCIES: existing voice user opt-in, backend readiness and canonical display name
+- NON_BLOCKERS: persistently assigned voice nickname and direct-address recognition are a separate owner request/next claim, not a reason to delay the simple greeting.
+- ACCEPTANCE_GATES: default-off startup speech; opt-in exactly one «Привет!» despite a stale sidecar phrase or reconnect; no change to microphone policy or user data; ordinary chat system context uses public display brand.
+- Changed the real backend-ready handler to speak only «Привет!» if the existing setting allows it, once per app launch even on reconnect. Startup no longer requests or trusts a sidecar sentence or reads the version aloud. Default preference, listening modes and startup sound unchanged. Direct and tool-loop chat system identity and Knowledge header use the existing display name; private runtime identifiers remain unchanged.
+- PROGRESS_COMPLETE: 75%
+- PROGRESS_REMAINING: 25%
+- DONE: 10 Python voice config tests; actual Godot 4.8 startup-handler smoke with stale AuroraFox fixture text, default silence and reconnect; chat context and Knowledge definition smoke. Fixture uses no microphone/TTS backend. Existing Godot teardown warnings are not cleared.
+- REMAINING: audible Windows and Android production startup checks; separate custom voice name implementation and command/direct-address tests.
+- BLOCKERS: none for source fix; device verification still pending.
+- NEXT: add a local, explicit nickname setting used by confirmed voice-input naming and address recognition, never by passive arbitrary occurrences. Cover power-off microphone, stale audio, consent gates and both platform matchers.
+
+### ACTIVE CLAIM — DOT-2026-12-18-WINDOWS-NO-PORTRAIT-SPLASH
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING, current owner-installed Windows feedback
+- ROADMAP_SECTION: Windows desktop UI at normal launch
+- ADR_REFS: none; voice/Android assets remain in place
+- STARTING_HEAD: 466ca5e20603507fd7c46a632c93a6c42c2a5b0c
+- INTENDED_BUMP: D, deferred until same-SHA acceptance
+- OWNED_PATHS: project.godot boot setting, tests/test_release_branding_contract.py
+- DEPENDENCIES: native Godot Windows feature override
+- NON_BLOCKERS: audio session changes handled separately; existing installed preview cannot be modified in place
+- ACCEPTANCE_GATES: normal Windows launch shows only dark backing until chat exists; no portrait or extra display delay; preserve live voice avatar and other platform settings.
+- Set the Windows-only `boot_splash/show_image.windows=false` override: existing and reported 557f4e0 project settings displayed the same full-screen avatar before the main scene. [Godot 4.7.1 startup implementation](https://github.com/godotengine/godot/blob/4.7.1-stable/main/main.cpp#L3643-L3688) and feature override resolver confirm lookup before chat. No main-scene or avatar asset change. Android behavior retained.
+- PROGRESS_COMPLETE: 70%
+- PROGRESS_REMAINING: 30%
+- DONE: 7 branding contract tests passed, diff clean, no packaging override found.
+- REMAINING: visual check of first frame of the exact exported Windows EXE.
+- BLOCKERS: no native Windows visual session in this check.
+- NEXT: validate exact Windows package; separately scope silent startup and voice session end based on the owner's latest clarification.
+
+### ACTIVE CLAIM — DOT-2026-12-18-SETTINGS-VERTICAL-NAV
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING, owner-installed Windows UI feedback
+- ROADMAP_SECTION: desktop settings geometry and navigation
+- ADR_REFS: none
+- STARTING_HEAD: 9fefb9ff8e71622ccb6cc912bbed1db4a533547a
+- INTENDED_BUMP: D after verification
+- OWNED_PATHS: scripts/settings_overlay.gd desktop nav and tests/desktop_ui_smoke.gd
+- DEPENDENCIES: deferred Account and Memory injection
+- NON_BLOCKERS: no scope change to account work, developer authorization or mobile
+- ACCEPTANCE_GATES: keep existing width/text/alignment, compact rows vertically, put Account and Memory above Developer, leave no extra row or interval when Developer is temporarily hidden.
+- Desktop Settings navigation keeps the 212 px panel and existing text treatment. Rows change from 44 to 40 px and style top/bottom padding from 10 to 8 px. Late-added Account and Memory enters immediately above Developer, which remains visible and last in this build. No account permissions or mobile navigation changes.
+- PROGRESS_COMPLETE: 85%
+- PROGRESS_REMAINING: 15%
+- DONE: Godot 4.8 headless native layout asserts actual 40 px row height, unchanged widths/left alignment, and exact 46 px collapse (last row plus spacing), without moving Account and Memory. Desktop/mobile UI smoke passed; existing teardown warnings remain.
+- REMAINING: rendered Windows visual check after CI packaging.
+- BLOCKERS: none for the source change; not in previously delivered setup.
+- NEXT: verify exact Windows package and visual layout before releasing the next numbered build.
+
+### ACTIVE CLAIM — DOT-2026-12-18-NARROW-CHAT-RIGHT-EDGE
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL desktop responsive layout defect in owner acceptance
+- ROADMAP_SECTION: adaptive chat and composer
+- ADR_REFS: none
+- STARTING_HEAD: 2368c212a37bd12ea7b84b75b45b455fa2b066ae
+- INTENDED_BUMP: D after exact acceptance
+- OWNED_PATHS: scripts/main.gd responsive message card clamp, scripts/main_compat.gd desktop row width accounting, scripts/trenvoq_desktop_layout.gd viewport budget, tests/desktop_responsive_window_smoke.gd
+- DEPENDENCIES: actual message row controls, existing icon rail and scroll gutter
+- NON_BLOCKERS: no theme or settings redesign, no new layout rule for mobile
+- ACCEPTANCE_GATES: first outgoing message and populated chat keep positive right padding; long replies with buttons and vertical scroll must not widen the root layout while resizing; desktop tests at minimum and wide.
+- Baseline reproduced the populated-chat failure: message right edge reached exactly x=420 in a 420 px viewport (zero right gap) while a first short user card alone passed the Linux probe. Confirmed one mechanism, not an exact reproduction of the owner's Windows Snap state. Now cap both alignment paths with viewport width minus sidebar, actual outer message margins, vertical scrollbar reserve and visible sibling action widths/separations, and refit immediately after actions are added. Wide budget remains unchanged when the row fits; no horizontal scrolling workaround.
+- PROGRESS_COMPLETE: 75%
+- PROGRESS_REMAINING: 25%
+- DONE: Godot 4.8 headless path passed fresh and populated chat, positive composer/card right gap at 420, 480, 600, 960, 1440 and shrink-back; chat actions and desktop/mobile UI regressions passed. No real Windows Snap or visual check.
+- REMAINING: exported Windows native resize/Snap, scaling/DPI and screenshots; extend edge cases only if native evidence calls for it.
+- BLOCKERS: no physical Windows desktop in this check.
+- NEXT: verify native exact package with long wrapped replies, short outgoing and composer enabled; no release or version alteration here.
+
+### ACTIVE CLAIM — DOT-2026-12-18-ASSISTANT-ACTION-ALIGNMENT
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING owner Windows visual feedback
+- ROADMAP_SECTION: desktop chat actions and responsive margins
+- ADR_REFS: none
+- STARTING_HEAD: 4f26e3ae803cfe4780b88aaaae610ed9cb7715a6
+- INTENDED_BUMP: D after verified package
+- OWNED_PATHS: scripts/main_compat.gd action styling, dedicated glyph asset, tests/desktop_message_actions_smoke.gd
+- DEPENDENCIES: existing hover/focus controls and responsive card budget
+- NON_BLOCKERS: no transfer destination or auto-send change, no unrelated icon replacement
+- ACCEPTANCE_GATES: frameless normal/hover/pressed action, centered/same size, near card and reply, still keyboard-accessible and only creates an unsent draft.
+- Forward raster included a baked-in purple frame and an upward-biased glyph; replaced this one use with a centered transparent vector (old PNG untouched). Both hover actions use the same 37×32 bounds, 3 px gaps from card and between controls, and no normal/hover/pressed frame. Keyboard focus retains an accessible outline. Draft-only sending and hover semantics unchanged.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- DONE: Godot 4.8 headless desktop action regression verified both gaps, centerline, frameless states and prior hover/draft behavior. Populated-window resize regression passed. Existing Godot teardown leak warnings remain.
+- REMAINING: verify rendered Windows icon art and packaged screenshot.
+- BLOCKERS: none in source; delivered 1.5.0.3 does not include this patch.
+- NEXT: screenshot with original and new action row at the same scale and verify on next numbered candidate.
+
+### ACTIVE CLAIM — DOT-2026-12-18-TEXT-REPLIES-SILENT
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING voice resource/owner feedback
+- ROADMAP_SECTION: voice and local idle resources
+- ADR_REFS: ADR-0001
+- STARTING_HEAD: 7bb0da51738d1cc644168d7de1d16ae2d781d092
+- INTENDED_BUMP: D after acceptance
+- OWNED_PATHS: scripts/main.gd ordinary reply completion, tests/chat_typed_reply_silent_smoke.gd and its single voice CI hook
+- DEPENDENCIES: existing voice origin and live session checks
+- NON_BLOCKERS: no microphone mode change in this slice; per-message read-aloud, cold-start session opening and lifetime protection remain separate.
+- ACCEPTANCE_GATES: typing a message persists the normal answer but does not enqueue TTS or wake the sidecar even if previous preference allows automatic speech.
+- Reproduced on exact prior state through the actual Main scene: typing «Привет» stored the answer and enqueued speech with the previous auto-speak setting enabled. Paused the real queue during the probe to prevent audio. Candidate no longer enqueues speech for typed or one-shot dictation answers; explicit live-origin replies still require an active voice overlay. New case is wired into voice CI. No claim about unconditional boot silence for old settings, the read-aloud button, or a stale live session.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- DONE: baseline detection and Godot 4.8 headless candidate passed, answer persisted, zero TTS enqueue, sidecar not requested. Fresh disposable test profile.
+- REMAINING: exact pinned runner, native Windows with actual audio, separate cold voice lifecycle and manual playback controls.
+- BLOCKERS: none for source correction.
+- NEXT: deliver copy/feedback/read-aloud row and phase startup/session fixes; never treat silence in the test as a measured RAM result.
+
+### ACTIVE CLAIM — DOT-2026-12-18-CORE-STARTUP-DEADLINE
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: CRITICAL local Core first response predictability
+- ROADMAP_SECTION: Windows local Core startup, reliability and truthful waiting
+- ADR_REFS: ADR-0003; keep model startup separate from request progress deadlines
+- STARTING_HEAD: 4ad6e8d00a9acd8ddda79bd1f82041b61623f405
+- INTENDED_BUMP: D after exact native acceptance
+- OWNED_PATHS: scripts/desktop_local_runtime.gd health startup loop, tests/desktop_core_startup_deadline_smoke.gd, core benchmark hook; reconcile outdated typed-speech expectation in tests/chat_deadline_status_smoke.gd
+- DEPENDENCIES: existing loopback Core health, owned process identity boundaries and recovery classifier
+- NON_BLOCKERS: no model changes, no user profiling or stable change; signed app-to-app update acceptance still open separately.
+- ACCEPTANCE_GATES: startup reaches health or terminates at a real monotonic 120-second wall-clock deadline, capped probes/backoff; distinguish process exit and canceled/replaced launch; do not shorten subsequent inference stall policy or join behavior.
+- User's real installed Windows first reply eventually arrived after observing roughly a minute of dots; not a verified endless hang or missing weights. Exact old bundled Windows runner inference was proved separately from installed GUI startup. Old 480-poll loop could outlast the advertised 120 seconds by counting slow HTTP time outside the nominal 250 ms pauses. Use one monotonic deadline, cap each probe and backoff by remaining time, reject late readiness and avoid touching a canceled/replaced process. No change to warmup joins, model settings, or subsequent inference deadline.
+- PROGRESS_COMPLETE: 70%
+- PROGRESS_REMAINING: 30%
+- DONE: deterministic startup tests cover bounded probe time, readiness before deadline, late readiness, replacement and exit; idle, typed silence and startup-vs-request recovery UI smokes also passed in Linux Godot 4.8. Added Windows workflow regression.
+- REMAINING: installed Windows GUI phase timing and status/probe UX, 4 GiB device acceptance, separate signed app-to-app updater readiness.
+- BLOCKERS: no native latency assertion yet; no cause measured on owner's PC.
+- NEXT: instrument installed Windows first ordinary Russian prompt with health/first token/answer phases and feed resulting stage-specific UX without showing private prompts in logs.
+
+### ACTIVE CLAIM — DOT-2026-12-18-TEXT-GREETING-NO-INTRO
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING owner feedback for ordinary text greeting
+- ROADMAP_SECTION: direct local chat behavior
+- ADR_REFS: none
+- STARTING_HEAD: a5a607ce548c331230893de0c7af3daf4cb9e20c
+- INTENDED_BUMP: D after exact acceptance
+- OWNED_PATHS: scripts/main.gd greeting text only, scripts/agent_core.gd general direct chat instruction, matching scoped tests
+- DEPENDENCIES: existing explicit live voice gate and separate model availability label
+- NON_BLOCKERS: voice nickname, cold-start phase, separate account UI. No changes to local model or its weights.
+- ACCEPTANCE_GATES: plain greeting «Привет, чем могу помочь?» without old or new brand; ordinary generated direct answers do not volunteer identity; no greeting is incorrectly marked as a model answer.
+- Text greeting now reads «Привет, чем могу помочь?» with no brand. Direct-chat system instruction asks it not to introduce itself unprompted; internal branding and data identity unchanged. This slice retains the existing labelled quick greeting; no new canned topics or claim that this greeting is generated.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- DONE: focused Python greeting contract and actual Main scene typed greeting passed in Godot 4.8; exact text saved, no TTS queue/sidecar request.
+- REMAINING: exact CI, check rendered first response on Windows, and any separate owner preference for fully model-generated greetings.
+- BLOCKERS: unrelated older broad tests expect an empty composer hint and an obsolete single-argument AgentCore call; their changed greeting assertions are kept consistent, but the full legacy suites are not green.
+- NEXT: reconcile legacy contracts only in their own tested scope; continue UI/voice/feedback tasks independently.
+
+### ACTIVE CLAIM — DOT-2026-12-18-THINKING-ZERO-FRAME
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING, owner desktop chat feedback
+- ROADMAP_SECTION: local chat activity indicator
+- ADR_REFS: none; pure animation presentation
+- STARTING_HEAD: caf4b4ace9e01e354e7384fba6ebf3565de588c2
+- INTENDED_BUMP: D after packaging
+- OWNED_PATHS: scripts/main_compat.gd indicator animation and tests/desktop_message_actions_smoke.gd
+- DEPENDENCIES: existing desktop working start/finish events
+- NON_BLOCKERS: no overflow menu or inference change; request wait budgets separate.
+- ACCEPTANCE_GATES: begin at zero and cycle 0–1–2–3–0 without vertical resize; hide and stop timer on genuine completion.
+- Desktop waiting dots now start blank and cycle 0, 1, 2, 3, blank. The font row remains reserved for the blank phase and the entire indicator closes on working-finished. Timing/location/color unchanged.
+- PROGRESS_COMPLETE: 85%
+- PROGRESS_REMAINING: 15%
+- DONE: actual Godot 4.8 desktop signal/timeout test checks sequence, constant height, stop and existing hover action behavior.
+- REMAINING: Windows package and visual check.
+- BLOCKERS: none in source; no elapsed-generation claim.
+- NEXT: include in next numbered build after exact Windows gate.
+
+### ACTIVE CLAIM — DOT-2026-12-18-RECENT-CHAT-SOFT-POPUP
+
+- ROADMAP_RELEASE: V1.5.0.x stabilization
+- SCOPE_CLASS: PARALLEL_NON_BLOCKING owner Windows appearance and screenshot request
+- ROADMAP_SECTION: desktop recent-chat popup visual style
+- ADR_REFS: none
+- STARTING_HEAD: dd357069b6ad2c3387b10f15ff5f3cd090979772
+- INTENDED_BUMP: D, deferred to native package
+- OWNED_PATHS: scripts/main_compat.gd ChatRowMenu theme, shared popup resource, fixture and UI visual CI capture step
+- DEPENDENCIES: existing popup actions and desktop theme, Linux CI Xvfb for real screenshot
+- NON_BLOCKERS: no action or keyboard override; account and composer menus independent.
+- ACCEPTANCE_GATES: muted near-black violet theme, legible text, preserved actions across fresh/rebuilt menus and verified published synthetic screenshot from actual app.
+
+### ACTIVE continuation — same popup palette and one desktop composer entry
+
+- Owner clarified shared menu surface for recent chats, title menu («Правка») and composer «+»; border and separators should match the background family, not stand out. Share a single Theme (keep title check icons).
+- On desktop keep only one frameless «+» at the left padding; use the original attachment handler from «Прикрепить файл» with clip icon, preserve Tools, omit the duplicate New Chat menu command; do not change mobile input or Sidebar/File New Chat.
+- OWNED_PATHS: previous claim plus scripts/trenvoq_desktop_layout.gd, tests/desktop_violet_smoke.gd, tests/trenvoq_reference_capture.gd and two popup capture fixtures in one test run.
+- Applied one shared opaque `#191321` near-black-violet theme to title menus, recent chat row menus and the composer + popup. Hover `#2a2133`, border and separator `#261d30`; existing title check icons and action map retained. New chat stays in the normal desktop menu/sidebar, not under composer +.
+- Desktop attachment picker remains connected via the menu row with a 20px paperclip. Only the frameless 30×32 plus remains exposed at 4px from the field's left edge. Existing Tools opens the real tab. Corrected vertical scrollbar width separation lookup to the Godot property `scrollbar_h_separation`; mobile composer unchanged.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- DONE: Godot 4.8 headless checks passed for theme after recent-list rebuild, one-button composer, real attachment picker and Tools page, and responsive message gaps. The broader desktop violet smoke reports an Evolution confirmation-surface failure in headless mode, separate from these popup assertions; no full visual acceptance claim.
+- REMAINING: actual Linux CI frames for both open menus and Windows visual/device verification. This host refused local sockets for Xorg; no screenshot was fabricated.
+- NEXT: retrieve two PNGs from exact UI Visual CI, inspect actual colour/placement and deliver them inline to the owner; do not confuse Linux CI screenshot with Windows evidence.
+- ACTIVE exact CI follow-up eeb5d9f: the [two rendered draft screenshots](https://github.com/Treninem/AI/actions/runs/50296708350/job/155140157197) were generated and visually inspected. Recent-chat menu passes the palette check and is fully visible. The composer menu opens downward in the embedded test and its last edge touches/clips the main window. Do not deliver this second image as a finished state. Same owned scope; anchor the bottom menu above the actual +.
+- Reposition bottom composer popup after visibility/layout to sit 5 px above the plus. Preserve existing item selection and focus. Headless actual MenuButton opening and menu bounds test passed, including original picker and Tools routes. Await re-rendered CI frame for user's second screenshot.
+
+### ACTIVE TRENVOQ desktop footer placement (owner markup, 2026-12-18)
+- ROADMAP_RELEASE: 1.5 preview; SCOPE_CLASS: non-blocking owner-requested desktop UI; ROADMAP_SECTION: desktop shell; ADR_REFS: none changing architecture or updater policy.
+- ACCEPTANCE_GATES: one lower desktop account row, arrow/account open same menu, Settings entry works, update keeps existing eligibility and action; compact rail and Android retain accessible routes. Preview only; no version bump or stable publication. Account visual screenshot follows a real rendered run.
+- OWNED_PATHS: scripts/trenvoq_desktop_layout.gd and scoped desktop tests. Base remote 09e04faf; composer popup already validated and screenshot delivered.
+- DONE: Desktop account and chevron share one menu in the old gear row. Its title is noninteractive, with the original profile/memory and Settings routes; the standalone desktop gear is hidden, mobile unchanged. The same updater offer/action occupies a reserved right slot so the account doesn't jump. The compact rail routes through the shared menu.
+- Godot 4.8 headless through the real main scene passed wide footer visibility, menu above account, icon-bearing Settings activation, unchanged footer when a synthetic eligible update appears and disappears, and the previous composer/file picker/Tools smoke. Synthetic offer is presentation-only, not an update or download.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- NEXT: exact draft CI render of both footer states, visually compare with markup and send inline. Compact rail and native Windows visual still require separate verification.
+
+### ACTIVE Owner clarification on feedback review, 2026-12-18
+- ROADMAP_RELEASE: 1.5 preview; SCOPE_CLASS: non-blocking owner-requested feedback UI; ROADMAP_SECTION: chat / personal experience; ADR_REFS: ADR-0002.
+- OWNED_PATHS: scripts/main.gd, tests/feedback_owner_correction_smoke.gd. Dependency: existing explicit approval. Non-blocker for stable train; no version bump or publication.
+- ACCEPTANCE_GATES: enter optional bounded correction, confirm to replace the draft lesson only in local experience, cancel discards, model is not called again, unsafe proposals remain blocked, old review state cannot receive a stale correction. Then run the requested 1,000-question test separately.
+- DONE: existing review dialog contains optional 500-character owner correction, not submitted to another inference pass. On explicit acceptance it replaces the proposed lesson; decline and rejected review clear it, without admitting it to experience. Scrollable analysis and compact initial dimensions were added, but native geometry remains to verify.
+- Godot 4.8 headless through real main scene passed TRENVOQ_OWNER_CORRECTION_OK on local synthetic profile: consent, discard, guard, replacement. No owner profile, network learning, second inference or weight changes.
+- PROGRESS_COMPLETE: 80%
+- PROGRESS_REMAINING: 20%
+- NEXT: visual check on the installed Windows candidate and first benchmark batch; no Windows installation or benchmark completion implied.
+
+### ACTIVE — Настройки внутри окна и локальный поиск, 18 декабря 2026
+- Продолжение DOT-2026-12-18-SETTINGS-VERTICAL-NAV, base 9514a120218c9608f5b059a17d40ca49816c658c; intended bump D только после приёмки. Не изменять Android, программу обновления, версию или stable.
+- Встроить Settings в главное окно, облегчить навигацию, вернуть «Назад» без потери черновика. Поиск по реальным локальным надписям с первой буквы, без генерации и сети, перемещает к цели и коротко подсвечивает. Проверка Ollama показывает ход и понятный итог, не запускает модель и не скачивает её; выбор уже установленных совместимых моделей идёт отдельно.
+- Проверено локально Godot 4.8 headless: TRENVOQ_SETTINGS_EMBEDDED_PASS, TRENVOQ_SETTINGS_SEARCH_PASS, TRENVOQ_OLLAMA_STATUS_PASS; исходные teardown warnings не скрыты. Реальные указатель, Windows и визуальная приёмка ещё не подтверждены. CI забирает синтетические кадры Settings и найденной строки, не пользовательское видео и не личные данные.
+- Следом: визуально проверить оба CI кадра, навигацию и фокус на Windows, затем пройти все существующие пункты и проверить действие. Никаких новых функций под видом копирования референса.
+
+### ACTIVE — Компактный разбор оценки и визуальная проверка настроек, 18 декабря 2026
+- Продолжение согласованной UI-очереди Dot, draft base 2539d8d13a6757bfda7f981ea71292a002490479, main a9d971cd59dee706459e002e17a3eb15fc1e854e. Файлы: scripts/main.gd, tests/feedback_owner_correction_smoke.gd, scripts/settings_overlay.gd и UI Visual CI. Без смены содержимого разбора, повторной генерации, логики согласия, релиза или версии.
+- В тестовой копии разбор оценки стал тёмным, ограничен шириной 550 px и центрируется; длинный текст переносится и прокручивается независимо от видимых кнопок. Headless Godot: геометрия на 1280×820 и 420×400, обе кнопки, отмена, защитная проверка и ручная замена урока прошли. Захват реального окна Linux запускает CI, Windows ещё не проверена.
+- Настройки: проба Sofia Sans Condensed / Exo 2 / Jura, зазор слов в основном шрифте восстановлен до стандартного, иконка «Для разработчика» </>. Чат не меняет шрифт. Предыдущий Linux-кадр найден, но визуально слова были тесны; повторный кадр ждёт CI. Не выдавать текущий PR за выпуск, не публиковать частные снимки владельца.
+
+
+### ACTIVE — Точная раскладка верхней полосы TRENVOQ, 18 декабря 2026
+- ROADMAP_RELEASE: 1.5 preview; SCOPE_CLASS: non-blocking owner-requested visual preview; ROADMAP_SECTION: desktop shell; ADR_REFS: none applicable to opt-in visuals. Base draft 930fb2cb73e10a390b3138a638cea955527ae005, main a9d971cd59dee706459e002e17a3eb15fc1e854e. No release/version bump/default shell changes; native Windows verification and owner visual approval are separate gates.
+- Owned: scripts/trenvoq_window_chrome_preview.gd, tests/trenvoq_titlebar_preview_smoke.gd, assets/ui/caption only. Acceptance: owner’s three window targets with two middle states, sidebar logo left and compact toggle/menu, single continuous background, real preview capture for owner. Not a blocker for unrelated updater/benchmark lanes.
+- Joint Godot 4.8 headless through the real main scene passed TRENVOQ_SINGLE_TITLEBAR_PREVIEW_PASS, including both middle-button states, wave source and existing settings checks. Native Xorg cannot bind listening sockets in this execution environment; actual Linux pixels pending rendered CI. Windows preview, snapping and resizing unverified. NEXT: exact-Draft CI capture, visually inspect and deliver privately; retain opt-in pending owner approval.

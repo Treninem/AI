@@ -191,7 +191,7 @@ def test_file_client_suboperation_deadlines_are_owner_persisted_and_routed():
         assert f'"{key}": {default}' in CLIENT
         assert f'"{key}": 0' in CLIENT
         assert key in SETTINGS
-    assert '_request("/health", HTTPClient.METHOD_GET, {}, _client_timeout("client_health_timeout_seconds"))' in CLIENT
+    assert '_request("/health", HTTPClient.METHOD_GET, {}, _client_timeout("client_health_timeout_seconds"), false, false)' in CLIENT
     assert '_client_timeout("client_tree_timeout_seconds"))' in CLIENT
     assert CLIENT.count('_client_timeout("client_cache_timeout_seconds"))') == 2
     assert 'req.timeout = timeout' in CLIENT

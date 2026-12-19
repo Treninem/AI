@@ -42,6 +42,55 @@ func run_task(project_id: String, prompt: String, output_name := "", idempotency
 		}
 	return await execute_task(project_id, task_id)
 
+# Inline Work generates a text result with local Core only. It never inherits
+# a legacy project's tools, unrequested source files, or global chat memory.
+var _inline_inference_stop: Callable
+
+func run_inline_text(project_id: String, prompt: String, stop_check: Callable = Callable()) -> Dictionary:
+	if not _master_enabled():
+		return {"ok": false, "error": "Общий стоп включён. Задача не запущена."}
+	var main := get_parent()
+	var ai := main.get("ai") as AIClient if main != null else null
+	if ai == null or ai.core_runtime == null or running:
+		return {"ok": false, "error": "Локальный ИИ занят или недоступен."}
+	var task := store.create_task(project_id, prompt, "result.md")
+	if task.is_empty():
+		return {"ok": false, "error": "Не удалось сохранить задачу."}
+	var task_id := str(task.get("id", ""))
+	var execution_id := _new_execution_id(task_id)
+	if not store.start_task(project_id, task_id, execution_id):
+		return {"ok": false, "error": "Не удалось начать выполнение задачи."}
+	_running_tasks[task_id] = {"project_id": project_id, "execution_id": execution_id,
+		"cancel_requested": false, "pause_requested": false}
+	_sync_running_flag()
+	task_state_changed.emit(project_id, task_id, AuroraWorkStore.STATE_RUNNING)
+	_update(project_id, task_id, 35, "Локальный ИИ выполняет задачу…")
+	_inline_inference_stop = func() -> bool:
+		return (stop_check.is_valid() and bool(stop_check.call())) or not _control_reason(project_id, task_id, execution_id).is_empty()
+	var reply: Dictionary = await _infer_inline_text(ai, prompt)
+	_inline_inference_stop = Callable()
+	var stop := "cancelled" if stop_check.is_valid() and bool(stop_check.call()) else _control_reason(project_id, task_id, execution_id)
+	if not stop.is_empty():
+		return _finish_controlled(project_id, task_id, execution_id, stop)
+	if not bool(reply.get("ok", false)):
+		return _finish_failed_execution(project_id, task_id, str(reply.get("error", "")), "Локальный ИИ не смог выполнить задачу.")
+	var result := str(reply.get("content", "")).strip_edges()
+	if result.is_empty():
+		return _finish_failed_execution(project_id, task_id, "empty result", "Локальный ИИ вернул пустой результат.")
+	var path := _write_artifact(project_id, task_id, "result.md", prompt, result)
+	if path.is_empty() or not store.complete_task(project_id, task_id, result, path):
+		return _finish_failed_execution(project_id, task_id, "artifact write failed", "Не удалось сохранить результат.")
+	_cleanup_execution(task_id)
+	task_state_changed.emit(project_id, task_id, AuroraWorkStore.STATE_COMPLETED)
+	task_finished.emit(project_id, task_id, path)
+	return {"ok": true, "result": result, "artifact_path": path, "task_id": task_id}
+
+func _infer_inline_text(ai: AIClient, prompt: String) -> Dictionary:
+	return await ai.core_runtime.chat_local_only([
+		{"role": "system", "content": "Режим Работа. Выполни задачу и дай готовый текстовый результат. Не утверждай, что изменял файлы, запускал программы или обращался к внешним системам."},
+		{"role": "user", "content": prompt},
+	], 0.2, _inline_inference_stop)
+
 func execute_task(project_id: String, task_id: String) -> Dictionary:
 	var main := get_parent()
 	if main == null:

@@ -33,8 +33,12 @@ class FakeImprover:
 			}
 		}
 
+	signal resume_fixture
+
 	func run_mutation_tournament(goal: String, requested_count := 5) -> Dictionary:
 		tournament_calls += 1
+		if goal == "late fixture":
+			await resume_fixture
 		var hashes := [SHA1, SHA2, SHA3, SHA4, SHA5]
 		var scoreboard: Array = []
 		for i in range(requested_count):
@@ -127,6 +131,11 @@ class FakeSandbox:
 
 func _init() -> void:
 	call_deferred("_run")
+
+var late_result: Dictionary = {}
+
+func _run_late_fixture(engine: AuroraEvolutionEngine) -> void:
+	late_result = await engine.run_experiment("late fixture", 5)
 
 func _run() -> void:
 	var coordinator := FakeCoordinator.new()
@@ -241,6 +250,26 @@ func _run() -> void:
 		_fail("Unbound updater did not fail closed", 19)
 		return
 	update_guard.updater_bound = true
+
+	_run_late_fixture(engine)
+	if not bool(engine.status().get("running", false)):
+		_fail("Delayed fixture did not enter the running state", 22)
+		return
+	var recovery := engine.recover_stuck_cycle("disposable fixture recovery")
+	var recovery_id := str(recovery.get("experiment_id", ""))
+	if not bool(recovery.get("recovered", false)) or recovery_id.is_empty() or bool(engine.status().get("running", true)):
+		_fail("Emergency recovery did not stop the suspended experiment", 23)
+		return
+	improver.resume_fixture.emit()
+	await process_frame
+	if bool(late_result.get("ok", true)) or late_result.get("stage") != "cycle_superseded" or extensions.activations != 1:
+		_fail("Late async result was accepted after recovery", 24)
+		return
+	var recovered_record := engine.experiments.get_record(recovery_id)
+	if recovered_record.get("status") != "rejected" or recovered_record.get("phase") != "stuck_cycle_recovery":
+		_fail("Late async result overwrote the recovered experiment", 25)
+		return
+	print("AURORA_EVOLUTION_LATE_RESULT_REJECTED")
 
 	var left := engine.leave_managed_mode()
 	if not bool(left.get("ok", false)) or not coordinator.autonomous_hot_improvements:

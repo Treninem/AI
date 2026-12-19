@@ -15,13 +15,15 @@ LEGACY_JOURNALS = (
 )
 
 
-def _parallel_journal_candidates() -> list[Path]:
+def _parallel_journal_candidates(docs: Path = DOCS) -> list[Path]:
     out: list[Path] = []
-    for path in DOCS.rglob("*.md"):
-        if path == MASTER:
+    for path in docs.rglob("*.md"):
+        relative = path.relative_to(docs)
+        # Preserved snapshot journals are historical evidence, not active
+        # coordination. Only the canonical archive subtree is excluded.
+        if relative == Path(MASTER.name) or relative.parts[0] == "aurorafox-archives":
             continue
         upper = path.name.upper()
-        relative = path.relative_to(DOCS)
         if "LOG" in upper or "COORDINATION" in upper or "JOURNAL" in upper:
             out.append(path)
         elif relative.parts and relative.parts[0].lower() == "workstreams":
@@ -37,6 +39,29 @@ def test_single_master_log_exists_and_parallel_journals_are_retired() -> None:
     assert parallel == [], "All project coordination must live in PROJECT_MASTER_LOG.md: " + ", ".join(
         str(path.relative_to(ROOT)) for path in parallel
     )
+
+
+def test_archived_journals_are_not_active_but_lookalike_paths_are(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    allowed = (
+        "PROJECT_MASTER_LOG.md",
+        "aurorafox-archives/fix/snapshot/CHANGELOG.md",
+        "aurorafox-archives/fix/snapshot/docs/PROJECT_MASTER_LOG.md",
+        "guide/INSTALLATION.md",
+    )
+    forbidden = (
+        "WORK_COORDINATION.md",
+        "workstreams/CHAT_MAIN.md",
+        "active/PROJECT_MASTER_LOG.md",
+        "aurorafox-archives-unreviewed/CHANGELOG.md",
+        "active/aurorafox-archives/CHANGELOG.md",
+    )
+    for name in (*allowed, *forbidden):
+        path = docs / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# Fixture\n", encoding="utf-8")
+
+    assert _parallel_journal_candidates(docs) == sorted(docs / name for name in forbidden)
 
 
 def test_agents_requires_read_claim_write_protocol() -> None:

@@ -69,7 +69,8 @@ def test_greeting_fast_path_and_status_labels_are_explicit() -> None:
     main = _text("scripts/main.gd")
     assert "func _fast_local_reply" in main
     assert '"привет"' in main
-    assert "Привет! Я AuroraFox. Чем могу помочь?" in main
+    assert '"Привет, чем могу помочь?"' in main
+    assert 'const DISPLAY_NAME := "TRENVOQ AI"' in _text("ui/display_brand.gd")
     assert "зарегистрировано инструментов: %d" in main
     assert "локальных записей памяти: %d" in main
     assert "Текстовый интерфейс готов • Core запускается в фоне" in main

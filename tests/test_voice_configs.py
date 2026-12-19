@@ -16,7 +16,7 @@ def test_voice_config_has_required_local_paths():
     assert cfg["backend"] in {"auto", "silero", "xtts"}
     assert cfg["language"] == "ru"
     assert cfg["silero"]["speaker"] == "kseniya"
-    assert set(cfg["wake"]["words"]) >= {"fox", "фокс", "лиса"}
+    assert cfg["wake"]["words"] == ["эй помощник"]
     assert float(cfg["mechanical_amount"]) == 0.0
     assert 0.0 <= float(cfg["emotionality"]) <= 0.65
     assert cfg["cache_limit_mb"] > 0
@@ -138,9 +138,11 @@ def test_personality_categories_are_populated():
 def test_startup_spoken_greeting_requires_explicit_opt_in():
     """The normal enabled TTS engine must not speak its own greeting by default."""
     manager = (ROOT / "voice" / "voice_manager.gd").read_text(encoding="utf-8")
-    handler = manager.split("func _on_backend_ready(", 1)[1].split("func _current_version(", 1)[0]
+    handler = manager.split("func _on_backend_ready(", 1)[1].split("func _on_awakened(", 1)[0]
     assert '"startup_greeting": false' in manager
     assert '\t\tif bool(settings.get("startup_greeting", false)):' in handler
-    assert '\t\t\tsay(phrase, "happy", 0.42)' in handler
-    assert '\t\tsay(phrase, "happy", 0.42)' not in handler.splitlines()
+    assert '\t\t\tsay("Привет!", "happy", 0.42)' in handler
+    assert '\t\tsay("Привет!", "happy", 0.42)' not in handler.splitlines()
     assert '\t\t_play_system_sound("startup")' in handler
+
+    assert '_phrase("startup")' not in handler

@@ -45,8 +45,8 @@ func set_ollama_fallback_enabled(enabled: bool) -> void:
 
 # Official AuroraFox-owned inference API. It never calls Ollama or any other
 # external AI provider, even when a compatibility adapter is enabled.
-func chat_local_only(messages: Array, temperature := 0.2) -> Dictionary:
-	var local := await _chat_local(messages, temperature)
+func chat_local_only(messages: Array, temperature := 0.2, stop_check: Callable = Callable()) -> Dictionary:
+	var local := await _chat_local(messages, temperature, stop_check)
 	if bool(local.get("ok", false)):
 		_last_runtime = str(local.get("runtime", "aurora_core"))
 		_last_model_path = str(local.get("model_path", model_path))
@@ -92,7 +92,7 @@ func chat(messages: Array, temperature := 0.2) -> Dictionary:
 		}
 	return local
 
-func _chat_local(messages: Array, temperature: float) -> Dictionary:
+func _chat_local(messages: Array, temperature: float, stop_check: Callable = Callable()) -> Dictionary:
 	var candidates := _available_model_paths()
 	if candidates.is_empty():
 		return {
@@ -114,7 +114,11 @@ func _chat_local(messages: Array, temperature: float) -> Dictionary:
 			skipped.append(_model_failure_summary(candidate))
 			continue
 		attempted += 1
-		var result := await _chat_local_model(candidate, messages, temperature)
+		var result: Dictionary
+		if stop_check.is_valid():
+			result = await _chat_local_model_scoped(candidate, messages, temperature, stop_check)
+		else:
+			result = await _chat_local_model(candidate, messages, temperature)
 		if bool(result.get("ok", false)):
 			_reset_model_failure(candidate)
 			result["preferred_model"] = candidate == model_path
@@ -159,6 +163,9 @@ func _chat_local(messages: Array, temperature: float) -> Dictionary:
 	}
 
 func _chat_local_model(candidate_path: String, messages: Array, temperature: float) -> Dictionary:
+	return await _chat_local_model_scoped(candidate_path, messages, temperature, Callable())
+
+func _chat_local_model_scoped(candidate_path: String, messages: Array, temperature: float, stop_check: Callable) -> Dictionary:
 	if not FileAccess.file_exists(candidate_path):
 		return {"ok": false, "runtime": "aurora_core", "error": "local GGUF missing", "model_path": candidate_path}
 	if not _looks_like_gguf(candidate_path):
@@ -181,7 +188,9 @@ func _chat_local_model(candidate_path: String, messages: Array, temperature: flo
 					parsed["runtime"] = "aurora_core_native"
 					parsed["model_path"] = candidate_path
 					return parsed
-		return await desktop_runtime.chat(candidate_path, messages, {"temperature": temperature})
+		return await desktop_runtime.chat(candidate_path, messages, {"temperature": temperature, "stop_check": stop_check})
+	if OS.get_name() == "Linux":
+		return await desktop_runtime.chat(candidate_path, messages, {"temperature": temperature, "stop_check": stop_check})
 	return {"ok": false, "runtime": "aurora_core", "error": "Локальный Core backend пока не подключён на этой платформе", "platform": OS.get_name(), "model_path": candidate_path}
 
 func _available_model_paths() -> Array[String]:
@@ -296,10 +305,17 @@ func _model_health_snapshot(paths: Array[String]) -> Array:
 	return out
 
 func _chat_ollama(messages: Array, temperature: float) -> Dictionary:
+	return await _request_ollama_chat(messages, temperature, false)
+
+func _request_ollama_chat(messages: Array, temperature: float, release_after: bool) -> Dictionary:
 	var request_node := HTTPRequest.new()
 	request_node.timeout = OLLAMA_TIMEOUT_SECONDS
+	request_node.max_redirects = 0
+	request_node.body_size_limit = 1024 * 1024
 	add_child(request_node)
 	var payload := {"model": ollama_model, "messages": messages, "stream": false, "options": {"temperature": temperature}}
+	if release_after:
+		payload["keep_alive"] = 0
 	var err := request_node.request(ollama_base_url + "/api/chat", PackedStringArray(["Content-Type: application/json"]), HTTPClient.METHOD_POST, JSON.stringify(payload))
 	if err != OK:
 		request_node.queue_free()
@@ -309,9 +325,12 @@ func _chat_ollama(messages: Array, temperature: float) -> Dictionary:
 	if int(result[1]) < 200 or int(result[1]) >= 300:
 		return {"ok": false, "runtime": "ollama_legacy", "error": "compatibility adapter HTTP %d" % int(result[1])}
 	var data = JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())
-	if not data is Dictionary:
+	if not data is Dictionary or not data.get("message") is Dictionary:
 		return {"ok": false, "runtime": "ollama_legacy", "error": "invalid compatibility adapter response"}
-	return {"ok": true, "content": str((data.get("message", {}) as Dictionary).get("content", "")), "raw": data, "runtime": "ollama_legacy", "model": ollama_model}
+	var content := str(data.message.get("content", "")).strip_edges()
+	if content.is_empty():
+		return {"ok": false, "runtime": "ollama_legacy", "error": "empty compatibility adapter response"}
+	return {"ok": true, "content": content, "raw": data, "runtime": "ollama_legacy", "model": ollama_model}
 
 func _record_ollama_failure(message: String) -> void:
 	_ollama_failures += 1

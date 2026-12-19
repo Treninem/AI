@@ -8,7 +8,8 @@ var status_label: Label
 var setup_button: Button
 var enabled_toggle: CheckButton
 var auto_toggle: CheckButton
-var popup: PopupPanel
+const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
+var popup: Window
 var setup_busy := false
 
 func _ready() -> void:
@@ -63,11 +64,8 @@ func _panel_style() -> StyleBoxFlat:
 	return style
 
 func _build_panel() -> void:
-	popup = PopupPanel.new()
+	popup = PersistentDialog.create(main, "Компьютерный режим", Vector2i(590, 470), _panel_style())
 	popup.name = "ComputerAgentPopup"
-	popup.size = Vector2i(590, 470)
-	popup.add_theme_stylebox_override("panel", _panel_style())
-	main.add_child(popup)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -176,7 +174,7 @@ func show_computer_panel() -> void:
 		return
 	_refresh_control_state()
 	_fit_popup()
-	popup.popup_centered()
+	PersistentDialog.open(popup, get_window(), popup.size, Vector2i(420, 400))
 	_refresh_health()
 
 func _fit_popup() -> void:

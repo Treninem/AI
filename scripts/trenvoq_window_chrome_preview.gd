@@ -1,0 +1,358 @@
+extends RefCounted
+## Approved client-area theme. Windows keeps native captions in normal use.
+
+const MINIMIZE_ICON := preload("res://assets/ui/caption/minimize.png")
+const MAXIMIZE_ICON := preload("res://assets/ui/caption/maximize.png")
+const RESTORE_ICON := preload("res://assets/ui/caption/restore.png")
+const CLOSE_ICON := preload("res://assets/ui/caption/close.png")
+const SIDEBAR_COLLAPSE := preload("res://assets/ui/caption/sidebar-collapse.svg")
+const SIDEBAR_EXPAND := preload("res://assets/ui/caption/sidebar-expand.svg")
+
+static func _background(color: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.content_margin_top = 0
+	style.content_margin_bottom = 0
+	return style
+
+static func _button(glyph: Texture2D, purpose: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.icon = glyph
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.tooltip_text = purpose
+	button.accessibility_name = purpose
+	button.custom_minimum_size = Vector2(30, 30)
+	button.add_theme_constant_override(&"icon_max_width", 19)
+	button.add_theme_stylebox_override(&"normal", _background(Color.TRANSPARENT))
+	button.add_theme_stylebox_override(&"hover", _background(Color("#2e1d43") if purpose != "Закрыть" else Color("#9b2954")))
+	button.add_theme_stylebox_override(&"pressed", _background(Color("#3a2351")))
+	button.pressed.connect(action)
+	return button
+
+static func uses_native_client_layout(platform: String) -> bool:
+	return platform == "Windows"
+
+static func install(main: Control, custom_caption := true) -> bool:
+	var row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
+	var bar := main.find_child("TrenvoqTitleBar", true, false) as PanelContainer
+	if row == null or bar == null or row.has_meta(&"trenvoq_chrome_installed"):
+		return false
+	var window := main.get_window()
+	var sidebar := main.find_child("Sidebar", true, false) as ColorRect
+	var sidebar_body := main.find_child("SidebarContent", true, false) as VBoxContainer
+	var sidebar_margin := main.find_child("SidebarMargin", true, false) as MarginContainer
+	var sidebar_toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
+	var mark := row.get_node_or_null("TrenvoqWordmark") as TextureRect
+	if sidebar == null or sidebar_body == null or sidebar_toggle == null or mark == null:
+		return false
+	row.set_meta(&"trenvoq_chrome_installed", true)
+	if custom_caption:
+		window.borderless = true
+	row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	bar.add_theme_stylebox_override(&"panel", _background(Color.TRANSPARENT))
+	var shared_wave := _use_shared_wave(main, sidebar)
+	var logo_offset := MarginContainer.new()
+	logo_offset.add_theme_constant_override(&"margin_left", 0)
+	logo_offset.add_theme_constant_override(&"margin_top", -5)
+	logo_offset.add_theme_constant_override(&"margin_bottom", 5)
+	sidebar_body.add_child(logo_offset)
+	sidebar_body.move_child(logo_offset, 0)
+	mark.reparent(logo_offset, false)
+	mark.custom_minimum_size = Vector2(102, 27)
+	mark.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	if sidebar_margin != null:
+		# Keep the sidebar widgets the same width, but align their left
+		# gutter to the marked inset. The footer follows the lower guide.
+		sidebar_margin.add_theme_constant_override(&"margin_left", 4)
+		sidebar_margin.add_theme_constant_override(&"margin_right", 28)
+		sidebar_margin.add_theme_constant_override(&"margin_top", 0)
+		# The marked line is the account text baseline, not the footer rectangle.
+		sidebar_margin.add_theme_constant_override(&"margin_bottom", -2)
+	var search := sidebar_body.get_node_or_null("TrenvoqSidebarSearch") as PanelContainer
+	if search != null:
+		var search_right := MarginContainer.new()
+		search_right.add_theme_constant_override(&"margin_right", 15)
+		sidebar_body.add_child(search_right)
+		sidebar_body.move_child(search_right, search.get_index())
+		search.reparent(search_right, false)
+		search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var search_editor := search.find_child("ChatSearch", true, false) as LineEdit
+		if search_editor != null:
+			search_editor.custom_minimum_size.y = 27
+	_style_preview_account(main)
+	sidebar_toggle.reparent(row, false)
+	row.move_child(sidebar_toggle, 0)
+	sidebar_toggle.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	sidebar_toggle.custom_minimum_size = Vector2(30, 30)
+	sidebar_toggle.add_theme_constant_override(&"icon_max_width", 24)
+	var sync_sidebar_icon := func():
+		sidebar_toggle.icon = SIDEBAR_COLLAPSE if sidebar.visible else SIDEBAR_EXPAND
+		row.queue_sort()
+	sidebar.visibility_changed.connect(sync_sidebar_icon)
+	sync_sidebar_icon.call()
+	var rail := main.find_child("TrenvoqSidebarIconRail", true, false) as PanelContainer
+	if rail != null:
+		var frame := rail.get_theme_stylebox(&"panel").duplicate() as StyleBoxFlat
+		if frame != null:
+			frame.set_border_width_all(0)
+			if shared_wave:
+				frame.draw_center = false
+			rail.add_theme_stylebox_override(&"panel", frame)
+	var menu_font = preload("res://assets/fonts/settings/Jura-500.ttf")
+	var active_menu_font = preload("res://assets/fonts/settings/Jura-700.ttf")
+	for menu_name in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
+		var menu := row.get_node_or_null(menu_name) as MenuButton
+		if menu != null:
+			menu.add_theme_font_override(&"font", menu_font)
+			menu.add_theme_font_size_override(&"font_size", 13)
+			menu.custom_minimum_size.y = 30.0
+			for state in [&"normal", &"hover", &"pressed", &"focus"]:
+				var menu_style := menu.get_theme_stylebox(state).duplicate() as StyleBox
+				menu_style.set_content_margin(SIDE_LEFT, 2.5)
+				menu_style.set_content_margin(SIDE_RIGHT, 2.5)
+				menu_style.set_content_margin(SIDE_TOP, 2.5)
+				menu_style.set_content_margin(SIDE_BOTTOM, 7.5)
+				menu.add_theme_stylebox_override(state, menu_style)
+			menu.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			var measured_width := maxf(menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x,
+				active_menu_font.get_string_size(menu.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x)
+			menu.custom_minimum_size.x = ceilf(measured_width) + 5.0
+			_style_menu_interaction(menu, menu_font, active_menu_font)
+	main.set_meta(&"preview_raised_mode", true)
+	var mode_badge := main.find_child("CurrentModeBadge", true, false) as MarginContainer
+	if mode_badge != null:
+		mode_badge.add_theme_constant_override(&"margin_top", -2)
+		mode_badge.add_theme_constant_override(&"margin_bottom", 2)
+	var capsule_offset := main.find_child("WelcomeModeOffset", true, false) as MarginContainer
+	if capsule_offset != null:
+		capsule_offset.add_theme_constant_override(&"margin_top", -14)
+		capsule_offset.add_theme_constant_override(&"margin_bottom", 14)
+	var status := row.get_node_or_null("MainStatus") as Label
+	var status_gap := Control.new()
+	status_gap.name = "PreviewStatusTrailingGap"
+	status_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(status_gap)
+	if status != null:
+		row.move_child(status_gap, status.get_index() + 1)
+	var fit_status_gap := func() -> void:
+		status_gap.visible = status != null and status.visible and window.size.x > 600
+		status_gap.custom_minimum_size.x = roundf((52.0 if custom_caption else 145.0) * clampf((window.size.x - 600.0) / 300.0, 0.0, 1.0))
+	if status != null:
+		status.visibility_changed.connect(fit_status_gap)
+	var resize_bar := func() -> void:
+		bar.custom_minimum_size.y = 34.0
+		row.add_theme_constant_override(&"separation", 3)
+		mark.custom_minimum_size = Vector2(92 if window.size.x < 600 else 112, 27)
+		fit_status_gap.call()
+	window.size_changed.connect(resize_bar)
+	resize_bar.call()
+	main.tree_exiting.connect(func():
+		if is_instance_valid(window):
+			if custom_caption:
+				window.borderless = false
+			if window.size_changed.is_connected(resize_bar):
+				window.size_changed.disconnect(resize_bar)
+	, CONNECT_ONE_SHOT)
+
+	if custom_caption:
+		row.gui_input.connect(func(event: InputEvent) -> void:
+			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				if event.double_click:
+					_toggle_maximize(window)
+				else:
+					window.start_drag()
+				row.accept_event()
+		)
+	if status != null:
+		status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		status.custom_minimum_size.y = 30.0
+		status.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if custom_caption:
+		var group := HBoxContainer.new()
+		group.name = "PreviewCaptionControls"
+		group.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		group.add_theme_constant_override(&"separation", 0)
+		row.add_child(group)
+		group.add_child(_button(MINIMIZE_ICON, "Свернуть", func(): window.mode = Window.MODE_MINIMIZED))
+		var zoom := _button(MAXIMIZE_ICON, "Развернуть", func(): _toggle_maximize(window))
+		zoom.name = "PreviewCaptionZoom"
+		group.add_child(zoom)
+		var sync_zoom := func():
+			_sync_maximize_icon(zoom, window.mode == Window.MODE_MAXIMIZED)
+		var frame_tree := main.get_tree()
+		frame_tree.process_frame.connect(sync_zoom)
+		main.tree_exiting.connect(func():
+			if is_instance_valid(frame_tree) and frame_tree.process_frame.is_connected(sync_zoom):
+				frame_tree.process_frame.disconnect(sync_zoom)
+		, CONNECT_ONE_SHOT)
+		sync_zoom.call()
+		group.add_child(_button(CLOSE_ICON, "Закрыть", func(): window.close_requested.emit()))
+	var bar_margin := row.get_parent() as MarginContainer
+	bar_margin.add_theme_constant_override(&"margin_left", 7)
+	bar_margin.add_theme_constant_override(&"margin_right", 9) # Move the caption group right by half a visible glyph.
+	var settings := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
+	if settings != null and settings.popup != null:
+		settings.set_meta(&"preview_caption_bar", bar)
+		_install_settings_join(bar, settings.popup)
+		settings.popup.visibility_changed.connect(func() -> void:
+			bar_margin.add_theme_constant_override(&"margin_left", 3 if settings.popup.visible else 7)
+		)
+	return true
+
+static func _style_preview_account(main: Control) -> void:
+	var shell := main.find_child("TrenvoqSidebarAccount", true, false) as PanelContainer
+	var row := main.find_child("DesktopAccountRow", true, false) as HBoxContainer
+	var label := main.find_child("DesktopAccountButton", true, false) as Button
+	var arrow := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+	if shell == null or row == null or label == null or arrow == null:
+		return
+	shell.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
+	label.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
+	# Keep the visual baseline while trimming the transparent vertical targets.
+	shell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	label.custom_minimum_size.y = 24.0
+	arrow.custom_minimum_size.y = 24.0
+	label.icon = preload("res://assets/ui/caption/account-owner-clear.png")
+	label.add_theme_font_size_override(&"font_size", label.get_theme_font_size(&"font_size") + 1)
+	label.add_theme_constant_override(&"icon_max_width", 19)
+	label.add_theme_constant_override(&"h_separation", label.get_theme_constant(&"h_separation") + 3)
+	row.add_theme_constant_override(&"separation", 1)
+	label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	arrow.icon = preload("res://assets/ui/caption/account-up.svg")
+	arrow.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	# A stable lane keeps the visible chevron on the guide, regardless
+	# of the account display name. Existing ellipsis and tooltip remain.
+	label.custom_minimum_size.x = 89.0
+
+
+static func _use_shared_wave(main: Control, sidebar: ColorRect) -> bool:
+	# Use the one fullscreen texture for both panes; a separately stretched
+	# sidebar image would restart the pattern at its edge as the window resizes.
+	var backdrop := main.find_child("TrenvoqDesktopBackground", true, false) as TextureRect
+	if backdrop == null or backdrop.texture == null or not backdrop.visible:
+		return false
+	var sidebar_art := sidebar.get_node_or_null("TrenvoqDesktopSidebar") as TextureRect
+	if sidebar_art != null:
+		sidebar_art.hide()
+	sidebar.color = Color.TRANSPARENT
+	var messages := main.find_child("MessagesMargin", true, false) as Control
+	var chat_pane := messages.get_parent() as Control if messages != null else null
+	if chat_pane != null:
+		var tint := ColorRect.new()
+		tint.name = "TrenvoqChatPaneTint"
+		tint.color = Color(0.013, 0.008, 0.043, 0.22)
+		tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		backdrop.add_child(tint)
+		var status := main.find_child("MainStatus", true, false) as Label
+		var fit_tint := func():
+			var rect := chat_pane.get_global_rect()
+			var top := rect.position.y
+			if status != null and status.is_visible_in_tree():
+				var status_rect := status.get_global_rect()
+				var font := status.get_theme_font(&"font")
+				var font_size := status.get_theme_font_size(&"font_size")
+				# Bottom of a capital glyph in a vertically centred one-line label.
+				top = roundf(status_rect.get_center().y - font.get_height(font_size) * 0.5 + font.get_ascent(font_size))
+			tint.position = Vector2(rect.position.x, top) - backdrop.get_global_rect().position
+			tint.size = Vector2(rect.size.x, maxf(0.0, rect.end.y - top))
+		chat_pane.item_rect_changed.connect(fit_tint)
+		backdrop.item_rect_changed.connect(fit_tint)
+		if status != null:
+			status.item_rect_changed.connect(fit_tint)
+			status.visibility_changed.connect(fit_tint)
+		fit_tint.call_deferred()
+	return true
+
+static func _install_settings_join(bar: PanelContainer, popup: Window) -> void:
+	var surface := popup.find_child("SettingsWindowBackground", true, false) as Panel
+	var page := popup.find_child("SettingsRoot", true, false) as VBoxContainer
+	if surface == null or page == null:
+		return
+	var solid := surface.get_theme_stylebox(&"panel") as StyleBoxFlat
+	if solid == null:
+		return
+	var outline := solid.duplicate() as StyleBoxFlat
+	outline.border_color = Color("#8024e3")
+	outline.border_width_left = 1
+	outline.border_width_right = 1
+	outline.border_width_bottom = 1
+	outline.corner_radius_bottom_left = 20
+	outline.corner_radius_bottom_right = 20
+	surface.add_theme_stylebox_override(&"panel", outline)
+	var inset := page.get_parent() as MarginContainer
+	inset.add_theme_constant_override(&"margin_top", 0)
+	page.add_theme_constant_override(&"separation", 3)
+	var back := page.find_child("SettingsDoneButton", true, false) as Button
+	if back != null:
+		back.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	# Fade into the exact settings fill above the page. Paint behind the controls,
+	# across the entire inner shell width (including its 3px side insets).
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.12, 0.56, 1.0])
+	var start := solid.bg_color
+	start.a = 0.0
+	var low := start
+	low.a = 0.10
+	var high := start
+	high.a = 0.78
+	gradient.colors = PackedColorArray([start, low, high, solid.bg_color])
+	var ramp := GradientTexture2D.new()
+	ramp.gradient = gradient
+	ramp.width = 2
+	ramp.height = 96
+	ramp.fill_from = Vector2.ZERO
+	ramp.fill_to = Vector2.DOWN
+	# Node2D keeps the band out of container layout; draw its entire subtree behind the title bar.
+	var paint := Node2D.new()
+	paint.show_behind_parent = true
+	paint.name = "PreviewSettingsHeaderPaint"
+	bar.add_child(paint)
+	var fade := TextureRect.new()
+	fade.name = "PreviewSettingsHeaderFade"
+	fade.texture = ramp
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	paint.add_child(fade)
+	var fit := func() -> void:
+		var r := bar.get_global_rect()
+		fade.position = Vector2(-r.position.x, 0)
+		fade.size = Vector2(bar.get_viewport_rect().size.x, r.size.y)
+	bar.item_rect_changed.connect(fit)
+	popup.visibility_changed.connect(func():
+		fade.visible = popup.visible
+		fit.call()
+	)
+	fade.visible = popup.visible
+	fit.call()
+
+static func _style_menu_interaction(menu: MenuButton, normal: Font, active: Font) -> void:
+	var popup := menu.get_popup()
+	var pointer := {"inside": false}
+	menu.mouse_entered.connect(func() -> void:
+		pointer.inside = true
+		menu.add_theme_font_override(&"font", active)
+	)
+	menu.mouse_exited.connect(func() -> void:
+		pointer.inside = false
+		if not popup.visible:
+			menu.add_theme_font_override(&"font", normal)
+	)
+	menu.button_down.connect(func() -> void: menu.add_theme_font_override(&"font", active))
+	menu.about_to_popup.connect(func() -> void: menu.add_theme_font_override(&"font", active))
+	popup.popup_hide.connect(func() -> void:
+		menu.add_theme_font_override(&"font", active if pointer.inside else normal)
+	)
+
+static func _sync_maximize_icon(button: Button, maximized: bool) -> void:
+	var current := RESTORE_ICON if maximized else MAXIMIZE_ICON
+	if button.icon == current:
+		return
+	button.icon = current
+	button.tooltip_text = "Восстановить размер окна" if maximized else "Развернуть"
+	button.accessibility_name = button.tooltip_text
+
+static func _toggle_maximize(window: Window) -> void:
+	window.mode = Window.MODE_WINDOWED if window.mode == Window.MODE_MAXIMIZED else Window.MODE_MAXIMIZED

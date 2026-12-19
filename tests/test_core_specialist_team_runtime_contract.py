@@ -117,7 +117,7 @@ def test_core_requests_have_product_bounds_and_terse_mobile_desktop_limits() -> 
     runner = SMOKE_RUNNER.read_text(encoding="utf-8")
     assert "DEFAULT_CHAT_MAX_TOKENS := 768" in runtime
     assert "DEFAULT_THREADS := 4" in runtime
-    assert '"--threads", str(DEFAULT_THREADS)' in runtime
+    assert '"--threads", str(profile.threads)' in runtime
     assert "TERSE_CHAT_MAX_TOKENS := 128" in runtime
     assert "DEFAULT_CONTEXT_SIZE := 4096" in runtime
     assert "DEFAULT_PARALLEL_SLOTS := 1" in runtime
@@ -132,7 +132,7 @@ def test_core_requests_have_product_bounds_and_terse_mobile_desktop_limits() -> 
     assert 'prompt.contains("return strict json only")' in runtime
     assert '"model_failure": false' in runtime
     assert 'if not raw.strip_edges().is_empty()' in runtime
-    assert '"--ctx-size", str(DEFAULT_CONTEXT_SIZE)' in runtime
+    assert '"--ctx-size", str(profile.context_size)' in runtime
     assert "DEFAULT_CHAT_MAX_TOKENS := 384" in android
     assert "TERSE_CHAT_MAX_TOKENS := 16" in android
     assert 'request_options["max_tokens"] = TERSE_CHAT_MAX_TOKENS if terse_request else DEFAULT_CHAT_MAX_TOKENS' in android
@@ -173,7 +173,12 @@ def test_windows_prefers_packaged_core_and_normal_chat_recovers_without_setup() 
     assert "core_runtime.retry_local_now()" in client
     assert 'if answer.begins_with("Ошибка модели:"):' in main
     assert "ai.retry_core_now()" in main
-    assert main.count("await agent.run_task(task)") == 1
+    # Detect even a second call with different arguments or without await.
+    assert main.count("agent.run_task(") == 1
+    assert "await agent.run_task(task, quoted_context)" in main
+    # The quote is prior assistant context, not part of the task sent to routing.
+    assert "var task := shown + attachments.build_context(attachment_copy) + web_context" in main
+    assert 'quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\\n" + reply_context})' in main
     assert "call_deferred(\"_recover_core_background\")" in main
     assert "устанавливать или настраивать ничего не нужно" in main
     # Assistant persistence now carries runtime/model/version metadata after

@@ -12,7 +12,11 @@ on:
       - 'tests/ui_owner_assets_smoke.gd'
       - 'tests/ui_state_smoke.gd'
       - 'tests/ui_real_input_smoke.gd'
+      - 'tests/panel_audit_real_input.gd'
+      - 'tests/settings_local_file_check_smoke.gd'
       - 'tests/ui_visual_capture.gd'
+      - 'tests/recent_chat_popup_capture.gd'
+      - 'ui/themes/TrenvoqTitlePopup.tres'
       - 'tests/ui_state_visual_capture.gd'
       - 'tests/ui_work_computer_visual_capture.gd'
       - 'tests/test_ui_visual_workflow.py'
@@ -94,6 +98,128 @@ jobs:
         shell: bash
         run: timeout 90s ./godot --headless --editor --path . --quit
 
+      - name: Capture the centred chat column and live activity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/chat-column
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          export TRENVOQ_COLUMN_CAPTURE_DIR="$PWD/artifacts/chat-column"
+          xvfb-run -a -s '-screen 0 1920x1080x24' timeout 45s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/trenvoq_chat_column_smoke.gd
+
+      - name: Upload centred chat column screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-chat-column-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            artifacts/chat-column/*.png
+            artifacts/chat-column/motion/*.jpg
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Capture the opt-in single titlebar preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/single-titlebar
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          export TRENVOQ_TITLEBAR_CAPTURE_DIR="$PWD/artifacts/single-titlebar"
+          xvfb-run -a -s '-screen 0 1440x960x24' timeout 45s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/trenvoq_titlebar_preview_smoke.gd
+          XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" xvfb-run -a -s '-screen 0 1440x960x24' timeout 30s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/trenvoq_user_hover_actions_smoke.gd
+          XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" xvfb-run -a -s '-screen 0 1440x960x24' timeout 30s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/desktop_composer_stop_smoke.gd
+
+      - name: Upload single titlebar preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-single-titlebar-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/single-titlebar/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Render recent-chat menu
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/recent-chat
+          XDG_DATA_HOME="$(mktemp -d)" TRENVOQ_MENU_SCREENSHOT_DIR="$PWD/artifacts/recent-chat" xvfb-run -a -s '-screen 0 1440x960x24' timeout 35s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/recent_chat_popup_capture.gd
+          test -s artifacts/recent-chat/TRENVOQ-recent-chat-menu.png
+          test -s artifacts/recent-chat/TRENVOQ-attachment-menu.png
+
+      - name: Upload recent-chat menu screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-recent-chat-menu-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/recent-chat/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Capture real embedded settings and local search
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/settings-search
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          export TRENVOQ_SETTINGS_CAPTURE_DIR="$PWD/artifacts/settings-search"
+          xvfb-run -a -s '-screen 0 1440x960x24' timeout 45s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/settings_search_smoke.gd
+
+      - name: Upload real embedded settings screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-settings-search-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/settings-search/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record settings open and return in the running Linux app
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
+          mkdir -p artifacts/settings-motion
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          xvfb-run -a -s '-screen 0 1100x680x24' bash -euo pipefail -c '
+            ffmpeg -y -hide_banner -loglevel error -f x11grab -framerate 30 -video_size 1100x680 -i "${DISPLAY}.0+0,0" -t 9 -an -c:v libx264 -preset ultrafast -crf 20 -pix_fmt yuv420p -movflags +faststart artifacts/settings-motion/TRENVOQ-settings-motion.mp4 &
+            recorder=$!
+            trap "kill $recorder 2>/dev/null || true" EXIT
+            timeout 30s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/settings_open_close_capture.gd
+            wait "$recorder"
+          '
+
+      - name: Upload real settings transition video
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-settings-motion-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/settings-motion/TRENVOQ-settings-motion.mp4
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Capture compact feedback review in wide and narrow windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/feedback-review
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          export TRENVOQ_FEEDBACK_CAPTURE_DIR="$PWD/artifacts/feedback-review"
+          xvfb-run -a -s '-screen 0 1440x960x24' timeout 45s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/feedback_owner_correction_smoke.gd
+
+      - name: Upload compact feedback review screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-feedback-review-${{ github.event.pull_request.head.sha || github.sha }}
+          path: artifacts/feedback-review/*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Structural desktop and Android portrait UI gate
         shell: bash
         run: timeout 45s ./godot --headless --path . --script tests/desktop_ui_smoke.gd
@@ -113,6 +239,18 @@ jobs:
         run: |
           set -euo pipefail
           xvfb-run -a -s '-screen 0 1600x1000x24' timeout 90s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/ui_real_input_smoke.gd
+
+      - name: Settings return route and local file check
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in panel_audit_real_input settings_local_file_check_smoke; do
+            export XDG_DATA_HOME="$(mktemp -d)"
+            data="$XDG_DATA_HOME/godot/app_userdata/AuroraFox"
+            mkdir -p "$data"
+            echo '{"auto_check":false,"auto_download":false,"auto_apply":false}' > "$data/aurora_update_settings.json"
+            xvfb-run -a -s '-screen 0 1600x1000x24' timeout 90s ./godot --path . --rendering-method gl_compatibility --audio-driver Dummy --script "tests/${script}.gd"
+          done
 
       - name: Render real UI acceptance matrix
         shell: bash

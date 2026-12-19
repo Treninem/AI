@@ -114,6 +114,9 @@ func owner_limits() -> Dictionary:
 	}
 
 func process_user_message(instruction: String) -> Dictionary:
+	return await process_user_message_tracked(instruction, Callable())
+
+func process_user_message_tracked(instruction: String, on_destination: Callable) -> Dictionary:
 	var urls := extract_urls(instruction)
 	if urls.is_empty():
 		return {"ok": true, "handled": false, "items": [], "context": ""}
@@ -125,7 +128,7 @@ func process_user_message(instruction: String) -> Dictionary:
 		durable = false
 	var items: Array = []
 	for url in urls.slice(0, max_urls_per_message):
-		var item := await read_public_url(str(url), instruction)
+		var item := await read_public_url(str(url), instruction, on_destination)
 		if bool(item.get("ok", false)) and durable:
 			item["knowledge_import"] = _import_page(item, instruction)
 		items.append(item)
@@ -152,13 +155,18 @@ func extract_urls(text: String) -> Array[String]:
 			found.append(value)
 	return found
 
-func read_public_url(initial_url: String, instruction := "") -> Dictionary:
+func read_public_url(initial_url: String, instruction := "", on_destination := Callable()) -> Dictionary:
 	var current := initial_url.strip_edges()
 	var redirects: Array[String] = []
 	for redirect_index in range(max_redirects + 1):
 		var validation := validate_public_url(current)
 		if not bool(validation.get("ok", false)):
 			return _failure(current, str(validation.get("error", "url_denied")), str(validation.get("message", "URL отклонён")), redirects)
+		if on_destination.is_valid():
+			var target := _parse_url(current)
+			var host := str(target.get("host", "")).strip_edges().left(253)
+			if not host.is_empty():
+				on_destination.call(host)
 		var response := await _request_once(current)
 		if not bool(response.get("transport_ok", false)):
 			return _failure(current, "transport_failure", str(response.get("message", "Страница недоступна")), redirects)

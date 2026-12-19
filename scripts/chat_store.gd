@@ -36,8 +36,10 @@ func get_chat(id: String) -> Dictionary:
 			return chat
 	return {}
 
-func add_message(role: String, content: String, attachments: Array = [], metadata: Dictionary = {}) -> String:
-	var chat := get_active_chat()
+func add_message(role: String, content: String, attachments: Array = [], metadata: Dictionary = {}, target_chat_id: String = "") -> String:
+	var chat := get_active_chat() if target_chat_id.is_empty() else get_chat(target_chat_id)
+	if chat.is_empty() and not target_chat_id.is_empty():
+		return ""
 	if chat.is_empty():
 		create_chat()
 		chat = get_active_chat()
@@ -63,6 +65,23 @@ func add_message(role: String, content: String, attachments: Array = [], metadat
 	# idle turn so long Android histories cannot block live presentation.
 	queue_save()
 	return message_id
+
+func set_inline_work_folder(chat_id: String, path: String) -> void:
+	var chat := get_chat(chat_id)
+	if chat.is_empty():
+		return
+	chat["inline_work_folder"] = path
+	queue_save()
+
+func finish_work_status(chat_id: String, message_id: String, text: String, meta: Dictionary) -> bool:
+	var chat := get_chat(chat_id)
+	for entry: Dictionary in chat.get("messages", []):
+		if str(entry.get("id", "")) == message_id and bool(entry.get("metadata", {}).get("work_pending", false)):
+			entry["content"] = text
+			entry["metadata"] = meta.duplicate(true)
+			queue_save()
+			return true
+	return false
 
 func set_message_feedback(message_id: String, score: int, analysis: Dictionary = {}, state := "recorded") -> bool:
 	if message_id.is_empty() or score < -1 or score > 1:
@@ -140,8 +159,27 @@ func _compact_attachments(items: Array) -> Array:
 func rename_chat(id: String, title: String) -> void:
 	var chat := get_chat(id)
 	if chat.is_empty(): return
-	chat["title"] = OwnerResourcePolicy.clip(title.strip_edges(), "chat_title_chars")
+	var normalized := OwnerResourcePolicy.clip(title.strip_edges(), "chat_title_chars")
+	if str(chat.get("title", "")) == normalized:
+		return
+	chat["title"] = normalized
 	save_all()
+
+func set_chat_folder(id: String, folder: String) -> bool:
+	var chat := get_chat(id)
+	if chat.is_empty():
+		return false
+	var name := folder.replace("\n", " ").replace("\r", " ").strip_edges().left(48)
+	if name.is_empty():
+		if not chat.has("folder"):
+			return true
+		chat.erase("folder")
+	else:
+		if str(chat.get("folder", "")) == name:
+			return true
+		chat["folder"] = name
+	queue_save()
+	return true
 
 func delete_chat(id: String) -> void:
 	for i in range(chats.size() - 1, -1, -1):

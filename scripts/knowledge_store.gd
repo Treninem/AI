@@ -335,7 +335,7 @@ func remove_source(source: String) -> Dictionary:
 	_forget_source(source)
 	return {"ok": true, "source": source, "removed": db.get("removed", 0), "structured_removed": structured.get("removed", 0), "streaming": true, "filter_skipped": false}
 
-func search(query: String, limit: int = -1) -> Array:
+func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Array:
 	if limit == -1:
 		limit = OwnerResourcePolicy.value("knowledge_search_items")
 		if limit == 0: limit = -1
@@ -343,6 +343,9 @@ func search(query: String, limit: int = -1) -> Array:
 	if normalized_query.is_empty() or limit == 0 or limit < -1 or not FileAccess.file_exists(DB_PATH):
 		return []
 	var terms := normalized_query.split(" ", false)
+	var phrase := preferred_text_phrase.to_lower().strip_edges()
+	var phrase_limit := mini(limit, 3) if limit > 0 else 3
+	var preferred: Array = []
 	var file := FileAccess.open(DB_PATH, FileAccess.READ)
 	if file == null:
 		return []
@@ -350,6 +353,12 @@ func search(query: String, limit: int = -1) -> Array:
 	while not file.eof_reached():
 		var line := file.get_line().strip_edges()
 		if line.is_empty():
+			continue
+		# The full installed production JSONL is ~2.7 GiB. Parsing every row
+		# for a one-result lookup caused AF-183 minute-scale latency. JSONL raw
+		# prefilter only SKIPS provably unrelated rows; candidate items retain the
+		# exact old scoring/ranking, source/provenance and limit semantics.
+		if _raw_search_row_misses(line, normalized_query, terms) and (phrase.is_empty() or _raw_search_row_misses(line, phrase, PackedStringArray())):
 			continue
 		var item = JSON.parse_string(line)
 		if not item is Dictionary:
@@ -366,11 +375,18 @@ func search(query: String, limit: int = -1) -> Array:
 			if text.contains(term): score += 2
 			if source.contains(term): score += 1
 			if kind.contains(term): score += 1
+		if not phrase.is_empty() and _contains_complete_phrase(text, phrase):
+			preferred.append({"score": score, "item": item})
+			if preferred.size() >= SEARCH_BUFFER_LIMIT:
+				_scored_trim(preferred, phrase_limit)
 		if score > 0:
 			scored.append({"score": score, "item": item})
 			if limit > 0 and scored.size() >= SEARCH_BUFFER_LIMIT:
 				_scored_trim(scored, maxi(limit * 4, 32))
 	file.close()
+	if not preferred.is_empty():
+		scored = preferred
+		limit = phrase_limit
 	_scored_trim(scored, limit)
 	var out: Array = []
 	for row in scored:
@@ -378,16 +394,69 @@ func search(query: String, limit: int = -1) -> Array:
 			out.append(row.get("item", {}))
 	return out
 
+# A whole contextual phrase must not match only the prefix of a word.
+func _contains_complete_phrase(text: String, phrase: String) -> bool:
+	var start := 0
+	while start < text.length():
+		var at := text.find(phrase, start)
+		if at == -1:
+			return false
+		var tail := at + phrase.length()
+		if (at == 0 or not _is_phrase_word_char(text[at - 1])) and (tail == text.length() or not _is_phrase_word_char(text[tail])):
+			return true
+		start = at + 1
+	return false
+
+func _is_phrase_word_char(ch: String) -> bool:
+	return (ch >= "a" and ch <= "z") or (ch >= "а" and ch <= "я") or ch == "ё" or (ch >= "0" and ch <= "9") or ch == "_"
+
+func _raw_search_row_misses(line: String, normalized_query: String, terms: PackedStringArray) -> bool:
+	# Do not prefilter escaped/malformed JSONL: parsing is authoritative. JSON
+	# escapes can make a literal text/source/kind match invisible in raw bytes.
+	# JSON can escape a solidus as \/. A query such as "docs/api" then
+	# matches decoded text but not the raw line; let JSON parsing decide.
+	if line.contains("\\u") or line.contains("\\U") or (normalized_query.contains("/") and line.contains("\\/")):
+		return false
+	for ch in ["\\", "\"", "\n", "\r", "\t", "\b", "\f"]:
+		if normalized_query.contains(ch):
+			return false
+	var folded := line.to_lower()
+	if folded.contains(normalized_query):
+		return false
+	# Score depends only on text/source/kind: any matching >=2-char token
+	# must also occur in the raw JSON payload (possibly in extra metadata,
+	# which yields harmless false positives rather than dropped matches).
+	for term in terms:
+		if term.length() >= 2 and folded.contains(term):
+			return false
+	return true
+
 func all_items() -> Array:
 	return _read_jsonl(DB_PATH)
 
-func context_for(query: String, limit: int = -1) -> String:
+func context_for(query: String, limit: int = -1, preferred_text_phrase := "") -> String:
+	# Render an exact match once, without changing ranking or per-source ownership.
+	var by_kind: Dictionary = {}
+	var ordered: Array[Dictionary] = []
+	for item in search(query, limit, preferred_text_phrase):
+		var kind := str(item.get("kind", "knowledge"))
+		var body := str(item.get("text", ""))
+		var source := str(item.get("source", "manual"))
+		var by_text: Dictionary = by_kind.get_or_add(kind, {})
+		if not by_text.has(body):
+			var entry := {"kind": kind, "body": body, "sources": [source]}
+			by_text[body] = entry
+			ordered.append(entry)
+		else:
+			var sources: Array = by_text[body]["sources"]
+			if not sources.has(source):
+				sources.append(source)
 	var parts: Array[String] = []
-	for item in search(query, limit):
+	for entry in ordered:
 		parts.append("Тип: %s\nИсточник: %s\n%s" % [
-			str(item.get("kind", "knowledge")),
-			str(item.get("source", "manual")),
-			str(item.get("text", ""))
+			entry["kind"],
+			", ".join(PackedStringArray(entry["sources"])),
+			entry["body"]
 		])
 	return "\n\n---\n\n".join(parts)
 

@@ -312,6 +312,18 @@ def test_runner_and_workflow_keep_setup_network_separate_from_measured_offline_p
     assert "--baseline" in workflow
 
 
+def test_baseline_bootstrap_does_not_propagate_the_last_optional_download_failure() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "core-benchmarks.yml").read_text(encoding="utf-8")
+    discovery, evaluation = workflow.split("id: baseline", 1)[1].split(
+        "- name: Evaluate quality and performance gates", 1
+    )
+    assert "throw 'Unable to query successful main Actions runs" in discovery
+    assert discovery.strip().endswith("exit 0")
+    evaluation = evaluation.split("- name: Upload benchmark evidence", 1)[0]
+    assert "if: " not in evaluation  # Empty baseline output must not skip the absolute gate.
+    assert "python @args" in evaluation and "exit $LASTEXITCODE" in evaluation
+
+
 def test_code_specialist_normal_path_is_bundled_core_only() -> None:
     source = (ROOT / "scripts" / "code_specialist.gd").read_text(encoding="utf-8")
     assert "general_ai.chat(messages, temperature)" in source

@@ -3,7 +3,8 @@ extends Node
 
 const STATE_PATH := "user://aurora_file_setup_state.json"
 
-var popup: PopupPanel
+const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
+var popup: Window
 var progress: ProgressBar
 var stage_label: Label
 var detail_label: Label
@@ -33,15 +34,14 @@ func _process(delta: float) -> void:
 
 func show_setup() -> void:
 	if OS.get_name() != "Windows" or popup == null: return
-	popup.popup_centered()
+	PersistentDialog.open(popup, get_window(), Vector2i(650, 360))
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 92
 	add_child(layer)
-	popup = PopupPanel.new()
-	popup.size = Vector2i(650, 360)
-	layer.add_child(popup)
+	var theme := preload("res://ui/themes/AuroraFoxTheme.tres")
+	popup = PersistentDialog.create(layer, "Подготовка File Intelligence", Vector2i(650, 360), theme.get_stylebox(&"panel", &"PopupPanel") as StyleBoxFlat)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

@@ -1,0 +1,82 @@
+name: TRENVOQ Windows Component Button
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-component-ui-button-ci.yml'
+      - 'tests/windows_component_ui_button_ci.ps1'
+      - 'tests/fixtures/windows_component/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: trenvoq-private-windows-component-button
+  cancel-in-progress: false
+
+jobs:
+  installed-handoff:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft && github.head_ref == 'integration/aurorafox-v15-recovery-20261218')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Fetch and verify exact previously installed Windows candidate
+        shell: pwsh
+        env:
+          AURORA_ARTIFACT_READ_TOKEN: ${{ github.token }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'trenvoq-verified-1.5.0.4.zip'
+          $payload = Join-Path $env:RUNNER_TEMP 'trenvoq-verified-1.5.0.4'
+          $source = 'https://api.github.com/repos/Treninem/AI/actions/artifacts/17283678682/zip'
+          curl.exe --fail --location --proto '=https' --proto-redir '=https' --max-time 1200 --retry 2 --silent --show-error -H "Authorization: Bearer $env:AURORA_ARTIFACT_READ_TOKEN" -H 'Accept: application/vnd.github+json' -o $zip $source
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch the exact private setup-only artifact.' }
+          if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne '973e939a6e7232e6924e5d5bd0a5c37b75940f5f31ee99349de525df1873d61b') { throw 'Outer archive does not match the first verified installer.' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $payload
+          Remove-Item -LiteralPath $zip
+          $setup=Join-Path $payload 'TRENVOQ-AI-V1.5.0.4-Setup-Windows.exe'
+          if (-not (Test-Path -LiteralPath $setup) -or (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() -cne 'a851442218a0ef0aa471e7f60f5df950a8887407d0ca335ecb2c36f875fabc91') { throw 'Inner Windows setup digest differs.' }
+          "TRENVOQ_SETUP_EXACT=$setup" >> $env:GITHUB_ENV
+
+      - name: Export a lightweight private 1.5.0.5 executable
+        shell: pwsh
+        run: |
+          $dir=Join-Path $env:RUNNER_TEMP 'trenvoq-actual-component-godot'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $base='https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable'
+          Invoke-WebRequest "$base/Godot_v4.7.1-stable_win64.exe.zip" -OutFile (Join-Path $dir 'godot.zip')
+          Expand-Archive (Join-Path $dir 'godot.zip') (Join-Path $dir 'godot')
+          $godot=(Get-ChildItem (Join-Path $dir 'godot') -Filter '*_console.exe' | Select-Object -First 1).FullName
+          if (-not $godot) { $godot=(Get-ChildItem (Join-Path $dir 'godot') -Filter '*.exe' | Select-Object -First 1).FullName }
+          if (-not $godot) { throw 'Godot executable not found.' }
+          Invoke-WebRequest "$base/Godot_v4.7.1-stable_export_templates.tpz" -OutFile (Join-Path $dir 'templates.zip')
+          Expand-Archive (Join-Path $dir 'templates.zip') (Join-Path $dir 'templates')
+          $templateDest=Join-Path $env:APPDATA 'Godot\export_templates\4.7.1.stable'
+          New-Item -ItemType Directory -Force -Path $templateDest | Out-Null
+          Copy-Item ((Join-Path $dir 'templates\templates')+'\*') $templateDest -Recurse -Force
+          $project=(Resolve-Path 'project.godot').Path
+          $projectText=[IO.File]::ReadAllText($project)
+          if (-not $projectText.Contains('config/version="1.5.0.4"')) { throw 'The target only advances the designated 1.5.0.4 source.' }
+          [IO.File]::WriteAllText($project,$projectText.Replace('config/version="1.5.0.4"','config/version="1.5.0.5"'),[Text.UTF8Encoding]::new($false))
+          $preset=(Resolve-Path 'export_presets.cfg').Path
+          $presetText=[IO.File]::ReadAllText($preset)
+          $marker='custom_features=""'
+          $index=$presetText.IndexOf($marker,[StringComparison]::Ordinal)
+          if ($index -lt 0 -or $presetText.Substring(0,$index) -notmatch 'platform="Windows Desktop"') { throw 'Windows preset anchor missing.' }
+          $patched=$presetText.Substring(0,$index)+'custom_features="trenvoq_component_candidate"'+$presetText.Substring($index+$marker.Length)
+          [IO.File]::WriteAllText($preset,$patched,[Text.UTF8Encoding]::new($false))
+          & $godot --headless --editor --path . --quit
+          if ($LASTEXITCODE -ne 0) { throw 'Target source import failed.' }
+          $target=Join-Path $dir 'AuroraFox-next.exe'
+          & $godot --headless --path . --export-release 'Windows Desktop' $target
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Private target executable export failed.' }
+          "TRENVOQ_EXACT_TARGET_FIXTURE=$target" >> $env:GITHUB_ENV
+          "TRENVOQ_FIXTURE_GODOT=$godot" >> $env:GITHUB_ENV
+
+      - name: Press both actual update buttons and measure localhost package bytes
+        shell: pwsh
+        run: .\tests\windows_component_ui_button_ci.ps1 -SetupPath $env:TRENVOQ_SETUP_EXACT -TargetExe $env:TRENVOQ_EXACT_TARGET_FIXTURE -Godot $env:TRENVOQ_FIXTURE_GODOT

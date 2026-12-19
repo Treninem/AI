@@ -1,9 +1,12 @@
 class_name AuroraDesktopVisualTheme
 extends Node
 
+const DESKTOP_THEME: Theme = preload("res://ui/themes/AuroraFoxTheme.tres")
+const BUTTON_STYLE_STATES := [&"normal", &"hover", &"pressed", &"focus", &"disabled"]
+const BUTTON_COLOR_STATES := [&"font_color", &"font_hover_color"]
+
 const FINAL_BACKGROUND: Texture2D = preload("res://assets/ui/aurora_background_final.svg")
 
-const MIN_WINDOW := Vector2i(960, 640)
 const SIDEBAR_WIDE := 286.0
 const SIDEBAR_COMPACT := 228.0
 
@@ -17,8 +20,6 @@ func _ready() -> void:
 	_root = get_parent() as Control
 	if _root == null:
 		return
-	if OS.get_name() != "Android" and not _mobile_preview():
-		get_window().min_size = MIN_WINDOW
 	if not get_viewport().size_changed.is_connected(_apply_responsive_layout):
 		get_viewport().size_changed.connect(_apply_responsive_layout)
 	call_deferred("_apply_after_build")
@@ -75,15 +76,6 @@ func _remove_redundant_quick_controls() -> void:
 				break
 		header_actions.visible = has_visible
 
-func _find_label_by_text(node: Node, text: String) -> Label:
-	if node is Label and str((node as Label).text) == text:
-		return node as Label
-	for child in node.get_children():
-		var found := _find_label_by_text(child, text)
-		if found != null:
-			return found
-	return null
-
 func _find_button_by_text(node: Node, text: String) -> Button:
 	if node is Button and str((node as Button).text) == text:
 		return node as Button
@@ -101,7 +93,7 @@ func _repair_knowledge_popup() -> void:
 	var popup := _root.find_child("KnowledgeBasePopup", true, false) as PopupPanel
 	if popup == null or popup.find_child("KnowledgeHeader", true, false) != null:
 		return
-	var title := _find_label_by_text(popup, "База знаний AuroraFox")
+	var title := popup.find_child("KnowledgeHeading", true, false) as Label
 	var close := _find_button_by_text(popup, "Закрыть")
 	if title == null or close == null:
 		return
@@ -125,24 +117,6 @@ func _repair_knowledge_popup() -> void:
 	close.size_flags_horizontal = Control.SIZE_SHRINK_END
 	close.clip_text = false
 
-func _flat_state(fill: Color, border: Color, radius := 12) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = fill
-	style.border_color = border
-	style.border_width_left = 1
-	style.border_width_right = 1
-	style.border_width_top = 1
-	style.border_width_bottom = 1
-	style.corner_radius_top_left = radius
-	style.corner_radius_top_right = radius
-	style.corner_radius_bottom_left = radius
-	style.corner_radius_bottom_right = radius
-	style.content_margin_left = 12
-	style.content_margin_right = 12
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
-	return style
-
 func _button_label_width(button: Button) -> float:
 	if button.text.is_empty():
 		return 0.0
@@ -165,16 +139,21 @@ func _preserve_flow_button_label(button: Button) -> void:
 	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 
 func _apply_safe_button_styles(node: Node) -> void:
+	# Production chat owns its desktop palette, including buttons rebuilt for
+	# a newly selected chat. Leave theme normalization for other surfaces.
+	if node.name in [&"RootLayout", &"TrenvoqTitleBar"] and OS.get_name() != "Android" and not _mobile_preview():
+		return
 	for child in node.get_children():
 		if child is Button:
 			var button := child as Button
-			button.add_theme_stylebox_override("normal", _flat_state(Color(0.058, 0.066, 0.105, 0.98), Color(0.28, 0.42, 0.62, 0.62)))
-			button.add_theme_stylebox_override("hover", _flat_state(Color(0.10, 0.08, 0.18, 0.99), Color(0.38, 0.83, 1.0, 0.86)))
-			button.add_theme_stylebox_override("pressed", _flat_state(Color(0.15, 0.08, 0.26, 1.0), Color(0.67, 0.54, 1.0, 0.94)))
-			button.add_theme_stylebox_override("focus", _flat_state(Color(0.09, 0.075, 0.16, 0.99), Color(0.40, 0.83, 1.0, 0.90)))
-			button.add_theme_stylebox_override("disabled", _flat_state(Color(0.04, 0.045, 0.07, 0.86), Color(0.20, 0.23, 0.31, 0.55)))
-			button.add_theme_color_override("font_color", Color("f4f6ff"))
-			button.add_theme_color_override("font_hover_color", Color.WHITE)
+			if _is_inside_settings(button) and (button is CheckButton or (OS.get_name() != "Android" and not _mobile_preview())):
+				# Keep Settings' own focus, labels and selected navigation intact.
+				_apply_safe_button_styles(child)
+				continue
+			for state in BUTTON_STYLE_STATES:
+				button.add_theme_stylebox_override(state, DESKTOP_THEME.get_stylebox(state, &"Button"))
+			for state in BUTTON_COLOR_STATES:
+				button.add_theme_color_override(state, DESKTOP_THEME.get_color(state, &"Button"))
 			if button.get_parent() is HFlowContainer:
 				_preserve_flow_button_label(button)
 			elif button.name in ["WorkNewProjectButton", "WorkCloseButton"]:
@@ -188,20 +167,20 @@ func _apply_safe_button_styles(node: Node) -> void:
 				button.clip_text = true
 		_apply_safe_button_styles(child)
 
-func _popup_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.022, 0.026, 0.045, 0.995)
-	style.border_color = Color(0.34, 0.56, 0.88, 0.72)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(18)
-	style.shadow_color = Color(0, 0, 0, 0.72)
-	style.shadow_size = 18
-	return style
+func _is_inside_settings(node: Node) -> bool:
+	var ancestor := node.get_parent()
+	while ancestor != null:
+		if ancestor.name == &"SettingsPopup":
+			return true
+		ancestor = ancestor.get_parent()
+	return false
 
 func _apply_popup_styles(node: Node) -> void:
 	for child in node.get_children():
 		if child is PopupPanel:
-			(child as PopupPanel).add_theme_stylebox_override("panel", _popup_style())
+			(child as PopupPanel).add_theme_stylebox_override(&"panel", DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"))
+		elif child is Panel and child.is_in_group("desktop_popup_background"):
+			(child as Panel).add_theme_stylebox_override(&"panel", DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"))
 		_apply_popup_styles(child)
 
 func _apply_responsive_layout() -> void:
@@ -212,7 +191,8 @@ func _apply_responsive_layout() -> void:
 		return
 	_last_size = viewport
 	var compact := viewport.x < 1180.0
-	var desktop_layout := OS.get_name() != "Android" and not _mobile_preview()
+	var desktop_layout := OS.get_name() != "Android" and not _mobile_preview() \
+		and _root.find_child("TrenvoqTitleBar", true, false) == null
 
 	var sidebar := _root.find_child("Sidebar", true, false) as Control
 	if sidebar != null and desktop_layout:

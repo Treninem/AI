@@ -41,6 +41,19 @@ func _run() -> void:
 	var cancelled: Dictionary = await runtime._request_progress_json({"fixture": "progress"}, 0.25, 0, 10000, port)
 	if not _must(not cancelled.ok and cancelled.cancelled and cancelled.failure_scope == "cancelled", "check_7", cancelled): return
 	if not _must(runtime._active_streams.is_empty(), "check_8", {}): return
+	var scoped := {"stopped": false}
+	var peer := {}
+	var epoch := runtime._stream_cancel_epoch
+	_capture_peer(runtime, port, peer)
+	create_timer(0.12).timeout.connect(func(): scoped["stopped"] = true)
+	var targeted := await runtime._request_progress_json({"fixture": "progress"}, 0.25, 0, 10000, port, func(): return scoped["stopped"])
+	if not _must(not targeted.ok and targeted.cancelled and runtime._stream_cancel_epoch == epoch, "scoped cancellation"):
+		return
+	var peer_deadline := Time.get_ticks_msec() + 2000
+	while not peer.has("result") and Time.get_ticks_msec() < peer_deadline:
+		await process_frame
+	if not _must(peer.has("result") and peer["result"].ok and runtime._active_streams.is_empty(), "parallel request survives scoped cancellation"):
+		return
 	var core := TerminalCore.new()
 	root.add_child(core)
 	for scope in ["cancelled", "no_progress", "total_budget", "protocol", "response_budget"]:
@@ -57,3 +70,7 @@ func _run() -> void:
 	runtime.queue_free()
 	print("AURORA_CORE_PROGRESS_HTTP_OK")
 	quit(0)
+
+
+func _capture_peer(runtime: DesktopLocalRuntime, port: int, output: Dictionary) -> void:
+	output["result"] = await runtime._request_progress_json({"fixture": "progress"}, 0.25, 0, 10000, port)

@@ -6,6 +6,8 @@ var mic_player: AudioStreamPlayer
 var record_effect: AudioEffectRecord
 var recording := false
 var explicit_listen_until_ms := 0
+var _explicit_listen_chat_id := ""
+var _ptt_chat_id := ""
 var mic_button: Button
 var status_label: Label
 
@@ -141,6 +143,7 @@ func _mic_pressed() -> void:
 			voice.call("set_mic_mode", "wake_word")
 	else:
 		if voice.has_method("start_listening"):
+			_explicit_listen_chat_id = _active_voice_chat_id()
 			explicit_listen_until_ms = Time.get_ticks_msec() + 30000
 			voice.call("start_listening")
 		if status_label != null:
@@ -151,6 +154,7 @@ func _start_ptt() -> void:
 	var voice := _voice()
 	if record_effect == null or voice == null:
 		return
+	_ptt_chat_id = _active_voice_chat_id()
 	record_effect.set_recording_active(true)
 	mic_player.play()
 	recording = true
@@ -178,13 +182,20 @@ func _stop_ptt() -> void:
 	if bridge == null or not bridge.has_method("transcribe_file"):
 		_refresh_buttons()
 		return
+	var capture_chat := _ptt_chat_id
+	_ptt_chat_id = ""
 	var result = await bridge.call("transcribe_file", path)
-	if result is Dictionary and result.get("ok", false):
+	if result is Dictionary and result.get("ok", false) and capture_chat == _active_voice_chat_id():
 		_submit_transcript(str(result.get("text", "")), true)
 	_refresh_buttons()
 
 func _submit_transcript(text: String, explicit_ptt := false) -> void:
-	if text.strip_edges().is_empty():
+	if text.strip_edges().is_empty() or _voice_playback_active():
+		return
+	var settings := _voice_settings()
+	if not bool(settings.get("enabled", false)) or str(settings.get("mic_mode", "off")) == "off":
+		explicit_listen_until_ms = 0
+		_explicit_listen_chat_id = ""
 		return
 	# Background STT can hallucinate in silence or recognize the app's own TTS.
 	# Only an explicit mic action may create a user-role chat message.
@@ -192,9 +203,22 @@ func _submit_transcript(text: String, explicit_ptt := false) -> void:
 		if explicit_listen_until_ms == 0 or Time.get_ticks_msec() > explicit_listen_until_ms:
 			return
 		explicit_listen_until_ms = 0
+		var intended_chat := _explicit_listen_chat_id
+		_explicit_listen_chat_id = ""
+		if intended_chat != _active_voice_chat_id():
+			return
 	var main := get_parent()
 	if main != null and main.has_method("submit_voice_text"):
 		main.call("submit_voice_text", text.strip_edges())
+
+func _active_voice_chat_id() -> String:
+	var main := get_parent()
+	var store := main.get("chats") as ChatStore if main != null else null
+	return store.active_chat_id if store != null else ""
+
+func _voice_playback_active() -> bool:
+	var voice := _voice() as AuroraVoiceManager
+	return voice != null and voice.speech_queue != null and voice.speech_queue.is_speaking()
 
 func _on_backend_status(ready: bool, _info: Dictionary) -> void:
 	if status_label != null:

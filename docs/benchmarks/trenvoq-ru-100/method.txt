@@ -1,0 +1,6 @@
+Source app based on integration commit 1e4a32baea0044f1a19389203d589a0ef62ee843 plus a settings-readiness-only patch. The text inference path was unchanged.
+Godot: 4.7.1.stable.official.a13da4feb. The harness instantiated the actual res://main.tscn and submitted each question through the UI controller's _submit_current; headless, no simulation of model output.
+Weights: 1282439264 bytes; SHA256 d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5.
+Engine: official llama.cpp Linux x64 build b13368, binary SHA256 83e9fb9dc312deff07f9fc13b8d1d1bba6c0f4831e0120f48ce020832ab2b006. CPU 4 threads; ctx=4096, one slot. No external provider.
+Reference set SHA-256 e3d607245c10c0691603a61bfe4b890cf092a4fc21abb2a3680bd41b91621a24.
+New chat per question, shared isolated application memory across questions. Questions not manually paraphrased after submission. Timeout watchdog 32 seconds; record, stop owned server, resume with next question in same isolated application data on a new process.

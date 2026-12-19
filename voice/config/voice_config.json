@@ -43,9 +43,7 @@
   "wake": {
     "mode": "wake_word",
     "words": [
-      "fox",
-      "фокс",
-      "лиса"
+      "эй помощник"
     ],
     "conversation_window_sec": 25,
     "vosk_model": "voice/models/vosk-model-small-ru-0.22"

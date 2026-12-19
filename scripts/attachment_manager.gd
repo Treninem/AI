@@ -72,6 +72,12 @@ func analyze(path: String, question := "", visual := true) -> Dictionary:
 		item["warnings"] = ["Расширенный File Intelligence на этой платформе пока не подключён."]
 		return item
 
+	# Windows File Intelligence asks the same local voice companion to
+	# transcribe media. Cold standby must not silently break audio imports.
+	if OS.get_name() == "Windows" and str(item.get("kind")) in ["audio", "video"] and intelligence.runtime_is_installed():
+		var voice := get_node_or_null("/root/AuroraVoice") as AuroraVoiceManager
+		if voice != null:
+			await voice.bridge.prepare_file_transcription()
 	var result := await intelligence.analyze_file(path, question, visual)
 	if not result.get("ok", false):
 		item["content"] = _processing_hint(str(item.get("kind", "binary")))

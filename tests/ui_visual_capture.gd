@@ -167,7 +167,7 @@ func _populate_chat(main: Control, mobile: bool) -> bool:
 	await process_frame
 	store.add_message("user", "Покажи, как теперь выглядит аккуратный интерфейс без лишних элементов.")
 	store.add_message("assistant", "Готово. Основной чат оставляет только нужные действия, а расширенные функции собраны по понятным разделам настроек.")
-	store.rename_chat(store.active_chat_id, "Интерфейс AuroraFox" if mobile else "Проверка интерфейса AuroraFox")
+	store.rename_chat(store.active_chat_id, "Интерфейс TRENVOQ AI" if mobile else "Проверка интерфейса TRENVOQ AI")
 	main.call("_render_active_chat")
 	main.call("_refresh_chat_list")
 	await process_frame
@@ -201,7 +201,7 @@ func _open_settings_by_click(main: Control) -> AuroraSettingsOverlay:
 		_fail("SettingsOverlay missing during visual acceptance", 11)
 		return null
 	var settings_button := _button_by_name(main, "SettingsButton")
-	if not await _press(settings_button, "Настройки"):
+	if not settings.popup.visible and not await _press(settings_button, "Настройки"):
 		return null
 	if not await _wait_popup_visible(settings.popup, "SettingsPopup"):
 		return null

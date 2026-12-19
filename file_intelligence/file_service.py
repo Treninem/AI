@@ -687,6 +687,12 @@ def _model_installed(model: str, models: list[str]) -> bool:
     return False
 
 
+@app.get("/ready")
+def ready() -> dict[str, Any]:
+    # Cold-start clients only need to know the local parser has bound its port.
+    return {"ok": True, "backend": "AuroraFileIntelligence"}
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     ollama_online, installed_models = _ollama_models(); vision = ollama_online and _model_installed(VISION_MODEL, installed_models); voice = False
@@ -760,6 +766,57 @@ def shutdown() -> dict[str, Any]:
     threading.Thread(target=die, daemon=True).start(); return {"ok": True}
 
 
+class FileServiceIdleSupervisor:
+    """Track server work, not the lifetime of a particular Godot HTTP client."""
+
+    def __init__(self, app, idle_seconds: float, clock=time.monotonic):
+        self.app = app
+        self.idle_seconds = idle_seconds
+        self.clock = clock
+        self.active = 0
+        self.last_work = clock()
+
+    async def __call__(self, scope, receive, send):
+        is_work = scope["type"] == "http" and scope.get("path") not in ("/health", "/ready")
+        if is_work:
+            self.active += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            if is_work:
+                self.active -= 1
+                self.last_work = self.clock()
+
+    def expired(self) -> bool:
+        return self.active == 0 and self.clock() - self.last_work >= self.idle_seconds
+
+
+async def run_desktop_file_service(supervisor, server) -> None:
+    import asyncio
+
+    task = asyncio.create_task(server.serve())
+    while not task.done():
+        await asyncio.wait({task}, timeout=1.0)
+        if not task.done() and server.started and supervisor.expired():
+            # Uvicorn drains accepted requests; never forcibly kill a parser
+            # that still owns a request or cache write.
+            server.should_exit = True
+            break
+    await task
+
+
 if __name__ == "__main__":
+    import sys
+
     import uvicorn
-    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+
+    if "--desktop-idle" in sys.argv[1:]:
+        import asyncio
+
+        managed = FileServiceIdleSupervisor(app, 20 * 60)
+        server = uvicorn.Server(uvicorn.Config(managed, host=HOST, port=PORT, log_level="warning"))
+        asyncio.run(run_desktop_file_service(managed, server))
+    else:
+        # Standalone/manual installations (and the combined local gateway)
+        # keep their existing lifecycle; the desktop must not stop them.
+        uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

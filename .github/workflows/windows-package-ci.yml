@@ -21,6 +21,7 @@ on:
       - 'tests/windows_v12_bridge_smoke.ps1'
       - 'tests/windows_v13_bridge_smoke.ps1'
       - 'tests/windows_bounded_process*.ps1'
+      - 'tests/windows_update_restart_native_smoke.ps1'
       - 'tests/windows_installed_voice_smoke.ps1'
       - 'tests/windows_installed_local_services_smoke.ps1'
       - 'tests/windows_installed_knowledge_pack_smoke.ps1'
@@ -29,6 +30,7 @@ on:
       - 'export_presets.cfg'
       - '.github/workflows/windows-package-ci.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'assets/**'
       - 'agent/**'
@@ -45,6 +47,7 @@ on:
       - 'tests/windows_v12_bridge_smoke.ps1'
       - 'tests/windows_v13_bridge_smoke.ps1'
       - 'tests/windows_bounded_process*.ps1'
+      - 'tests/windows_update_restart_native_smoke.ps1'
       - 'tests/windows_installed_voice_smoke.ps1'
       - 'tests/windows_installed_local_services_smoke.ps1'
       - 'tests/windows_installed_knowledge_pack_smoke.ps1'
@@ -53,6 +56,12 @@ on:
       - 'export_presets.cfg'
       - '.github/workflows/windows-package-ci.yml'
   workflow_dispatch:
+    inputs:
+      delivery:
+        description: 'Windows artifact layout (setup-only skips the portable archive)'
+        type: choice
+        options: [standard, setup-only]
+        default: standard
 
 permissions:
   contents: read
@@ -67,6 +76,8 @@ jobs:
   process-contract:
     runs-on: windows-latest
     timeout-minutes: 10
+    outputs:
+      direct_setup: ${{ steps.direct-setup.outputs.requested }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,11 +87,65 @@ jobs:
           AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: >-
           python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == os.environ['AURORA_EXPECTED_HEAD_SHA'] else 'Candidate checkout SHA mismatch')"
+      - name: Check for an explicitly requested setup-only candidate
+        id: direct-setup
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'integration/aurorafox-v15-recovery-20261218'
+        shell: pwsh
+        run: |
+          $subject = git log -1 --format=%s
+          if ($subject -ceq 'Build verified TRENVOQ Windows setup candidate') {
+            # No tag, release, upload to stable, or signing secrets are used.
+            'requested=true' >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Verify two successive component handoffs and a rollback on a disposable app
+        shell: powershell
+        run: .\tests\windows_component_apply_job_smoke.ps1
+
       - name: Run bounded process lifecycle regression
         shell: pwsh
         run: .\tests\windows_bounded_process_smoke.ps1
 
+      - name: Exercise update restart and rollback on Windows
+        shell: pwsh
+        run: .\tests\windows_update_restart_native_smoke.ps1
+
+      - name: Verify installed and staged component inventory
+        shell: pwsh
+        run: .\tests\windows_component_inventory_smoke.ps1
+
+      - name: Stage a verified component overlay on Windows
+        shell: powershell
+        run: .\tests\windows_component_stage_smoke.ps1
+
+      - name: Verify single-file replacement and rollback primitive on Windows
+        shell: pwsh
+        run: .\tests\windows_component_single_replace_primitive_smoke.ps1
+
+      - name: Verify native component scan and fail-closed proof
+        shell: powershell
+        run: .\tests\windows_component_scan_job_smoke.ps1
+
+      - name: Verify recovery of disposable Windows component transactions
+        shell: pwsh
+        run: .\tests\windows_component_single_replace_transaction_smoke.ps1
+
+      - name: Verify native component replacement library and rollback
+        shell: pwsh
+        run: .\tests\windows_component_replace_library_smoke.ps1
+
+      - name: Verify component artifact and two-update contract
+        run: |
+          python -m unittest discover -s tests -p test_windows_component_artifact.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_windows_component_baseline.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_windows_two_update_acceptance.py
+
   package-windows:
+    # While owner is iterating on this draft, run the fast process contract only.
+    # A ready PR, main push or explicit dispatch still builds the installer.
+    if: needs.process-contract.outputs.direct_setup == 'true' || github.event_name != 'pull_request' || !github.event.pull_request.draft || github.head_ref != 'integration/aurorafox-v15-recovery-20261218'
     needs: process-contract
     runs-on: windows-latest
     timeout-minutes: 180
@@ -110,6 +175,8 @@ jobs:
             '.\tests\windows_v13_bridge_smoke.ps1',
             '.\tests\windows_bounded_process.ps1',
             '.\tests\windows_bounded_process_smoke.ps1',
+            '.\tests\windows_update_restart_native_smoke.ps1',
+            '.\update\windows_updater.ps1',
             '.\tests\windows_installed_voice_smoke.ps1',
             '.\tests\windows_installed_local_services_smoke.ps1',
             '.\tests\windows_installed_knowledge_pack_smoke.ps1'
@@ -171,6 +238,39 @@ jobs:
         run: |
           & '${{ steps.godot.outputs.path }}' --headless --editor --path . --quit
           if ($LASTEXITCODE -ne 0) { throw 'Godot project import failed' }
+
+      - name: Verify native desktop layout and component planning
+        shell: pwsh
+        run: |
+          foreach ($script in @(
+            'trenvoq_native_layout_validation_smoke.gd',
+            'windows_component_plan_smoke.gd',
+            'windows_component_download_candidate_smoke.gd',
+            'windows_component_offer_smoke.gd',
+            'windows_component_manager_guard_smoke.gd',
+            'windows_component_readiness_smoke.gd',
+            'windows_component_handoff_smoke.gd',
+            'windows_component_previous_smoke.gd',
+            'windows_component_preflight_smoke.gd',
+            'windows_component_activation_contract_smoke.gd'
+          )) {
+            & '${{ steps.godot.outputs.path }}' --headless --path . --script "res://tests/$script"
+            if ($LASTEXITCODE -ne 0) { throw "Windows Godot validation failed: $script" }
+          }
+
+      - name: Enable the component updater only in this private setup candidate
+        if: needs.process-contract.outputs.direct_setup == 'true'
+        shell: pwsh
+        run: |
+          $presetPath = (Resolve-Path export_presets.cfg).Path
+          $presets = [IO.File]::ReadAllText($presetPath)
+          $marker = 'custom_features=""'
+          $index = $presets.IndexOf($marker, [StringComparison]::Ordinal)
+          if ($index -lt 0 -or $presets.Substring(0,$index) -notmatch 'platform="Windows Desktop"') {
+            throw 'Cannot isolate the Windows candidate preset.'
+          }
+          $active = $presets.Substring(0,$index) + 'custom_features="trenvoq_component_candidate"' + $presets.Substring($index + $marker.Length)
+          [IO.File]::WriteAllText($presetPath,$active,[Text.UTF8Encoding]::new($false))
 
       - name: Build Windows package
         shell: pwsh
@@ -303,26 +403,34 @@ jobs:
           if ($runExit -ne 0) { throw "Installed AuroraFox.exe exited with $runExit" }
           .\tests\windows_installed_voice_smoke.ps1 -InstallDir $installDir -ReportDir 'artifacts\windows-offline-voice'
           .\tests\windows_installed_local_services_smoke.ps1 -InstallDir $installDir -ReportDir 'artifacts\windows-offline-services'
+          if ('${{ needs.process-contract.outputs.direct_setup }}' -eq 'true') {
+            $candidateVersion = (Get-Content project\version.json -Raw | ConvertFrom-Json).numeric
+            .\tests\windows_installed_component_readiness_smoke.ps1 -InstallDir $installDir -Version $candidateVersion
+          }
           $uninstaller = Get-ChildItem $installDir -Filter 'unins*.exe' | Select-Object -First 1
           if (-not $uninstaller) { throw 'Uninstaller missing' }
           $uninstallLog = Join-Path $logDir 'current-uninstall.log'
           $uninstallExit = Invoke-AuroraBoundedProcess -FilePath $uninstaller.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$uninstallLog`"") -Phase 'current-uninstall' -TimeoutSeconds 180
           if ($uninstallExit -ne 0) { throw "Uninstaller exited with $uninstallExit" }
 
-      - name: Create portable ZIP, setup and hashes
+      - name: Create setup, optional portable ZIP and hashes
+        env:
+          AURORA_WINDOWS_ARTIFACT_VARIANT: ${{ (needs.process-contract.outputs.direct_setup == 'true' || inputs.delivery == 'setup-only') && 'setup-only' || 'standard' }}
         shell: pwsh
         run: |
           $text = Get-Content project.godot -Raw
           if ($text -notmatch 'config/version="([0-9.]+)"') { throw 'application/config/version missing' }
           $version = $Matches[1]
           New-Item -ItemType Directory -Force dist | Out-Null
-          $portable = "dist\AuroraFox-V$version-Windows-Portable.zip"
-          $setup = "dist\AuroraFox-V$version-Setup-Windows.exe"
-          & 'C:\Program Files\7-Zip\7z.exe' a -tzip $portable '.\build\windows\*'
-          if ($LASTEXITCODE -ne 0) { throw 'ZIP64 portable package creation failed' }
+          $portable = "dist\TRENVOQ-AI-V$version-Windows-Portable.zip"
+          $setup = "dist\TRENVOQ-AI-V$version-Setup-Windows.exe"
           Copy-Item build\release\AuroraFox_Setup_Windows.exe $setup -Force
           Get-FileHash $setup -Algorithm SHA256 | ForEach-Object { "SETUP  $($_.Hash.ToLower())" } | Set-Content dist\SHA256SUMS.txt
-          Get-FileHash $portable -Algorithm SHA256 | ForEach-Object { "PORTABLE  $($_.Hash.ToLower())" } | Add-Content dist\SHA256SUMS.txt
+          if ($env:AURORA_WINDOWS_ARTIFACT_VARIANT -ne 'setup-only') {
+            & 'C:\Program Files\7-Zip\7z.exe' a -tzip $portable '.\build\windows\*'
+            if ($LASTEXITCODE -ne 0) { throw 'ZIP64 portable package creation failed' }
+            Get-FileHash $portable -Algorithm SHA256 | ForEach-Object { "PORTABLE  $($_.Hash.ToLower())" } | Add-Content dist\SHA256SUMS.txt
+          }
           Get-Content dist\SHA256SUMS.txt
           Get-ChildItem dist | Select-Object Name,Length
 
@@ -335,13 +443,25 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload Windows artifacts
+      - name: Upload only the Windows installer for direct download
+        if: inputs.delivery == 'setup-only' || needs.process-contract.outputs.direct_setup == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: AuroraFox-Windows
+          name: TRENVOQ-AI-Windows-Setup-Only
           path: |
-            dist/AuroraFox-V*-Setup-Windows.exe
-            dist/AuroraFox-V*-Windows-Portable.zip
+            dist/TRENVOQ-AI-V*-Setup-Windows.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows artifacts
+        if: inputs.delivery != 'setup-only' && needs.process-contract.outputs.direct_setup != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-AI-Windows
+          path: |
+            dist/TRENVOQ-AI-V*-Setup-Windows.exe
+            dist/TRENVOQ-AI-V*-Windows-Portable.zip
             dist/SHA256SUMS.txt
             artifacts/windows-offline-voice/**
             artifacts/windows-offline-services/**

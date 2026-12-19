@@ -4,9 +4,11 @@ class FakeSelfPrimaryCore:
 	extends AuroraCoreRuntime
 	var local_calls := 0
 	var compatibility_calls := 0
+	var last_stop_check: Callable
 
-	func chat_local_only(messages: Array, temperature := 0.2) -> Dictionary:
+	func chat_local_only(messages: Array, temperature := 0.2, stop_check: Callable = Callable()) -> Dictionary:
 		local_calls += 1
+		last_stop_check = stop_check
 		return {
 			"ok": true,
 			"runtime": "aurora_core_test",
@@ -66,6 +68,22 @@ func _run() -> void:
 		return
 	if fake.local_calls != 1:
 		_fail("explicit compatibility test unexpectedly changed the normal local call count")
+		return
+
+	# A foreground stop handle remains local and scoped to this request.
+	if fake.last_stop_check.is_valid():
+		_fail("unscoped chat supplied a stop callback")
+		return
+	var stop_check := func() -> bool: return true
+	var scoped := await client.chat_cancellable([
+		{"role": "user", "content": "scoped local runtime smoke"}
+	], 0.23, stop_check)
+	if scoped.get("runtime") != "aurora_core_test" or fake.local_calls != 2 or fake.compatibility_calls != 1 or fake.last_stop_check != stop_check:
+		_fail("scoped chat did not pass the exact callback to the same local-only runtime")
+		return
+	await client.chat([{"role": "user", "content": "next unscoped request"}])
+	if fake.local_calls != 3 or fake.compatibility_calls != 1 or fake.last_stop_check.is_valid():
+		_fail("a foreground stop callback leaked into a later unscoped chat")
 		return
 
 	var info := client.runtime_info()
