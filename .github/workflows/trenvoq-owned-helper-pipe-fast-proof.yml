@@ -1,0 +1,23 @@
+name: Disposable Windows owned-helper pipe endpoint
+on:
+  push:
+    branches: [review/trenvoq-original-lease-native-proof]
+    paths: ['.github/workflows/trenvoq-owned-helper-pipe-fast-proof.yml']
+permissions:
+  contents: read
+jobs:
+  pipe:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'f6de4a9f6218e37de5bb9d53d6c9bdbe5455904a' && github.event.head_commit.message == 'Verify exact local named-pipe endpoint and custody once'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check actual named pipe client and child kernel PID, EOF and lease custody
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected source SHA' }
+          $src = (Resolve-Path 'tests/fixtures/windows_generation/review_native_pipe_fast_fixture.cs').Path
+          Add-Type -Path $src
+          [TrenvoqReviewNativePipeFixture]::Parent($src,$env:RUNNER_TEMP)
