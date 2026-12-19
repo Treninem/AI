@@ -23,13 +23,14 @@ function Write-Text([string]$Path,[string]$Text) {
     [IO.File]::WriteAllText($Path,$Text,[Text.UTF8Encoding]::new($false))
 }
 try {
-    foreach ($dir in @($wire,$profile,$project,(Join-Path $project $fixture),(Join-Path $project 'assets'),(Join-Path $project 'ui'),(Join-Path $project 'scripts'),(Join-Path $project 'update'))) {
+    foreach ($dir in @($wire,$profile,$project,(Join-Path $project $fixture),(Join-Path $project 'assets'),(Join-Path $project 'ui'),(Join-Path $project 'scripts'),(Join-Path $project 'startup'),(Join-Path $project 'update'))) {
         [void][IO.Directory]::CreateDirectory($dir)
     }
     foreach ($name in @('update_manager.gd','windows_component_plan.gd','windows_component_previous.gd','windows_component_offer.gd','windows_component_download_candidate.gd',
-        'windows_component_preflight.gd','windows_component_readiness.gd','windows_component_handoff.gd','windows_managed_latest_plan.gd','windows_managed_feed_intake.gd','windows_managed_blob_cache.gd')) {
+        'windows_component_preflight.gd','windows_component_readiness.gd','windows_component_handoff.gd','windows_managed_latest_plan.gd','windows_managed_feed_intake.gd','windows_managed_github_feed.gd','windows_managed_blob_cache.gd')) {
         Copy-Item -LiteralPath (Join-Path $repo ('update\'+$name)) -Destination (Join-Path $project ('update\'+$name))
     }
+    Copy-Item -LiteralPath (Join-Path $repo 'startup\windows_generation_startup_admission.gd') -Destination (Join-Path $project 'startup')
     foreach ($name in @('bridge.gd','loopback_range_port.gd','loopback_main.gd')) {
         Copy-Item -LiteralPath (Join-Path $repo ($fixture+'\'+$name)) -Destination (Join-Path $project ($fixture+'\'+$name))
     }

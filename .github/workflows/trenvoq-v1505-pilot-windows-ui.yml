@@ -52,6 +52,7 @@ jobs:
             'windows_managed_latest_plan_smoke' = 'WINDOWS_MANAGED_LATEST_PLAN_OK'
             'windows_managed_feed_intake_smoke' = 'WINDOWS_MANAGED_INTAKE_OK'
             'windows_managed_github_feed_smoke' = 'MANAGED_GITHUB_FEED_BUTTON_OK'
+            'windows_managed_native_absence_smoke' = 'WINDOWS_MANAGED_NATIVE_ABSENCE_SIDEBAR_OK'
             'windows_generation_location_policy_smoke' = 'TRENVOQ_WINDOWS_GENERATION_LOCATION_POLICY_OK'
           }
           foreach ($case in $cases.GetEnumerator()) {

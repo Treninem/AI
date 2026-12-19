@@ -43,6 +43,9 @@ func _check_once(proof: Dictionary, verify: Callable) -> Dictionary:
 		_intake.fail_authoritative_check(attempt)
 	return result
 
+func invalidate() -> void:
+	_intake.invalidate()
+
 func is_current(lease: String) -> bool:
 	return _intake.is_current(lease)
 

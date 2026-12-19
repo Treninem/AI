@@ -42,6 +42,7 @@ try {
     Export-Fixture $stable $false
     Export-Fixture $secondary $true
     Remove-Item Env:AURORAFOX_PROMOTION_API_URL,Env:AURORAFOX_PROMOTION_API_TOKEN,Env:AURORAFOX_INSTALLED_SMOKE_MODE -ErrorAction SilentlyContinue
+    $directPathDeniedBy = ''
     foreach ($case in @('legacy-root','root-with-v2-state','reserved-generation','relocated-secondary','direct-main-secondary')) {
         $caseRoot = Join-Path $root $case
         $install = Join-Path $caseRoot 'test-install'
@@ -84,14 +85,21 @@ try {
         if ($normal) {
             if ($process.ExitCode -ne 0 -or $held -or -not $main) { throw 'Legacy root did not enter the real Main scene' }
         } else {
-            if ($process.ExitCode -ne 78 -or -not $held -or $main) { throw "Expected held production startup: $case" }
+            # Official Windows templates refuse a CLI scene override before GDScript.
+            # Accept that exact engine refusal only for this case, not a generic error.
+            $engineDenial = $case -eq 'direct-main-secondary' -and $process.ExitCode -ne 0 -and
+                -not $main -and $output.Contains('Scene path was specified on the command line, but this Godot binary was compiled without support for path overrides.')
+            if (-not $engineDenial -and ($process.ExitCode -ne 78 -or -not $held -or $main)) { throw "Expected held production startup: $case" }
+            if ($case -eq 'direct-main-secondary') {
+                $directPathDeniedBy = if ($engineDenial) { 'export_template' } else { 'application_gate' }
+            }
             if (@(Get-ChildItem -LiteralPath $env:APPDATA,$env:LOCALAPPDATA -Recurse -Force -File).Count -ne 0) {
                 throw "Held startup created profile files: $case"
             }
         }
         if (Test-Path -LiteralPath (Join-Path $install 'ignored-receipt')) { throw 'Untrusted receipt path was honored' }
     }
-    Write-Output 'TRENVOQ_WINDOWS_INSTALLED_STARTUP_GATE_OK real_main_legacy_root=true held_variants=4 blocked_profile_writes=true v2_positive_admission=false'
+    Write-Output "TRENVOQ_WINDOWS_INSTALLED_STARTUP_GATE_OK real_main_legacy_root=true denied_variants=4 direct_path_denied_by=$directPathDeniedBy blocked_profile_writes=true v2_positive_admission=false"
 } finally {
     [IO.File]::WriteAllText($presets,$baseline)
     foreach ($key in $before.Keys) { [Environment]::SetEnvironmentVariable($key,$before[$key]) }

@@ -31,6 +31,15 @@ const PART_MAX_BYTES := 512 * 1024 * 1024
 const WINDOWS_COMPONENT_DOWNLOAD_ENABLED := false
 const WINDOWS_COMPONENT_APPLY_ENABLED := false
 const WINDOWS_COMPONENT_CANDIDATE_FEATURE := "trenvoq_component_candidate"
+## Built into a reviewed Windows export together with the registered native
+## service. No project setting, command-line argument, script singleton or
+## mutable user configuration can grant the capability.
+const MANAGED_NATIVE_FEATURE := "trenvoq_managed_native_v2"
+const MANAGED_NATIVE_CLASS := &"TrenvoqWindowsManagedNative"
+const ManagedFeed = preload("res://update/windows_managed_github_feed.gd")
+var _managed_feed: ManagedFeed
+var _managed_lease := ""
+
 const ComponentOffer = preload("res://update/windows_component_offer.gd")
 const ComponentPreflight = preload("res://update/windows_component_preflight.gd")
 const ComponentReadiness = preload("res://update/windows_component_readiness.gd")
@@ -101,6 +110,8 @@ func check_for_updates(manual := true) -> Dictionary:
 	return await _check_latest_and_clear_stale(manual)
 
 func _check_latest_and_clear_stale(manual: bool) -> Dictionary:
+	if _managed_claimed():
+		return await _check_managed_latest(manual)
 	var result := await _perform_latest_check(manual)
 	if _component_profile() and not bool(result.get("ok", false)):
 		_set_selected_update({})
@@ -207,6 +218,108 @@ func _perform_latest_check(manual: bool) -> Dictionary:
 			response["download"] = await download_update(manual)
 	return response
 
+func _managed_claimed() -> bool:
+	return _component_profile() and OS.has_feature(MANAGED_NATIVE_FEATURE)
+
+func _managed_native() -> Object:
+	if not _managed_claimed() or not WindowsStartupAdmission.allows_product_services():
+		return null
+	if not ClassDB.class_exists(MANAGED_NATIVE_CLASS) or not Engine.has_singleton(MANAGED_NATIVE_CLASS):
+		return null
+	var service := Engine.get_singleton(MANAGED_NATIVE_CLASS)
+	if not is_instance_valid(service) or service.get_class() != MANAGED_NATIVE_CLASS or service.get_script() != null:
+		return null
+	for method in [&"managed_update_ready", &"scan_managed_install"]:
+		if not ClassDB.class_has_method(MANAGED_NATIVE_CLASS, method, true):
+			return null
+	var grant: Variant = service.call(&"managed_update_ready")
+	return service if grant is bool and grant else null
+
+func _managed_inventory(service: Object) -> Dictionary:
+	# Native scanner discovers running installed EXE/version itself. It is
+	# not given a caller-selected path or JSON proof from an arbitrary file.
+	if service == null:
+		return {}
+	var proof: Variant = service.call(&"scan_managed_install")
+	if not proof is Dictionary or proof.get("version") != current_version:
+		return {}
+	return proof.duplicate(true)
+
+func _check_managed_latest(manual: bool) -> Dictionary:
+	checking = true
+	_managed_lease = ""
+	_windows_auto_apply_pending = false
+	if manual:
+		update_check_started.emit()
+	var service := _managed_native()
+	var proof := _managed_inventory(service)
+	if proof.is_empty():
+		return _managed_refusal("Проверка установленного приложения для обновления недоступна.", manual)
+	if _managed_feed == null:
+		_managed_feed = ManagedFeed.new()
+		add_child(_managed_feed)
+	var checked := await _managed_feed.check(proof, _verify_manifest_signature)
+	if service != _managed_native() or not checked.get("ok", false):
+		return _managed_refusal("Не удалось подтвердить последнее подписанное обновление Windows.", manual)
+	var lease: String = checked["lease"]
+	var plan: Dictionary = checked["plan"]
+	var version: String = plan["latest"]
+	if not _managed_feed.is_current(lease) or _compare_versions(version, current_version) <= 0:
+		return _managed_refusal("Нет нового проверенного обновления Windows.", manual)
+	_managed_lease = lease
+	var info := {"version": version, "windows_managed_identity": lease}
+	_set_selected_update(info)
+	settings["last_check_unix"] = Time.get_unix_time_from_system()
+	_next_retry_unix = 0.0
+	_save_settings()
+	checking = false
+	update_available.emit(info)
+	return {"ok": true, "available": true, "info": info}
+
+func _managed_refusal(message: String, manual: bool) -> Dictionary:
+	_managed_lease = ""
+	if _managed_feed != null:
+		_managed_feed.invalidate()
+	_set_selected_update({})
+	_next_retry_unix = Time.get_unix_time_from_system() + 300.0
+	checking = false
+	return _fail(message, manual)
+
+func _authorize_managed_sidebar() -> Dictionary:
+	# Must be called under the sidebar lock, after the click's own refresh.
+	# Intake rechecks the signature and the complete plan against a new native
+	# proof, then returns raw signed bytes; a version/lease alone is not enough.
+	if not _sidebar_update_busy or _managed_feed == null or _managed_lease.is_empty():
+		return {}
+	var service := _managed_native()
+	var proof := _managed_inventory(service)
+	if proof.is_empty() or service != _managed_native():
+		return {}
+	var authorization := _managed_feed.reauthorize_for_stage(_managed_lease, proof, _verify_manifest_signature)
+	if not authorization.get("ok", false) or authorization.get("lease") != _managed_lease:
+		return {}
+	return authorization
+
+func _install_managed_sidebar() -> Dictionary:
+	var refreshed := await _check_managed_latest(true)
+	if not refreshed.get("ok", false):
+		return refreshed
+	var authorization := _authorize_managed_sidebar()
+	if authorization.is_empty():
+		return _managed_refusal("Подписанное обновление не прошло повторную проверку.", true)
+	# Intentionally no transfer or apply call. Next reviewed native lane
+	# must consume the authorization here, independently check the whole
+	# request, pin files/cache, stage, and restrict recovery/activation.
+	return _managed_refusal("Установка через новый обновлятор пока недоступна.", true)
+
+func _valid_managed_identity(value: String) -> bool:
+	if value.length() != 64:
+		return false
+	for i in range(value.length()):
+		if not "0123456789abcdef".contains(value[i]):
+			return false
+	return true
+
 func _component_profile() -> bool:
 	return (WINDOWS_COMPONENT_DOWNLOAD_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE)) and OS.get_name() == "Windows" and not OS.has_feature("editor")
 
@@ -265,6 +378,9 @@ func _uses_windows_update_button() -> bool:
 
 
 func _update_identity(info: Dictionary) -> String:
+	if info.has("windows_managed_identity"):
+		var managed_id := str(info.get("windows_managed_identity", ""))
+		return managed_id if _managed_claimed() and _valid_managed_identity(managed_id) else ""
 	var component_key := str(info.get("windows_component_key", ""))
 	if not component_key.is_empty():
 		return component_key if _component_profile() and _valid_component_cache_key(component_key) else ""
@@ -289,6 +405,9 @@ func _set_selected_update(info: Dictionary) -> void:
 
 
 func has_sidebar_update_offer() -> bool:
+	if _managed_claimed() and (_managed_feed == null or not _managed_feed.is_current(_managed_lease)
+			or latest_info.get("windows_managed_identity") != _managed_lease):
+		return false
 	return not _update_identity(latest_info).is_empty() and _compare_versions(str(latest_info.get("version", "")), current_version) > 0
 
 
@@ -308,6 +427,11 @@ func install_sidebar_update() -> Dictionary:
 		return _fail("Проверка или загрузка обновления уже выполняется", true)
 	_sidebar_update_busy = true
 	sidebar_update_busy_changed.emit(true)
+	if _managed_claimed():
+		var managed_result := await _install_managed_sidebar()
+		_sidebar_update_busy = false
+		sidebar_update_busy_changed.emit(false)
+		return managed_result
 	if _component_profile():
 		# Refresh inside the click lock so a stale offer cannot start a transfer.
 		var refresh := await _check_latest_and_clear_stale(true)
@@ -330,6 +454,8 @@ func install_sidebar_update() -> Dictionary:
 
 
 func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
+	if _managed_claimed() or latest_info.has("windows_managed_identity"):
+		return _fail("Загрузка нового формата доступна только через кнопку обновления.", manual)
 	if downloading:
 		return {"ok": false, "error": "download already running"}
 	if not has_sidebar_update_offer():
@@ -712,6 +838,8 @@ func _safe_component(value: String) -> String:
 	return out if not out.is_empty() else "update"
 
 func apply_downloaded_update(manual := true) -> Dictionary:
+	if _managed_claimed() or latest_info.has("windows_managed_identity"):
+		return _fail("Установка нового формата требует отдельной проверки.", manual)
 	# Overlay activation is a separate cycle; never use full directory replace.
 	if _component_profile() or latest_info.has("windows_component_key"):
 		if not (WINDOWS_COMPONENT_APPLY_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE)) or not _component_profile() or not _has_matching_download():
