@@ -22,19 +22,22 @@ namespace Trenvoq.Update.Native {
         private const uint CreateSuspended = 4;
         private const uint ExtendedStartup = 0x00080000;
         private const uint CreateNoWindow = 0x08000000;
+        private const uint CreateUnicodeEnvironment = 0x00000400;
         private const int JobListAttribute = 0x0002000D;
         private const uint JobExtendedLimits = 9;
         private const uint WaitAccess = 0x00100000;
 
-        private readonly SafeFileHandle job, process;
+        private readonly SafeFileHandle job, process, primary;
+        private readonly uint primaryId;
+        private bool resumeAttempted;
         private readonly SafeFileHandle[] ownedPins;
         internal readonly uint ProcessId;
         internal readonly long CreationFileTime;
         internal readonly string CanonicalImage;
 
         private WindowsGenerationTrialContainment(SafeFileHandle ownerJob, SafeFileHandle ownedProcess,
-                uint pid, long created, string image, SafeFileHandle[] pins) {
-            job = ownerJob; process = ownedProcess; ProcessId = pid; CreationFileTime = created; CanonicalImage = image; ownedPins = pins;
+                uint pid, long created, string image, SafeFileHandle[] pins, SafeFileHandle ownedThread, uint tid) {
+            job = ownerJob; process = ownedProcess; ProcessId = pid; CreationFileTime = created; CanonicalImage = image; ownedPins = pins; primary = ownedThread; primaryId = tid;
         }
 
         // All three handles must come from the trusted in-process installer
@@ -43,7 +46,7 @@ namespace Trenvoq.Update.Native {
         // are not authorization. Re-measure file identity and parent here.
         internal static WindowsGenerationTrialContainment OpenSuspended(string applicationPath,
                 SafeFileHandle heldImage, SafeFileHandle heldGenerationParent, SafeFileHandle heldLease) {
-            return OpenSuspendedCore(applicationPath, heldImage, heldGenerationParent, heldLease, null);
+            return OpenSuspendedCore(applicationPath, heldImage, heldGenerationParent, heldLease, null, null);
         }
 
         // No routing material from outside process authority. The isolated
@@ -52,12 +55,23 @@ namespace Trenvoq.Update.Native {
                 SafeFileHandle heldImage, SafeFileHandle heldGenerationParent, SafeFileHandle heldLease,
                 WindowsGenerationInertPreflight route) {
             if (route == null) throw new ArgumentNullException("route");
-            return OpenSuspendedCore(applicationPath, heldImage, heldGenerationParent, heldLease, route);
+            return OpenSuspendedCore(applicationPath, heldImage, heldGenerationParent, heldLease, route, null);
+        }
+
+        // A primary thread is retained ONLY for the signed-stage operation
+        // using a validated scratch-only environment. This still does not grant
+        // resume; ResumeOwnedInert also consumes the exact signed capability.
+        internal static WindowsGenerationTrialContainment OpenAuthorizedInertSuspended(string applicationPath,
+                SafeFileHandle heldImage, SafeFileHandle heldGenerationParent, SafeFileHandle heldLease,
+                WindowsGenerationInertPreflight route, string isolatedEnvironment) {
+            if (route == null || String.IsNullOrEmpty(isolatedEnvironment))
+                throw new IOException("Missing private isolated trial environment");
+            return OpenSuspendedCore(applicationPath, heldImage, heldGenerationParent, heldLease, route, isolatedEnvironment);
         }
 
         private static WindowsGenerationTrialContainment OpenSuspendedCore(string applicationPath,
                 SafeFileHandle heldImage, SafeFileHandle heldGenerationParent, SafeFileHandle heldLease,
-                WindowsGenerationInertPreflight route) {
+                WindowsGenerationInertPreflight route, string isolatedEnvironment) {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT)
                 throw new PlatformNotSupportedException("Windows Job List launch containment is required");
             if (String.IsNullOrEmpty(applicationPath) || applicationPath.IndexOf('"') >= 0 ||
@@ -87,7 +101,7 @@ namespace Trenvoq.Update.Native {
                     throw new IOException("Image, generation directory and lease do not share the canonical install root");
                 using (var named = Reopen(applicationPath)) Match(owned[0], pin, canonical, named);
 
-                var trial = CreateOwned(applicationPath, owned, pin, canonical, route);
+                var trial = CreateOwned(applicationPath, owned, pin, canonical, route, isolatedEnvironment);
                 handedOff = true;
                 try { if (route != null) route.Bind(trial); }
                 catch { trial.Dispose(); throw; }
@@ -96,9 +110,11 @@ namespace Trenvoq.Update.Native {
         }
 
         private static WindowsGenerationTrialContainment CreateOwned(string path, SafeFileHandle[] pins, FileInfo identity,
-                string canonical, WindowsGenerationInertPreflight route) {
+                string canonical, WindowsGenerationInertPreflight route, string isolatedEnvironment) {
             var ownerJob = CreateJobObjectW(IntPtr.Zero, null); // anonymous, non-inheritable
             SafeFileHandle worker = null;
+            SafeFileHandle thread = null;
+            var environment = IntPtr.Zero;
             bool handedOff = false;
             try {
                 if (ownerJob.IsInvalid) ThrowLast();
@@ -117,11 +133,14 @@ namespace Trenvoq.Update.Native {
                     startup.Attributes = attributes.List;
                     ProcessInfo started;
                     var command = route == null ? null : route.CommandFor(path);
+                    if (isolatedEnvironment != null) environment = Marshal.StringToHGlobalUni(isolatedEnvironment);
+                    var flags = CreateSuspended | ExtendedStartup | CreateNoWindow;
+                    if (environment != IntPtr.Zero) flags |= CreateUnicodeEnvironment;
                     if (!CreateProcessW(path, command, IntPtr.Zero, IntPtr.Zero, false,
-                            CreateSuspended | ExtendedStartup | CreateNoWindow, IntPtr.Zero, Path.GetDirectoryName(path),
-                            ref startup, out started))
+                            flags, environment, Path.GetDirectoryName(path), ref startup, out started))
                         ThrowLast();
-                    using (var thread = new SafeFileHandle(started.Thread, true)) {
+                    thread = new SafeFileHandle(started.Thread, true);
+                    {
                         worker = new SafeFileHandle(started.Process, true);
                         bool inside;
                         if (!IsProcessInJob(worker, ownerJob, out inside)) ThrowLast();
@@ -136,13 +155,16 @@ namespace Trenvoq.Update.Native {
                         if (!GetProcessTimes(worker, out created, out exited, out kernel, out user)) ThrowLast();
                         if (created <= 0 || WaitForSingleObject(worker, 0) != WaitTimeout)
                             throw new IOException("Native generation trial no longer live");
-                        var owned = new WindowsGenerationTrialContainment(ownerJob, worker, started.Pid, created, canonical, pins);
+                        var owned = new WindowsGenerationTrialContainment(ownerJob, worker, started.Pid, created, canonical, pins,
+                            isolatedEnvironment == null ? null : thread, started.Tid);
+                        if (isolatedEnvironment != null) thread = null;
                         handedOff = true;
-                        // No ResumeThread import/function or returned thread handle.
                         return owned;
                     }
                 }
             } finally {
+                if (environment != IntPtr.Zero) Marshal.FreeHGlobal(environment);
+                if (thread != null) thread.Dispose();
                 if (!handedOff) {
                     ownerJob.Dispose();
                     if (worker != null) {
@@ -156,6 +178,26 @@ namespace Trenvoq.Update.Native {
                     }
                 }
             }
+        }
+
+        internal void ResumeOwnedInert(WindowsGenerationStagedAdmission authority, WindowsGenerationInertPreflight route) {
+            if (authority == null || route == null || primary == null || primary.IsClosed || resumeAttempted ||
+                    GetThreadId(primary) != primaryId || GetProcessIdOfThread(primary) != ProcessId)
+                throw new IOException("No matching isolated primary thread for signed inert resume");
+            authority.ConsumeResumePermit(this, route);
+            resumeAttempted = true;
+            ReverifyInertObservation(ProcessId, CreationFileTime, authority.TargetVersion);
+            if (ResumeThread(primary) != 1)
+                throw new IOException("Expected exactly one suspend count on signed trial primary thread");
+            primary.Dispose();
+        }
+
+        internal uint WaitForInertExit(uint milliseconds) {
+            if (!resumeAttempted || !WaitForExit(process, milliseconds))
+                throw new TimeoutException("Signed inert child did not finish in time");
+            uint code;
+            if (!GetExitCodeProcess(process, out code)) ThrowLast();
+            return code;
         }
 
         internal void ReverifyInertObservation(uint pid, long created, Version releaseVersion) {
@@ -209,7 +251,7 @@ namespace Trenvoq.Update.Native {
             try {
                 job.Dispose();
                 if (!WaitForExit(process, 5000)) throw new IOException("Owned trial did not stop after job closure");
-            } finally { process.Dispose(); DisposePins(ownedPins); }
+            } finally { if (primary != null) primary.Dispose(); process.Dispose(); DisposePins(ownedPins); }
         }
 
         private static void DisposePins(SafeFileHandle[] pins) {
@@ -345,6 +387,14 @@ namespace Trenvoq.Update.Native {
             bool inherit, uint flags, IntPtr environment, string working, ref StartupInfoEx startup, out ProcessInfo started);
         [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]
         private static extern bool IsProcessInJob(SafeFileHandle process, SafeFileHandle job, out bool result);
+        [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]
+        private static extern uint GetThreadId(SafeFileHandle thread);
+        [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]
+        private static extern uint GetProcessIdOfThread(SafeFileHandle thread);
+        [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]
+        private static extern uint ResumeThread(SafeFileHandle thread);
+        [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]
+        private static extern bool GetExitCodeProcess(SafeFileHandle process, out uint exitCode);
         [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]
         private static extern uint GetProcessId(SafeFileHandle process);
         [DllImport("kernel32.dll", ExactSpelling=true, SetLastError=true)]

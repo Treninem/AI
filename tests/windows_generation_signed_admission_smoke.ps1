@@ -1,11 +1,46 @@
 # Test only. The production anchor is immutable. A positive signed fixture uses
 # a separately compiled scratch assembly and entropy-generated ephemeral key.
-param([switch] $Native)
+param([switch] $Native,[switch] $ActualInert,[string] $GodotConsole)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Native -and ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
     -not $env:RUNNER_TEMP -or $env:GITHUB_ACTIONS -cne 'true')) {
     throw 'Native signed admission test requires a disposable Windows CI runner.'
+}
+if ($ActualInert -and (-not $Native -or -not $GodotConsole)) {
+    throw 'The real product Boot check requires -Native -ActualInert -GodotConsole <path>.'
+}
+function Export-ActualInert([string] $Engine,[string] $Destination) {
+    $project = Join-Path (Get-Location) 'project.godot'
+    $presets = Join-Path (Get-Location) 'export_presets.cfg'
+    $originalProject = [IO.File]::ReadAllText($project)
+    $originalPresets = [IO.File]::ReadAllText($presets)
+    if ($originalProject -notmatch '(?m)^run/main_scene\.windows="res://startup/windows_generation_boot\.tscn"\r?$' -or
+        $originalProject -notmatch '(?m)^config/name="AuroraFox"\r?$') { throw 'Expected actual product project, not the debug overlay' }
+    $versionRx = [regex]::new('(?m)^config/version="1\.5\.0\.5"(?=\r?$)')
+    $changedProject = $versionRx.Replace($originalProject,'config/version="1.5.0.9"',1)
+    if ($originalProject -ceq $changedProject) { throw 'Production fixture bridge version changed' }
+    $first = [regex]::Match($originalPresets,'(?s)\A\[preset\.0\].*?(?=\[preset\.1\])')
+    if (-not $first.Success -or -not $first.Value.Contains('name="Windows Desktop"')) { throw 'No exact Windows fixture export preset' }
+    $features = [regex]::new('(?m)^custom_features=""(?=\r?$)')
+    $changed = $features.Replace($first.Value,'custom_features="trenvoq_generation_secondary"',1)
+    if ($changed -ceq $first.Value) { throw 'Missing old fixture custom_features line' }
+    $versionLines = [regex]::new('(?m)^application/(file_version|product_version|modify_resources)=.*(?:\r?\n|\z)')
+    $changed = $versionLines.Replace($changed,'').TrimEnd()
+    $changed += [Environment]::NewLine + 'application/file_version="1.5.0.9"' + [Environment]::NewLine +
+        'application/product_version="1.5.0.9"' + [Environment]::NewLine + 'application/modify_resources=true' +
+        [Environment]::NewLine + [Environment]::NewLine
+    try {
+        [IO.File]::WriteAllText($project,$changedProject)
+        [IO.File]::WriteAllText($presets,($changed + $originalPresets.Substring($first.Length)))
+        & $Engine --headless --path . --export-debug 'Windows Desktop' $Destination
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Destination)) {
+            throw 'Temporary actual Windows secondary export failed.'
+        }
+    } finally {
+        [IO.File]::WriteAllText($project,$originalProject)
+        [IO.File]::WriteAllText($presets,$originalPresets)
+    }
 }
 $root = if ($Native) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $dir = Join-Path $root ('tqsign-' + [Guid]::NewGuid().ToString('N'))
@@ -75,6 +110,14 @@ namespace Trenvoq.Update.Native {
         $install = Join-Path $dir 'staging-fixture'
         [void][IO.Directory]::CreateDirectory($install)
         [TrenvoqSignedAdmissionFixture]::CheckNtfs($install,$images['1.5.0.5'],$images['1.5.0.9'],$key)
+        [TrenvoqSignedAdmissionFixture]::CheckInertRun((Join-Path $dir 'silent-fixture'),$images['1.5.0.5'],$images['1.5.0.9'],$key,$false)
+        Write-Output 'TRENVOQ_WINDOWS_SIGNED_INERT_SILENT_DENIED signed=true actual_child=true pointer_unchanged=true'
+        if ($ActualInert) {
+            $product = Join-Path $dir 'production-secondary.exe'
+            Export-ActualInert ((Resolve-Path $GodotConsole).Path) $product
+            [TrenvoqSignedAdmissionFixture]::CheckInertRun((Join-Path $dir 'actual-fixture'),$images['1.5.0.5'],$product,$key,$true)
+            Write-Output 'TRENVOQ_WINDOWS_SIGNED_OWNED_INERT_RUN_OK actual_boot=true native_pid=true signed_fixture=true natural_hold=true replay_denied=true pointer_unchanged=true'
+        }
     }
     Write-Output ("TRENVOQ_WINDOWS_SIGNED_ADMISSION_SMOKE_OK platform_rsa=true production_foreign_key_denied=true fixture_key_isolated=true native=" + ([bool]$Native).ToString().ToLowerInvariant())
 } finally {

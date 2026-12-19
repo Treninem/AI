@@ -7,6 +7,8 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not $env:RU
 $source = @(
     (Join-Path $PSScriptRoot '../update/native/windows_generation_trial_containment.cs'),
     (Join-Path $PSScriptRoot '../update/native/windows_generation_inert_preflight.cs'),
+    (Join-Path $PSScriptRoot '../update/native/windows_generation_staged_admission.cs'),
+    (Join-Path $PSScriptRoot '../update/native/windows_generation_signed_inventory.cs'),
     (Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'),
     (Join-Path $PSScriptRoot 'fixtures/generation_production_trial_entry_fixture.cs')
 )

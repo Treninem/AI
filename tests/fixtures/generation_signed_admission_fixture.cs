@@ -126,4 +126,56 @@ public static class TrenvoqSignedAdmissionFixture {
             }
         }
     }
+    public static void CheckInertRun(string root,string first,string next,RSA fixtureKey,bool expectActualBoot) {
+        var stage = Path.Combine(root,".tq-generations",Slot);
+        Directory.CreateDirectory(Path.Combine(stage,"api"));
+        Directory.CreateDirectory(Path.Combine(stage,"computer"));
+        var scoped = stage + "-inert-profile";
+        var unrelated = stage + "-unrelated";
+        Directory.CreateDirectory(scoped);
+        Directory.CreateDirectory(unrelated);
+        var installed = Path.Combine(root,Paths[0]); var planned = Path.Combine(stage,Paths[0]);
+        File.Copy(first,installed); File.Copy(next,planned);
+        var protectedName = Path.Combine(root,"active");
+        File.WriteAllText(protectedName,"old-fixture-pointer");
+        var oldBytes = File.ReadAllBytes(installed);
+        var candidate = new [] {File.ReadAllBytes(planned),new byte[] {11,12},new byte[] {13,14}};
+        File.WriteAllBytes(Path.Combine(stage,Paths[1]),candidate[1]);
+        File.WriteAllBytes(Path.Combine(stage,Paths[2]),candidate[2]);
+        var old = Bridge(oldBytes); var oldSignature = Sign(fixtureKey,old);
+        var latest = Latest(candidate); var latestSignature = Sign(fixtureKey,latest);
+
+        using (var anchored = Identity.Open(root,true,false))
+        using (var live = Identity.Open(installed,false,true))
+        using (var scratch = Identity.Open(scoped,true,false))
+        using (var foreignProfile = Identity.Open(unrelated,true,false))
+        using (var lease = new FileStream(Path.Combine(root,"owner.lease"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
+        using (var authorized = WindowsGenerationStagedAdmission.OpenFirstFromBridge(anchored.Handle,live.Handle,
+                lease.SafeFileHandle,Slot,old,oldSignature,latest,latestSignature,Checked)) {
+            Reject(delegate { authorized.RunOwnedInert(foreignProfile.Handle,2000); },
+                "Trial scratch is not the selected private generation sibling");
+            if (expectActualBoot) {
+                var ready = authorized.RunOwnedInert(scratch.Handle,18000);
+                if (ready.ProcessId == 0 || ready.CreationFileTime <= 0 ||
+                        ready.ManifestSha256 != Sha(latest) || ready.ReleaseVersion != Checked ||
+                        !ready.CanonicalImage.EndsWith(@"generation-0000000000000009\AuroraFox.exe",StringComparison.Ordinal))
+                    throw new IOException("Actual signed inert completion did not retain the expected identity");
+            } else {
+                try {
+                    authorized.RunOwnedInert(scratch.Handle,2200);
+                    throw new IOException("Benign silent signed process gained readiness");
+                } catch (TimeoutException) {
+                    // Same production path did resume, but no actual peer proof,
+                    // so only exact-child cleanup is allowed.
+                }
+            }
+            Reject(delegate { authorized.RunOwnedInert(scratch.Handle,2000); },
+                "No unused signed inert run or bounded deadline");
+            if (File.ReadAllText(protectedName) != "old-fixture-pointer")
+                throw new IOException("Inert completion modified the fixture pointer");
+            if (Directory.GetFiles(scoped,"*",SearchOption.AllDirectories).Length != 0)
+                throw new IOException("Inert run created files in isolated profile");
+        }
+    }
+
 }

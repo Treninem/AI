@@ -23,6 +23,8 @@ namespace Trenvoq.Update.Native {
         private readonly FileIdentity[] heldIdentities;
         private bool disposed, allocated;
         private WindowsGenerationTrialContainment ownedTrial;
+        private WindowsGenerationInertPreflight armedRoute;
+        private bool resumeArmed;
 
         internal Version TargetVersion { get { return target.Version; } }
         internal string SignedManifestSha256 { get { return target.ManifestSha256; } }
@@ -93,29 +95,137 @@ namespace Trenvoq.Update.Native {
             } finally { if (all != null) Close(all); }
         }
 
-        // The capability is used once. Suspending inside the dedicated Job
-        // comes next; no API in this type can resume or mutate the pointer.
+        internal sealed class InertCompletion {
+            internal readonly uint ProcessId;
+            internal readonly long CreationFileTime;
+            internal readonly string CanonicalImage, ManifestSha256;
+            internal readonly Version ReleaseVersion;
+            internal InertCompletion(WindowsGenerationInertPreflight.InertReadiness ready,string manifest) {
+                ProcessId = ready.ProcessId; CreationFileTime = ready.CreationFileTime; CanonicalImage = ready.CanonicalImage;
+                ManifestSha256 = manifest; ReleaseVersion = ready.ReleaseVersion;
+            }
+        }
+
+        // Compatibility with the production containment smoke. A merely
+        // prepared process receives no private resume permit.
         internal WindowsGenerationTrialContainment PrepareInertTrial(WindowsGenerationInertPreflight route) {
+            lock (sync) { return Prepare(route,null); }
+        }
+
+        // Runs only this signed, hash-pinned stage's inert process. The caller
+        // supplies a protected empty scratch directory handle, NOT a profile
+        // path or inherited environment. Neither the global pointer nor Main
+        // can be advanced by the result of this operation.
+        internal InertCompletion RunOwnedInert(SafeFileHandle nativeEmptyScratch,int timeoutMs) {
             lock (sync) {
-                if (disposed || allocated || route == null)
-                    throw new IOException("No unused staged generation capability");
-                allocated = true;
-                VerifyEntrySet(generation);
-                for (int i = 0; i < heldFiles.Length; ++i) {
-                    var row = target.At(i);
-                    using (var named = Open(PathFor(generation,row.Path),false)) {
-                        var current = Inspect(named,false);
-                        if (!heldIdentities[i].Same(current) || !heldIdentities[i].Same(Inspect(heldFiles[i],false)))
-                            throw new IOException("Pinned staged bytes changed before inert trial");
-                        RequireContent(heldFiles[i],heldIdentities[i],row);
+                if (disposed || allocated || timeoutMs < 1000 || timeoutMs > 20000)
+                    throw new IOException("No unused signed inert run or bounded deadline");
+                var ownedScratch = new List<SafeFileHandle>();
+                try {
+                    var scratch = Retain(ownedScratch,nativeEmptyScratch);
+                    var canonicalScratch = Inspect(scratch,true).Path;
+                    if (canonicalScratch != generation + "-inert-profile")
+                        throw new IOException("Trial scratch is not the selected private generation sibling");
+                    using (var entries = Directory.EnumerateFileSystemEntries(canonicalScratch).GetEnumerator()) {
+                        if (entries.MoveNext()) throw new IOException("Trial scratch is not empty");
                     }
+                    var isolatedEnv = ProfileEnvironment(DosPath(scratch));
+                    using (var route = new WindowsGenerationInertPreflight()) {
+                        var elapsed = Stopwatch.StartNew();
+                        var trial = Prepare(route,isolatedEnv);
+                        armedRoute = route;
+                        resumeArmed = true;
+                        try {
+                            trial.ResumeOwnedInert(this,route);
+                            var ready = route.Observe(target.Version,Math.Min(12000,Remaining(elapsed,timeoutMs)));
+                            // Actual inert readiness must be followed by the
+                            // production Boot HOLD exit, never app execution.
+                            if (!Object.ReferenceEquals(ready.ExactTrial,trial) ||
+                                    trial.WaitForInertExit((uint)Remaining(elapsed,timeoutMs)) != 78)
+                                throw new IOException("Signed inert process did not finish in HOLD");
+                            int bounded = 0;
+                            RequireNoProfileFiles(canonicalScratch,0,ref bounded);
+                            return new InertCompletion(ready,target.ManifestSha256);
+                        } finally {
+                            resumeArmed = false;
+                            armedRoute = null;
+                        }
+                    } // Close exact owned job/process on success and all denials.
+                } finally { Close(ownedScratch); }
+            }
+        }
+
+        internal void ConsumeResumePermit(WindowsGenerationTrialContainment exact, WindowsGenerationInertPreflight route) {
+            lock (sync) {
+                if (disposed || !allocated || !resumeArmed || route == null ||
+                        !Object.ReferenceEquals(exact,ownedTrial) || !Object.ReferenceEquals(route,armedRoute))
+                    throw new IOException("Signed inert resume has no live one-shot authority");
+                resumeArmed = false;
+            }
+        }
+
+        private WindowsGenerationTrialContainment Prepare(WindowsGenerationInertPreflight route,string isolatedEnvironment) {
+            if (disposed || allocated || route == null)
+                throw new IOException("No unused staged generation capability");
+            allocated = true;
+            VerifyEntrySet(generation);
+            for (int i = 0; i < heldFiles.Length; ++i) {
+                var row = target.At(i);
+                using (var named = Open(PathFor(generation,row.Path),false)) {
+                    var current = Inspect(named,false);
+                    if (!heldIdentities[i].Same(current) || !heldIdentities[i].Same(Inspect(heldFiles[i],false)))
+                        throw new IOException("Pinned staged bytes changed before inert trial");
+                    RequireContent(heldFiles[i],heldIdentities[i],row);
                 }
-                VerifyEntrySet(generation);
-                var app = DosPath(heldFiles[0]);
-                RequirePeVersion(app,target.Version);
-                ownedTrial = WindowsGenerationTrialContainment.OpenInertPreflightSuspended(app,
-                    heldFiles[0],heldDirectory,heldLease,route);
-                return ownedTrial;
+            }
+            VerifyEntrySet(generation);
+            var app = DosPath(heldFiles[0]);
+            RequirePeVersion(app,target.Version);
+            ownedTrial = isolatedEnvironment == null
+                ? WindowsGenerationTrialContainment.OpenInertPreflightSuspended(app,heldFiles[0],heldDirectory,heldLease,route)
+                : WindowsGenerationTrialContainment.OpenAuthorizedInertSuspended(app,heldFiles[0],heldDirectory,
+                    heldLease,route,isolatedEnvironment);
+            return ownedTrial;
+        }
+
+        private static int Remaining(Stopwatch timer,int timeout) {
+            var left = timeout - timer.ElapsedMilliseconds;
+            if (left < 100) throw new TimeoutException("Signed inert run deadline exceeded");
+            return (int)left;
+        }
+
+        private static string ProfileEnvironment(string scratch) {
+            // Derive Windows paths from native OS storage, not inherited env.
+            string system32 = Environment.SystemDirectory;
+            string windows = Path.GetDirectoryName(system32);
+            if (String.IsNullOrEmpty(windows) || scratch.IndexOf('\0') >= 0)
+                throw new IOException("Unusable isolated Windows environment");
+            const string DosPrefix = @"\\?\";
+            if (!scratch.StartsWith(DosPrefix,StringComparison.Ordinal))
+                throw new IOException("Missing DOS scratch path");
+            scratch = scratch.Substring(DosPrefix.Length);
+            if (scratch.Length >= 220) throw new IOException("Isolated profile scratch path is too long");
+            var list = new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase) {
+                {"APPDATA",scratch}, {"HOME",scratch}, {"LOCALAPPDATA",scratch},
+                {"PATH",system32}, {"SystemRoot",windows}, {"TEMP",scratch}, {"TMP",scratch},
+                {"USERPROFILE",scratch}, {"WINDIR",windows}
+            };
+            var block = new StringBuilder();
+            foreach (var pair in list) block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
+            return block.Append('\0').ToString();
+        }
+
+        private static void RequireNoProfileFiles(string path,int depth,ref int visited) {
+            if (depth > 6) throw new IOException("Inert scratch depth exceeded");
+            foreach (var entry in Directory.EnumerateFileSystemEntries(path)) {
+                if (++visited > 64) throw new IOException("Inert scratch entry limit exceeded");
+                var attrs = File.GetAttributes(entry);
+                if ((attrs & FileAttributes.ReparsePoint) != 0 || (attrs & FileAttributes.Directory) == 0)
+                    throw new IOException("Inert trial wrote profile data or created a reparse entry");
+                using (var child = Open(entry,true)) {
+                    if (Inspect(child,true).Path != entry) throw new IOException("Inert scratch path was re-routed");
+                    RequireNoProfileFiles(entry,depth+1,ref visited);
+                }
             }
         }
 
