@@ -49,17 +49,42 @@ func _measure_user_frame_gap(content: VBoxContainer, scroll: ScrollContainer, ra
 	_expect(gap >= 1.0, "Purple user frame/glow overlaps the rail at %s (gap=%s)." % [context, gap])
 	return gap
 
+func _resize_exact(dimensions: Vector2i) -> bool:
+	root.size = dimensions
+	var deadline := Time.get_ticks_msec() + 2000
+	while Time.get_ticks_msec() < deadline:
+		if root.size == dimensions and Vector2i(root.get_visible_rect().size) == dimensions:
+			await _frames()
+			if root.size == dimensions and Vector2i(root.get_visible_rect().size) == dimensions:
+				return true
+		await process_frame
+	_expect(false, "Resize did not settle: requested=%s window=%s viewport=%s." % [dimensions, root.size, root.get_visible_rect()])
+	return false
+
 func _run() -> void:
 	root.get_node("AuroraUpdate").set_auto_check(false)
 	ProjectSettings.set_setting("aurorafox/testing/desktop_preview", true)
 	root.content_scale_size = Vector2i.ZERO
-	root.size = Vector2i(1465, 800)
 	var main := (load("res://main.tscn") as PackedScene).instantiate() as Control
 	root.add_child(main)
 	await _frames()
 	if not OS.get_name() == "Windows":
 		_expect(Chrome.install(main), "Custom Windows caption and resize grips must install.")
 	await _frames()
+	# Size the already borderless client. A native bordered startup window can
+	# be clamped differently from the same size requested after chrome install.
+	var wide := Vector2i(1465, 800)
+	if DisplayServer.get_name() != "headless":
+		var work_area := DisplayServer.screen_get_usable_rect(root.current_screen)
+		if work_area.size.x < 861 or work_area.size.y < 540:
+			push_error("Desktop too small for the 859/860/861 breakpoint checks: %s." % work_area)
+			quit(1)
+			return
+		wide = wide.min(work_area.size)
+		root.position = work_area.position
+	if not await _resize_exact(wide):
+		quit(1)
+		return
 	var chats := main.get("chats") as ChatStore
 	chats.create_chat("Scrollbar smoke")
 	chats.add_message("user", "Короткое сообщение")
@@ -78,18 +103,22 @@ func _run() -> void:
 	var original_width := content.size.x
 	var field := main.find_child("TrenvoqComposerField", true, false) as Control
 	var composer_before := field.get_global_rect()
+	var sidebar := main.find_child("Sidebar", true, false) as Control
+	var sidebar_initial := sidebar.visible
+	print("TRENVOQ_RAIL_COMPOSER_BASELINE window=", root.size, " viewport=", root.get_visible_rect().size, " sidebar=", sidebar_initial, " composer=", composer_before)
 	for i in 45:
 		chats.add_message("assistant", "%s: %s" % [i, "строка ответа\n".repeat(4)])
 	chats.add_message("user", "ДлинноеНеразрывноеСообщение".repeat(12))
 	main.call("_render_active_chat")
 	await _frames(12)
-	_expect(is_equal_approx(content.size.x, original_width) and is_equal_approx(content.get_global_rect().position.x, original_x) and field.get_global_rect().is_equal_approx(composer_before), "Introducing overflow must not move the conversation or composer.")
+	_expect(is_equal_approx(content.size.x, original_width) and is_equal_approx(content.get_global_rect().position.x, original_x) and field.get_global_rect().is_equal_approx(composer_before),
+		"Introducing overflow must not move the conversation or composer: expected=%s actual=%s window=%s." % [composer_before, field.get_global_rect(), root.size])
 	var min_user_gap := INF
-	var sidebar := main.find_child("Sidebar", true, false) as Control
 	var toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
-	for dimensions in [Vector2i(1465, 800), Vector2i(861, 540), Vector2i(860, 540), Vector2i(859, 540), Vector2i(420, 340), Vector2i(1465, 800)]:
-		root.size = dimensions
-		await _frames()
+	for dimensions in [wide, Vector2i(861, 540), Vector2i(860, 540), Vector2i(859, 540), Vector2i(420, 340), wide]:
+		if not await _resize_exact(dimensions):
+			quit(1)
+			return
 		scroll.scroll_vertical = int(rail.max_value)
 		await _frames()
 		var width: int = dimensions.x
@@ -147,9 +176,14 @@ func _run() -> void:
 	main.call("_render_active_chat")
 	await _frames(12)
 	_expect(not rail.is_visible_in_tree(), "Switching back to a short chat must hide the rail.")
-	_expect(field.get_global_rect().is_equal_approx(composer_before), "Composer geometry must survive overflow and width changes.")
+	var composer_after := field.get_global_rect()
+	print("TRENVOQ_RAIL_COMPOSER_RESTORED window=", root.size, " viewport=", root.get_visible_rect().size, " sidebar=", sidebar.visible, " composer=", composer_after)
+	_expect(sidebar.visible == sidebar_initial and is_equal_approx(content.size.x, original_width) and is_equal_approx(content.get_global_rect().position.x, original_x),
+		"Conversation and sidebar must restore their initial geometry at the same width.")
+	_expect(composer_after.is_equal_approx(composer_before),
+		"Composer geometry must survive overflow and width changes: expected=%s actual=%s window=%s." % [composer_before, composer_after, root.size])
 	if not _failed:
-		print("TRENVOQ_CHAT_EDGE_SCROLLBAR_OK widths=1465,861,860,859,420 min_window=420x340 inset=2 min_user_frame_glow_gap=%s overflow=true wheel=true drag=true" % min_user_gap)
+		print("TRENVOQ_CHAT_EDGE_SCROLLBAR_OK widths=%s,861,860,859,420 min_window=420x340 inset=2 min_user_frame_glow_gap=%s overflow=true wheel=true drag=true" % [wide.x, min_user_gap])
 	main.queue_free()
 	await _frames()
 	quit(1 if _failed else 0)

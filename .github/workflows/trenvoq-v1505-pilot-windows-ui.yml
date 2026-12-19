@@ -41,6 +41,9 @@ jobs:
         run: |
           & $env:TRENVOQ_PILOT_GODOT --headless --editor --path . --quit
           if ($LASTEXITCODE -ne 0) { throw 'Godot project import failed' }
+      - name: Verify the opt-in desktop shortcut helper on fixtures
+        shell: pwsh
+        run: .\tests\windows_desktop_shortcut_repair_smoke.ps1
       - name: Validate native Windows layout with a real window
         shell: pwsh
         run: |

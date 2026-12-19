@@ -7,7 +7,7 @@ on:
 
 permissions:
   actions: read
-  contents: write
+  contents: read
 
 jobs:
   validate-legacy-repairs:
@@ -72,7 +72,16 @@ jobs:
           .\tests\windows_v13_bridge_smoke.ps1 -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' -CandidateVersion $current -CurrentInstaller $setup[0].FullName
 
   normalize-and-publish-repairs:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    # A branch merge must never publish maintenance assets. An authorized
+    # maintainer can explicitly dispatch Windows Package CI on main and opt in.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      vars.TRENVOQ_PUBLISH_LEGACY_REPAIRS == 'true'
+    permissions:
+      actions: read
+      contents: write
     needs: validate-legacy-repairs
     runs-on: ubuntu-latest
     steps:

@@ -758,6 +758,50 @@ func _build_general_page(page: VBoxContainer) -> void:
 	refresh.pressed.connect(_refresh_local_status)
 	local.add_child(refresh)
 
+	if OS.get_name() == "Windows" and not OS.has_feature("editor"):
+		var shortcut := _add_card(page, "Ярлык на рабочем столе", "Создаёт новый ярлык TRENVOQ AI для этой установки. Старый ярлык не меняется.")
+		var repair := Button.new()
+		repair.name = "SettingsRepairDesktopShortcut"
+		repair.text = "Исправить старый ярлык"
+		var result := Label.new()
+		result.name = "SettingsDesktopShortcutResult"
+		result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		repair.pressed.connect(func(): _repair_desktop_shortcut(repair, result))
+		shortcut.add_child(repair)
+		shortcut.add_child(result)
+
+func _repair_desktop_shortcut(button: Button, result: Label) -> void:
+	if OS.get_name() != "Windows" or OS.has_feature("editor"):
+		return
+	var source := FileAccess.get_file_as_string("res://update/windows_desktop_shortcut_repair.ps1")
+	var system_root := OS.get_environment("SystemRoot")
+	var powershell := system_root.path_join("System32/WindowsPowerShell/v1.0/powershell.exe")
+	if source.is_empty() or system_root.is_empty() or not FileAccess.file_exists(powershell):
+		result.text = "Не удалось открыть средство настройки ярлыка."
+		return
+	var exe := "'" + OS.get_executable_path().replace("'", "''") + "'"
+	var expression := "& {\n" + source + "\n} " + exe
+	var encoded := Marshalls.raw_to_base64(expression.to_utf16_buffer())
+	button.disabled = true
+	result.text = "Проверяю ярлык…"
+	var pid := OS.create_process(powershell, PackedStringArray(["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]))
+	if pid != -1:
+		var deadline := Time.get_ticks_msec() + 15000
+		while OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
+			await get_tree().create_timer(0.15).timeout
+			if not is_instance_valid(button) or not is_instance_valid(result):
+				return
+		if OS.is_process_running(pid):
+			result.text = "Windows ещё обрабатывает запрос. Прежде чем повторить, проверь ярлык на рабочем столе."
+			return
+	var code := OS.get_process_exit_code(pid) if pid != -1 else -1
+	button.disabled = false
+	match code:
+		0: result.text = "Ярлык TRENVOQ AI создан. Старый не менялся. После проверки нового можешь убрать старый вручную."
+		10: result.text = "На рабочем столе нет подходящего старого ярлыка. Ничего не изменилось."
+		11: result.text = "На рабочем столе уже есть объект TRENVOQ AI. Он не был изменён."
+		_: result.text = "Не удалось создать ярлык. Старый ярлык не менялся."
+
 func _build_voice_page(page: VBoxContainer) -> void:
 	var voice := _voice_manager()
 	var voice_supported := voice != null and OS.get_name() in ["Windows", "Android"]
