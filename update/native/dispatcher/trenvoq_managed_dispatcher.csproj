@@ -15,6 +15,7 @@
     <Compile Include="../windows_generation_signed_inventory.cs" Link="windows_generation_signed_inventory.cs" />
   </ItemGroup>
   <PropertyGroup Condition="'$(TrenvoqDisposableReview)' == 'true'">
+    <TargetFramework>net10.0-windows</TargetFramework>
     <DefineConstants>$(DefineConstants);TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN</DefineConstants>
     <AssemblyName>TrenvoqManagedDispatcherReviewOnly</AssemblyName>
   </PropertyGroup>

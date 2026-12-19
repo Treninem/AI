@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   managed:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'c66a90e98cc878d6e6fcf817c9c225613f80f15e' && github.event.head_commit.message == 'Compile exact owned review helper without Godot once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '0df78c697be2950d77344115096664da40267298' && github.event.head_commit.message == 'Compile Windows-only owned review helper with typed PInvoke once'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:

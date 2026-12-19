@@ -121,7 +121,7 @@ namespace Trenvoq.Update.Native {
                 var limits = new ExtendedLimitInformation();
                 limits.Basic.LimitFlags = KillOnLastClose | ActiveProcessLimit;
                 limits.Basic.ActiveProcessLimit = 1; // no descendant inside this trial job
-                if (!SetInformationJobObject(ownerJob, JobExtendedLimits, ref limits, (uint)Marshal.SizeOf(typeof(ExtendedLimitInformation))))
+                if (!SetInformationJobObject(ownerJob, JobExtendedLimits, ref limits, (uint)Marshal.SizeOf<ExtendedLimitInformation>()))
                     ThrowLast();
 
                 // Associate the job inside CreateProcessW, never via a later
@@ -129,7 +129,7 @@ namespace Trenvoq.Update.Native {
                 // Windows does not document arbitrary interrupted-call rollback.
                 using (var attributes = new JobAttributes(ownerJob)) {
                     var startup = new StartupInfoEx();
-                    startup.Startup.Size = (uint)Marshal.SizeOf(typeof(StartupInfoEx));
+                    startup.Startup.Size = (uint)Marshal.SizeOf<StartupInfoEx>();
                     startup.Attributes = attributes.List;
                     ProcessInfo started;
                     var command = route == null ? null : route.CommandFor(path);

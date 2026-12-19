@@ -138,8 +138,8 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
         uint size;
         string s="O:"+owner.Value+"D:P(A;"+inheritance+";FA;;;"+owner.Value+")(A;"+inheritance+";FA;;;SY)";
         Check(ParseSecurity(s,1,out descriptor,out size),"cache descriptor creation failed");
-        IntPtr memory=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SecurityAttributes)));
-        Marshal.StructureToPtr(new SecurityAttributes {Length=Marshal.SizeOf(typeof(SecurityAttributes)),Descriptor=descriptor},memory,false);
+        IntPtr memory=Marshal.AllocHGlobal(Marshal.SizeOf<SecurityAttributes>());
+        Marshal.StructureToPtr(new SecurityAttributes {Length=Marshal.SizeOf<SecurityAttributes>(),Descriptor=descriptor},memory,false);
         return memory;
     }
     SafeFileHandle OpenHeld(string path,bool directory,uint share,uint action,uint extraAccess=0) {
@@ -194,7 +194,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
         IntPtr descriptor=IntPtr.Zero, attribute=IntPtr.Zero;
         try {
             attribute=NativeAttributes(true,owner,out descriptor);
-            var security=(SecurityAttributes)Marshal.PtrToStructure(attribute,typeof(SecurityAttributes));
+            var security=Marshal.PtrToStructure<SecurityAttributes>(attribute);
             if(!CreateDirectoryPrivate(@"\\?\"+path,ref security))
                 throw new Win32Exception(Marshal.GetLastWin32Error(),"private cache digest directory creation refused");
             using(var existing=OpenHeld(path,true,ReadShare|WriteShare,Open)) {}
@@ -332,7 +332,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
         IntPtr descriptor=IntPtr.Zero, attribute=IntPtr.Zero;
         try {
             using(var user=WindowsIdentity.GetCurrent()) attribute=NativeAttributes(true,user.User,out descriptor);
-            var security=(SecurityAttributes)Marshal.PtrToStructure(attribute,typeof(SecurityAttributes));
+            var security=Marshal.PtrToStructure<SecurityAttributes>(attribute);
             if(!CreateDirectoryPrivate(@"\\?\"+path,ref security))
                 throw new Win32Exception(Marshal.GetLastWin32Error(),"private stage subdirectory creation refused");
         } finally {
@@ -413,7 +413,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
         byte[] name=Encoding.Unicode.GetBytes(leaf+"\0");
         var header=new RenameHeader { Flags=0, Root=directory.DangerousGetHandle(), NameLength=(uint)(name.Length-2) };
         int offset=Marshal.OffsetOf(typeof(RenameHeader),"NameLength").ToInt32()+4;
-        int bytes=checked(Marshal.SizeOf(typeof(RenameHeader))+name.Length);
+        int bytes=checked(Marshal.SizeOf<RenameHeader>()+name.Length);
         IntPtr data=Marshal.AllocHGlobal(bytes);
         try {
             for(int i=0;i<bytes;i++) Marshal.WriteByte(data,i,0);
