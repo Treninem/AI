@@ -1,4 +1,5 @@
 #include "register_types.h"
+#include "release_trust.h"
 
 #include "core/config/engine.h"
 #include "core/object/class_db.h"
@@ -12,11 +13,15 @@ protected:
 	static void _bind_methods() {
 		ClassDB::bind_method(D_METHOD("managed_update_ready"), &TrenvoqWindowsManagedNative::managed_update_ready);
 		ClassDB::bind_method(D_METHOD("scan_managed_install"), &TrenvoqWindowsManagedNative::scan_managed_install);
+		ClassDB::bind_method(D_METHOD("verify_release_signature", "raw", "signature"), &TrenvoqWindowsManagedNative::verify_release_signature);
 	}
 
 public:
 	bool managed_update_ready() const { return false; }
 	Dictionary scan_managed_install() const { return Dictionary(); }
+	bool verify_release_signature(const PackedByteArray &p_raw, const PackedByteArray &p_signature) const {
+		return trenvoq_release_trust::verify_detached_signature(p_raw, p_signature);
+	}
 };
 
 static TrenvoqWindowsManagedNative *managed_native = nullptr;

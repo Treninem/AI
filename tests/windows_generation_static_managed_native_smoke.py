@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build a disposable Godot x64 template and prove registration in the exported PID."""
 import argparse
+import base64
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -13,6 +15,24 @@ import tempfile
 GODOT_PIN = "a13da4feb8d8aefc283c3763d33a2f170a18d541"
 SCONS_PIN = "4.9.1"
 ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "native/godot_modules/trenvoq_windows_managed_native"
+KEY = ROOT / "update/release_public.pub"
+INVENTORY = ROOT / "update/native/windows_generation_signed_inventory.cs"
+
+
+def check_release_anchor():
+    # Compare canonical DER, independent of git checkout line-ending transforms.
+    pem = KEY.read_text(encoding="ascii")
+    header = (MODULE / "release_trust.h").read_text(encoding="ascii")
+    inventory = INVENTORY.read_text(encoding="utf-8")
+    capture = r"-----BEGIN PUBLIC KEY-----\s+([A-Za-z0-9+/=\s]+?)-----END PUBLIC KEY-----"
+    keys = [re.search(capture, text) for text in (pem, header)]
+    anchor = re.search(r'ReleaseDerBase64\s*=\s*"([A-Za-z0-9+/=]+)"', inventory)
+    require(all(keys) and anchor, "public key material missing")
+    ders = [base64.b64decode("".join(key[1].split()), validate=True) for key in (*keys, anchor)]
+    require(ders[0] == ders[1] == ders[2], "release trust does not match product native admission")
+    return hashlib.sha256(ders[0]).hexdigest()
+
 
 
 def run(*cmd, **kwargs):
@@ -47,15 +67,18 @@ def main():
     require(output(sys.executable, "-c", "import SCons; print(SCons.__version__)") == SCONS_PIN,
             f"Install SCons=={SCONS_PIN} in the selected Python")
     platform = "windows" if windows else "linuxbsd"
+    print(f"TRENVOQ_STATIC_RELEASE_ANCHOR_SHA256 {check_release_anchor()}", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="tq-static-provider-") as temp:
         sandbox = Path(temp)
         # Copy module sources only. No app, profile, model, stage or cache.
         module_dir = sandbox / "modules"
-        shutil.copytree(ROOT / "native/godot_modules/trenvoq_windows_managed_native",
+        shutil.copytree(MODULE,
                         module_dir / "trenvoq_windows_managed_native")
+        # The isolated Windows probe uses the Compatibility renderer, not the external D3D12 SDK.
+        graphics = ["d3d12=no"] if windows else []
         run(sys.executable, "-m", "SCons", f"platform={platform}", "arch=x86_64", "target=template_debug",
-            f"custom_modules={module_dir}", f"-j{args.jobs}", cwd=src, timeout=3600)
+            *graphics, f"custom_modules={module_dir}", f"-j{args.jobs}", cwd=src, timeout=3600)
         base = f"godot.{platform}.template_debug.x86_64"
         template = src / "bin" / (base + (".exe" if windows else ""))
         require(template.is_file(), f"direct template not found: {template}")
@@ -72,6 +95,7 @@ def main():
             '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://probe.gd" id="1"]\n'
             '[node name="Probe" type="Node"]\nscript = ExtResource("1")\n', encoding="utf-8")
         shutil.copyfile(ROOT / "tests/fixtures/managed_static_registration_probe.gd", project / "probe.gd")
+        shutil.copyfile(ROOT / "tests/fixtures/managed_static_release_crypto_control.gd", project / "crypto_control.gd")
         (project / "export_presets.cfg").write_text(f"""
 [preset.0]
 name="Fixture"
@@ -113,6 +137,9 @@ application/modify_resources=false
             body = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "(no fixture log)"
             print(body, end="\n")
             require(code == 0, f"fixture failed: {code}")
+            require("TRENVOQ_RELEASE_CRYPTO_CONTROL_OK signed_exact_bytes=true tampered_denied=true" in body and
+                    "TRENVOQ_STATIC_RELEASE_TRUST_OK foreign_denied=true malformed_denied=true ready=false" in body,
+                    "release verification controls did not pass")
             require(re.search(rf"TRENVOQ_STATIC_NATIVE_PROVIDER_OK pid={child.pid} engine="
                               rf"(?:{GODOT_PIN}|{GODOT_PIN[:9]}) singleton=true typed=true ready=false", body),
                     "no typed native registration in the direct, exact test process")

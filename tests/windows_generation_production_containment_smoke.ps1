@@ -12,6 +12,7 @@ $source = @(
     (Join-Path $PSScriptRoot '../update/native/windows_generation_transfer_selection.cs'),
     (Join-Path $PSScriptRoot '../update/native/windows_managed_cache_storage.cs'),
     (Join-Path $PSScriptRoot '../update/native/windows_managed_cache_session.cs'),
+    (Join-Path $PSScriptRoot '../update/native/windows_generation_materialize_stage.cs'),
     (Join-Path $PSScriptRoot '../update/native/windows_generation_signed_inventory.cs'),
     (Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'),
     (Join-Path $PSScriptRoot 'fixtures/generation_production_trial_entry_fixture.cs')

@@ -366,6 +366,76 @@ public static class TrenvoqSignedAdmissionFixture {
         }
     }
 
+    public static void CheckMaterializeStage(string root,string first,string next,string privateAnchor,string voidStage,
+            string generation,RSA key) {
+        Directory.CreateDirectory(Path.Combine(root,"api"));
+        Directory.CreateDirectory(Path.Combine(root,"computer"));
+        Directory.CreateDirectory(Path.Combine(root,"core_runtime","engine"));
+        Directory.CreateDirectory(Path.Combine(root,"profile"));
+        var exe=Path.Combine(root,Paths[0]); File.Copy(first,exe);
+        var source=File.ReadAllBytes(exe);
+        var target=new [] {File.ReadAllBytes(next),new byte[]{7,8},new byte[]{9,10}};
+        File.WriteAllBytes(Path.Combine(root,Paths[1]),target[1]);
+        // Cross-file reuse: computer already holds target API bytes and
+        // needs new bytes. Both profile and model are opened with share none.
+        File.WriteAllBytes(Path.Combine(root,Paths[2]),target[1]);
+        var profile=Path.Combine(root,"profile","chats.json");
+        var model=Path.Combine(root,"core_runtime","engine","model.gguf");
+        var sentinel=new byte[] {1,8,2,8};
+        File.WriteAllBytes(model,sentinel);
+        File.WriteAllBytes(profile,sentinel);
+        var past=Bridge(source);
+        var raw=LatestTransfer(target);
+        var pastSig=Sign(key,past); var sig=Sign(key,raw);
+        var manifest=Sha(raw);
+        var digests=new [] {Sha(target[0]),Sha(target[2])};
+        Array.Sort(digests,StringComparer.Ordinal);
+        using(var roots=Identity.Open(root,true,false))
+        using(var live=Identity.Open(exe,false,true))
+        using(var cache=Identity.Open(privateAnchor,true,false))
+        using(var owner=new FileStream(Path.Combine(root,"owner.lease"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
+        using(var lockedModel=new FileStream(model,FileMode.Open,FileAccess.Read,FileShare.None))
+        using(var lockedProfile=new FileStream(profile,FileMode.Open,FileAccess.Read,FileShare.None)) {
+            Func<string,WindowsGenerationStagedAdmission> stage=path=>{
+                using(var slot=Identity.Open(path,true,false))
+                    return WindowsGenerationStagedAdmission.MaterializeFirstFromBridge(roots.Handle,live.Handle,owner.SafeFileHandle,
+                        cache.Handle,slot.Handle,past,pastSig,raw,sig,manifest,Checked);
+            };
+            bool unavailable=false;
+            try { using(var shouldFail=stage(voidStage)) {} }
+            catch(System.ComponentModel.Win32Exception e) { unavailable=e.NativeErrorCode==2 || e.NativeErrorCode==3; }
+            if(!unavailable || Directory.GetFileSystemEntries(voidStage).Length!=0 ||
+                    File.Exists(Path.Combine(root,".tq-generations","pending.v2")))
+                throw new IOException("Missing sealed cache wrote stage or checkpoint");
+            using(var fetch=WindowsGenerationStagedAdmission.ManagedCacheSession.Begin(roots.Handle,live.Handle,owner.SafeFileHandle,
+                    cache.Handle,past,pastSig,raw,sig,manifest,Checked)) {
+                foreach(var sha in digests) {
+                    var bytes=sha==Sha(target[0])?target[0]:target[2];
+                    long offset=fetch.Offset(sha,0);
+                    while(offset<bytes.Length) {
+                        var take=(int)Math.Min(65536,bytes.Length-offset);
+                        var block=new byte[take]; Array.Copy(bytes,offset,block,0,take);
+                        fetch.Append(sha,0,offset,block); offset+=take;
+                    }
+                    fetch.Finish(sha,0);
+                }
+                if(!fetch.Close(true)) throw new IOException("Cannot seal staged fixture inputs");
+            }
+            using(var prepared=stage(generation)) {
+                if(prepared.SignedManifestSha256!=manifest ||
+                        prepared.RecoverInertPending()!=WindowsGenerationStagedAdmission.PendingRecovery.NeedsFreshInertRun)
+                    throw new IOException("Materialized stage did not checkpoint bounded pending");
+                for(int i=0;i<3;i++)
+                    if(Sha(File.ReadAllBytes(Path.Combine(generation,Paths[i])))!=Sha(target[i]))
+                        throw new IOException("Materialized fixed output differs");
+            }
+            Reject(delegate { using(var again=stage(generation)) {} },"Stage slot was not new and empty");
+        }
+        if(File.Exists(Path.Combine(root,"active")) || Sha(File.ReadAllBytes(model))!=Sha(sentinel) ||
+                Sha(File.ReadAllBytes(profile))!=Sha(sentinel) || Sha(File.ReadAllBytes(exe))!=Sha(source))
+            throw new IOException("Stage copy altered active state, source app, model or profile");
+    }
+
     public static void CheckInertRun(string root,string first,string next,RSA fixtureKey,bool expectActualBoot) {
         var stage = Path.Combine(root,".tq-generations",Slot);
         Directory.CreateDirectory(Path.Combine(stage,"api"));

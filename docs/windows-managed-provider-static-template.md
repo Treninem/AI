@@ -65,3 +65,27 @@ using the actual stock 04 predecessor, original **signed** manifest/ZIP path,
 The stock official engine is not an interchangeable backend for this route.
 Do not put the feature into an existing build or advertise provider readiness
 until the independently authenticated installed update authority is connected.
+
+## In-process release authenticity boundary (no install authority)
+
+This adds a third typed native method,
+`verify_release_signature(raw: PackedByteArray, signature: PackedByteArray) -> bool`.
+It validates exact raw bytes (no JSON normalization), bounds the release bytes
+to 2 bytes through 8 MiB inclusive and the signature
+to exactly 512 bytes, and verifies SHA-256/RSA-PKCS#1 v1.5 using the pinned
+[Godot native crypto backend](https://github.com/godotengine/godot/blob/a13da4feb8d8aefc283c3763d33a2f170a18d541/modules/mbedtls/crypto_mbedtls.cpp).
+Its only key is the compiled release SPKI. CI compares the actual DER against
+both `update/release_public.pub` and the C# staged-inventory anchor; the same
+integration run checks its method types, a correctly signed yet unrelated key,
+invalid signature length and over-limit input. The foreign-key positive control
+is a published synthetic vector in the test fixture, never a compiled product
+trust alternative. A real release-signed positive sample is not included here.
+
+The request is synchronous, returns only a boolean, and retains no authority or
+state between calls. It does not open or write files, spawn or communicate with
+helpers, or access the network. A true result means only authenticity of those
+bytes: it is **not** JSON/schema/freshness, staged-file ownership, controlled
+launch readiness, durable pointer authority, or permission to activate. Do not
+reuse a caller-supplied boolean as proof. The actual C# signed stage boundary
+continues to reverify raw bytes independently. No native request-to-stage
+handoff is introduced and `managed_update_ready()` remains false.

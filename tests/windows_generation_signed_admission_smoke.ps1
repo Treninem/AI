@@ -44,7 +44,7 @@ function Export-ActualInert([string] $Engine,[string] $Destination) {
 }
 $root = if ($Native) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $dir = Join-Path $root ('tqsign-' + [Guid]::NewGuid().ToString('N'))
-$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs','windows_managed_cache_storage.cs','windows_managed_cache_session.cs',
+$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs','windows_managed_cache_storage.cs','windows_managed_cache_session.cs','windows_generation_materialize_stage.cs',
     'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs','windows_generation_pending_journal.cs')
 $key = [Security.Cryptography.RSA]::Create(4096)
 try {
@@ -123,6 +123,19 @@ namespace Trenvoq.Update.Native {
         [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory((Join-Path $cacheAnchor 'managed-cache'))
         [TrenvoqSignedAdmissionFixture]::CheckCacheSession((Join-Path $dir 'cache-selection'),$images['1.5.0.5'],$images['1.5.0.9'],$cacheAnchor,$key)
         Write-Output 'TRENVOQ_WINDOWS_MANAGED_CACHE_SESSION_OK independent_selection=true resumed=true verified_whole=true sealed_reuse=true'
+        $materialRoot=Join-Path $dir 'materialize-install'
+        [void][IO.Directory]::CreateDirectory($materialRoot)
+        $materialStore=Join-Path $materialRoot '.tq-generations'
+        [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($materialStore)
+        $voidStage=Join-Path $materialStore 'generation-0000000000000008'
+        $materialStage=Join-Path $materialStore 'generation-0000000000000009'
+        [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($voidStage)
+        [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($materialStage)
+        $materialCache=Join-Path $dir 'materialize-cache'
+        [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($materialCache)
+        [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory((Join-Path $materialCache 'managed-cache'))
+        [TrenvoqSignedAdmissionFixture]::CheckMaterializeStage($materialRoot,$images['1.5.0.5'],$images['1.5.0.9'],$materialCache,$voidStage,$materialStage,$key)
+        Write-Output 'TRENVOQ_WINDOWS_GENERATION_CACHE_TO_STAGE_OK fixed_only=true pending_only=true active=false model_profile_unchanged=true'
         [TrenvoqSignedAdmissionFixture]::CheckNtfs($install,$images['1.5.0.5'],$images['1.5.0.9'],$key)
         [TrenvoqSignedAdmissionFixture]::CheckPendingRecovery((Join-Path $dir 'journal-fixture'),$images['1.5.0.5'],$images['1.5.0.9'],$key)
         Write-Output 'TRENVOQ_WINDOWS_DURABLE_PENDING_OK owned=true reopened_signed_stage=true orphan_ignored=true corrupt_hold=true stale_active_unchanged=true no_pointer_authority=true'

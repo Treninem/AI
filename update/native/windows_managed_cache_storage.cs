@@ -56,7 +56,8 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
 
     readonly string root;
-    readonly SecurityIdentifier owner, sys=new SecurityIdentifier("S-1-5-18");
+    readonly SecurityIdentifier owner;
+    static readonly SecurityIdentifier sys=new SecurityIdentifier("S-1-5-18");
     readonly SafeFileHandle pinnedRoot, heldAnchor;
     SafeFileHandle writer;
     uint volume;
@@ -86,7 +87,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
                 "cache leaf streams untrusted");
         } finally { Marshal.FreeHGlobal(data); }
     }
-    void RequirePrivateAcl(SafeFileHandle h,bool directory) {
+    static void RequirePrivateAcl(SafeFileHandle h,bool directory,SecurityIdentifier owner) {
         IntPtr foundOwner,group,dacl,sacl,descriptor;
         uint result=GetSecurityInfo(h,1,5,out foundOwner,out group,out dacl,out sacl,out descriptor);
         if(result!=0) throw new Win32Exception((int)result,"cache handle security query failed");
@@ -112,7 +113,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
         } finally { LocalFree(descriptor); }
     }
 
-    IntPtr NativeAttributes(bool directory,out IntPtr descriptor) {
+    static IntPtr NativeAttributes(bool directory,SecurityIdentifier owner,out IntPtr descriptor) {
         string inheritance=directory?"OICI":"";
         uint size;
         string s="O:"+owner.Value+"D:P(A;"+inheritance+";FA;;;"+owner.Value+")(A;"+inheritance+";FA;;;SY)";
@@ -124,7 +125,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
     SafeFileHandle OpenHeld(string path,bool directory,uint share,uint action,uint extraAccess=0) {
         IntPtr descriptor=IntPtr.Zero, security=IntPtr.Zero;
         try {
-            if(action==CreateNew) security=NativeAttributes(false,out descriptor);
+            if(action==CreateNew) security=NativeAttributes(false,owner,out descriptor);
             var h=Create(@"\\?\"+path,(directory?Attr|ReadControl:ReadWrite|ReadControl)|extraAccess,share,security,action,NoFollow|Backup,IntPtr.Zero);
             int err=Marshal.GetLastWin32Error();
             try {
@@ -133,7 +134,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
                 Check((i.Attr&Reparse)==0 && ((i.Attr&Dir)!=0)==directory && (directory||i.Links==1),"linked or wrong-kind cache object");
                 Check(String.Equals(path,FullName(h),StringComparison.Ordinal),"cache path alias");
                 if(volume!=0) Check(i.Volume==volume,"different cache volume");
-                RequirePrivateAcl(h,directory);
+                RequirePrivateAcl(h,directory,owner);
                 if(directory) RequireDirectoryCaseMode(h); else RequireNoAds(h);
                 return h;
             } catch {h.Dispose();throw;}
@@ -172,7 +173,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
         catch(Win32Exception error) { if(error.NativeErrorCode!=2 && error.NativeErrorCode!=3) throw; }
         IntPtr descriptor=IntPtr.Zero, attribute=IntPtr.Zero;
         try {
-            attribute=NativeAttributes(true,out descriptor);
+            attribute=NativeAttributes(true,owner,out descriptor);
             var security=(SecurityAttributes)Marshal.PtrToStructure(attribute,typeof(SecurityAttributes));
             if(!CreateDirectoryPrivate(@"\\?\"+path,ref security))
                 throw new Win32Exception(Marshal.GetLastWin32Error(),"private cache digest directory creation refused");
@@ -298,7 +299,53 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
         }
     }
 
-    internal void VerifyWhole(WindowsGenerationSignedInventory.Blob blob) {
+    internal static void RequirePrivateStageParent(SafeFileHandle handle) {
+        using(var user=WindowsIdentity.GetCurrent())
+            RequirePrivateAcl(handle,true,user.User);
+        RequireDirectoryCaseMode(handle);
+    }
+
+    internal static void CreatePrivateStageFolder(SafeFileHandle parent,string name) {
+        Check(name=="api" || name=="computer","invalid private stage subdirectory");
+        RequirePrivateStageParent(parent);
+        var path=Path.Combine(FullName(parent),name);
+        IntPtr descriptor=IntPtr.Zero, attribute=IntPtr.Zero;
+        try {
+            using(var user=WindowsIdentity.GetCurrent()) attribute=NativeAttributes(true,user.User,out descriptor);
+            var security=(SecurityAttributes)Marshal.PtrToStructure(attribute,typeof(SecurityAttributes));
+            if(!CreateDirectoryPrivate(@"\\?\"+path,ref security))
+                throw new Win32Exception(Marshal.GetLastWin32Error(),"private stage subdirectory creation refused");
+        } finally {
+            if(attribute!=IntPtr.Zero) Marshal.FreeHGlobal(attribute);
+            if(descriptor!=IntPtr.Zero) LocalFree(descriptor);
+        }
+    }
+
+    internal static SafeFileHandle CreatePrivateStageLeaf(SafeFileHandle parent,string leaf) {
+        Check(leaf=="AuroraFox.exe" || leaf=="install_api.ps1" || leaf=="install_computer.ps1","invalid stage leaf");
+        RequirePrivateStageParent(parent);
+        var path=Path.Combine(FullName(parent),leaf);
+        IntPtr descriptor=IntPtr.Zero, attribute=IntPtr.Zero;
+        try {
+            using(var user=WindowsIdentity.GetCurrent()) attribute=NativeAttributes(false,user.User,out descriptor);
+            var h=Create(@"\\?\"+path,ReadWrite|ReadControl,0,attribute,CreateNew,NoFollow|Backup,IntPtr.Zero);
+            int err=Marshal.GetLastWin32Error();
+            try {
+                if(h.IsInvalid) throw new Win32Exception(err,"private stage leaf creation refused");
+                Info seen=ReadInfo(h);
+                Check(seen.Volume==ReadInfo(parent).Volume && seen.Links==1 && (seen.Attr&(Dir|Reparse))==0 &&
+                    String.Equals(FullName(h),path,StringComparison.Ordinal),"private stage leaf identity changed");
+                using(var user=WindowsIdentity.GetCurrent()) RequirePrivateAcl(h,false,user.User);
+                RequireNoAds(h);
+                return h;
+            } catch {h.Dispose();throw;}
+        } finally {
+            if(attribute!=IntPtr.Zero) Marshal.FreeHGlobal(attribute);
+            if(descriptor!=IntPtr.Zero) LocalFree(descriptor);
+        }
+    }
+
+    internal void VerifyWhole(WindowsGenerationSignedInventory.Blob blob,Stream exactStageDestination=null) {
         Check(blob!=null && activePart==null && writer!=null&&!writer.IsClosed,"whole cache requires idle exclusive lease");
         var d=Path.Combine(root,blob.Sha256);
         long total=0;
@@ -320,6 +367,7 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
                             Check(n>0,"sealed part ended early");
                             part.AppendData(buffer,0,n);
                             whole.AppendData(buffer,0,n);
+                            if(exactStageDestination!=null) exactStageDestination.Write(buffer,0,n);
                             remain-=n; total+=n;
                         }
                         Check(stream.ReadByte()==-1 && WindowsGenerationSignedInventory.Hex(part.GetHashAndReset())==wanted.Sha256,
