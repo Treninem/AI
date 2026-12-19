@@ -90,7 +90,9 @@ func _build_ui() -> void:
 			DesktopMenu.install(title_row, self)
 			DesktopLayout.put_status_last(title_row)
 			if get_window() == get_tree().root and DesktopChrome.uses_native_client_layout(OS.get_name()):
-				DesktopChrome.install(self)
+				if DesktopChrome.install(self):
+					# Removing the native frame can resize the viewport before Main connects its signal.
+					_on_viewport_resized.call_deferred()
 			for launcher_name in ["WorkButton", "EvolutionLauncher"]:
 				var launcher := find_child(launcher_name, true, false) as Button
 				if launcher != null:
