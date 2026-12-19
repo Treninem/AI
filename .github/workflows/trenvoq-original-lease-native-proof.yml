@@ -1,0 +1,28 @@
+name: Disposable original Windows lease custody
+on:
+  push:
+    branches: [review/trenvoq-original-lease-native-proof]
+    paths: ['.github/workflows/trenvoq-original-lease-native-proof.yml']
+permissions:
+  contents: read
+jobs:
+  lease:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '8a2d7dc1e9cc706cf2e1bdb5733cd0fcd0286957' && github.event.head_commit.message == 'Verify original retained Windows lease custody once'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Parse fixture and run original-held lease proof
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected source SHA' }
+          $script = (Resolve-Path 'tests/windows_generation_signed_admission_smoke.ps1').Path
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+          $run = & $script -Native -VerifyOriginalReceivedLease
+          $run | Write-Output
+          if (-not ($run -cmatch '^TRENVOQ_WINDOWS_DUPLICATED_ORIGINAL_LEASE_OK ')) { throw 'Original-held lease result absent' }

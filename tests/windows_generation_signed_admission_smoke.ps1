@@ -1,6 +1,6 @@
 # Test only. The production anchor is immutable. A positive signed fixture uses
 # a separately compiled scratch assembly and entropy-generated ephemeral key.
-param([switch] $Native,[switch] $ActualInert,[string] $GodotConsole,[switch] $DisposableMain,[switch] $CompileDisposableMainFixtureOnly,[switch] $JoinSidebarPointer)
+param([switch] $Native,[switch] $ActualInert,[string] $GodotConsole,[switch] $DisposableMain,[switch] $CompileDisposableMainFixtureOnly,[switch] $JoinSidebarPointer,[switch] $VerifyOriginalReceivedLease)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Native -and ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
@@ -14,7 +14,11 @@ if ($DisposableMain -and (!$Native -or !$ActualInert -or $CompileDisposableMainF
     throw 'Disposable Main needs -Native -ActualInert -GodotConsole <pinned Windows console>'
 }
 if ($JoinSidebarPointer -and -not $DisposableMain) { throw 'Joined sidebar pointer needs the opt-in disposable Main trial' }
+if ($VerifyOriginalReceivedLease -and (!$Native -or $ActualInert -or $DisposableMain -or $CompileDisposableMainFixtureOnly)) {
+    throw 'Original received-lease proof requires -Native alone in the disposable Windows runner'
+}
 $wantFixtureAssembly=$DisposableMain -or $CompileDisposableMainFixtureOnly
+$wantReceivedLease=$VerifyOriginalReceivedLease
 function Invoke-FixtureGodot([string] $Engine,[string] $Phase,[string[]] $Arguments) {
     $psi = [Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = (Resolve-Path -LiteralPath $Engine).Path
@@ -96,6 +100,7 @@ $root = if ($Native) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $dir = Join-Path $root ('tqsign-' + [Guid]::NewGuid().ToString('N'))
 $nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs','windows_managed_cache_storage.cs','windows_managed_cache_session.cs','windows_generation_materialize_stage.cs','windows_generation_sibling_preparation.cs','windows_generation_preparation_layout.cs','windows_generation_external_stage_pipeline.cs','windows_generation_external_inert.cs',
     'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs','windows_generation_pending_journal.cs')
+if ($wantReceivedLease) { $nativeFiles+= 'windows_generation_received_lease.cs' }
 $key = [Security.Cryptography.RSA]::Create(4096)
 try {
     [void][IO.Directory]::CreateDirectory($dir)
@@ -168,6 +173,13 @@ namespace Trenvoq.Update.Native {
         [IO.File]::WriteAllText($fixtureParent,$fixtureParentSource.Replace('Trenvoq.Update.Native','TrenvoqFixture.TrustedStage'))
         $paths.Add($fixtureParent)
     }
+    if ($wantReceivedLease) {
+        $contract=Replace-ExactFixtureText $contract 'public static class TrenvoqSignedAdmissionFixture' 'public static partial class TrenvoqSignedAdmissionFixture'
+        $receivedFixture=Join-Path $dir 'generation_received_owner_lease_fixture.cs'
+        $receivedText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures/generation_received_owner_lease_fixture.cs'))
+        [IO.File]::WriteAllText($receivedFixture,$receivedText.Replace('Trenvoq.Update.Native','TrenvoqFixture.TrustedStage'))
+        $paths.Add($receivedFixture)
+    }
     $contractFile = Join-Path $dir 'generation_signed_admission_fixture.cs'
     [IO.File]::WriteAllText($contractFile,$contract.Replace('Trenvoq.Update.Native','TrenvoqFixture.TrustedStage'))
     $paths.Add($contractFile)
@@ -206,6 +218,15 @@ namespace Trenvoq.Update.Native {
             & $compiler /nologo /target:exe /optimize+ "/out:$binary" $source
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $binary)) { throw 'Synthetic PE compilation failed' }
             $images[$version] = $binary
+        }
+        if ($wantReceivedLease) {
+            . (Join-Path $PSScriptRoot '../update/windows_component_replace.ps1')
+            Initialize-TrenvoqComponentReplaceIO
+            $preparePeer=Join-Path $dir 'independently-private-preparation-peer'
+            [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($preparePeer)
+            [TrenvoqSignedAdmissionFixture]::CheckReceivedOwnerLease((Join-Path $dir 'received-lease-test-root'),$images['1.5.0.5'],$images['1.5.0.9'],$preparePeer,$key)
+            Write-Output 'TRENVOQ_WINDOWS_DUPLICATED_ORIGINAL_LEASE_OK retained=true shared_denied=true readonly_denied=true wrong_id_denied=true released=true app_started=false'
+            return
         }
         $install = Join-Path $dir 'staging-fixture'
         [void][IO.Directory]::CreateDirectory($install)
