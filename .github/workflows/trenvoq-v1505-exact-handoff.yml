@@ -1,0 +1,85 @@
+name: TRENVOQ 1.5.0.5 exact Windows pilot handoff
+on:
+  push:
+    branches: [fix/trenvoq-v1505-windows-pilot]
+    paths: ['.github/workflows/trenvoq-v1505-exact-handoff.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-handoff:
+    if: github.ref == 'refs/heads/fix/trenvoq-v1505-windows-pilot'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify exact previously installed Windows candidate
+        shell: pwsh
+        env:
+          AURORA_ARTIFACT_READ_TOKEN: ${{ github.token }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'trenvoq-verified-1.5.0.4.zip'
+          $payload = Join-Path $env:RUNNER_TEMP 'trenvoq-verified-1.5.0.4'
+          $source = 'https://api.github.com/repos/Treninem/AI/actions/artifacts/17283678682/zip'
+          curl.exe --fail --location --proto '=https' --proto-redir '=https' --max-time 1200 --retry 2 --silent --show-error -H "Authorization: Bearer $env:AURORA_ARTIFACT_READ_TOKEN" -H 'Accept: application/vnd.github+json' -o $zip $source
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch the exact private setup-only artifact.' }
+          if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne '973e939a6e7232e6924e5d5bd0a5c37b75940f5f31ee99349de525df1873d61b') { throw 'Outer archive does not match the first verified installer.' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $payload
+          Remove-Item -LiteralPath $zip
+          $setup=Join-Path $payload 'TRENVOQ-AI-V1.5.0.4-Setup-Windows.exe'
+          if (-not (Test-Path -LiteralPath $setup) -or (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() -cne 'a851442218a0ef0aa471e7f60f5df950a8887407d0ca335ecb2c36f875fabc91') { throw 'Inner Windows setup digest differs.' }
+          "TRENVOQ_SETUP_EXACT=$setup" >> $env:GITHUB_ENV
+      - name: Fetch and verify the exact candidate artifact
+        shell: pwsh
+        env:
+          AURORA_ARTIFACT_READ_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'trenvoq-exact-pilot-target'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $archive = Join-Path $dir 'candidate.zip'
+          curl.exe --fail --location --proto '=https' --proto-redir '=https' --max-time 300 --retry 2 --silent --show-error -H "Authorization: Bearer $env:AURORA_ARTIFACT_READ_TOKEN" -H 'Accept: application/vnd.github+json' -o $archive 'https://api.github.com/repos/Treninem/AI/actions/artifacts/17290293444/zip'
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $archive).Hash.ToLowerInvariant() -cne 'aa5fe1f3be0968081bbac592503a1b0ecbdccd5b716854563399a7aa568decfc') { throw 'Wrong candidate artifact' }
+          @'
+          import hashlib, json, shutil, sys, zipfile
+          from pathlib import Path
+          directory = Path(sys.argv[1])
+          sha = lambda data: hashlib.sha256(data).hexdigest()
+          with zipfile.ZipFile(directory / "candidate.zip") as outer:
+              evidence = json.loads(outer.read("build-evidence.json"))
+              envelope = json.loads(outer.read("update.unsigned.json"))
+              asset = envelope["windows_components"]["asset"]
+              if evidence["source"] != "2e9f6df196df006084ebf1428625f67317afdf74" or evidence["signed"] or evidence["published"] or evidence["model_payload_bytes"] != 0:
+                  raise SystemExit("Unexpected candidate provenance")
+              names = [f"TRENVOQ-AI-Windows-components.zip.chunk-{i:03d}" for i in range(len(asset["parts"]))]
+              if not names or set(outer.namelist()) != {"build-evidence.json", "update.unsigned.json", *names}:
+                  raise SystemExit("Unexpected artifact contents")
+              overlay = directory / "overlay.zip"
+              digest = hashlib.sha256()
+              with overlay.open("xb") as f:
+                  for name, part in zip(names, asset["parts"]):
+                      data = outer.read(name)
+                      if part["name"] != name or len(data) != part["size"] or sha(data) != part["sha256"]:
+                          raise SystemExit("Unexpected artifact part")
+                      digest.update(data)
+                      f.write(data)
+              if overlay.stat().st_size != asset["size"] or digest.hexdigest() != asset["sha256"] or asset["sha256"] != evidence["overlay_sha256"]:
+                  raise SystemExit("Overlay evidence mismatch")
+              with zipfile.ZipFile(overlay) as z:
+                  if z.namelist() != ["AuroraFox.exe"]:
+                      raise SystemExit("Unexpected overlay contents")
+                  exe = directory / "AuroraFox.exe"
+                  with z.open("AuroraFox.exe") as src, exe.open("xb") as dst:
+                      shutil.copyfileobj(src, dst)
+                  with exe.open("rb") as f:
+                      if hashlib.file_digest(f, "sha256").hexdigest() != evidence["target_exe_sha256"]:
+                          raise SystemExit("Wrong target executable")
+              print(f"TRENVOQ_EXACT_PILOT_TARGET_OK overlay_bytes={asset['size']} model_bytes=0")
+          '@ | python - $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate verification failed' }
+          "TRENVOQ_PILOT_TARGET_EXE=$(Join-Path $dir 'AuroraFox.exe')" >> $env:GITHUB_ENV
+      - name: Verify native replacement and restart using the exact built executable
+        shell: pwsh
+        run: .\tests\windows_installed_component_handoff_smoke.ps1 -SetupPath $env:TRENVOQ_SETUP_EXACT -TargetExe $env:TRENVOQ_PILOT_TARGET_EXE
