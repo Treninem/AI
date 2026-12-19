@@ -20,6 +20,7 @@ func _ready() -> void:
 	AuroraUpdate.download_started.connect(_on_download_started)
 	AuroraUpdate.update_ready.connect(_on_update_ready)
 	AuroraUpdate.update_error.connect(_on_update_error)
+	AuroraUpdate.update_offer_changed.connect(_on_component_offer_changed)
 	AuroraUpdate.update_applying.connect(_on_update_applying)
 	AuroraUpdate.settings_changed.connect(_sync_settings)
 	_sync_settings(AuroraUpdate.get_settings())
@@ -89,6 +90,7 @@ func _build_ui() -> void:
 	auto_download_box.text = "Автоматически загружать найденные обновления"
 	auto_download_box.toggled.connect(func(v): AuroraUpdate.set_auto_download(v))
 	box.add_child(auto_download_box)
+	auto_download_box.visible = not AuroraUpdate.uses_manual_component_updates()
 
 	var interval_row := HBoxContainer.new()
 	interval_row.add_theme_constant_override("separation", 8)
@@ -181,6 +183,10 @@ func _on_update_ready(info: Dictionary, _path: String) -> void:
 	apply_button.text = "Установить сейчас"
 	show_updates()
 
+func _on_component_offer_changed() -> void:
+	if AuroraUpdate.uses_manual_component_updates() and not AuroraUpdate.has_sidebar_update_offer():
+		apply_button.disabled = true
+
 func _on_update_error(message: String) -> void:
 	status_label.text = "Обновление не выполнено"
 	details_label.text = message
@@ -191,6 +197,9 @@ func _on_update_applying(info: Dictionary) -> void:
 	apply_button.disabled = true
 
 func _apply_or_download() -> void:
+	if AuroraUpdate.uses_manual_component_updates():
+		await AuroraUpdate.install_sidebar_update()
+		return
 	if AuroraUpdate.downloaded_path.is_empty():
 		var download_result := await AuroraUpdate.download_update(true, false)
 		if not download_result.get("ok", false):

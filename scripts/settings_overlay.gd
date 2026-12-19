@@ -1384,6 +1384,7 @@ func _public_web_manager() -> Node:
 
 func _build_updates_page(page: VBoxContainer) -> void:
 	var updater := _update_manager()
+	var manual_component := updater != null and updater.has_method("uses_manual_component_updates") and bool(updater.call("uses_manual_component_updates"))
 	var update_settings: Dictionary = {}
 	if updater != null and updater.has_method("get_settings"):
 		var raw = updater.call("get_settings")
@@ -1409,15 +1410,17 @@ func _build_updates_page(page: VBoxContainer) -> void:
 	auto_download.disabled = updater == null
 	auto_download.toggled.connect(func(v): _set_update_option("set_auto_download", v))
 	card.add_child(auto_download)
+	auto_download.visible = not manual_component
 	var auto_apply := CheckButton.new()
 	auto_apply.text = "Автоматически применять проверенные обновления"
 	auto_apply.button_pressed = bool(update_settings.get("auto_apply", true))
 	auto_apply.disabled = updater == null
 	auto_apply.toggled.connect(func(v): _set_update_option("set_auto_apply", v))
 	card.add_child(auto_apply)
+	auto_apply.visible = not manual_component
 	if OS.get_name() == "Windows":
 		var install_hint := Label.new()
-		install_hint.text = "При включённой автоустановке TRENVOQ AI скачает подписанное обновление и перезапустится, когда не занят и нет черновика. Значок также позволяет запустить установку вручную."
+		install_hint.text = "Трен проверяет новые версии автоматически. Скачивание и установка начнутся после нажатия кнопки обновления." if manual_component else "При включённой автоустановке TRENVOQ AI скачает подписанное обновление и перезапустится, когда не занят и нет черновика. Значок также позволяет запустить установку вручную."
 		install_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		card.add_child(install_hint)
 	update_status = Label.new()

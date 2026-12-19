@@ -93,6 +93,15 @@ func _initial_check() -> void:
 func check_for_updates(manual := true) -> Dictionary:
 	if checking or downloading or _sidebar_update_busy:
 		return _fail("Проверка или загрузка обновления уже выполняется", manual)
+	return await _check_latest_and_clear_stale(manual)
+
+func _check_latest_and_clear_stale(manual: bool) -> Dictionary:
+	var result := await _perform_latest_check(manual)
+	if _component_profile() and not bool(result.get("ok", false)):
+		_set_selected_update({})
+	return result
+
+func _perform_latest_check(manual: bool) -> Dictionary:
 	checking = true
 	if manual:
 		update_check_started.emit()
@@ -113,6 +122,9 @@ func check_for_updates(manual := true) -> Dictionary:
 		return _fail("Не удалось проверить stable-обновление: %s" % str(manifest_response.get("error", "нет ответа")), manual)
 
 	var manifest_bytes: PackedByteArray = manifest_response.get("body", PackedByteArray())
+	if manifest_bytes.is_empty() or manifest_bytes.size() > ComponentPrevious.MAX_MANIFEST:
+		checking = false
+		return _fail("Размер подписанного описания обновления вне допустимых границ.", manual)
 	var raw := manifest_bytes.get_string_from_utf8()
 	var untrusted_parsed = JSON.parse_string(raw)
 	if not FileAccess.file_exists(PUBLIC_KEY_PATH):
@@ -193,6 +205,9 @@ func check_for_updates(manual := true) -> Dictionary:
 func _component_profile() -> bool:
 	return (WINDOWS_COMPONENT_DOWNLOAD_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE)) and OS.get_name() == "Windows" and not OS.has_feature("editor")
 
+func uses_manual_component_updates() -> bool:
+	return _component_profile()
+
 func _signed_payload_digest(payload: PackedByteArray) -> String:
 	var ctx := HashingContext.new()
 	if ctx.start(HashingContext.HASH_SHA256) != OK or ctx.update(payload) != OK:
@@ -205,8 +220,7 @@ func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_
 	var recipe := ComponentOffer.prepare(info, current_version)
 	if recipe.get("action") != "verify_installed_inventory":
 		return _component_refusal(version, str(recipe.get("reason", "no_component_recipe")), manual)
-	var scanner := ComponentPreflight.new()
-	var proof := await scanner.scan(get_tree(), recipe)
+	var proof := await _scan_windows_component_inventory(recipe)
 	var offer := ComponentOffer.qualify(recipe, proof)
 	var key := str(offer.get("cache_key", ""))
 	if offer.get("action") != "component_offer_for_qualified_applier" or not _valid_component_cache_key(key):
@@ -218,10 +232,11 @@ func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_
 		"windows_component_manifest": manifest_digest})
 	_component_signed_envelope = ComponentPrevious.encode(manifest_bytes, signature_bytes)
 	update_available.emit(latest_info)
-	var result := {"ok": true, "available": true, "info": latest_info}
-	if bool(settings.get("auto_download", true)) and not _has_matching_download():
-		result["download"] = await download_update(manual, false)
-	return result
+	# Discovery does not transfer a package; the user may wait for a later version.
+	return {"ok": true, "available": true, "info": latest_info}
+
+func _scan_windows_component_inventory(recipe: Dictionary) -> Dictionary:
+	return await ComponentPreflight.new().scan(get_tree(), recipe)
 
 func _component_refusal(version: String, reason: String, manual: bool) -> Dictionary:
 	checking = false
@@ -288,6 +303,15 @@ func install_sidebar_update() -> Dictionary:
 		return _fail("Проверка или загрузка обновления уже выполняется", true)
 	_sidebar_update_busy = true
 	sidebar_update_busy_changed.emit(true)
+	if _component_profile():
+		# Refresh inside the click lock so a stale offer cannot start a transfer.
+		var refresh := await _check_latest_and_clear_stale(true)
+		if not bool(refresh.get("ok", false)) or not has_sidebar_update_offer():
+			_sidebar_update_busy = false
+			sidebar_update_busy_changed.emit(false)
+			if not bool(refresh.get("ok", false)):
+				return refresh
+			return _fail("Нет нового проверенного обновления Windows", true)
 	var result := {"ok": true}
 	if not _has_matching_download():
 		result = await download_update(true, false)
@@ -705,8 +729,10 @@ func _start_component_activation(manual: bool) -> Dictionary:
 	var previous := ComponentPrevious.find_authentic_predecessor(OS.get_executable_path(), current_version, _verify_manifest_signature)
 	if not previous.is_empty():
 		request["previous"] = previous
-	if _component_signed_envelope.is_empty():
-		return _fail("Не удалось сохранить исходное подписанное описание маленького обновления.", manual)
+	var authorization := ComponentPrevious.reconstruct_authorization(_component_signed_envelope, request["spec"]["target_version"], nonce, _verify_manifest_signature, current_version)
+	var signed_asset: Dictionary = authorization.get("asset", {})
+	if authorization.get("spec") != request["spec"] or signed_asset.get("sha256") != request["package_sha256"] or signed_asset.get("size") != request["package_bytes"]:
+		return _fail("Подписанное описание маленького обновления больше не соответствует выбранному пакету.", manual)
 	var started := ComponentHandoff.start(request, downloaded_path, _component_signed_envelope)
 	if started.is_empty():
 		return _fail("Не удалось запустить помощник маленького обновления.", manual)
@@ -774,12 +800,13 @@ func _fetch_manifest_signature() -> Dictionary:
 	if not bool(response.get("ok", false)):
 		return {"ok": false, "error": "Подпись update.sig недоступна: %s" % str(response.get("error", "нет ответа"))}
 	var signature: PackedByteArray = response.get("body", PackedByteArray())
-	if signature.size() < 128:
-		return {"ok": false, "error": "Файл update.sig слишком короткий"}
+	if signature.size() < ComponentPrevious.MIN_SIGNATURE or signature.size() > ComponentPrevious.MAX_SIGNATURE:
+		return {"ok": false, "error": "Недопустимый размер файла update.sig"}
 	return {"ok": true, "signature": signature}
 
 func _fetch_release_asset(filename: String, direct_url: String) -> Dictionary:
-	var direct := await _request_bytes(direct_url, "application/octet-stream")
+	var asset_limit := ComponentPrevious.MAX_SIGNATURE if filename == "update.sig" else ComponentPrevious.MAX_MANIFEST
+	var direct := await _request_bytes(direct_url, "application/octet-stream", asset_limit)
 	if bool(direct.get("ok", false)) or int(direct.get("code", 0)) == 404:
 		return direct
 	# A failed redirect/TLS/DNS request to github.com can still leave the
@@ -801,16 +828,17 @@ func _fetch_release_asset(filename: String, direct_url: String) -> Dictionary:
 			if not api_url.begins_with(RELEASE_ASSET_API_PREFIX):
 				return {"ok": false, "error": "GitHub API вернул неожиданный адрес файла"}
 			_log("stable asset fallback via GitHub API name=%s tag=%s" % [filename, str(metadata.get("tag_name", ""))])
-			var fallback := await _request_bytes(api_url, "application/octet-stream")
+			var fallback := await _request_bytes(api_url, "application/octet-stream", asset_limit)
 			if bool(fallback.get("ok", false)):
 				return fallback
 			return {"ok": false, "error": "%s; GitHub API asset: %s" % [str(direct.get("error", "нет ответа")), str(fallback.get("error", "нет ответа"))]}
 	return {"ok": false, "error": "В stable-релизе отсутствует %s" % filename}
 
-func _request_bytes(url: String, accept: String) -> Dictionary:
+func _request_bytes(url: String, accept: String, max_bytes := ComponentPrevious.MAX_MANIFEST) -> Dictionary:
 	for attempt in range(2):
 		var req := HTTPRequest.new()
 		req.timeout = 25.0
+		req.body_size_limit = max_bytes
 		add_child(req)
 		var headers := PackedStringArray(["Accept: " + accept, "User-Agent: AuroraFox-Updater/%s" % current_version])
 		var start_error := req.request(url, headers, HTTPClient.METHOD_GET)

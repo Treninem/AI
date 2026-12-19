@@ -10,22 +10,66 @@ const APP_PATH := "AuroraFox.exe"
 static func _manual(reason: String) -> Dictionary:
 	return {"action": "manual_package_required", "reason": reason}
 
+# All entries are alternate exact bases for one latest EXE/overlay.
+const MAX_BASES := 16
+
+static func _prepared(variant: Variant, target: String) -> Dictionary:
+	if not variant is Dictionary or variant.size() != 3:
+		return {}
+	var d: Variant = variant.get("descriptor")
+	var rows: Variant = variant.get("base_files")
+	var asset: Variant = variant.get("asset")
+	if not d is Dictionary or d.size() != 8 or d.get("schema") != Plan.SCHEMA or not asset is Dictionary:
+		return {}
+	var base: Variant = d.get("base_version")
+	var older := Plan._version(base)
+	var newer := Plan._version(target)
+	if older.is_empty() or newer.is_empty() or not Plan._forward(older, newer) or d.get("target_version") != target:
+		return {}
+	var before := Plan._parse_inventory(rows)
+	var after := Plan._parse_inventory(d.get("files"))
+	if before.is_empty() or after.is_empty() or before["sha256"] != d.get("base_inventory_sha256") or after["sha256"] != d.get("target_inventory_sha256"):
+		return {}
+	# Pure validation of the signed declaration. qualify() still requires the live scan.
+	var p := Plan.plan(d, {"version": base, "files": rows, "component_capable": true, "reparse_free": true}, target)
+	var changed: Array = p.get("changed", [])
+	if p.get("mode") != "components" or changed.size() != 1 or changed[0].get("path") != APP_PATH or not p.get("delete", []).is_empty() or not before["files"].has(APP_PATH.to_lower()):
+		return {}
+	var checked := Transport.bind(d, p, asset, target)
+	if checked.get("action") != "download_components" or checked.get("asset", {}).get("parts", []).is_empty():
+		return {}
+	return {"action": "verify_installed_inventory", "base_files": rows.duplicate(true),
+		"descriptor": d.duplicate(true), "asset": asset.duplicate(true), "current": base, "target": target}
+
 static func prepare(verified_info: Dictionary, installed_version: String) -> Dictionary:
-	var wrapper: Variant = verified_info.get("windows_components")
-	if not wrapper is Dictionary or wrapper.size() != 3:
-		return _manual("missing_component_recipe")
-	var descriptor: Variant = wrapper.get("descriptor")
-	var base_files: Variant = wrapper.get("base_files")
 	var version: Variant = verified_info.get("version")
-	if not descriptor is Dictionary or not version is String or descriptor.get("base_version") != installed_version or descriptor.get("target_version") != version:
+	if not version is String or Plan._version(version).is_empty() or Plan._version(installed_version).is_empty():
 		return _manual("different_component_base")
-	var fingerprint := Plan.inventory_sha256(base_files)
-	if fingerprint.is_empty() or descriptor.get("base_inventory_sha256") != fingerprint:
-		return _manual("invalid_base_recipe")
-	# Relay only the recipe and signed bytes; do not activate or download here.
-	return {"action": "verify_installed_inventory", "base_files": base_files.duplicate(true),
-		"descriptor": descriptor.duplicate(true), "asset": wrapper.get("asset"),
-		"current": installed_version, "target": version}
+	var variants: Array = []
+	if verified_info.has("windows_components"):
+		variants.append(verified_info["windows_components"])
+	if verified_info.has("windows_component_variants"):
+		var extra: Variant = verified_info["windows_component_variants"]
+		if not extra is Array or extra.is_empty() or extra.size() > MAX_BASES - variants.size():
+			return _manual("invalid_component_variants")
+		variants.append_array(extra)
+	if variants.is_empty():
+		return _manual("missing_component_recipe")
+	var known := {}
+	var first := {}
+	for variant in variants:
+		var recipe := _prepared(variant, version)
+		if recipe.is_empty() or known.has(recipe["current"]):
+			return _manual("invalid_component_variants")
+		if first.is_empty():
+			first = recipe
+		else:
+			var a: Dictionary = first["descriptor"]
+			var b: Dictionary = recipe["descriptor"]
+			if a["target_commit"] != b["target_commit"] or a["target_inventory_sha256"] != b["target_inventory_sha256"] or first["asset"] != recipe["asset"]:
+				return _manual("inconsistent_component_target")
+		known[recipe["current"]] = recipe
+	return known.get(installed_version, _manual("different_component_base"))
 
 static func qualify(recipe: Dictionary, verified_proof: Dictionary) -> Dictionary:
 	if recipe.get("action") != "verify_installed_inventory" or verified_proof.get("version") != recipe.get("current"):

@@ -1,7 +1,10 @@
+[CmdletBinding(DefaultParameterSetName='Exact')]
 param(
     [Parameter(Mandatory=$true)][string]$Root,
-    [Parameter(Mandatory=$true)][string]$PermitListJson,
-    [ValidateSet('Scan','VerifyStaging')][string]$Phase = 'Scan'
+    [Parameter(Mandatory=$true,ParameterSetName='Exact')][string]$PermitListJson,
+    [Parameter(ParameterSetName='Exact')][ValidateSet('Scan','VerifyStaging')][string]$Phase = 'Scan',
+    [Parameter(Mandatory=$true,ParameterSetName='Managed')][switch]$ManagedProbe,
+    [Parameter(Mandatory=$true,ParameterSetName='Managed')][ValidateRange(1,2147483647)][int]$OwnerPid
 )
 
 # Scan and VerifyStaging are intentionally identical cryptographic preflights.
@@ -185,10 +188,164 @@ public static class TrenvoqComponentInventory {
             }
         } finally { for(int i=pinned.Count-1;i>=0;i--) pinned[i].Dispose(); }
     }
+    public sealed class ManagedRow {
+        public string Path, State, Detail;
+        public long Size;
+        public string Digest;
+        public ManagedRow(string path, string state, long size, string digest, string detail) {
+            Path=path; State=state; Size=size; Digest=digest; Detail=detail;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct IoStatusBlock { public IntPtr Status; public UIntPtr Information; }
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationFile(SafeFileHandle h, out IoStatusBlock status,
+        out uint flags, uint length, int fileInformationClass);
+
+    static void RequireOrdinaryCaseMode(SafeFileHandle directory) {
+        // FileCaseSensitiveInformation (Windows 10 1803+) on the held directory.
+        IoStatusBlock status;
+        uint flags;
+        int code=NtQueryInformationFile(directory,out status,out flags,4,71);
+        Check(code==0 && status.Information.ToUInt64()==4 && flags==0,
+            "cannot prove case-insensitive NTFS directories");
+    }
+
+    static string CanonicalManagedName(SafeFileHandle h) {
+        var buffer=new StringBuilder(32768);
+        uint n=FinalName(h,buffer,(uint)buffer.Capacity,0);
+        Check(n>4 && n<(uint)buffer.Capacity && buffer.ToString().StartsWith(@"\\?\",StringComparison.Ordinal),
+            "cannot prove canonical NTFS object name");
+        return buffer.ToString().Substring(4);
+    }
+
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle h,int cls,IntPtr data,uint size);
+    static void RequireUnnamedDataOnly(SafeFileHandle file) {
+        const int streamInfoClass=7;
+        IntPtr data=Marshal.AllocHGlobal(4096);
+        try {
+            Check(GetFileInformationByHandleEx(file,streamInfoClass,data,4096),"cannot query NTFS stream names");
+            int next=Marshal.ReadInt32(data,0), nameBytes=Marshal.ReadInt32(data,4);
+            Check(next==0 && nameBytes==14 && Marshal.PtrToStringUni(IntPtr.Add(data,24),7)=="::$DATA",
+                "alternate data stream or unknown stream layout");
+        } finally { Marshal.FreeHGlobal(data); }
+    }
+
+    static bool SameManagedFile(Info x,Info y) {
+        return Length(x)==Length(y) && x.WtLow==y.WtLow && x.WtHigh==y.WtHigh &&
+            x.Volume==y.Volume && x.IndexLow==y.IndexLow && x.IndexHigh==y.IndexHigh &&
+            y.Links==1 && (y.Attr&(Reparse|DirectoryBit))==0;
+    }
+
+    static ManagedRow ReadManagedLeaf(string root,string relative,long max,bool optional) {
+        var pinned=new List<SafeFileHandle>();
+        var parts=relative.Split('/');
+        string parent=root;
+        try {
+            for(int i=0;i<parts.Length-1;i++) {
+                parent=Path.Combine(parent,parts[i]);
+                var p=Pin(parent,true);
+                pinned.Add(p);
+                Check(String.Equals(CanonicalManagedName(p),parent,StringComparison.Ordinal),"wrong managed parent spelling");
+                RequireOrdinaryCaseMode(p);
+            }
+            string path=Path.Combine(parent,parts[parts.Length-1]);
+            var h=CreateFile(@"\\?\"+path,Rdata,ShareRead,IntPtr.Zero,Open,NoFollow|BackupSemantics,IntPtr.Zero);
+            int openError=Marshal.GetLastWin32Error();
+            using(h) {
+                if(h.IsInvalid) {
+                    // Existing pinned parent, exact literal name, and normal NTFS case mode.
+                    // Path not found, share denial, ACL denial, etc. must NOT turn into missing.
+                    if(optional && openError==2) return new ManagedRow(relative,"missing",0,null,null);
+                    return new ManagedRow(relative,"error",0,null,"open_error_"+openError);
+                }
+                Info before=ReadInfo(h);
+                Check((before.Attr&(Reparse|DirectoryBit))==0 && before.Links==1,"unsafe managed leaf");
+                Check(String.Equals(CanonicalManagedName(h),path,StringComparison.Ordinal),"wrong managed leaf spelling");
+                RequireUnnamedDataOnly(h);
+                long size=Length(before);
+                Check(size>=0 && size<=max && (optional || size>0),"managed leaf exceeds policy");
+                using(var stream=new FileStream(h,FileAccess.Read,1048576,false)) {
+                    string sha=DigestExact(stream,size);
+                    Check(SameManagedFile(before,ReadInfo(h)),"managed leaf changed during probe");
+                    return new ManagedRow(relative,"present",size,sha,null);
+                }
+            }
+        } catch (InvalidDataException) {
+            return new ManagedRow(relative,"error",0,null,"unsafe_leaf_identity");
+        } catch (IOException) {
+            return new ManagedRow(relative,"error",0,null,"unsafe_or_unreadable_leaf");
+        } catch (UnauthorizedAccessException) {
+            return new ManagedRow(relative,"error",0,null,"access_denied");
+        } finally { for(int i=pinned.Count-1;i>=0;i--) pinned[i].Dispose(); }
+    }
+
+    public static ManagedRow[] ProbeManaged(string inputRoot,int ownerPid) {
+        Check(ownerPid>0 && inputRoot!=null && Regex.IsMatch(inputRoot,@"^[A-Za-z]:\\") &&
+            inputRoot.IndexOf('/')<0 && inputRoot.IndexOf(':',2)<0,"invalid managed probe root");
+        string root=Path.GetFullPath(inputRoot).TrimEnd('\\');
+        Check(root.Length>3 && String.Equals(inputRoot.TrimEnd('\\'),root,StringComparison.OrdinalIgnoreCase),"noncanonical managed root");
+        string drive=Path.GetPathRoot(root);
+        Check(DriveType(drive)==3 && String.Equals(new DriveInfo(drive).DriveFormat,"NTFS",StringComparison.Ordinal),
+            "managed root must be on fixed NTFS");
+        var pinned=new List<SafeFileHandle>();
+        try {
+            string parent=drive;
+            pinned.Add(Pin(parent,true));
+            foreach(string segment in root.Substring(drive.Length).Split('\\')) {
+                Check(!String.IsNullOrEmpty(segment) && !segment.EndsWith(".") && !segment.EndsWith(" "),"noncanonical managed root segment");
+                parent=Path.Combine(parent,segment);
+                pinned.Add(Pin(parent,true));
+            }
+            var rootHandle=pinned[pinned.Count-1];
+            RequireOrdinaryCaseMode(rootHandle);
+            string canonicalRoot=CanonicalManagedName(rootHandle);
+            string expected=Path.Combine(canonicalRoot,"AuroraFox.exe");
+            using(var owner=System.Diagnostics.Process.GetProcessById(ownerPid)) {
+                IntPtr retained=owner.Handle;
+                Check(retained!=IntPtr.Zero && !owner.HasExited &&
+                    String.Equals(owner.MainModule.FileName,expected,StringComparison.OrdinalIgnoreCase),"managed probe owner mismatch");
+                var exe=ReadManagedLeaf(canonicalRoot,"AuroraFox.exe",268435456L,false);
+                if(exe.State!="present") return new[]{exe};
+                var api=ReadManagedLeaf(canonicalRoot,"api/install_api.ps1",8388608L,true);
+                var computer=ReadManagedLeaf(canonicalRoot,"computer/install_computer.ps1",8388608L,true);
+                Check(!owner.HasExited,"managed probe owner exited");
+                return new[]{exe,api,computer};
+            }
+        } finally { for(int i=pinned.Count-1;i>=0;i--) pinned[i].Dispose(); }
+    }
+
 }
 '@
 
 if ($env:OS -ne 'Windows_NT') { throw 'Windows component inventory requires native Windows.' }
+if ($PSCmdlet.ParameterSetName -eq 'Managed') {
+    if (-not $ManagedProbe.IsPresent) { throw 'Managed probe requires explicit selection.' }
+    if (-not ('TrenvoqComponentInventory' -as [type])) { Add-Type -TypeDefinition $source -Language CSharp }
+    $ok = $false
+    $files = @()
+    try {
+        $observed = [TrenvoqComponentInventory]::ProbeManaged($Root,$OwnerPid)
+        $ok = $observed.Count -eq 3 -and -not @($observed | Where-Object { $_.State -eq 'error' }).Count
+        $files = @($observed | ForEach-Object {
+            $r = [ordered]@{ path=$_.Path; state=$_.State }
+            if ($_.State -eq 'present') { $r.size=$_.Size; $r.sha256=$_.Digest }
+            if ($_.State -eq 'error') { $r.detail=$_.Detail }
+            $r
+        })
+    } catch { $files = @() }
+    [ordered]@{
+        ok = [bool]$ok
+        phase = 'ManagedProbe'
+        layout = 'trenvoq.windows.managed-core.v1'
+        component_capable = [bool]$ok
+        reparse_free = [bool]$ok
+        files = $files
+    } | ConvertTo-Json -Depth 4 -Compress
+    return
+}
 if ($PermitListJson.Length -gt 4194304) { throw 'Permit list too large.' }
 $permit = ConvertFrom-Json -InputObject $PermitListJson
 if (-not ('TrenvoqComponentInventory' -as [type])) { Add-Type -TypeDefinition $source -Language CSharp }

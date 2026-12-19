@@ -24,7 +24,10 @@ static func encode(payload: PackedByteArray, signature: PackedByteArray) -> Pack
 	blob.append_array(signature)
 	return blob
 
-static func reconstruct(blob: PackedByteArray, expected_target: String, expected_nonce: String, verify: Callable) -> Dictionary:
+static func reconstruct(blob: PackedByteArray, expected_target: String, expected_nonce: String, verify: Callable, expected_base := "") -> Dictionary:
+	return reconstruct_authorization(blob, expected_target, expected_nonce, verify, expected_base).get("spec", {})
+
+static func reconstruct_authorization(blob: PackedByteArray, expected_target: String, expected_nonce: String, verify: Callable, expected_base: String) -> Dictionary:
 	if storage_key(expected_target, expected_nonce).is_empty() or not verify.is_valid() or blob.size() < HEADER or blob.size() > MAX_RECORD:
 		return {}
 	var body_len := blob.decode_u32(0)
@@ -42,16 +45,21 @@ static func reconstruct(blob: PackedByteArray, expected_target: String, expected
 	var signed: Variant = JSON.parse_string(body)
 	if not signed is Dictionary or signed.get("version") != expected_target or signed.get("channel", "stable") != "stable":
 		return {}
-	var wrapper: Variant = signed.get("windows_components")
-	if not wrapper is Dictionary or not wrapper.get("descriptor") is Dictionary:
-		return {}
-	var d: Dictionary = wrapper["descriptor"]
-	var base: Variant = d.get("base_version")
-	if not base is String or d.size() != 8 or d.get("schema") != Plan.SCHEMA:
-		return {}
+	var base := expected_base
+	if base.is_empty():
+		if signed.has("windows_component_variants"):
+			return {}
+		var wrapper: Variant = signed.get("windows_components")
+		if not wrapper is Dictionary or not wrapper.get("descriptor") is Dictionary:
+			return {}
+		var legacy: Variant = wrapper["descriptor"].get("base_version")
+		if not legacy is String:
+			return {}
+		base = legacy
 	var recipe := Offer.prepare(signed, base)
 	if recipe.get("action") != "verify_installed_inventory":
 		return {}
+	var d: Dictionary = recipe["descriptor"]
 	var old := Plan._parse_inventory(recipe["base_files"])
 	var next := Plan._parse_inventory(d.get("files"))
 	if old.is_empty() or next.is_empty() or old["keys"] != next["keys"] or next["sha256"] != d.get("target_inventory_sha256"):
@@ -75,8 +83,8 @@ static func reconstruct(blob: PackedByteArray, expected_target: String, expected
 	var hash := HashingContext.new()
 	if hash.start(HashingContext.HASH_SHA256) != OK or hash.update(payload) != OK:
 		return {}
-	return {"manifest_sha256": hash.finish().hex_encode(), "base_version": base, "target_version": expected_target, "nonce": expected_nonce,
-		"old_sha256": before["sha256"], "old_bytes": before["size"], "new_sha256": after["sha256"], "new_bytes": after["size"]}
+	return {"asset": t["asset"], "spec": {"manifest_sha256": hash.finish().hex_encode(), "base_version": base, "target_version": expected_target, "nonce": expected_nonce,
+		"old_sha256": before["sha256"], "old_bytes": before["size"], "new_sha256": after["sha256"], "new_bytes": after["size"]}}
 
 # Read-only lookup over a fixed set of transaction generations. Native Apply
 # independently takes the lease and rechecks the exact journal and current EXE.
@@ -108,7 +116,9 @@ static func find_authentic_predecessor(executable: String, current: String, veri
 		result = {}
 		if claim.get("target") == current:
 			var bytes := _bounded_file(g.path_join("signed-input.bin"), MAX_RECORD)
-			result = reconstruct(bytes, current, claim["nonce"], verify)
+			if not claim.get("base") is String:
+				return {}
+			result = reconstruct(bytes, current, claim["nonce"], verify, claim["base"])
 			if result.is_empty() or result["manifest_sha256"] != claim["manifest"] or result["base_version"] != claim.get("base") or "%s:%s" % [result["old_bytes"], result["old_sha256"]] != claim.get("old") or "%s:%s" % [result["new_bytes"], result["new_sha256"]] != claim.get("new"):
 				return {}
 	return result

@@ -41,6 +41,41 @@ jobs:
         run: |
           & $env:TRENVOQ_PILOT_GODOT --headless --editor --path . --quit
           if ($LASTEXITCODE -ne 0) { throw 'Godot project import failed' }
+      - name: Verify latest-only updates and signed direct jumps
+        shell: pwsh
+        run: |
+          $cases = @{
+            'windows_component_offer_smoke' = 'WINDOWS_COMPONENT_OFFER_OK'
+            'windows_component_previous_smoke' = 'WINDOWS_COMPONENT_PREVIOUS_SIGNED_INTENT_OK'
+            'windows_component_direct_latest_smoke' = 'WINDOWS_COMPONENT_DIRECT_LATEST_OK'
+            'windows_latest_button_smoke' = 'WINDOWS_LATEST_BUTTON_OK'
+            'windows_managed_latest_plan_smoke' = 'WINDOWS_MANAGED_LATEST_PLAN_OK'
+          }
+          foreach ($case in $cases.GetEnumerator()) {
+            $log = & $env:TRENVOQ_PILOT_GODOT --headless --path . --script "res://tests/$($case.Key).gd" 2>&1
+            $code = $LASTEXITCODE
+            $log | Write-Output
+            if ($code -ne 0 -or -not ($log | Select-String -Pattern $case.Value -SimpleMatch)) {
+              throw "Update gate failed: $($case.Key)"
+            }
+          }
+      - name: Verify packaging reuses only reviewed unchanged blobs
+        shell: pwsh
+        run: |
+          python tests/windows_component_latest_feed_smoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Unsigned feed test failed' }
+          python tests/windows_managed_release_plan_smoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Managed release plan test failed' }
+      - name: Verify managed inventory on a disposable native NTFS layout
+        shell: pwsh
+        run: |
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $log = & $ps51 -NoProfile -File tests/windows_managed_inventory_native_smoke.ps1 2>&1
+          $code = $LASTEXITCODE
+          $log | Write-Output
+          if ($code -ne 0 -or -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_PROBE_OK' -SimpleMatch)) {
+            throw 'Windows managed inventory failed'
+          }
       - name: Verify the opt-in desktop shortcut helper on fixtures
         shell: pwsh
         run: .\tests\windows_desktop_shortcut_repair_smoke.ps1
@@ -103,7 +138,8 @@ jobs:
 
   unsigned-pilot-package:
     needs: native-ui
-    if: github.ref == 'refs/heads/fix/trenvoq-v1505-windows-pilot'
+    # The cumulative release is held; ordinary development pushes run gates only.
+    if: github.ref == 'refs/heads/fix/trenvoq-v1505-windows-pilot' && github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
