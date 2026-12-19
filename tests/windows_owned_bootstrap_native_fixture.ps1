@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string]$NativeHelper,
     [Parameter(Mandatory)][string]$HelperSha,
     [Parameter(Mandatory)][string]$HelperCommit,
-    [switch]$SameKeyOwnedResumeFixture
+    [switch]$SameKeyOwnedResumeFixture,
+    [switch]$OwnedStageReviewFixture
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -69,6 +70,8 @@ function Transform-Once([string]$text,[string]$anchor,[string]$replacement) {
     return $text.Replace($anchor,$replacement)
 }
 
+if($OwnedStageReviewFixture -and !$SameKeyOwnedResumeFixture) { throw 'Owned stage review requires disposable same-key runner' }
+
 function New-OwnedResumeHelper([string]$temp,[string]$repo,[Security.Cryptography.RSA]$signer,[byte[]]$target) {
     $sourceTemp=Join-Path $temp 'same-key-native'
     $projectTemp=Join-Path $sourceTemp 'dispatcher'
@@ -89,12 +92,28 @@ function New-OwnedResumeHelper([string]$temp,[string]$repo,[Security.Cryptograph
     Require ($checkedFields.Count -eq 1 -and $checkedFields[0].Groups[2].Value -ceq $pub) 'Helper fixture key source mismatch'
     Put (Join-Path $sourceTemp 'windows_generation_signed_inventory.cs') $source
     $projectFile=Join-Path $projectTemp 'trenvoq_managed_dispatcher.csproj'
+    $reviewBuild=@()
+    if($OwnedStageReviewFixture) {
+        [xml]$stagedProject=[IO.File]::ReadAllText($projectFile)
+        $items=@($stagedProject.Project.ItemGroup | Where-Object { $_.Condition -ceq "'`$(TrenvoqDisposableReview)' == 'true'" })
+        Require ($items.Count -eq 1) 'No exact disposable review source group'
+        $checkedNames=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach($file in $items[0].Compile) {
+            $name=[string]$file.Link
+            Require ($name -cmatch '^windows_(generation|managed)_[a-z0-9_]+[.]cs$' -and
+                $file.Include -ceq ('../'+$name) -and $checkedNames.Add($name)) 'Invalid exact linked review source'
+            [IO.File]::Copy((Join-Path $managedRoot $name),(Join-Path $sourceTemp $name))
+        }
+        Require ($checkedNames.Contains('windows_generation_review_local_server.cs') -and
+            $checkedNames.Contains('windows_generation_preparation_layout.cs')) 'Missing review flow source'
+        $reviewBuild=@('-p:TrenvoqDisposableReview=true')
+    }
     Require (([IO.File]::ReadAllText($projectFile)).Contains('<TreatWarningsAsErrors>true</TreatWarningsAsErrors>',[StringComparison]::Ordinal)) 'NativeAOT audit guard removed'
     $out=Join-Path $sourceTemp 'out'
     Push-Location $projectTemp
     try {
         Require ((& dotnet --version).Trim() -ceq '10.0.405') 'Wrong exact .NET SDK for resumed fixture'
-        & dotnet publish $projectFile -c Release -r win-x64 -o $out '-p:RuntimeFrameworkVersion=10.0.16' '-p:NuGetAudit=true' | Out-Host
+        & dotnet publish $projectFile -c Release -r win-x64 -o $out '-p:RuntimeFrameworkVersion=10.0.16' '-p:NuGetAudit=true' @reviewBuild | Out-Host
         Require ($LASTEXITCODE -eq 0) 'Same-key disposable NativeAOT helper compile failed'
         $assets=Get-Content -Raw -LiteralPath 'obj/project.assets.json' | ConvertFrom-Json -AsHashtable
         $buildKey=@($assets.libraries.Keys | Where-Object { $_ -match '(?i)^Microsoft\.DotNet\.ILCompiler/' })
@@ -103,7 +122,8 @@ function New-OwnedResumeHelper([string]$temp,[string]$repo,[Security.Cryptograph
     $sole=Join-Path $sourceTemp 'one-image'
     [void][IO.Directory]::CreateDirectory($sole)
     $helper=Join-Path $sole 'TrenvoqManagedDispatcher.exe'
-    [IO.File]::Copy((Join-Path $out 'TrenvoqManagedDispatcher.exe'),$helper)
+    $builtHelper=if($OwnedStageReviewFixture){'TrenvoqManagedDispatcherReviewOnly.exe'}else{'TrenvoqManagedDispatcher.exe'}
+    [IO.File]::Copy((Join-Path $out $builtHelper),$helper)
     $before=(Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
     $other=[Security.Cryptography.RSA]::Create(4096)
     try {
@@ -162,6 +182,9 @@ try {
         (($keyAnchor.Value -replace '\s','') -ceq ([IO.File]::ReadAllText((Join-Path $root 'update/release_public.pub')) -replace '\s',''))) 'Unexpected product signing anchor'
     Put $header ($pattern.Replace($sourceHeader,([Text.RegularExpressions.MatchEvaluator]{param($m) $key.ExportSubjectPublicKeyInfoPem().Trim()}),1))
     [IO.File]::AppendAllText((Join-Path $module 'SCsub'),([Environment]::NewLine + 'env_modules.Append(CPPDEFINES=["TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED"])' + [Environment]::NewLine),$utf8)
+    if($OwnedStageReviewFixture) {
+        [IO.File]::AppendAllText((Join-Path $module 'SCsub'),('env_modules.Append(CPPDEFINES=["TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN"])'+[Environment]::NewLine),$utf8)
+    }
     $register=Join-Path $module 'register_types.cpp'
     $text=[IO.File]::ReadAllText($register)
     $text=Transform-Once $text '#include "register_types.h"' ('#include "register_types.h"' + [Environment]::NewLine + '#include "owned_bootstrap.h"')
@@ -182,6 +205,9 @@ try {
         $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
         ClassDB::bind_method(D_METHOD("check_owned_resume_fixture", "bridge", "bridge_sig", "bundle", "bundle_sig", "target", "target_sig"), &TrenvoqWindowsManagedNative::check_owned_resume_fixture);
         ClassDB::bind_method(D_METHOD("fixture_owned_resume_counts"), &TrenvoqWindowsManagedNative::fixture_owned_resume_counts);
+#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+        ClassDB::bind_method(D_METHOD("fixture_owned_stage_review_native"), &TrenvoqWindowsManagedNative::fixture_owned_stage_review_native);
+#endif
         ClassDB::bind_method(D_METHOD("fixture_owned_resume_lease_status"), &TrenvoqWindowsManagedNative::fixture_owned_resume_lease_status);
 '@)
         $anchor='bool managed_update_ready() const { return false; }'
@@ -189,6 +215,9 @@ try {
         int64_t fixture_owned_resume_lease_status() const {
             return trenvoq_owned_bootstrap::fixture_dispatcher_lease_status();
         }
+#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+        bool fixture_owned_stage_review_native() const { return true; }
+#endif
         int64_t fixture_owned_resume_counts() const {
             return trenvoq_owned_bootstrap::fixture_dispatcher_attempt_counts();
         }
@@ -197,7 +226,11 @@ try {
             using namespace trenvoq_owned_bootstrap;
             auto proof=SignedOwnerInventoryPins::verify(bridge,bridge_sig,bundle,bundle_sig,target,target_sig);
             if(!proof) return 0;
+#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+            return proof->run_owned_lease_stage_for_disposable_review_once()?2:1;
+#else
             return proof->run_exact_owned_dispatcher_diagnostic_once()==DispatcherProbeReply::parsed_only?2:1;
+#endif
         }
 '@)
         $rows=@(
@@ -391,6 +424,8 @@ application/modify_resources=false
             $install,$peer,$bridge,$bridgeSig,$target,$targetSig,$bundle,$bundleSig)
         Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
             (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$') 'Unexpected stage path returned'
+        $reviewStore=Join-Path $joinedWorkspace '.tq-generations'
+        if($OwnedStageReviewFixture) { $priorSlots=@(Get-ChildItem -LiteralPath $reviewStore -Force -Name | Sort-Object) }
         $leasePath=Join-Path $joinedWorkspace 'owner.lease'
         $lease=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
         $lease.Dispose() # Setup owner really released its own lease.
@@ -409,12 +444,15 @@ application/modify_resources=false
             if(Test-Path -LiteralPath $log){[IO.File]::Delete($log)}
             Require ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $imageSha) 'App executable changed before native test'
             $psi.Environment['TRENVOQ_OWNED_RESUME_MODE']=$mode
+            if($OwnedStageReviewFixture){ $psi.Environment['TRENVOQ_OWNED_STAGE_REVIEW']='1' }
+            else { [void]$psi.Environment.Remove('TRENVOQ_OWNED_STAGE_REVIEW') }
             $blocker=$null
             try {
                 if($mode -ceq 'busy'){$blocker=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
                 $child=[Diagnostics.Process]::Start($psi)
                 Require ($child.WaitForExit(45000)) 'Owned resumed Windows fixture exceeded deadline'
                 $needle=if($mode -ceq 'busy'){'TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true'}
+                        elseif($OwnedStageReviewFixture){'TRENVOQ_WINDOWS_APP_OWNED_STAGE_REVIEW_CLOSED spawned=1 resumed=1 invalid_evidence_denied=true active=false ready=false'}
                         else{'TRENVOQ_WINDOWS_APP_OWNED_RESUME_PARSED_ONLY spawned=1 resumed=1 invalid_evidence_denied=true activation=false ready=false'}
                 if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log}
                 Require ($child.ExitCode -eq 0 -and (Test-Path -LiteralPath $log) -and
@@ -423,6 +461,10 @@ application/modify_resources=false
             } finally { if($null -ne $blocker){$blocker.Dispose()} }
             $lease=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
             $lease.Dispose() # The app left no owned updater handle alive.
+        }
+        if($OwnedStageReviewFixture) {
+            $afterSlots=@(Get-ChildItem -LiteralPath $reviewStore -Force -Name | Sort-Object)
+            Require (($priorSlots -join '|') -ceq ($afterSlots -join '|')) 'Owned helper left a new quarantine slot'
         }
         $installedHelper=Join-Path $joinedWorkspace '.tq-dispatcher/TrenvoqManagedDispatcher.exe'
         Require ((Get-FileHash -LiteralPath $installedHelper -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $HelperSha -and

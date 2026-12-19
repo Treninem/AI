@@ -48,6 +48,55 @@ namespace Trenvoq.Update.Native {
                         } finally { if(pins!=null) Close(pins); }
                     }
 
+#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+                    // Review fixture authority comes from the actual original
+                    // owning PreparedLayout, never a count, ACK, CLI, or file path.
+                    // Production must replace issuance with provenance independently
+                    // established by the app-owned native parent/contained helper.
+                    internal sealed class ReviewOrigin {
+                        readonly SiblingPreparation issuer;
+                        readonly ReceivedOwnerLease witness;
+                        readonly string signedTarget;
+                        int unused=1;
+                        private ReviewOrigin(SiblingPreparation issuer,ReceivedOwnerLease witness,string signedTarget) {
+                            this.issuer=issuer; this.witness=witness;this.signedTarget=signedTarget;
+                        }
+                        internal static ReviewOrigin ObserveOriginalForReview(SiblingPreparation issuer,
+                                PreparedLayout originalOwner,ReceivedOwnerLease witness) {
+                            if(issuer==null||originalOwner==null||witness==null)
+                                throw new IOException("Missing review original held lease");
+                            using var original=originalOwner.DuplicateLeasePin();
+                            witness.RequireStillHeld();
+                            if(!CompareObjectHandles(original,witness.lease))
+                                throw new IOException("Received handle differs from independently held original FILE_OBJECT");
+                            return new ReviewOrigin(issuer,witness,originalOwner.Catalog.Target.ManifestSha256);
+                        }
+
+                        // Native review receiver only, after independently verifying the kernel
+                        // pipe client and its exact signed installed image. No pipe/handle numbers
+                        // become authority without that independently verified typed peer.
+                        internal static ReviewOrigin ObserveNativePeerForReview(SiblingPreparation issuer,
+                                ReceivedOwnerLease witness,ReviewOwnerPipePeer peer,string signedTarget) {
+                            if(issuer==null||witness==null||peer==null)
+                                throw new IOException("Missing independently verified native owner");
+                            peer.Consume(signedTarget);
+                            witness.RequireStillHeld();
+                            return new ReviewOrigin(issuer,witness,signedTarget);
+                        }
+                        internal SafeFileHandle Consume(List<SafeFileHandle> pins,SiblingPreparation parent,
+                                SafeFileHandle workspace,string target) {
+                            if(System.Threading.Interlocked.Exchange(ref unused,0)!=1||parent!=issuer||
+                                    parent==null||parent.Created||target!=signedTarget||!Inspect(workspace,true).SameDirectoryAnchor(witness.root))
+                                throw new IOException("Received original lease origin is stale or mismatched");
+                            witness.RequireStillHeld();
+                            var resumed=Retain(pins,witness.lease);
+                            if(!CompareObjectHandles(resumed,witness.lease))
+                                throw new IOException("Resumed owner object differs from original");
+                            return resumed;
+                        }
+                    }
+#endif
+
                     // No raw-handle export and no PreparedLayout constructors
                     // accessible through this object.
                     internal void RequireStillHeld() {

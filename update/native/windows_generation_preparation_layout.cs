@@ -31,6 +31,21 @@ namespace Trenvoq.Update.Native {
                 }
 
                 internal static PreparedLayout Open(SiblingPreparation parent,byte[] raw,byte[] signature,Version checkedLatest) {
+#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+                    return OpenCore(parent,raw,signature,checkedLatest,null);
+                }
+
+                // Review-only continuation. No public dispatcher / app entry point
+                // can obtain this specific origin witness.
+                internal static PreparedLayout OpenFromReceivedOriginalForReview(SiblingPreparation parent,
+                        byte[] raw,byte[] signature,Version checkedLatest,ReceivedOwnerLease.ReviewOrigin origin) {
+                    if(origin==null) throw new IOException("Missing review original owner provenance");
+                    return OpenCore(parent,raw,signature,checkedLatest,origin);
+                }
+
+                private static PreparedLayout OpenCore(SiblingPreparation parent,byte[] raw,byte[] signature,Version checkedLatest,
+                        ReceivedOwnerLease.ReviewOrigin origin) {
+#endif
                     if(parent==null || parent.workspace.IsClosed) throw new IOException("Verified sibling preparation capability required");
                     var target=Inventory.ReadSignedManagedTransferCatalog(raw,signature,checkedLatest);
                     if(target.Target.At(0).Sha256==parent.predecessor.Sha256)
@@ -48,7 +63,12 @@ namespace Trenvoq.Update.Native {
                         if(Path.GetFileName(root.Path)!=parent.InstallNamespace)
                             throw new IOException("Verified sibling workspace changed namespace");
 
-                        var lease=BoundChild(all,workspace,root,"owner.lease",false,false);
+                        SafeFileHandle lease;
+#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+                        if(origin!=null) lease=origin.Consume(all,parent,workspace,target.Target.ManifestSha256);
+                        else
+#endif
+                            lease=BoundChild(all,workspace,root,"owner.lease",false,false);
                         RequireExclusive(root.Path+"\\owner.lease");
                         using(var active=OptionalPlain(root.Path+"\\active")) {
                             if(active!=null) throw new IOException("Sibling preparation cannot replace active state");
@@ -64,12 +84,24 @@ namespace Trenvoq.Update.Native {
                         ulong sequence=1+BitConverter.ToUInt64(random,0)%9999999999999999UL;
                         var name="generation-"+sequence.ToString("D16",CultureInfo.InvariantCulture);
                         if(!ValidName(name)) throw new IOException("Invalid allocated sibling generation name");
+#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+                        bool reviewOnly=origin!=null;
+                        if(reviewOnly) name+="-review-hold"; // Never a legal activation/generation name.
+                        var slot=BoundChild(all,dirs,gens,name,true,true,deleteReviewSlot:reviewOnly);
+#else
                         var slot=BoundChild(all,dirs,gens,name,true,true);
+#endif
                         using(var contains=Directory.EnumerateFileSystemEntries(Inspect(slot,true).Path).GetEnumerator()) {
                             if(contains.MoveNext()) throw new IOException("Fresh sibling stage contains unexpected bytes");
                         }
 
                         var result=new PreparedLayout(all,workspace,lease,dirs,slot,name,target,sourceRoot,sourceImage,parent.predecessor);
+#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+                        if(reviewOnly) {
+                            result.reviewSlotIdentity=Inspect(slot,true);
+                            result.reviewSlotCreation=ReceivedCreation(slot);
+                        }
+#endif
                         all=null;
                         return result;
                     } finally { if(all!=null) Close(all); }
@@ -88,8 +120,10 @@ namespace Trenvoq.Update.Native {
                 }
 
                 private static SafeFileHandle BoundChild(List<SafeFileHandle> all,SafeFileHandle parent,FileIdentity anchor,
-                        string name,bool directory,bool fresh) {
-                    if(directory?(name!=".tq-generations" && name!="managed-cache" && name!="api" && name!="computer" && !ValidName(name) && !ValidExternalScratchName(name)):name!="owner.lease")
+                        string name,bool directory,bool fresh,bool deleteReviewSlot=false) {
+                    if(deleteReviewSlot && (!directory || !fresh || !ReviewQuarantineName(name)))
+                        throw new IOException("Invalid owned review reservation");
+                    if(directory?(name!=".tq-generations" && name!="managed-cache" && name!="api" && name!="computer" && !ValidName(name) && !ValidExternalScratchName(name) && !deleteReviewSlot):name!="owner.lease")
                         throw new IOException("Unexpected sibling preparation child name");
                     int status;
                     SafeFileHandle handle=null;
@@ -99,7 +133,7 @@ namespace Trenvoq.Update.Native {
                             throw new Win32Exception((int)SiblingNtToDos(status),"Cannot prove absent sibling preparation object");
                     }
                     if(handle==null) {
-                        handle=OpenPreparationChild(parent,name,true,directory,out status);
+                        handle=OpenPreparationChild(parent,name,true,directory,out status,deleteReviewSlot);
                         if(handle==null)
                             throw new Win32Exception((int)SiblingNtToDos(status),"Create-only sibling preparation object refused");
                     }
@@ -124,6 +158,44 @@ namespace Trenvoq.Update.Native {
                     const string suffix="-inert-profile";
                     return name.EndsWith(suffix,StringComparison.Ordinal) && ValidName(name.Substring(0,name.Length-suffix.Length));
                 }
+
+                private static bool ReviewQuarantineName(string name) {
+                    const string suffix="-review-hold";
+                    return name.EndsWith(suffix,StringComparison.Ordinal) && ValidName(name.Substring(0,name.Length-suffix.Length));
+                }
+
+#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+                FileIdentity reviewSlotIdentity;
+                long reviewSlotCreation;
+                internal void ReapOwnedEmptyReviewSlot() {
+                    lock(phaseGate) {
+                        if(reviewSlotIdentity==null||!ReviewQuarantineName(GenerationName))
+                            throw new IOException("Refuse to clean a non-review generation");
+                        if(slot.IsClosed || exclusiveLease.IsClosed ||
+                           !reviewSlotIdentity.SameDirectoryAnchor(Inspect(slot,true)) ||
+                           reviewSlotCreation!=ReceivedCreation(slot))
+                            throw new IOException("Review reservation identity changed; quarantine untouched");
+                        WindowsManagedCacheStorage.RequirePrivateStageParent(slot);
+                        RequireExclusive(Inspect(workspace,true).Path+"\\owner.lease");
+                        using(var active=OptionalPlain(Inspect(workspace,true).Path+"\\active"))
+                        using(var pending=OptionalPlain(Inspect(generations,true).Path+"\\pending.v2")) {
+                            if(active!=null||pending!=null)
+                                throw new IOException("Unexpected selector state; review reservation quarantined");
+                        }
+                        using(var listing=Directory.EnumerateFileSystemEntries(reviewSlotIdentity.Path).GetEnumerator()) {
+                            if(listing.MoveNext()) throw new IOException("Nonempty review reservation quarantined");
+                        }
+                        byte remove=1;
+                        // No path delete/reopen, no recursion. Windows itself
+                        // refuses disposition of a nonempty directory.
+                        if(!SetReviewSlotInformation(slot,4,ref remove,1)) throw Win32();
+                        reviewSlotIdentity=null;
+                    }
+                }
+                [System.Runtime.InteropServices.DllImport("kernel32.dll",EntryPoint="SetFileInformationByHandle",SetLastError=true,ExactSpelling=true)]
+                [return:System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+                static extern bool SetReviewSlotInformation(SafeFileHandle h,int kind,ref byte info,uint len);
+#endif
 
                 public void Dispose() {
                     lock(phaseGate) {

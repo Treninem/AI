@@ -66,6 +66,10 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 			or service.fixture_owned_resume_counts() != counts_before):
 		_fail("invalid or truncated evidence launched helper")
 		return false
+	var wants_stage := OS.get_environment("TRENVOQ_OWNED_STAGE_REVIEW") == "1"
+	if wants_stage != service.has_method("fixture_owned_stage_review_native"):
+		_fail("explicit native review stage does not match fixture intent")
+		return false
 	var mode := OS.get_environment("TRENVOQ_OWNED_RESUME_MODE")
 	var wanted := 1 if mode == "busy" else 2
 	if mode != "busy" and mode != "released":
@@ -81,6 +85,8 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 		return false
 	if mode == "busy":
 		print("TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true")
+	elif wants_stage:
+		print("TRENVOQ_WINDOWS_APP_OWNED_STAGE_REVIEW_CLOSED spawned=1 resumed=1 invalid_evidence_denied=true active=false ready=false")
 	else:
 		print("TRENVOQ_WINDOWS_APP_OWNED_RESUME_PARSED_ONLY spawned=1 resumed=1 invalid_evidence_denied=true activation=false ready=false")
 	return true

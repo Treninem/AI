@@ -1,0 +1,87 @@
+name: Disposable owned helper NativeAOT preflight
+on:
+  push:
+    branches: [review/trenvoq-original-lease-native-proof]
+    paths: ['.github/workflows/trenvoq-owned-helper-aot-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  managed:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'c66a90e98cc878d6e6fcf817c9c225613f80f15e' && github.event.head_commit.message == 'Compile exact owned review helper without Godot once'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Parse exact controlled launcher
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected source SHA' }
+          $path=(Resolve-Path 'tests/windows_owned_bootstrap_native_fixture.ps1').Path
+          $t=$null; $err=$null
+          $null=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$t,[ref]$err)
+          if($err.Count){ throw ($err | Out-String) }
+          'TRENVOQ_CONTROLLED_STAGE_LAUNCHER_AST_OK'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.405'
+      - name: NativeAOT compile and audited dependency version
+        shell: pwsh
+        working-directory: update/native/dispatcher
+        run: |
+          if ((dotnet --version).Trim() -cne '10.0.405') { throw 'Wrong SDK' }
+          $out=Join-Path $env:RUNNER_TEMP 'owned-helper-aot-review'
+          & dotnet publish trenvoq_managed_dispatcher.csproj -c Release -r win-x64 -o $out '-p:RuntimeFrameworkVersion=10.0.16' '-p:NuGetAudit=true' '-p:TrenvoqDisposableReview=true'
+          if ($LASTEXITCODE -ne 0) { throw 'Exact review helper NativeAOT build failed' }
+          $assets=Get-Content -Raw 'obj/project.assets.json' | ConvertFrom-Json -AsHashtable
+          $chosen=@($assets.libraries.Keys | Where-Object { $_ -match '(?i)^Microsoft[.]DotNet[.]ILCompiler/' })
+          if ($chosen.Count -ne 1 -or $chosen[0] -cne 'Microsoft.DotNet.ILCompiler/10.0.16') { throw 'NativeAOT compiler pin differs' }
+          'TRENVOQ_OWNED_REVIEW_HELPER_NATIVEAOT_OK audit=true'
+      - name: Exact helper rejects foreign predecessor over own live local server
+        shell: pwsh
+        run: |
+          $helper=Join-Path $env:RUNNER_TEMP 'owned-helper-aot-review/TrenvoqManagedDispatcherReviewOnly.exe'
+          $info=[Diagnostics.ProcessStartInfo]::new($helper)
+          $info.UseShellExecute=$false
+          $info.CreateNoWindow=$true
+          $info.RedirectStandardInput=$true
+          $info.RedirectStandardOutput=$true
+          $info.RedirectStandardError=$true
+          $process=[Diagnostics.Process]::Start($info)
+          try {
+            $stderr=$process.StandardError.ReadToEndAsync()
+            [byte[]]$select=[Text.Encoding]::ASCII.GetBytes('TQL0')
+            $process.StandardInput.BaseStream.Write($select,0,$select.Length)
+            $process.StandardInput.Close()
+            $head=[byte[]]::new(36)
+            $offset=0
+            $deadline=[Diagnostics.Stopwatch]::StartNew()
+            while($offset -lt $head.Length) {
+              $remaining=5000-[int]$deadline.ElapsedMilliseconds
+              if($remaining -le 0){ throw 'No review server announcement' }
+              $receive=$process.StandardOutput.BaseStream.ReadAsync($head,$offset,$head.Length-$offset)
+              if(!$receive.Wait($remaining) -or $receive.Result -le 0){ throw 'Incomplete review server announcement' }
+              $offset+=$receive.Result
+            }
+            $announcement=[Text.Encoding]::ASCII.GetString($head)
+            if ($announcement -cnotmatch '^TQLS[0-9a-f]{32}$') { throw 'Unexpected protected server announcement' }
+            $pipe=[IO.Pipes.NamedPipeClientStream]::new('.','trenvoq-owned-lease-review-'+$announcement.Substring(4),[IO.Pipes.PipeDirection]::Out,[IO.Pipes.PipeOptions]::None,[Security.Principal.TokenImpersonationLevel]::Identification)
+            try {
+              $pipe.Connect(1000)
+              $hello=[byte[]]::new(28)
+              [Text.Encoding]::ASCII.GetBytes('TQLP').CopyTo($hello,0)
+              $values=@(2,2,1,5,0,9)
+              for($j=0;$j -lt $values.Count;$j++) { [BitConverter]::GetBytes([uint32]$values[$j]).CopyTo($hello,4+4*$j) }
+              $pipe.Write($hello,0,$hello.Length)
+              $old=[Text.Encoding]::ASCII.GetBytes('{}')
+              $sig=[byte[]]::new(512)
+              $pipe.Write($old,0,$old.Length)
+              $pipe.Write($sig,0,$sig.Length)
+              if (!$process.WaitForExit(7000) -or $process.ExitCode -ne 1 -or $process.StandardOutput.BaseStream.ReadByte() -ne -1 -or !$stderr.Wait(1000) -or $stderr.Result.Length) { throw 'Foreign predecessor did not fail cleanly before stage' }
+            } finally { $pipe.Dispose() }
+            'TRENVOQ_OWNED_REVIEW_HELPER_FOREIGN_PARENT_DENIED stage=false activation=false'
+          } finally {
+            if (!$process.HasExited) { $process.Kill(); $null=$process.WaitForExit(3000) }
+            $process.Dispose()
+          }

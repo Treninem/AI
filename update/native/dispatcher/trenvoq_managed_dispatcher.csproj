@@ -14,4 +14,25 @@
     <Compile Include="managed_dispatcher.cs" />
     <Compile Include="../windows_generation_signed_inventory.cs" Link="windows_generation_signed_inventory.cs" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(TrenvoqDisposableReview)' == 'true'">
+    <DefineConstants>$(DefineConstants);TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN</DefineConstants>
+    <AssemblyName>TrenvoqManagedDispatcherReviewOnly</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TrenvoqDisposableReview)' == 'true'">
+    <Compile Include="../windows_generation_staged_admission.cs" Link="windows_generation_staged_admission.cs" />
+    <Compile Include="../windows_generation_transfer_selection.cs" Link="windows_generation_transfer_selection.cs" />
+    <Compile Include="../windows_managed_cache_storage.cs" Link="windows_managed_cache_storage.cs" />
+    <Compile Include="../windows_managed_cache_session.cs" Link="windows_managed_cache_session.cs" />
+    <Compile Include="../windows_generation_materialize_stage.cs" Link="windows_generation_materialize_stage.cs" />
+    <Compile Include="../windows_generation_sibling_preparation.cs" Link="windows_generation_sibling_preparation.cs" />
+    <Compile Include="../windows_generation_preparation_layout.cs" Link="windows_generation_preparation_layout.cs" />
+    <Compile Include="../windows_generation_external_stage_pipeline.cs" Link="windows_generation_external_stage_pipeline.cs" />
+    <Compile Include="../windows_generation_external_inert.cs" Link="windows_generation_external_inert.cs" />
+    <Compile Include="../windows_generation_trial_containment.cs" Link="windows_generation_trial_containment.cs" />
+    <Compile Include="../windows_generation_inert_preflight.cs" Link="windows_generation_inert_preflight.cs" />
+    <Compile Include="../windows_generation_pending_journal.cs" Link="windows_generation_pending_journal.cs" />
+    <Compile Include="../windows_generation_received_lease.cs" Link="windows_generation_received_lease.cs" />
+    <Compile Include="../windows_generation_review_owner_pipe.cs" Link="windows_generation_review_owner_pipe.cs" />
+    <Compile Include="../windows_generation_review_local_server.cs" Link="windows_generation_review_local_server.cs" />
+  </ItemGroup>
 </Project>

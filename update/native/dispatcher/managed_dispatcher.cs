@@ -27,6 +27,9 @@ namespace Trenvoq.Update.Dispatcher {
             Span<byte> magic=stackalloc byte[4];
             try { request.ReadExactly(magic); }
             catch(IOException) { return EmitOne(response,Verdict.Malformed); }
+#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+            if(magic.SequenceEqual("TQL0"u8)) return WindowsGenerationStagedAdmission.ServeOwnedReviewLease(request,response);
+#endif
             if(magic.SequenceEqual("TQP2"u8)) return ServePrivateSession(request,response);
             return EmitOne(response,ReadRequest(request,magic));
         }

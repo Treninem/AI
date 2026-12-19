@@ -31,7 +31,7 @@ namespace Trenvoq.Update.Native {
 
             internal static SiblingPreparation OpenTrusted(SafeFileHandle nativeInstallRoot,
                     SafeFileHandle nativeInstalledImage,SafeFileHandle nativeProvisionedPrivatePeer,
-                    byte[] predecessorRaw,byte[] predecessorSignature) {
+                    byte[] predecessorRaw,byte[] predecessorSignature, bool existingOnly=false) {
                 if(Environment.OSVersion.Platform!=PlatformID.Win32NT)
                     throw new PlatformNotSupportedException("Sibling preparation requires Windows NTFS");
                 var previous=Inventory.ReadSignedBridge05(predecessorRaw,predecessorSignature);
@@ -79,6 +79,7 @@ namespace Trenvoq.Update.Native {
                     if(workspace==null) {
                         if(status!=unchecked((int)0xc0000034))
                             throw new Win32Exception((int)SiblingNtToDos(status),"Cannot prove absent sibling workspace");
+                        if(existingOnly) throw new IOException("Received owner must not allocate a missing workspace");
                         workspace=OpenSiblingChild(peer,nameKey,true,out status);
                         if(workspace==null)
                             throw new Win32Exception((int)SiblingNtToDos(status),"Create-only sibling workspace refused");
@@ -151,7 +152,10 @@ namespace Trenvoq.Update.Native {
             return OpenPreparationChild(parent,name,create,true,out status);
         }
 
-        private static SafeFileHandle OpenPreparationChild(SafeFileHandle parent,string name,bool create,bool directory,out int status) {
+        private static SafeFileHandle OpenPreparationChild(SafeFileHandle parent,string name,bool create,bool directory,
+                out int status,bool deleteCreatedReviewSlot=false) {
+            if(deleteCreatedReviewSlot && (!create || !directory || !name.EndsWith("-review-hold",StringComparison.Ordinal)))
+                throw new IOException("Review cleanup access requires a fresh quarantined directory");
             if(String.IsNullOrEmpty(name) || name.Length>72 || name.IndexOfAny(new [] {'/','\\',':','\0'})>=0)
                 throw new IOException("Malformed relative preparation name");
             var nameBuffer=IntPtr.Zero;
@@ -169,7 +173,9 @@ namespace Trenvoq.Update.Native {
                 // Open existing without FILE_DIRECTORY_FILE to allow an
                 // explicit no-follow leaf inspection; use FILE_DIRECTORY_FILE
                 // only with create-only, which never follows an existing leaf.
-                status=CreateSiblingObject(out var handle,directory?0x001200A7u:0xc0120000u,ref attributes,out var io,
+                uint rights=directory?0x001200A7u:0xc0120000u;
+                if(deleteCreatedReviewSlot) rights|=0x00010000u; // DELETE only for the fresh review quarantine handle.
+                status=CreateSiblingObject(out var handle,rights,ref attributes,out var io,
                     IntPtr.Zero,0,directory?3u:0u,create?2u:1u,create?(directory?0x21u:0x60u):0x00200020u,IntPtr.Zero,0);
                 if(status!=0 || handle==null || handle.IsInvalid) {
                     if(handle!=null) handle.Dispose();
