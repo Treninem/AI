@@ -235,14 +235,16 @@ public sealed class TrenvoqManagedCacheProof : IDisposable {
         byte[] name=Encoding.Unicode.GetBytes(leaf+"\0");
         var header=new RenameHeader { Flags=0, Root=directory.DangerousGetHandle(), NameLength=(uint)(name.Length-2) };
         int offset=Marshal.OffsetOf(typeof(RenameHeader),"NameLength").ToInt32()+4;
-        int bytes=Math.Max(Marshal.SizeOf(typeof(RenameHeader)),offset+name.Length);
+        int bytes=checked(Marshal.SizeOf(typeof(RenameHeader))+name.Length);
         IntPtr data=Marshal.AllocHGlobal(bytes);
         try {
             for(int i=0;i<bytes;i++) Marshal.WriteByte(data,i,0);
             Marshal.StructureToPtr(header,data,false);
             Marshal.Copy(name,0,IntPtr.Add(data,offset),name.Length);
-            if(!SetFileInformationByHandle(file,3,data,(uint)bytes))
-                throw new Win32Exception(Marshal.GetLastWin32Error(),"native no-overwrite cache promotion refused");
+            if(!SetFileInformationByHandle(file,3,data,(uint)bytes)) {
+                int code=Marshal.GetLastWin32Error();
+                throw new Win32Exception(code,"native no-overwrite cache promotion refused; Win32="+code+" offset="+offset+" buffer="+bytes);
+            }
         } finally { Marshal.FreeHGlobal(data); }
     }
 

@@ -103,17 +103,6 @@ jobs:
       - name: Verify generation pointer behavior on isolated Windows NTFS
         shell: pwsh
         run: ./tests/windows_generation_pointer_native_smoke.ps1
-      - name: Verify private native cache handles and no-overwrite promotion
-        shell: pwsh
-        run: |
-          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-          $log = & $ps51 -NoProfile -File tests/windows_managed_cache_native_smoke.ps1 2>&1
-          $code = $LASTEXITCODE
-          $log | Write-Output
-          if ($code -ne 0 -or -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_CACHE_PROOF_OK' -SimpleMatch) -or
-              -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_STREAM_PROOF_OK' -SimpleMatch)) {
-            throw 'Windows held-cache fixture did not pass'
-          }
       - name: Verify the opt-in desktop shortcut helper on fixtures
         shell: pwsh
         run: .\tests\windows_desktop_shortcut_repair_smoke.ps1
@@ -166,6 +155,17 @@ jobs:
             Get-Content -LiteralPath $stdout,$stderr
             if ($exit -ne 0 -or -not (Select-String -LiteralPath $stdout -Pattern $case.Marker -SimpleMatch)) { throw "Windows UI case failed: $name" }
           }
+      - name: Verify private native cache handles and no-overwrite promotion
+        shell: pwsh
+        run: |
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $log = & $ps51 -NoProfile -File tests/windows_managed_cache_native_smoke.ps1 2>&1
+          $code = $LASTEXITCODE
+          $log | Write-Output
+          if ($code -ne 0 -or -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_CACHE_PROOF_OK' -SimpleMatch) -or
+              -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_STREAM_PROOF_OK' -SimpleMatch)) {
+            throw 'Windows held-cache fixture did not pass'
+          }
       - name: Save synthetic UI logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -207,9 +207,11 @@ jobs:
           New-Item -ItemType Directory -Force $templates | Out-Null
           $zip = [IO.Compression.ZipFile]::OpenRead($archive)
           try {
-            $entry = $zip.GetEntry('templates/windows_debug_x86_64.exe')
-            if (-not $entry) { throw 'Windows debug template missing' }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $templates $entry.Name),$true)
+            foreach ($name in @('windows_debug_x86_64.exe','windows_debug_x86_64_console.exe')) {
+              $entries = @($zip.Entries | Where-Object { $_.FullName -ceq "templates/$name" })
+              if ($entries.Count -ne 1 -or $entries[0].Length -le 0) { throw "Required Windows export template missing or ambiguous: $name" }
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],(Join-Path $templates $name),$true)
+            }
           } finally { $zip.Dispose() }
           Push-Location $copy
           try {
