@@ -76,6 +76,33 @@ jobs:
           if ($code -ne 0 -or -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_PROBE_OK' -SimpleMatch)) {
             throw 'Windows managed inventory failed'
           }
+      - name: Verify boot decisions and interrupted download in disposable profiles
+        shell: pwsh
+        run: |
+          $oldAppData = $env:APPDATA
+          function Invoke-IsolatedGodot([string]$script, [string]$marker, [string[]]$flags=@()) {
+            $argsForGodot = @('--headless', '--path', '.', '--script', "res://tests/$script.gd")
+            if ($flags.Count) { $argsForGodot += @('--') + $flags }
+            $lines = & $env:TRENVOQ_PILOT_GODOT @argsForGodot 2>&1
+            $code = $LASTEXITCODE
+            $lines | Write-Output
+            if ($code -ne 0 -or -not ($lines | Select-String -Pattern $marker -SimpleMatch)) { throw "$script failed" }
+          }
+          try {
+            $env:APPDATA = Join-Path $env:RUNNER_TEMP ('boot-gates-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+            Invoke-IsolatedGodot 'windows_generation_boot_policy_smoke' 'TRENVOQ_WINDOWS_BOOT_POLICY_SMOKE_OK'
+            Invoke-IsolatedGodot 'windows_managed_blob_cache_smoke' 'WINDOWS_MANAGED_BLOB_DROP_OK' @('--drop-only')
+            Invoke-IsolatedGodot 'windows_managed_blob_cache_smoke' 'WINDOWS_MANAGED_BLOB_RESTART_OK' @('--resume-only')
+            $env:APPDATA = Join-Path $env:RUNNER_TEMP ('blob-checks-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+            Invoke-IsolatedGodot 'windows_managed_blob_cache_smoke' 'WINDOWS_MANAGED_BLOB_CACHE_OK'
+          } finally {
+            $env:APPDATA = $oldAppData
+          }
+      - name: Verify generation pointer behavior on isolated Windows NTFS
+        shell: pwsh
+        run: ./tests/windows_generation_pointer_native_smoke.ps1
       - name: Verify the opt-in desktop shortcut helper on fixtures
         shell: pwsh
         run: .\tests\windows_desktop_shortcut_repair_smoke.ps1

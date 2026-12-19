@@ -37,3 +37,14 @@ keep the old generation on failure. Test power loss before/during each
 step, simultaneous launch, tampering, resume, v1 bootstrap and v2 direct to
 latest; confirm unchanged model and private data hashes. Never expose a new
 stable feed until those native gates and trusted publication pass.
+
+## Isolated recovery and resume gates added in the same pilot
+
+The download fixture starts separate processes in one isolated test profile:
+it resumes only the interrupted chunk, rejects bad whole-file content and
+stale plans, and never hits the network. The abstract storage guard must
+not be used as proof of Windows path/handle safety by the live application.
+The generation-pointer fixture exercises a synthetic local NTFS directory
+with exclusive writer admission, checked expected pointer, flush and rename,
+plus refusal/rollback. It still does not wire native launch, validate real
+install/personal profiles, or prove loss of power at every boundary.
