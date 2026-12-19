@@ -44,7 +44,7 @@ function Export-ActualInert([string] $Engine,[string] $Destination) {
 }
 $root = if ($Native) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $dir = Join-Path $root ('tqsign-' + [Guid]::NewGuid().ToString('N'))
-$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs',
+$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs',
     'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs','windows_generation_pending_journal.cs')
 $key = [Security.Cryptography.RSA]::Create(4096)
 try {
@@ -114,6 +114,8 @@ namespace Trenvoq.Update.Native {
         }
         $install = Join-Path $dir 'staging-fixture'
         [void][IO.Directory]::CreateDirectory($install)
+        [TrenvoqSignedAdmissionFixture]::CheckTransferSource((Join-Path $dir 'source-selection'),$images['1.5.0.5'],$images['1.5.0.9'],$key)
+        Write-Output 'TRENVOQ_WINDOWS_SIGNED_TRANSFER_SELECTION_OK pinned=true partial_reuse=true read_errors_denied=true model_untouched=true'
         [TrenvoqSignedAdmissionFixture]::CheckNtfs($install,$images['1.5.0.5'],$images['1.5.0.9'],$key)
         [TrenvoqSignedAdmissionFixture]::CheckPendingRecovery((Join-Path $dir 'journal-fixture'),$images['1.5.0.5'],$images['1.5.0.9'],$key)
         Write-Output 'TRENVOQ_WINDOWS_DURABLE_PENDING_OK owned=true reopened_signed_stage=true orphan_ignored=true corrupt_hold=true stale_active_unchanged=true no_pointer_authority=true'

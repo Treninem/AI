@@ -40,7 +40,7 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory($checkoutZip,$project)
 
     $nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs',
-        'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs','windows_generation_pending_journal.cs')
+        'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs','windows_generation_pending_journal.cs','windows_generation_transfer_selection.cs')
     $sources = $nativeFiles | ForEach-Object { Join-Path (Join-Path $project 'update/native') $_ }
     $workAssembly = Join-Path $drop 'native_dispatcher_contract.dll'
     Add-Type -Path $sources -OutputAssembly $workAssembly

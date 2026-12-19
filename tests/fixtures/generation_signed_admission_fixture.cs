@@ -188,6 +188,108 @@ public static class TrenvoqSignedAdmissionFixture {
             }
         }
     }
+    private static byte[] LatestTransfer(byte[][] data) {
+        const string Tag="v1.5.0.9";
+        var rows=new List<object>();
+        var catalogs=new Dictionary<string,object>(StringComparer.Ordinal);
+        for(int i=0;i<3;i++) {
+            var sha=Sha(data[i]);
+            var leaf="tq-v2-"+sha+".part-000";
+            rows.Add(Row(Paths[i],data[i]));
+            catalogs[sha]=new {release_ref=Tag,parts=new [] {new {
+                name=leaf,url="https://github.com/Treninem/AI/releases/download/"+Tag+"/"+leaf,
+                size=data[i].Length,sha256=sha
+            }}};
+        }
+        return JsonSerializer.SerializeToUtf8Bytes(new {
+            schema_version=2,version="1.5.0.9",channel="stable",windows_managed=new {
+                schema="trenvoq.windows.managed.v2",layout="trenvoq.windows.managed-core.v1",target_version="1.5.0.9",
+                min_compatible_version="1.5.0.5",target_commit=new string('a',40),managed_files=rows,blobs=catalogs
+            }
+        });
+    }
+
+    private static bool Selected(WindowsGenerationStagedAdmission.ManagedTransferSelection selection,string sha) {
+        for(int i=0;i<selection.NeededCount;i++)
+            if(selection.NeededAt(i).Sha256==sha) return true;
+        return false;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",EntryPoint="CreateHardLinkW",
+        CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CreateTransferFixtureHardLink(string alias,string target,IntPtr security);
+
+    public static void CheckTransferSource(string root,string first,string next,RSA key) {
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(Path.Combine(root,"api"));
+        Directory.CreateDirectory(Path.Combine(root,"computer"));
+        Directory.CreateDirectory(Path.Combine(root,"core_runtime","engine"));
+        var exe=Path.Combine(root,Paths[0]); var api=Path.Combine(root,Paths[1]); var computer=Path.Combine(root,Paths[2]);
+        var model=Path.Combine(root,"core_runtime","engine","aurorafox-core.gguf");
+        File.Copy(first,exe);
+        var source=File.ReadAllBytes(exe);
+        var target=new [] {File.ReadAllBytes(next),new byte[]{7,8},new byte[]{9,10}};
+        var bridge=Bridge(source);
+        var release=LatestTransfer(target);
+        var bridgeSig=Sign(key,bridge);
+        var releaseSig=Sign(key,release);
+        var sentinel=new byte[] {1,8,2,8};
+        File.WriteAllBytes(model,sentinel);
+        File.WriteAllBytes(api,new byte[]{7,9});
+        using(var modelFence=new FileStream(model,FileMode.Open,FileAccess.Read,FileShare.None))
+        using(var pinned=Identity.Open(root,true,false))
+        using(var live=Identity.Open(exe,false,true))
+        using(var lease=new FileStream(Path.Combine(root,"owner.lease"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)) {
+            Func<WindowsGenerationStagedAdmission.ManagedTransferSelection> choose=()=>
+                WindowsGenerationStagedAdmission.SelectTransferFromBridge(pinned.Handle,live.Handle,lease.SafeFileHandle,
+                    bridge,bridgeSig,release,releaseSig,Checked);
+            var all=choose();
+            if(all.NeededCount!=3 || !all.LiveAt(2).Missing || all.LiveAt(1).Missing ||
+                    all.LiveAt(1).Sha256!=Sha(new byte[]{7,9}) || !Selected(all,Sha(target[1])))
+                throw new IOException("Missing leaf or same-size mismatched leaf was not selected");
+            File.WriteAllBytes(api,new byte[0]);
+            var empty=choose();
+            if(empty.LiveAt(1).Missing || empty.LiveAt(1).Length!=0 || empty.LiveAt(1).Sha256!=Sha(new byte[0]))
+                throw new IOException("Empty auxiliary was confused with missing");
+            File.WriteAllBytes(computer,target[1]);
+            var reuse=choose();
+            if(reuse.NeededCount!=2 || Selected(reuse,Sha(target[1])) ||
+                    !Selected(reuse,Sha(target[0])) || !Selected(reuse,Sha(target[2])))
+                throw new IOException("Verified same-content live reuse or deduplicated transfer failed");
+            File.WriteAllBytes(api,target[1]);
+            File.WriteAllBytes(computer,target[2]);
+            var minimal=choose();
+            if(minimal.NeededCount!=1 || !Selected(minimal,Sha(target[0])))
+                throw new IOException("Existing matching auxiliaries were selected");
+
+            using(var denied=new FileStream(computer,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+                bool blocked=false;
+                try { choose(); } catch(System.ComponentModel.Win32Exception e) { blocked=e.NativeErrorCode==32; }
+                if(!blocked) throw new IOException("Unreadable auxiliary was treated as absent");
+            }
+            File.Delete(computer);
+            if(!CreateTransferFixtureHardLink(computer,api,IntPtr.Zero))
+                throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+            Reject(delegate { choose(); },"Reparse, multiply linked or wrong staged object type");
+            File.Delete(computer);
+            File.WriteAllBytes(computer,target[2]);
+            File.WriteAllBytes(computer+":hidden",new byte[] {2});
+            Reject(delegate { choose(); },"Managed source has untrusted or unreadable streams");
+            File.Delete(computer);
+            File.CreateSymbolicLink(computer,api);
+            Reject(delegate { choose(); },"Reparse, multiply linked or wrong staged object type");
+            File.Delete(computer);
+            var wrong=Bridge(new byte[]{1,2,3});
+            Reject(delegate {
+                WindowsGenerationStagedAdmission.SelectTransferFromBridge(pinned.Handle,live.Handle,lease.SafeFileHandle,
+                    wrong,Sign(key,wrong),release,releaseSig,Checked);
+            },"Pinned artifact length disagrees with signed inventory");
+        }
+        if(Sha(File.ReadAllBytes(model))!=Sha(sentinel) || Sha(File.ReadAllBytes(exe))!=Sha(source))
+            throw new IOException("Read-only selector changed protected data");
+    }
+
     public static void CheckInertRun(string root,string first,string next,RSA fixtureKey,bool expectActualBoot) {
         var stage = Path.Combine(root,".tq-generations",Slot);
         Directory.CreateDirectory(Path.Combine(stage,"api"));

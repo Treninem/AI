@@ -230,6 +230,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot unpack isolated checkout' }
           $base = 'https://github.com/godotengine/godot/releases/download/4.7.1-stable'
           Invoke-WebRequest "$base/Godot_v4.7.1-stable_win64.exe.zip" -OutFile (Join-Path $dir 'godot.zip')
+          if ((Get-FileHash -LiteralPath (Join-Path $dir 'godot.zip') -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1') {
+            throw 'Unexpected official Windows editor archive digest'
+          }
           Expand-Archive -LiteralPath (Join-Path $dir 'godot.zip') -DestinationPath (Join-Path $dir 'godot')
           $godot = (Get-ChildItem (Join-Path $dir 'godot') -Filter '*_console.exe' | Select-Object -First 1).FullName
           if (-not $godot -or (& $godot --version) -notmatch '^4\.7\.1\.stable') { throw 'Wrong Godot editor' }
@@ -246,6 +249,11 @@ jobs:
             }
           } finally { $zip.Dispose() }
           "TRENVOQ_GENERATION_GODOT=$godot" >> $env:GITHUB_ENV
+          $editor = Join-Path (Join-Path $dir 'godot') 'Godot_v4.7.1-stable_win64.exe'
+          if (-not (Test-Path -LiteralPath $editor -PathType Leaf)) { throw 'Official editor PE missing' }
+          "TRENVOQ_PROVIDER_HOST=$editor" >> $env:GITHUB_ENV
+          $editorSha = (Get-FileHash -LiteralPath $editor -Algorithm SHA256).Hash.ToLowerInvariant()
+          "TRENVOQ_PROVIDER_HOST_SHA=$editorSha" >> $env:GITHUB_ENV
           Push-Location $copy
           try {
             & $godot --headless --editor --path . --import --quit
@@ -272,6 +280,10 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: ./tests/windows_generation_embedded_dispatcher_spike.ps1 -GodotConsole $env:TRENVOQ_GENERATION_GODOT
+      - name: Verify authenticated Windows native provider registration stays not-ready
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./tests/windows_generation_native_provider_registration_smoke.ps1 -GodotExecutable $env:TRENVOQ_PROVIDER_HOST -GodotSha256 $env:TRENVOQ_PROVIDER_HOST_SHA
       - name: Verify the sidebar button and resumed HTTP in a disposable Windows export
         shell: pwsh
         run: |
