@@ -1,0 +1,236 @@
+// Standalone disposable Windows NTFS probe for the exact materializer syscalls.
+// No Godot build, secrets, application startup, or product paths.
+#include "fixture_materializer_io.h"
+#include <aclapi.h>
+#include <sddl.h>
+#include <array>
+#include <cwchar>
+#include <memory>
+#include <string>
+
+using namespace trenvoq_fixture_materializer_io;
+
+struct Pin {
+	HANDLE h=INVALID_HANDLE_VALUE;
+	Pin()=default;
+	Pin(const Pin &)=delete;
+	Pin &operator=(const Pin &)=delete;
+	~Pin() { if (h!=INVALID_HANDLE_VALUE) CloseHandle(h); }
+};
+
+static bool read_identity(HANDLE h,const std::wstring &expected,bool directory,BY_HANDLE_FILE_INFORMATION &info) {
+	std::array<wchar_t,1600> name{};
+	const auto n=GetFinalPathNameByHandleW(h,name.data(),DWORD(name.size()),FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
+	return n!=0 && n<name.size() && expected==std::wstring(name.data(),n) &&
+			GetFileType(h)==FILE_TYPE_DISK && GetFileInformationByHandle(h,&info) &&
+			!(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) &&
+			((info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0)==directory &&
+			(directory || info.nNumberOfLinks==1);
+}
+
+bool ordinary_case(const Pin &p) {
+	using Query = NTSTATUS (NTAPI *)(HANDLE, PIO_STATUS_BLOCK, void *, ULONG, FILE_INFORMATION_CLASS);
+	HMODULE mod = GetModuleHandleW(L"ntdll.dll");
+	if (!mod) return false;
+	const auto query = reinterpret_cast<Query>(GetProcAddress(mod, "NtQueryInformationFile"));
+	IO_STATUS_BLOCK status{};
+	ULONG flags = 0;
+	return query && query(p.h, &status, &flags, sizeof(flags), static_cast<FILE_INFORMATION_CLASS>(71)) == 0 &&
+			status.Information == sizeof(flags) && flags == 0;
+}
+
+static bool same_id(const BY_HANDLE_FILE_INFORMATION &a,const BY_HANDLE_FILE_INFORMATION &b) {
+	return a.dwVolumeSerialNumber==b.dwVolumeSerialNumber &&
+			a.nFileIndexHigh==b.nFileIndexHigh && a.nFileIndexLow==b.nFileIndexLow;
+}
+
+bool private_owner_acl(const Pin &p) {
+	HANDLE raw_token=nullptr;
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw_token) || !raw_token) return false;
+	Pin process_token;
+	process_token.h=raw_token;
+	alignas(TOKEN_USER) unsigned char storage[4096]{};
+	DWORD count = 0;
+	if (!GetTokenInformation(process_token.h, TokenUser, storage, sizeof(storage), &count)) return false;
+	const auto *user = reinterpret_cast<const TOKEN_USER *>(storage);
+	alignas(void *) unsigned char system[SECURITY_MAX_SID_SIZE]{};
+	count = sizeof(system);
+	if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, system, &count)) return false;
+	PSID owner = nullptr;
+	PACL acl = nullptr;
+	PSECURITY_DESCRIPTOR descriptor = nullptr;
+	const DWORD status = GetSecurityInfo(p.h, SE_FILE_OBJECT,
+			OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &acl, nullptr, &descriptor);
+	const auto guard = std::unique_ptr<void, decltype(&LocalFree)>(descriptor, LocalFree);
+	if (status != ERROR_SUCCESS || !descriptor) return false;
+	SECURITY_DESCRIPTOR_CONTROL control{};
+	DWORD revision = 0;
+	if (!owner || !EqualSid(owner, user->User.Sid) || !acl || acl->AceCount != 2 ||
+			!IsValidAcl(acl) || !GetSecurityDescriptorControl(descriptor, &control, &revision) ||
+			!(control & SE_DACL_PROTECTED)) return false;
+	bool found_user = false, found_system = false;
+	for (DWORD i = 0; i < acl->AceCount; ++i) {
+		void *entry = nullptr;
+		if (!GetAce(acl, i, &entry) || !entry) return false;
+		const auto *ace = static_cast<const ACCESS_ALLOWED_ACE *>(entry);
+		if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE ||
+				(ace->Header.AceFlags & ~(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) != 0 ||
+				ace->Mask != FILE_ALL_ACCESS) return false;
+		const auto sid = const_cast<DWORD *>(&ace->SidStart);
+		if (!IsValidSid(sid)) return false;
+		if (EqualSid(sid, user->User.Sid) && !found_user) found_user = true;
+		else if (EqualSid(sid, system) && !found_system) found_system = true;
+		else return false;
+	}
+	return found_user && found_system;
+}
+
+PSECURITY_DESCRIPTOR fixture_descriptor() {
+	HANDLE token=nullptr;
+	if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token) || !token) return nullptr;
+	Pin token_pin;
+	token_pin.h=token;
+	alignas(TOKEN_USER) unsigned char storage[4096]{};
+	DWORD count=0;
+	if (!GetTokenInformation(token,TokenUser,storage,sizeof(storage),&count)) return nullptr;
+	const auto *user=reinterpret_cast<const TOKEN_USER *>(storage);
+	LPWSTR sid=nullptr;
+	if (!ConvertSidToStringSidW(user->User.Sid,&sid)) return nullptr;
+	const auto guard=std::unique_ptr<wchar_t,decltype(&LocalFree)>(sid,LocalFree);
+	std::wstring sddl=L"O:";
+	sddl+=sid;
+	sddl+=L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;";
+	sddl+=sid;
+	sddl+=L")";
+	PSECURITY_DESCRIPTOR out=nullptr;
+	return ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&out,nullptr)?out:nullptr;
+}
+
+struct ProtectedLocalScratch {
+	Pin directory;
+	Pin image;
+	Diagnostic &d;
+	explicit ProtectedLocalScratch(Diagnostic &value):d(value) {}
+	bool discard() {
+		const bool image_ok=discard_exact(image.h,Step::image_cleanup,d);
+		const bool dir_ok=discard_exact(directory.h,Step::directory_cleanup,d);
+		return image_ok && dir_ok;
+	}
+	~ProtectedLocalScratch() { discard(); }
+};
+
+static bool materialize(HANDLE peer,const std::wstring &path,PSECURITY_DESCRIPTOR sd,
+		const std::wstring &leaf,Diagnostic &d) {
+	d.at(Step::own_api);
+	const auto ntdll=GetModuleHandleW(L"ntdll.dll");
+	if (!ntdll) { d.win32=GetLastError(); return false; }
+	const auto create=reinterpret_cast<NtCreate>(GetProcAddress(ntdll,"NtCreateFile"));
+	const auto set=reinterpret_cast<NtSet>(GetProcAddress(ntdll,"NtSetInformationFile"));
+	if (!create || !set) { d.win32=GetLastError(); return false; }
+	d.at(Step::parent_reopen);
+	Pin writer;
+	writer.h=reopen_exact_peer(peer,d);
+	if (writer.h==INVALID_HANDLE_VALUE) return false;
+	d.at(Step::parent_identity);
+	BY_HANDLE_FILE_INFORMATION peer_id{}, writer_id{};
+	if (!read_identity(peer,path,true,peer_id) || !read_identity(writer.h,path,true,writer_id) ||
+			!same_id(peer_id,writer_id)) return false;
+	d.at(Step::parent_case_acl);
+	if (!ordinary_case(writer) || !private_owner_acl(writer)) return false;
+
+	const std::wstring folder=path+L"\\"+leaf;
+	ProtectedLocalScratch scratch(d);
+	BY_HANDLE_FILE_INFORMATION dir_pin{}, file_pin{}, final_pin{};
+	d.at(Step::directory_create);
+	if (!relative_open(create,scratch.directory.h,writer.h,leaf,true,true,sd,d)) return false;
+	d.at(Step::directory_identity);
+	if (!read_identity(scratch.directory.h,folder,true,dir_pin) ||
+			dir_pin.dwVolumeSerialNumber!=peer_id.dwVolumeSerialNumber) return false;
+	d.at(Step::directory_case_acl);
+	if (!ordinary_case(scratch.directory) || !private_owner_acl(scratch.directory)) return false;
+
+	d.at(Step::image_create);
+	if (!relative_open(create,scratch.image.h,scratch.directory.h,incoming_leaf,false,true,sd,d)) return false;
+	d.at(Step::image_identity);
+	if (!read_identity(scratch.image.h,folder+L"\\.incoming",false,file_pin) ||
+			file_pin.dwVolumeSerialNumber!=dir_pin.dwVolumeSerialNumber) return false;
+	d.at(Step::image_acl);
+	if (!private_owner_acl(scratch.image)) return false;
+	d.at(Step::initial_stream);
+	if (!has_only_default_stream(scratch.image.h,d)) return false;
+
+	std::array<uint8_t,131109> bytes{};
+	for (size_t i=0;i<bytes.size();++i) bytes[i]=static_cast<uint8_t>((i*29+3)&255);
+	d.at(Step::write);
+	if (!write_fixed(scratch.image.h,bytes.data(),DWORD(bytes.size()),d)) return false;
+	d.at(Step::flush_before_rename);
+	if (!flush_exact(scratch.image.h,d)) return false;
+	d.at(Step::rename);
+	if (!reveal_rename(set,scratch.image.h,scratch.directory.h,d)) return false;
+	d.at(Step::flush_after_rename);
+	if (!flush_exact(scratch.image.h,d)) return false;
+	{
+		Pin reopened;
+		d.at(Step::reopen);
+		if (!relative_open(create,reopened.h,scratch.directory.h,helper_leaf,false,false,nullptr,d)) return false;
+		d.at(Step::reopened_identity);
+		if (!read_identity(reopened.h,folder+L"\\"+std::wstring(helper_leaf),false,final_pin) ||
+				!same_id(file_pin,final_pin) || final_pin.nFileSizeHigh || final_pin.nFileSizeLow!=bytes.size()) return false;
+		d.at(Step::reopened_stream_acl);
+		if (!has_only_default_stream(reopened.h,d) || !private_owner_acl(reopened)) return false;
+		d.at(Step::reopened_digest);
+		std::array<uint8_t,131109> got{};
+		DWORD count=0;
+		if (!ReadFile(reopened.h,got.data(),DWORD(got.size()),&count,nullptr)) { d.win32=GetLastError(); return false; }
+		if (count!=bytes.size() || got!=bytes) return false;
+	}
+	d.at(Step::parent_recheck);
+	BY_HANDLE_FILE_INFORMATION again{};
+	if (!read_identity(writer.h,path,true,again) || !same_id(again,peer_id) || !private_owner_acl(writer)) return false;
+	if (!scratch.discard()) { d.at(d.cleanup_step); return false; }
+	d.at(Step::complete);
+	return true;
+}
+
+int wmain() {
+	wchar_t ci[12]{}, raw[1024]{};
+	const DWORD n=GetEnvironmentVariableW(L"RUNNER_TEMP",raw,1024);
+	if (GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,12)!=4 || std::wstring_view(ci)!=L"true" ||
+			n<4 || n>=1024 || raw[1]!=L':' || raw[2]!=L'\\') return 2;
+	const std::wstring base(raw,n);
+	if (base.find(L'/')!=std::wstring::npos || GetDriveTypeW(base.substr(0,3).c_str())!=DRIVE_FIXED) return 2;
+	const std::wstring root=L"\\\\?\\"+base;
+	Pin temp;
+	temp.h=CreateFileW(root.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
+			nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+	BY_HANDLE_FILE_INFORMATION temp_id{};
+	wchar_t fs[16]{};
+	if (!read_identity(temp.h,root,true,temp_id) ||
+			!GetVolumeInformationByHandleW(temp.h,nullptr,0,nullptr,nullptr,nullptr,fs,16) ||
+			std::wstring_view(fs)!=L"NTFS") return 2;
+	FILETIME birth{}, exit{}, kernel{}, user{};
+	if (!GetProcessTimes(GetCurrentProcess(),&birth,&exit,&kernel,&user)) return 2;
+	wchar_t suffix[33]{};
+	if (std::swprintf(suffix,33,L"%08lx%08lx%08lx%08lx",
+			static_cast<unsigned long>(GetCurrentProcessId()),static_cast<unsigned long>(birth.dwHighDateTime),
+			static_cast<unsigned long>(birth.dwLowDateTime),static_cast<unsigned long>(GetTickCount()))!=32) return 2;
+	const std::wstring peer_path=root+L"\\tq-native-material-io-"+suffix;
+	const auto sd=std::unique_ptr<void,decltype(&LocalFree)>(fixture_descriptor(),LocalFree);
+	if (!sd) return 2;
+	SECURITY_ATTRIBUTES attrs{sizeof(SECURITY_ATTRIBUTES),sd.get(),FALSE};
+	if (!CreateDirectoryW(peer_path.c_str(),&attrs)) return 2; // create-only, no fallback.
+	bool result=false;
+	Diagnostic diag;
+	{
+		Pin peer;
+		peer.h=CreateFileW(peer_path.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL,FILE_SHARE_READ|FILE_SHARE_WRITE,
+				nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+		const std::wstring leaf=std::wstring(fixture_prefix)+suffix;
+		result=materialize(peer.h,peer_path,sd.get(),leaf,diag);
+	}
+	const bool deleted=RemoveDirectoryW(peer_path.c_str())!=0; // never recursive / never pre-existing
+	diag.print();
+	if (!result || !deleted) return 1;
+	std::puts("TRENVOQ_WINDOWS_NATIVE_MATERIAL_IO_OK actual_ntfs=true synthetic_payload_bytes=131109 no_process_launch=true");
+	return 0;
+}

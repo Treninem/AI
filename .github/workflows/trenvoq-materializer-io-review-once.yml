@@ -1,0 +1,55 @@
+name: TRENVOQ native materializer diagnosis only
+
+on:
+  push:
+    branches: [review/trenvoq-materializer-native-diagnosis]
+    paths:
+      - '.github/workflows/trenvoq-materializer-io-review-once.yml'
+
+permissions:
+  contents: read
+  actions: none
+  id-token: none
+  deployments: none
+  packages: none
+
+jobs:
+  exact-native-io:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-materializer-native-diagnosis' && github.event.before == 'f52d241d4e156990d8a4c10e490d9d9750ce1d1a' && github.event.head_commit.message == 'Check Windows materializer I/O once'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compile and run only exact NTFS syscall fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Wrong fixture source' }
+          if ([Environment]::OSVersion.Version.Build -ne 26100 -or $env:ImageVersion -cne '20261213.340.1') {
+            throw 'Runner differs from the original Windows Server 2025 image pin'
+          }
+          $tool=Get-Command x86_64-w64-mingw32-g++.exe -ErrorAction SilentlyContinue
+          if (-not $tool) { $tool=Get-Command g++.exe }
+          $gcc=$tool.Source
+          $version=(& $gcc -dumpfullversion).Trim()
+          $machine=(& $gcc -dumpmachine).Trim()
+          if($version -cne '15.2.0' -or $machine -cne 'x86_64-w64-mingw32') { throw 'Exact MinGW GCC version or target mismatch' }
+          Write-Host "TRENVOQ_MATERIALIZER_TOOLCHAIN_PIN_OK windows_build=26100 image=20261213.340.1 mingw=$version machine=$machine"
+          $scratch=Join-Path $env:RUNNER_TEMP ('tq-io-build-'+[Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($scratch)
+          $probe=Join-Path $scratch 'materializer-io.exe'
+          try {
+            & $gcc -std=c++17 -O0 -municode -DUNICODE -D_UNICODE -static-libgcc -static-libstdc++ -I native/godot_modules/trenvoq_windows_managed_native tests/fixtures/windows_materializer_io_smoke.cpp -ladvapi32 -o $probe
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $probe -PathType Leaf)) { throw 'Focused materializer fixture compile failed' }
+            foreach($key in @('GITHUB_ENV','GITHUB_OUTPUT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN_REQUEST_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL')){
+              [Environment]::SetEnvironmentVariable($key,$null,'Process')
+            }
+            & $probe
+            if ($LASTEXITCODE -ne 0) { throw "Focused NTFS I/O reported failure (exit $LASTEXITCODE)" }
+          } finally {
+            if (Test-Path -LiteralPath $probe) { [IO.File]::Delete($probe) }
+            [IO.Directory]::Delete($scratch,$false)
+          }
