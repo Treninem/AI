@@ -173,6 +173,8 @@ namespace Trenvoq.Update.Native {
     $paths.Add($contractFile)
     $paths.Add((Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'))
     Add-Type -Path ($paths.ToArray())
+    [TrenvoqSignedAdmissionFixture]::CheckRetainedCacheWire()
+    Write-Output 'TRENVOQ_RETAINED_CACHE_DECODER_OK bounded=true replay_nonce_path_eof_denied=true windows_storage=false'
     [TrenvoqSignedAdmissionFixture]::CheckRetainedCacheRequest($key)
     Write-Output 'TRENVOQ_RETAINED_CACHE_REQUEST_OK native_signed_latest=true bytes_digest_version_bound=true windows_storage=false'
     if ($CompileDisposableMainFixtureOnly) {

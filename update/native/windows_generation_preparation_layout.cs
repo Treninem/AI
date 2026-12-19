@@ -127,7 +127,10 @@ namespace Trenvoq.Update.Native {
 
                 public void Dispose() {
                     lock(phaseGate) {
-                        try { cachePort?.Dispose(); }
+                        try {
+                            if(cacheEndpoint!=null) cacheEndpoint.Dispose();
+                            else cachePort?.Dispose();
+                        }
                         finally { Close(pins); }
                     }
                 }

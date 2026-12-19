@@ -644,6 +644,48 @@ public static class TrenvoqSignedAdmissionFixture {
         }
     }
 
+    public static void CheckRetainedCacheWire() {
+        var nonce=new byte[32]; nonce[0]=1;
+        byte[] Frame(uint seq,uint op,byte[] body) {
+            var h=new byte[48+body.Length];
+            Encoding.ASCII.GetBytes("TQW2").CopyTo(h,0);
+            BitConverter.GetBytes(seq).CopyTo(h,4);
+            BitConverter.GetBytes(op).CopyTo(h,8);
+            BitConverter.GetBytes(body.Length).CopyTo(h,12);
+            nonce.CopyTo(h,16);
+            body.CopyTo(h,48);
+            return h;
+        }
+        WindowsGenerationStagedAdmission.SiblingPreparation.PreparedLayout.CacheWireFrame Read(byte[] data,uint seq) {
+            using(var src=new MemoryStream(data,false))
+                return WindowsGenerationStagedAdmission.SiblingPreparation.PreparedLayout.CacheWireFrame.ReadAsync(src,nonce,seq,default).GetAwaiter().GetResult();
+        }
+        bool Eof(byte[] data) {
+            using(var src=new MemoryStream(data,false))
+                return WindowsGenerationStagedAdmission.SiblingPreparation.PreparedLayout.CacheWireFrame.AtEofAsync(src,default).GetAwaiter().GetResult();
+        }
+        var body=new byte[77];
+        Encoding.ASCII.GetBytes(new string('a',64)).CopyTo(body,0);
+        BitConverter.GetBytes(2).CopyTo(body,64);
+        BitConverter.GetBytes(44L).CopyTo(body,68);
+        body[76]=63;
+        var valid=Read(Frame(2,3,body),2);
+        if(valid==null || valid.Operation!=3 || valid.Index!=2 || valid.FileOffset!=44L || valid.Body[76]!=63)
+            throw new IOException("Retained cache frame discarded exact append payload");
+        if(Read(Frame(2,3,body),3)!=null || Read(Array.Empty<byte>(),1)!=null ||
+                Read(Frame(1,10,Array.Empty<byte>()),1)!=null || Read(Frame(2,5,new byte[]{2}),2)!=null ||
+                Read(Frame(2,5,new byte[]{1}),2)?.Operation!=5 || !Eof(Array.Empty<byte>()) || Eof(new byte[]{1}))
+            throw new IOException("Retained cache frame accepted replay, unsupported record, malformed close or trailing EOF");
+        var wrongNonce=Frame(2,3,body); wrongNonce[16]^=1;
+        var oversized=Frame(1,1,new byte[518]); BitConverter.GetBytes(Int32.MaxValue).CopyTo(oversized,12);
+        var badBegin=Frame(1,1,new byte[518]);
+        var torn=Frame(2,3,body); Array.Resize(ref torn,torn.Length-1);
+        body[0]=(byte)'/';
+        if(Read(wrongNonce,2)!=null || Read(oversized,1)!=null || Read(badBegin,1)!=null ||
+                Read(torn,2)!=null || Read(Frame(2,3,body),2)!=null)
+            throw new IOException("Retained cache frame accepted foreign nonce, invalid size/path or torn content");
+    }
+
     public static void CheckRetainedCacheRequest(RSA key) {
         var data=new [] {new byte[]{7,1},new byte[]{7,8},new byte[]{9,10}};
         var raw=LatestTransfer(data);

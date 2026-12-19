@@ -1,5 +1,12 @@
 using System;
+using System.Buffers.Binary;
+using System.ComponentModel;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 namespace Trenvoq.Update.Native {
     internal sealed partial class WindowsGenerationStagedAdmission {
@@ -17,6 +24,179 @@ namespace Trenvoq.Update.Native {
                             throw new IOException("Retained managed cache port already issued or stage started");
                         cachePort=new RetainedCachePort(this,cachePortConstructorKey);
                         return cachePort;
+                    }
+                }
+
+                // Not callable from an EXE/OS argument or Godot. A future host
+                // has to hand this exact parent-held, release-admitted layout a
+                // private authenticated duplex pipe. The transport is not trust.
+                bool cacheWireOwned,cacheWireSettled;
+                RetainedCacheEndpoint cacheEndpoint;
+                internal RetainedCacheEndpoint OpenRetainedCacheEndpoint() {
+                    lock(phaseGate) {
+                        var port=OpenRetainedCachePort();
+                        cacheWireOwned=true;
+                        cacheEndpoint=new RetainedCacheEndpoint(this,port,cachePortConstructorKey);
+                        return cacheEndpoint;
+                    }
+                }
+
+                internal sealed class RetainedCacheEndpoint : IDisposable {
+                    readonly PreparedLayout owner;
+                    readonly RetainedCachePort port;
+                    readonly byte[] nonce=RandomNumberGenerator.GetBytes(32);
+                    readonly CancellationTokenSource lifetime=new CancellationTokenSource();
+                    int used,disposed;
+
+                    internal RetainedCacheEndpoint(PreparedLayout layout,RetainedCachePort nativePort,object key) {
+                        if(layout==null || !ReferenceEquals(key,layout.cachePortConstructorKey) ||
+                                !ReferenceEquals(nativePort,layout.cachePort) || !layout.cacheWireOwned)
+                            throw new IOException("Cache endpoint lacks native preparation ownership");
+                        owner=layout;
+                        port=nativePort;
+                    }
+
+                    // For exact owner-to-owned-peer challenge binding. This is
+                    // never a token that can construct an endpoint or a lease.
+                    internal byte[] CopyNonce() => (byte[])nonce.Clone();
+
+                    internal async Task<bool> ServeAsync(Stream request,Stream reply,CancellationToken cancel) {
+                        if(Interlocked.Exchange(ref used,1)!=0 || Volatile.Read(ref disposed)!=0) return false;
+                        // The caller must also own/close the actual peer/pipe on
+                        // cancellation: cancellation is not an OS sandbox.
+                        using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel,lifetime.Token)) {
+                            deadline.CancelAfter(TimeSpan.FromMinutes(45));
+                            var stop=deadline.Token;
+                            bool clean=false;
+                            try {
+                                if(request==null || reply==null || !request.CanRead || !reply.CanWrite)
+                                    return false;
+                                for(uint sequence=1;sequence<=65536;++sequence) {
+                                    stop.ThrowIfCancellationRequested();
+                                    var f=await CacheWireFrame.ReadAsync(request,nonce,sequence,stop).ConfigureAwait(false);
+                                    if(f==null || ((sequence==1)!=(f.Operation==1))) return false;
+                                    long value=0;
+                                    switch(f.Operation) {
+                                        case 1:
+                                            var chosen=owner.Catalog.Target;
+                                            var raw=f.Body.AsSpan(4,f.Body.Length-516).ToArray();
+                                            var signature=f.Body.AsSpan(f.Body.Length-512,512).ToArray();
+                                            if(!port.BeginManagedCache(raw,signature,chosen.ManifestSha256,chosen.Version.ToString(4)))
+                                                return false;
+                                            break;
+                                        case 2:
+                                            value=port.ManagedPartOffset(f.Digest,f.Index);
+                                            if(value<0) return false;
+                                            break;
+                                        case 3:
+                                            if(!port.AppendManagedPart(f.Digest,f.Index,f.FileOffset,f.Body.AsSpan(76).ToArray()))
+                                                return false;
+                                            break;
+                                        case 4:
+                                            if(!port.FinishManagedPart(f.Digest,f.Index)) return false;
+                                            break;
+                                        case 5:
+                                            // EOF after Close is mandatory. Early EOF, trailing
+                                            // bytes or cancellation cannot confer verified closure.
+                                            if(!await CacheWireFrame.AtEofAsync(request,stop).ConfigureAwait(false))
+                                                return false;
+                                            var verified=port.CloseManagedCache(f.Body[0]==1);
+                                            await CacheWireFrame.ReplyAsync(reply,nonce,sequence,f.Operation,verified?0:1,0,stop).ConfigureAwait(false);
+                                            lock(owner.phaseGate) {
+                                                stop.ThrowIfCancellationRequested();
+                                                if(Volatile.Read(ref disposed)!=0 || !verified || !port.VerifiedClosed)
+                                                    return false;
+                                                owner.cacheWireSettled=true;
+                                                clean=true;
+                                            }
+                                            return true;
+                                        default: return false;
+                                    }
+                                    await CacheWireFrame.ReplyAsync(reply,nonce,sequence,f.Operation,0,value,stop).ConfigureAwait(false);
+                                }
+                                return false;
+                            } catch(Exception error) when(error is IOException || error is Win32Exception ||
+                                    error is UnauthorizedAccessException || error is ObjectDisposedException ||
+                                    error is CryptographicException || error is JsonException || error is OperationCanceledException) {
+                                return false; // no peer/manifest/path text across transport
+                            } finally {
+                                if(!clean) Dispose();
+                            }
+                        }
+                    }
+
+                    public void Dispose() {
+                        lock(owner.phaseGate) {
+                            if(Interlocked.Exchange(ref disposed,1)==0) {
+                                _=lifetime.CancelAsync();
+                                port.Dispose();
+                            }
+                        }
+                    }
+                }
+
+                // Fixed LE frame: 48-byte header, new distinct domain, exact
+                // sequence/nonce, length bounded *before* allocation.
+                // Begin is len+manifest+512-byte sig. Other commands contain
+                // only digest/index/offset/content or one Close decision byte.
+                internal sealed class CacheWireFrame {
+                    internal readonly uint Operation;
+                    internal readonly byte[] Body;
+                    internal string Digest => Encoding.ASCII.GetString(Body,0,64);
+                    internal int Index => BinaryPrimitives.ReadInt32LittleEndian(Body.AsSpan(64,4));
+                    internal long FileOffset => BinaryPrimitives.ReadInt64LittleEndian(Body.AsSpan(68,8));
+                    CacheWireFrame(uint op,byte[] body) { Operation=op; Body=body; }
+
+                    internal static async Task<CacheWireFrame> ReadAsync(Stream input,byte[] nonce,uint sequence,CancellationToken cancel) {
+                        var h=new byte[48];
+                        try {
+                            await input.ReadExactlyAsync(h.AsMemory(),cancel).ConfigureAwait(false);
+                            uint op=Read(h,8);
+                            uint size=Read(h,12);
+                            if(!h.AsSpan(0,4).SequenceEqual("TQW2"u8) || sequence==0 || Read(h,4)!=sequence ||
+                                    nonce==null || nonce.Length!=32 || !CryptographicOperations.FixedTimeEquals(h.AsSpan(16),nonce) ||
+                                    !LengthOK(op,size)) return null;
+                            var b=new byte[(int)size];
+                            await input.ReadExactlyAsync(b.AsMemory(),cancel).ConfigureAwait(false);
+                            if((op==1 && Read(b,0)!=b.Length-516) || (op==5 && b[0]>1)) return null;
+                            if(op>=2 && op<=4) {
+                                for(int i=0;i<64;++i) {
+                                    int c=b[i];
+                                    if(!(c>='0'&&c<='9') && !(c>='a'&&c<='f')) return null;
+                                }
+                                if(Read(b,64)>255 || op==3 && BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(68,8))<0)
+                                    return null;
+                            }
+                            return new CacheWireFrame(op,b);
+                        } catch(EndOfStreamException) { return null; }
+                    }
+
+                    private static bool LengthOK(uint op,uint n) {
+                        switch(op) {
+                            case 1: return n>=518 && n<=8*1024*1024+516;
+                            case 2:
+                            case 4: return n==68;
+                            case 3: return n>=77 && n<=76+65536;
+                            case 5: return n==1;
+                            default: return false;
+                        }
+                    }
+
+                    private static uint Read(byte[] b,int at) => BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(at,4));
+
+                    internal static async Task<bool> AtEofAsync(Stream input,CancellationToken cancel) =>
+                        await input.ReadAsync(new byte[1].AsMemory(),cancel).ConfigureAwait(false)==0;
+
+                    internal static async Task ReplyAsync(Stream output,byte[] nonce,uint sequence,uint op,int status,long value,CancellationToken cancel) {
+                        var response=new byte[56];
+                        "TQS2"u8.CopyTo(response);
+                        BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(4,4),sequence);
+                        BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(8,4),op);
+                        BinaryPrimitives.WriteInt32LittleEndian(response.AsSpan(12,4),status);
+                        nonce.CopyTo(response,16);
+                        BinaryPrimitives.WriteInt64LittleEndian(response.AsSpan(48,8),value);
+                        await output.WriteAsync(response.AsMemory(),cancel).ConfigureAwait(false);
+                        await output.FlushAsync(cancel).ConfigureAwait(false);
                     }
                 }
 
