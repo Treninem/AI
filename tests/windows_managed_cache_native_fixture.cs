@@ -35,8 +35,10 @@ public sealed class TrenvoqManagedCacheProof : IDisposable {
     static extern uint FinalName(SafeFileHandle h,StringBuilder name,uint size,uint flags);
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetFileInformationByHandleEx(SafeFileHandle h,int cls,IntPtr data,uint size);
-    [DllImport("kernel32.dll", SetLastError=true)]
-    static extern bool SetFileInformationByHandle(SafeFileHandle h,int cls,IntPtr data,uint size);
+    [DllImport("ntdll.dll")]
+    static extern int NtSetInformationFile(SafeFileHandle h,out IoStatus status,IntPtr data,uint size,int cls);
+    [DllImport("ntdll.dll")]
+    static extern uint RtlNtStatusToDosError(int status);
     [StructLayout(LayoutKind.Sequential)] struct RenameHeader {
         public uint Flags;
         public IntPtr Root;
@@ -241,9 +243,11 @@ public sealed class TrenvoqManagedCacheProof : IDisposable {
             for(int i=0;i<bytes;i++) Marshal.WriteByte(data,i,0);
             Marshal.StructureToPtr(header,data,false);
             Marshal.Copy(name,0,IntPtr.Add(data,offset),name.Length);
-            if(!SetFileInformationByHandle(file,3,data,(uint)bytes)) {
-                int code=Marshal.GetLastWin32Error();
-                throw new Win32Exception(code,"native no-overwrite cache promotion refused; Win32="+code+" offset="+offset+" buffer="+bytes);
+            IoStatus io;
+            int status=NtSetInformationFile(file,out io,data,(uint)bytes,10); // FileRenameInformation
+            if(status!=0) {
+                int code=(int)RtlNtStatusToDosError(status);
+                throw new Win32Exception(code,"native no-overwrite cache promotion refused: ntstatus=0x"+unchecked((uint)status).ToString("x8")+" win32="+code);
             }
         } finally { Marshal.FreeHGlobal(data); }
     }

@@ -50,6 +50,8 @@ jobs:
             'windows_component_direct_latest_smoke' = 'WINDOWS_COMPONENT_DIRECT_LATEST_OK'
             'windows_latest_button_smoke' = 'WINDOWS_LATEST_BUTTON_OK'
             'windows_managed_latest_plan_smoke' = 'WINDOWS_MANAGED_LATEST_PLAN_OK'
+            'windows_managed_feed_intake_smoke' = 'WINDOWS_MANAGED_INTAKE_OK'
+            'windows_generation_location_policy_smoke' = 'TRENVOQ_WINDOWS_GENERATION_LOCATION_POLICY_OK'
           }
           foreach ($case in $cases.GetEnumerator()) {
             $log = & $env:TRENVOQ_PILOT_GODOT --headless --path . --script "res://tests/$($case.Key).gd" 2>&1
@@ -103,6 +105,11 @@ jobs:
       - name: Verify generation pointer behavior on isolated Windows NTFS
         shell: pwsh
         run: ./tests/windows_generation_pointer_native_smoke.ps1
+      - name: Verify held generation paths and suspended fixture identity
+        shell: pwsh
+        run: |
+          ./tests/windows_generation_location_native_smoke.ps1
+          ./tests/windows_generation_image_native_smoke.ps1
       - name: Verify the opt-in desktop shortcut helper on fixtures
         shell: pwsh
         run: .\tests\windows_desktop_shortcut_repair_smoke.ps1

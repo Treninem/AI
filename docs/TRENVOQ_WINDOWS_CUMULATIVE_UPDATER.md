@@ -53,3 +53,10 @@ A separate test-only debug export, built exclusively from a disposable copy
 with the explicitly isolated fixture overlay, exercises the real startup path
 on Windows with typed **fixture** facts. It is not a trusted native admission
 provider, actual 04 receipt proof, or a release artifact.
+
+The native generation-location and image fixtures validate identity using only
+anonymous Windows runner files. The process fixture keeps its copied, pinned
+image suspended until it terminates its original process handle. It never
+loads application code. The pure feed-intake gate verifies detached signatures
+against the exact bytes selected by an independently confirmed latest check;
+it is not wired to the live network or to activation.
