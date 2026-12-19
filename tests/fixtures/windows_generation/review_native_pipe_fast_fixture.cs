@@ -17,17 +17,19 @@ public static class TrenvoqReviewNativePipeFixture {
     const uint EndpointFlags=0x40080001, Mode=0x0e;
     const uint SharingViolation=32;
     public static void Child(uint parentPid) {
+        string phase="server_create";
+        try {
         string suffix=Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
         using var server=CreateServer(suffix);
         using var cancel=new CancellationTokenSource(8000);
         using var output=Console.OpenStandardOutput();
         byte[] announcement=Encoding.ASCII.GetBytes("TQLS"+suffix);
-        output.Write(announcement);output.Flush();
-        server.WaitForConnectionAsync(cancel.Token).GetAwaiter().GetResult();
-        if(!GetNamedPipeClientProcessId(server.SafePipeHandle,out uint pid)||pid!=parentPid)
+        phase="announcement";output.Write(announcement);output.Flush();
+        phase="wait_connect";server.WaitForConnectionAsync(cancel.Token).GetAwaiter().GetResult();
+        phase="client_pid";if(!GetNamedPipeClientProcessId(server.SafePipeHandle,out uint pid)||pid!=parentPid)
             throw new IOException("Child saw the wrong kernel client PID");
         byte[] wire=new byte[12];
-        int n=server.ReadAsync(wire.AsMemory(),cancel.Token).AsTask().GetAwaiter().GetResult();
+        phase="read_frame";int n=server.ReadAsync(wire.AsMemory(),cancel.Token).AsTask().GetAwaiter().GetResult();
         if(n==0){ output.Write("TEOF"u8);output.Flush();return; }
         if(n!=wire.Length||!server.IsMessageComplete)
             throw new IOException("Wrong lease frame size");
@@ -36,14 +38,19 @@ public static class TrenvoqReviewNativePipeFixture {
         }
         ulong value=BinaryPrimitives.ReadUInt64LittleEndian(wire.AsSpan(4,8));
         if(value==0||value>0x7ffffffcu||(value&3u)!=0) throw new IOException("Bad fixture locator");
-        using var received=new SafeFileHandle(new IntPtr((long)value),true);
+        phase="wrap_original";using var received=new SafeFileHandle(new IntPtr((long)value),true);
         using var file=new FileStream(received,FileAccess.ReadWrite,4096,false);
-        if(file.Length!=1||file.ReadByte()!=42)throw new IOException("Received wrong file object");
-        output.Write("TACK"u8);output.Flush();
+        phase="read_original";if(file.Length!=1||file.ReadByte()!=42)throw new IOException("Received wrong file object");
+        phase="ack";output.Write("TACK"u8);output.Flush();
         byte[] more=new byte[4];
-        if(server.ReadAsync(more.AsMemory(),cancel.Token).AsTask().GetAwaiter().GetResult()!=0)
+        phase="await_eof";if(server.ReadAsync(more.AsMemory(),cancel.Token).AsTask().GetAwaiter().GetResult()!=0)
             throw new IOException("Unexpected replay after fixture claim");
-        output.Write("TDON"u8);output.Flush();
+        phase="done";output.Write("TDON"u8);output.Flush();
+        } catch(Exception e) {
+            var code=e is System.ComponentModel.Win32Exception win?(uint)win.NativeErrorCode:unchecked((uint)e.HResult);
+            Console.Error.WriteLine("TRENVOQ_FAST_PIPE_CHILD phase="+phase+" error_type="+e.GetType().Name+" code="+code.ToString("X8",CultureInfo.InvariantCulture));
+            throw;
+        }
     }
     public static void Parent(string sourcePath,string folder) {
         if(!OperatingSystem.IsWindows()||Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true")
@@ -76,17 +83,18 @@ public static class TrenvoqReviewNativePipeFixture {
         launch.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
         using var child=Process.Start(launch)??throw new IOException("No owned fixture process");
         var stderr=child.StandardError.ReadToEndAsync();
+        string phase="announcement";
         try {
             var stdout=child.StandardOutput.BaseStream;
             string announce=Encoding.ASCII.GetString(Read(stdout,36));
             if(!announce.StartsWith("TQLS",StringComparison.Ordinal))throw new IOException("Wrong endpoint announcement");
             foreach(char x in announce.AsSpan(4))if(!(x>='0'&&x<='9')&&!(x>='a'&&x<='f'))
                 throw new IOException("Noncanonical endpoint locator");
-            using var pipe=CreateFileW(Prefix+announce.Substring(4),0x40000080u,0,IntPtr.Zero,3,0x00110000u,IntPtr.Zero);
+            phase="open_pipe";using var pipe=CreateFileW(Prefix+announce.Substring(4),0x40000080u,0,IntPtr.Zero,3,0x00110000u,IntPtr.Zero);
             if(pipe.IsInvalid) ThrowWin32("client pipe open");
-            if(!GetNamedPipeServerProcessId(pipe,out uint pid))ThrowWin32("server PID from real client endpoint");
+            phase="server_pid";if(!GetNamedPipeServerProcessId(pipe,out uint pid))ThrowWin32("server PID from real client endpoint");
             if(pid!=child.Id||child.HasExited)throw new IOException("Unexpected live kernel server PID");
-            if(mode=="eof"){pipe.Dispose();Step(stdout,"TEOF");}
+            if(mode=="eof"){phase="early_eof";pipe.Dispose();Step(stdout,"TEOF");}
             else {
                 byte[] frame=new byte[12];
                 BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(0,4),(uint)Environment.ProcessId+(mode=="pid"?1u:0u));
@@ -95,19 +103,28 @@ public static class TrenvoqReviewNativePipeFixture {
                         ThrowWin32("duplicate scoped original");
                     BinaryPrimitives.WriteUInt64LittleEndian(frame.AsSpan(4),unchecked((ulong)copied.ToInt64()));
                 }
-                if(!WriteFile(pipe,frame,(uint)frame.Length,out uint wrote,IntPtr.Zero)||wrote!=frame.Length)ThrowWin32("send fixed claim");
+                phase="send_frame";if(!WriteFile(pipe,frame,(uint)frame.Length,out uint wrote,IntPtr.Zero)||wrote!=frame.Length)ThrowWin32("send fixed claim");
                 if(mode=="valid") {
-                    Step(stdout,"TACK");
+                    phase="receive_ack";Step(stdout,"TACK");
                     using var denied=CreateFileW(lease,1,7,IntPtr.Zero,3,0,IntPtr.Zero);
                     int error=Marshal.GetLastWin32Error();
                     if(!denied.IsInvalid||error!=SharingViolation)
                         throw new IOException("Original exclusive lock was lost while child called");
                     pipe.Dispose();
-                    Step(stdout,"TDON");
-                } else Step(stdout,"TDEN");
+                    phase="receive_done";Step(stdout,"TDON");
+                } else {phase="receive_denial";Step(stdout,"TDEN");}
             }
             if(!child.WaitForExit(3000)||child.ExitCode!=0||!stderr.Wait(1000)||stderr.Result.Length!=0)
                 throw new IOException("Review child did not cleanly finish");
+        } catch(Exception e) {
+            string bounded="no_child_phase";
+            if(child.WaitForExit(1500)&&stderr.Wait(1000)) {
+                var m=System.Text.RegularExpressions.Regex.Match(stderr.Result,
+                    @"TRENVOQ_FAST_PIPE_CHILD phase=[a-z_]+ error_type=[A-Za-z]+ code=[0-9A-F]{8}");
+                if(m.Success)bounded=m.Value;
+            }
+            throw new IOException("Review pipe fixture mode="+mode+" phase="+phase+" child="+bounded+
+                " parent="+e.GetType().Name+" status="+unchecked((uint)e.HResult).ToString("X8",CultureInfo.InvariantCulture),e);
         } finally { if(!child.HasExited){child.Kill();child.WaitForExit(3000);} }
     }
     static void Step(Stream stdout,string word){
