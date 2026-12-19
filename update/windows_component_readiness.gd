@@ -15,7 +15,7 @@ static func claim_path(args: PackedStringArray, version: String, executable: Str
 		return {}
 	# Mirrors Open-TrenvoqComponentReplaceLease: canonical Windows separators.
 	var id := install.replace("/", "\\").to_lower().sha256_text()
-	var tx := parent.path_join(".trenvoq-exe-updater-" + id)
+	var tx := parent.path_join(".tq-upd-" + id.substr(0, 32))
 	return {"exe": exe, "dir": tx, "version": version, "nonce": args[2], "record": tx.path_join("prepared.json"),
 		"receipt": tx.path_join("r-" + args[2].substr(0, 32) + ".ok")}
 

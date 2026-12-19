@@ -10,7 +10,7 @@ func _initialize() -> void:
 	var d := {"manifest": "b".repeat(64), "base": "1.5.0.4", "target": ver, "nonce": nonce,
 		"old": "2:" + "c".repeat(64), "new": "3:" + "d".repeat(64), "live": exe.replace("/", "\\"),
 		"stage": "C:\\Users\\Test User\\AppData\\Local\\Programs\\.trenvoq-staging-xxx\\AuroraFox.exe"}
-	var prefix := "C:/Users/Test User/AppData/Local/Programs/.trenvoq-exe-updater-"
+	var prefix := "C:/Users/Test User/AppData/Local/Programs/.tq-upd-"
 	var ok := not claim.is_empty() and str(claim.get("receipt", "")).begins_with(prefix)
 	ok = ok and str(claim.get("receipt", "")).ends_with("/r-" + nonce.substr(0, 32) + ".ok")
 	ok = ok and Readiness.matches_record(claim, JSON.stringify(d))

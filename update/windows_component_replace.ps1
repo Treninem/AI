@@ -175,7 +175,7 @@ function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRo
         $sha=[Security.Cryptography.SHA256]::Create()
         try { $identity=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($InstallRoot.ToLowerInvariant())))).Replace('-','').ToLowerInvariant() }
         finally { $sha.Dispose() }
-        $tx=Join-Path $parent ('.trenvoq-exe-updater-'+$identity)
+        $tx=Join-Path $parent ('.tq-upd-'+$identity.Substring(0,32))
         [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($tx)
         $txPins=[TrenvoqComponentReplaceIO]::PinDirectories($tx)
         Assert-TrenvoqComponentReplaceAcl $tx $true
