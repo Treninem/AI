@@ -14,6 +14,38 @@ if ($DisposableMain -and (!$Native -or !$ActualInert -or $CompileDisposableMainF
     throw 'Disposable Main needs -Native -ActualInert -GodotConsole <pinned Windows console>'
 }
 $wantFixtureAssembly=$DisposableMain -or $CompileDisposableMainFixtureOnly
+function Invoke-FixtureGodot([string] $Engine,[string] $Phase,[string[]] $Arguments) {
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = (Resolve-Path -LiteralPath $Engine).Path
+    $psi.WorkingDirectory = (Get-Location).Path
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    foreach ($arg in $Arguments) { $psi.ArgumentList.Add($arg) }
+    $child = [Diagnostics.Process]::Start($psi)
+    try {
+        $stdout = $child.StandardOutput.ReadToEndAsync()
+        $stderr = $child.StandardError.ReadToEndAsync()
+        $finished = $child.WaitForExit(180000)
+        if (-not $finished) {
+            $child.Kill($true)
+            if (-not $child.WaitForExit(5000)) { throw "Godot fixture $Phase did not terminate" }
+        }
+        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout,$stderr),5000)) {
+            throw "Godot fixture $Phase logs did not close"
+        }
+        $rc = $child.ExitCode
+        $log = $stdout.Result + [Environment]::NewLine + $stderr.Result
+        # The editor can report resource/script errors and still return success on --import.
+        $engineError = $log -match '(?m)^\s*(?:(?:SCRIPT|USER) )?ERROR:'
+        Write-Host ('TRENVOQ_FIXTURE_GODOT_PHASE phase={0} pid={1} exit={2} nt_hex=0x{2:X8} completed={3} engine_error={4}' -f $Phase,$child.Id,$rc,$finished,$engineError)
+        if (-not $finished -or $rc -ne 0 -or $engineError) {
+            Write-Host ($log.TrimEnd())
+            throw "Godot fixture $Phase failed; see stage and raw native exit above."
+        }
+        Write-Host (($log -split '\r?\n' | Select-Object -Last 10) -join [Environment]::NewLine)
+    } finally { $child.Dispose() }
+}
 function Export-ActualInert([string] $Engine,[string] $Destination,[switch] $MainFixture) {
     $project = Join-Path (Get-Location) 'project.godot'
     $presets = Join-Path (Get-Location) 'export_presets.cfg'
@@ -38,11 +70,20 @@ function Export-ActualInert([string] $Engine,[string] $Destination,[switch] $Mai
     $changed += [Environment]::NewLine + 'application/file_version="1.5.0.9"' + [Environment]::NewLine +
         'application/product_version="1.5.0.9"' + [Environment]::NewLine + 'application/modify_resources=true' +
         [Environment]::NewLine + [Environment]::NewLine
+    # Serialize ResourceImporter work only for this disposable editor run. The shipped
+    # project and assets are unchanged; one import and one export, never a retry.
+    if ($changedProject -match '(?m)^\[editor\]\s*$') { throw 'Fixture must not override an existing editor section' }
+    $changedProject += "`n`n[editor]`nimport/use_multiple_threads=false`n"
     try {
         [IO.File]::WriteAllText($project,$changedProject)
         [IO.File]::WriteAllText($presets,($changed + $originalPresets.Substring($first.Length)))
-        & $Engine --headless --path . --export-debug 'Windows Desktop' $Destination
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Destination)) {
+        $common = @('--headless','--no-header','--path','.')
+        Invoke-FixtureGodot $Engine 'preimport' ($common + @('--import'))
+        if (-not (Test-Path -LiteralPath '.godot/imported' -PathType Container)) {
+            throw 'Godot preimport did not create an import cache'
+        }
+        Invoke-FixtureGodot $Engine 'export' ($common + @('--export-debug','Windows Desktop',$Destination))
+        if (-not (Test-Path -LiteralPath $Destination -PathType Leaf)) {
             throw 'Temporary actual Windows secondary export failed.'
         }
     } finally {
