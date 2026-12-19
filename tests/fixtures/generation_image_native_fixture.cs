@@ -74,7 +74,7 @@ public static class TrenvoqGenerationImageFixtureNative {
                 using (var view = new SafeFileHandle(h.DangerousGetHandle(), false))
                 using (var stream = new FileStream(view, FileAccess.Read))
                 using (var sha = SHA256.Create()) {
-                    if (stream.Length != pin.Length || stream.Length > 67108864)
+                    if (stream.Length != pin.Length || stream.Length > 268435456)
                         throw new IOException("Invalid bounded synthetic fixture length");
                     pin.Hash = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
                 }
@@ -107,6 +107,9 @@ public static class TrenvoqGenerationImageFixtureNative {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool QueryFullProcessImageNameW(SafeFileHandle h, uint flags, StringBuilder path, ref uint n);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern uint ResumeThread(SafeFileHandle h);
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern uint GetProcessId(SafeFileHandle h);
@@ -167,6 +170,7 @@ public static class TrenvoqGenerationImageFixtureNative {
         private readonly SafeFileHandle thread;
         private readonly uint createdPid;
         private readonly long createdAt;
+        private bool fixtureResumed;
 
         internal SuspendedProbe(ProcessInfoAdapter started) {
             process = new SafeFileHandle(started.Process, true);
@@ -178,6 +182,13 @@ public static class TrenvoqGenerationImageFixtureNative {
 
         public uint ProcessId { get { return createdPid; } }
         public long CreationFileTime { get { return createdAt; } }
+
+        internal void ResumeReadinessFixtureOnce() {
+            if (fixtureResumed || CheckAliveAndGetCreation() != createdAt)
+                throw new IOException("Fixture process not eligible to start");
+            fixtureResumed = true;
+            if (ResumeThread(thread) != 1) throw new IOException("Unexpected fixture suspend count");
+        }
 
         public ImageEvidence Attest(PathPin held, FileVersionPin expected, uint expectedPid, long expectedCreation) {
             if (held.Key != expected.FinalKey || held.FileId != expected.FileId || held.Volume != expected.Volume
@@ -222,13 +233,39 @@ public static class TrenvoqGenerationImageFixtureNative {
     }
 
     public static SuspendedProbe CreateFixtureProbe(string candidatePath, PathPin held, FileVersionPin pinned) {
+        return CreateSuspended(candidatePath, held, pinned, null);
+    }
+
+    internal static SuspendedProbe CreateReadinessFixtureProbe(string candidatePath, PathPin held, FileVersionPin pinned,
+            string pipe, string nonce, bool silent) {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(pipe, "^trenvoq-ready-[0-9a-f]{32}$") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(nonce, "^[0-9a-f]{32}$"))
+            throw new IOException("Invalid test readiness channel fields");
+        if (candidatePath.IndexOf('"') >= 0) throw new IOException("Invalid test image path");
+        var command = new StringBuilder("\"" + candidatePath + "\" " + pipe + " " + nonce + " " + (silent ? "silent" : "ready"));
+        return CreateSuspended(candidatePath, held, pinned, command);
+    }
+
+    internal static SuspendedProbe CreateGodotPreflightFixtureProbe(string candidatePath, PathPin held, FileVersionPin pinned,
+            int port, string nonce, bool silent, string logPath) {
+        if (port < 1024 || port > 65535 || !System.Text.RegularExpressions.Regex.IsMatch(nonce, "^[0-9a-f]{32}$"))
+            throw new IOException("Invalid test Godot preflight routing");
+        if (candidatePath.IndexOf('"') >= 0 || !Path.IsPathRooted(logPath) || logPath.IndexOf('"') >= 0)
+            throw new IOException("Invalid test Godot image or log path");
+        var command = new StringBuilder("\"" + candidatePath + "\" --headless --disable-crash-handler --log-file \"" + logPath
+            + "\" -- trenvoq_native_preflight "
+            + port.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + nonce + " " + (silent ? "silent" : "ready"));
+        return CreateSuspended(candidatePath, held, pinned, command);
+    }
+
+    private static SuspendedProbe CreateSuspended(string candidatePath, PathPin held, FileVersionPin pinned, StringBuilder command) {
         if (held.Key != pinned.FinalKey || held.FileId != pinned.FileId || held.Volume != pinned.Volume
                 || held.Hash != pinned.Sha256 || held.Length != pinned.Length)
             throw new IOException("Artifact pin does not match held handle");
         using (var observed = Open(candidatePath, false, true)) CompareIdentity(held, observed);
         var start = new StartInfo { Size = (uint)Marshal.SizeOf(typeof(StartInfo)) };
         ProcessInfo result;
-        if (!CreateProcessW(candidatePath, null, IntPtr.Zero, IntPtr.Zero, false,
+        if (!CreateProcessW(candidatePath, command, IntPtr.Zero, IntPtr.Zero, false,
                     0x08000004, IntPtr.Zero, Path.GetDirectoryName(candidatePath), ref start, out result))
             throw new Win32Exception(Marshal.GetLastWin32Error());
         return new SuspendedProbe(new ProcessInfoAdapter { Process = result.Process, Thread = result.Thread, Pid = result.Pid });

@@ -20,6 +20,8 @@ public sealed class TrenvoqNativeTransactionFixture : IDisposable {
     private Generation previous, candidate;
     private Receipt issued;
     private Identity.SuspendedProbe trial;
+    private TrenvoqNativeReadinessFixture pendingReadiness;
+    private TrenvoqGodotPreflightNativeFixture pendingGodot;
     private bool committed, rolledBack;
     private readonly List<string> operations = new List<string>();
 
@@ -141,7 +143,7 @@ public sealed class TrenvoqNativeTransactionFixture : IDisposable {
 
     public Receipt IssueSubstitutedReceipt(Generation old, Generation planned, Identity.SuspendedProbe exactTrial) {
         Own();
-        if (issued != null || Current() != OldName || old.Name != OldName || planned.Name != NewName)
+        if (issued != null || pendingReadiness != null || pendingGodot != null || Current() != OldName || old.Name != OldName || planned.Name != NewName)
             throw new IOException("Fixture receipt out of sequence");
         Reverify(old); Reverify(planned);
         // Actual native identity is verified; health is substituted because no
@@ -151,6 +153,94 @@ public sealed class TrenvoqNativeTransactionFixture : IDisposable {
         issued = new Receipt(proof);
         operations.Add("owned-exact-child:fixture-readiness-issued");
         return issued;
+    }
+
+    public TrenvoqNativeReadinessFixture BeginObservedFixture(Generation old, Generation planned, bool quiet) {
+        return BeginObservedFixture(old, planned, quiet, false);
+    }
+
+    public TrenvoqNativeReadinessFixture BeginObservedFixture(Generation old, Generation planned, bool quiet, bool wrongNonce) {
+        Own();
+        if (issued != null || pendingReadiness != null || pendingGodot != null || Current() != OldName || old.Name != OldName || planned.Name != NewName)
+            throw new IOException("Fixture trial out of sequence");
+        Reverify(old); Reverify(planned);
+        previous = old;
+        candidate = planned;
+        pendingReadiness = new TrenvoqNativeReadinessFixture(planned.ExecutablePath, planned.Executable, planned.Artifact, quiet, wrongNonce);
+        trial = pendingReadiness.Intended;
+        return pendingReadiness;
+    }
+
+    public void AbandonObservedFixture(TrenvoqNativeReadinessFixture channel) {
+        Own();
+        if (issued != null || channel == null || !Object.ReferenceEquals(channel, pendingReadiness) || Current() != OldName)
+            throw new IOException("Fixture abandon out of sequence");
+        channel.Dispose();   // Exact owned fixture remains barred from promotion.
+        pendingReadiness = null;
+        trial = null;
+    }
+
+    public Receipt IssueObservedReceipt(TrenvoqNativeReadinessFixture channel, int timeoutMs) {
+        Own();
+        if (issued != null || channel == null || !Object.ReferenceEquals(channel, pendingReadiness) || Current() != OldName)
+            throw new IOException("Observed readiness out of sequence");
+        Reverify(previous); Reverify(candidate);
+        var proof = channel.ObserveOnce(timeoutMs);
+        issued = new Receipt(proof);
+        operations.Add("owned-exact-child:actual-fixture-pipe-readiness");
+        return issued;
+    }
+
+    public void CommitObservedReceipt(Receipt receipt, TrenvoqNativeReadinessFixture channel) {
+        Own();
+        if (!Object.ReferenceEquals(channel, pendingReadiness) || channel == null)
+            throw new IOException("Readiness channel not owned by this lease");
+        Commit(receipt, channel.Intended);
+    }
+
+    // Actual Godot inert preflight -> exact same lease/transaction receipt.
+    // Product Main and release authority are intentionally not part of this test.
+    public TrenvoqGodotPreflightNativeFixture BeginGodotPreflight(
+            Generation old, Generation planned, string version, bool silent, string logPath) {
+        Own();
+        if (issued != null || pendingReadiness != null || pendingGodot != null ||
+                Current() != OldName || old.Name != OldName || planned.Name != NewName)
+            throw new IOException("Godot inert trial out of sequence");
+        Reverify(old); Reverify(planned);
+        previous = old;
+        candidate = planned;
+        pendingGodot = new TrenvoqGodotPreflightNativeFixture(planned.ExecutablePath, planned.Executable,
+            planned.Artifact, version, silent, logPath);
+        trial = pendingGodot.Intended;
+        return pendingGodot;
+    }
+
+    public void AbandonGodotPreflight(TrenvoqGodotPreflightNativeFixture channel) {
+        Own();
+        if (issued != null || channel == null || !Object.ReferenceEquals(channel, pendingGodot) || Current() != OldName)
+            throw new IOException("Godot inert abort out of sequence");
+        // End only the owned exact fixture child; no file/launcher state changes.
+        channel.Dispose();
+        pendingGodot = null;
+        trial = null;
+    }
+
+    public Receipt IssueGodotPreflightReceipt(TrenvoqGodotPreflightNativeFixture channel, int timeoutMs) {
+        Own();
+        if (issued != null || channel == null || !Object.ReferenceEquals(channel, pendingGodot) || Current() != OldName)
+            throw new IOException("Godot inert readiness not owned by this lease");
+        Reverify(previous); Reverify(candidate);
+        var proof = channel.ObserveOnce(timeoutMs);
+        issued = new Receipt(proof);
+        operations.Add("owned-exact-child:actual-godot-inert-preflight");
+        return issued;
+    }
+
+    public void CommitGodotPreflightReceipt(Receipt receipt, TrenvoqGodotPreflightNativeFixture channel) {
+        Own();
+        if (channel == null || !Object.ReferenceEquals(channel, pendingGodot))
+            throw new IOException("Godot inert channel not owned by this lease");
+        Commit(receipt, channel.Intended);
     }
 
     public void Commit(Receipt receipt, Identity.SuspendedProbe claimedChild) {
@@ -198,7 +288,11 @@ public sealed class TrenvoqNativeTransactionFixture : IDisposable {
     }
 
     public void Dispose() {
-        try { if (trial != null) trial.Dispose(); }
+        try {
+            if (pendingGodot != null) pendingGodot.Dispose();
+            else if (pendingReadiness != null) pendingReadiness.Dispose();
+            else if (trial != null) trial.Dispose();
+        }
         finally { lease.Dispose(); storePin.Dispose(); rootPin.Dispose(); }
     }
 }

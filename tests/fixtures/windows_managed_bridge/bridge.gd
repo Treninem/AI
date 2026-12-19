@@ -13,6 +13,7 @@ var verify_fixture: Callable
 var read_fixture_proof: Callable
 var fake_part_transfer: Callable
 var fixture_storage_guard: Callable
+var fixture_stage: Callable
 var _intake := Intake.new()
 var _cache := BlobCache.new()
 var _busy := false
@@ -106,6 +107,12 @@ func _click_locked() -> Dictionary:
 	var cached := _cache.verified_for_stage(ready["plan"], lease, _intake.is_current, fixture_storage_guard)
 	if not cached.get("ok", false):
 		return _fail(str(cached.get("reason", "fixture_cache_refused")))
+	if fixture_stage.is_valid():
+		var accepted: Variant = fixture_stage.call(ready["latest"], ready["raw"], ready["signature"], ready["plan"].duplicate(true), cached["paths"].duplicate())
+		if not accepted is bool or not accepted:
+			_intake.invalidate()
+			_clear_offer()
+			return _fail("fixture_stage_callback_refused")
 	_completed[chosen["latest"]] = true
 	_intake.invalidate()
 	_clear_offer()

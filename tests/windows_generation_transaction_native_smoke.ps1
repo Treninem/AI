@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not $env:RUNNER_TEMP -or $env:GITHUB_ACTIONS -cne 'true') {
     throw 'Disposable Windows runner required.'
 }
-$native = @('generation_image_native_fixture.cs','generation_transaction_native_fixture.cs') |
+$native = @('generation_image_native_fixture.cs','generation_transaction_native_fixture.cs','generation_readiness_native_fixture.cs','generation_godot_preflight_native_fixture.cs') |
     ForEach-Object { Join-Path (Join-Path $PSScriptRoot 'fixtures') $_ }
 Add-Type -Path $native
 function Assert-Fixture([bool] $Condition, [string] $Failure) {

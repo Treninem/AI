@@ -13,7 +13,7 @@
 +script = ExtResource("1")
 --- /dev/null
 +++ b/fixture/boot_fixture_policy.gd
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,153 @@
 +extends Node
 +
 +const Boot = preload("res://fixture/windows_generation_boot_policy.gd")
@@ -68,6 +68,17 @@
 +	# Wait past the real first updater/overlay timers to detect leaked startup.
 +	await get_tree().create_timer(2.15).timeout
 +	_require_parked()
++	if FixtureProvider.native_preflight():
++		if failed:
++			get_tree().quit(1)
++			return
++		var policy := Boot.decide(FixtureProvider.facts(mode))
++		if policy.allow_normal_services or policy.allow_trial_receipt_only:
++			push_error("Native inert fixture must not have application admission.")
++			get_tree().quit(1)
++			return
++		await _send_native_preflight_only()
++		return
 +	var result := Boot.decide(FixtureProvider.facts(mode))
 +	var real_windows := OS.has_feature("windows")
 +	if mode not in ["normal_admit", "legacy_admit"]:
@@ -107,9 +118,58 @@
 +		print("TRENVOQ_GENERATION_CI_BOOT_OK mode=", mode, " windows=", real_windows,
 +			" fixture_facts=true main=true same_pid=true native_receipt=false")
 +	tree.quit(1 if failed else 0)
++
++
++# Debug fixture only. CLI contains routing data, never admission facts or
++# authorization. This path cannot load Main or create product-side effects.
++func _send_native_preflight_only() -> void:
++	var args := OS.get_cmdline_user_args()
++	if args.size() != 4 or args[0] != "trenvoq_native_preflight" or not args[1].is_valid_int():
++		get_tree().quit(1)
++		return
++	var port := int(args[1])
++	var nonce := args[2]
++	var silent := args[3] == "silent"
++	if port < 1024 or port > 65535 or nonce.length() != 32 or args[3] not in ["silent", "ready"]:
++		get_tree().quit(1)
++		return
++	for i in nonce.length():
++		if not "0123456789abcdef".contains(nonce[i]):
++			get_tree().quit(1)
++			return
++	if silent:
++		await get_tree().create_timer(12.0).timeout
++		get_tree().quit(0)
++		return
++	var peer := StreamPeerTCP.new()
++	if peer.connect_to_host("127.0.0.1", port) != OK:
++		get_tree().quit(1)
++		return
++	var deadline := Time.get_ticks_msec() + 5000
++	while Time.get_ticks_msec() < deadline:
++		peer.poll()
++		if peer.get_status() != StreamPeerTCP.STATUS_CONNECTING:
++			break
++		await get_tree().process_frame
++	if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
++		get_tree().quit(1)
++		return
++	_require_parked()
++	if failed:
++		get_tree().quit(1)
++		return
++	var version := str(ProjectSettings.get_setting("application/config/version", ""))
++	if peer.put_data(("TQ_GODOT_PARKED_1\n" + nonce + "\n" + version + "\n").to_ascii_buffer()) != OK:
++		get_tree().quit(1)
++		return
++	# Keep the exact TCP connection and owning child live for the parent.
++	# There is intentionally no path from this response into normal startup.
++	await get_tree().create_timer(12.0).timeout
++	peer.disconnect_from_host()
++	get_tree().quit(0)
 --- /dev/null
 +++ b/fixture/generation_ci_fixture_provider.gd
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,61 @@
 +extends RefCounted
 +## Embedded-read-only export fixture. This is not a native authorization adapter.
 +## No argument, environment variable, file, socket or receipt is consumed.
@@ -121,7 +181,21 @@
 +	"trenvoq_generation_ci_probation": "probe"
 +}
 +
++static func native_preflight() -> bool:
++	if not (OS.has_feature("windows") and OS.has_feature("debug")
++			and OS.has_feature("trenvoq_generation_ci") and not OS.has_feature("editor")
++			and OS.has_feature("trenvoq_generation_ci_native_preflight")):
++		return false
++	for feature in FEATURE_SCENARIOS:
++		if OS.has_feature(feature):
++			return false
++	return true
++
 +static func scenario() -> String:
++	# Combining the native-preflight feature with any synthetic admission
++	# never yields a path that starts services.
++	if OS.has_feature("trenvoq_generation_ci_native_preflight"):
++		return "hold"
 +	# Production release templates and unrelated/editor invocations cannot admit.
 +	if not (OS.has_feature("windows") and OS.has_feature("debug")
 +			and OS.has_feature("trenvoq_generation_ci") and not OS.has_feature("editor")):

@@ -117,7 +117,8 @@ jobs:
           foreach ($script in @(
             'windows_generation_location_native_smoke',
             'windows_generation_image_native_smoke',
-            'windows_generation_transaction_native_smoke'
+            'windows_generation_transaction_native_smoke',
+            'windows_generation_readiness_native_smoke'
           )) {
             # Image and transaction tests each compile the same independent helper.
             & $pwsh -NoLogo -NoProfile -NonInteractive -File "tests/$script.ps1"
@@ -227,12 +228,13 @@ jobs:
           New-Item -ItemType Directory -Force $templates | Out-Null
           $zip = [IO.Compression.ZipFile]::OpenRead($archive)
           try {
-            foreach ($name in @('windows_debug_x86_64.exe','windows_debug_x86_64_console.exe')) {
+            foreach ($name in @('windows_debug_x86_64.exe','windows_debug_x86_64_console.exe','windows_release_x86_64.exe')) {
               $entries = @($zip.Entries | Where-Object { $_.FullName -ceq "templates/$name" })
               if ($entries.Count -ne 1 -or $entries[0].Length -le 0) { throw "Required Windows export template missing or ambiguous: $name" }
               [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],(Join-Path $templates $name),$true)
             }
           } finally { $zip.Dispose() }
+          "TRENVOQ_GENERATION_GODOT=$godot" >> $env:GITHUB_ENV
           Push-Location $copy
           try {
             git apply --check -- tests/fixtures/windows_generation/generation-secondary-export-overlay.patch
@@ -242,7 +244,17 @@ jobs:
             & $godot --headless --editor --path . --import --quit
             if ($LASTEXITCODE -ne 0) { throw 'Fixture project import failed' }
             .\tests\fixtures\windows_generation\Test-GenerationSecondaryBoot.ps1 -GodotConsole $godot
+            $pwsh = (Get-Process -Id $PID).Path
+            & $pwsh -NoLogo -NoProfile -NonInteractive -File './tests/windows_generation_godot_transaction_native_smoke.ps1' -GodotConsole $godot
+            if ($LASTEXITCODE -ne 0) { throw 'Native transaction with inert Godot readiness failed' }
           } finally { Pop-Location }
+      - name: Verify the sidebar button and resumed HTTP in a disposable Windows export
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $godot = $env:TRENVOQ_GENERATION_GODOT
+          if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) { throw 'Missing verified Godot editor' }
+          .\tests\windows_managed_loopback_native_smoke.ps1 -Godot $godot
 
   unsigned-pilot-package:
     needs: [native-ui, generation-boot-fixture]
