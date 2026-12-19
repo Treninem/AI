@@ -1,0 +1,57 @@
+extends "res://update/update_manager.gd"
+## Disposable UI proof only: this script is never a release autoload.
+## Canonical release validation and signature verification stay in the base class.
+var fixture_dir := ""
+var loopback := ""
+var fixture_http_gets := 0
+
+func _ready() -> void:
+	var temp := OS.get_environment("RUNNER_TEMP").replace("\\", "/").simplify_path().trim_suffix("/")
+	var data_dir := OS.get_environment("TRENVOQ_FIXTURE_DIR").replace("\\", "/").simplify_path().trim_suffix("/")
+	var profile := ProjectSettings.globalize_path("user://").replace("\\", "/").simplify_path()
+	var port_text := OS.get_environment("TRENVOQ_FIXTURE_PORT")
+	var port := port_text.to_int()
+	if not OS.has_feature("trenvoq_component_ui_fixture") or not OS.has_feature("trenvoq_component_candidate") or OS.get_name() != "Windows" or OS.has_feature("editor") or OS.get_environment("GITHUB_ACTIONS") != "true" or not temp.is_absolute_path() or not data_dir.to_lower().begins_with(temp.to_lower() + "/") or not profile.to_lower().begins_with(temp.to_lower() + "/") or not port_text.is_valid_int() or port < 1024 or port > 65535:
+		push_error("Not the disposable component button fixture")
+		get_tree().quit(19)
+		return
+	fixture_dir = data_dir
+	loopback = "http://127.0.0.1:%d/" % port
+	super._ready()
+	settings["auto_check"] = false
+	settings["auto_download"] = false
+	settings["auto_apply"] = false
+
+func _fetch_release_asset(filename: String, direct_url: String) -> Dictionary:
+	if fixture_dir.is_empty() or not ((filename == "update.json" and direct_url == MANIFEST_URL) or (filename == "update.sig" and direct_url == MANIFEST_SIG_URL)):
+		return {"ok": false, "error": "fixture request blocked"}
+	var file := FileAccess.open(fixture_dir.path_join(filename), FileAccess.READ)
+	if file == null or file.get_length() <= 0 or file.get_length() > 4194304:
+		return {"ok": false, "error": "fixture input missing or out of bounds"}
+	var payload := file.get_buffer(file.get_length())
+	file.close()
+	return {"ok": true, "code": 200, "body": payload}
+
+func _qualified_fixture_part(name: String, original_url: String = "", size: int = -1) -> bool:
+	if loopback.is_empty() or not _valid_component_cache_key(str(latest_info.get("windows_component_key", ""))):
+		return false
+	if not RegEx.create_from_string("^TRENVOQ-AI-Windows-components\\.zip\\.chunk-[0-9]{3}$").search(name):
+		return false
+	var asset: Dictionary = latest_info.get("selected_asset", {})
+	for row in asset.get("parts", []):
+		if row is Dictionary and row.get("name") == name and (original_url.is_empty() or row.get("url") == original_url) and (size < 0 or row.get("size") == size):
+			return true
+	return false
+
+func _download_part_once(url: String, size_bytes: int, target: String) -> Dictionary:
+	var name := url.get_file()
+	if not _qualified_fixture_part(name, url, size_bytes):
+		return {"ok": false, "error": "unqualified fixture component transport"}
+	fixture_http_gets += 1
+	return await super._download_part_once(loopback + name, size_bytes, target)
+
+func _update_part_url_allowed(url: String) -> bool:
+	return not loopback.is_empty() and url.begins_with(loopback) and _qualified_fixture_part(url.trim_prefix(loopback))
+
+func _download_legacy_asset(_url: String, _size: int, _path: String) -> Dictionary:
+	return {"ok": false, "error": "legacy full download forbidden in fixture"}
