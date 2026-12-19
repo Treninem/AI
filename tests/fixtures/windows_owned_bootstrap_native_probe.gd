@@ -36,12 +36,51 @@ func _ready() -> void:
 			or service.check_bootstrap_fixture(wrong, wrong_sig, target, tsig) != 0:
 		_fail("missing, modified or valid-but-mismatched envelope granted pins")
 		return
+	if OS.has_feature("trenvoq_owned_resume_fixture"):
+		if not _check_owned_resume(service, root, bundle, bsig, target, tsig):
+			return
+		get_tree().quit(0)
+		return
 	var test_status: int = service.check_bootstrap_fixture(bundle, bsig, target, tsig)
 	if test_status != 2 or service.managed_update_ready():
 		_fail("real native pins/materializer did not finish, result=" + str(test_status))
 		return
 	print("TRENVOQ_WINDOWS_OWNED_BOOTSTRAP_COMBINED_OK exact_05=true scanner=true protected_materialization=true signed_target=true helper_started=false ready=false")
 	get_tree().quit(0)
+
+func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray, bsig: PackedByteArray, target: PackedByteArray, tsig: PackedByteArray) -> bool:
+	var bridge := FileAccess.get_file_as_bytes(root.path_join("bridge.json"))
+	var bridge_sig := FileAccess.get_file_as_bytes(root.path_join("bridge.sig"))
+	var bad_sig := bridge_sig.duplicate()
+	if bad_sig.size() != 512:
+		_fail("missing exact bridge signature")
+		return false
+	bad_sig[0] = bad_sig[0] ^ 1
+	var bad_size := tsig.slice(0, 511)
+	var counts_before: int = service.fixture_owned_resume_counts()
+	if counts_before != 0:
+		_fail("unexpected prior execution")
+		return false
+	if (service.check_owned_resume_fixture(bridge, bad_sig, bundle, bsig, target, tsig) != 0
+			or service.check_owned_resume_fixture(bridge, bridge_sig, bundle, bsig, target, bad_size) != 0
+			or service.fixture_owned_resume_counts() != counts_before):
+		_fail("invalid or truncated evidence launched helper")
+		return false
+	var mode := OS.get_environment("TRENVOQ_OWNED_RESUME_MODE")
+	var wanted := 1 if mode == "busy" else 2
+	if mode != "busy" and mode != "released":
+		_fail("fixture run mode absent")
+		return false
+	var result: int = service.check_owned_resume_fixture(bridge, bridge_sig, bundle, bsig, target, tsig)
+	var expected_counts: int = 0 if mode == "busy" else ((1 << 32) | 1)
+	if result != wanted or service.fixture_owned_resume_counts() != expected_counts or service.managed_update_ready():
+		_fail("owned resume mismatch mode=%s status=%s" % [mode, result])
+		return false
+	if mode == "busy":
+		print("TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true")
+	else:
+		print("TRENVOQ_WINDOWS_APP_OWNED_RESUME_PARSED_ONLY spawned=1 resumed=1 invalid_evidence_denied=true activation=false ready=false")
+	return true
 
 func _fail(reason: String) -> void:
 	printerr("TRENVOQ_WINDOWS_OWNED_BOOTSTRAP_FAIL ",reason)

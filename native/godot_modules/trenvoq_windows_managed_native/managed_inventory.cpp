@@ -1,11 +1,15 @@
 #include "managed_inventory.h"
 #include "owned_bootstrap.h"
 #include "detached_dispatcher_descriptor.h"
+#include "signed_owner_inventory.h"
+#include "owner_preparation_name.h"
+#include "owner_private_diagnostic.h"
 #include "bootstrap_leaf_policy.h"
 #include "release_trust.h"
 
 #ifdef WINDOWS_ENABLED
 #include "core/crypto/hashing_context.h"
+#include "core/crypto/crypto.h"
 #include "core/variant/array.h"
 
 #ifndef NOMINMAX
@@ -16,11 +20,12 @@
 #include <aclapi.h>
 #include <shlobj.h>
 #include <new>
+#include <atomic>
+#include <vector>
+#include <process.h>
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
-#include "core/crypto/crypto.h"
 #include <sddl.h>
 #include <cstddef>
-#include <atomic>
 #include <cstdio>
 #endif
 #include <cstring>
@@ -246,8 +251,11 @@ struct ParentPins::Impl {
 	Pin image;
 	Pin peer;
 	BY_HANDLE_FILE_INFORMATION image_id{}, peer_id{};
+	std::atomic_bool spawn_used{false};
 	DWORD pid = 0;
 	FILETIME creation{};
+	std::wstring lease_peer_path, install_path;
+	unsigned install_slot = 0;
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
 	std::wstring peer_path;
 	std::wstring anchor_path;
@@ -268,7 +276,7 @@ bool hold_directory(Pin &out, const std::wstring &name, DWORD serial, DWORD shar
 	return identify(out, name, true, info) && info.dwVolumeSerialNumber == serial && ordinary_case(out);
 }
 
-bool private_owner_acl(const Pin &p) {
+bool private_owner_acl(const Pin &p,int expected_ace_flags=-1) {
 	HANDLE raw_token=nullptr;
 	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw_token) || !raw_token) return false;
 	Pin process_token;
@@ -299,6 +307,7 @@ bool private_owner_acl(const Pin &p) {
 		const auto *ace = static_cast<const ACCESS_ALLOWED_ACE *>(entry);
 		if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE ||
 				(ace->Header.AceFlags & ~(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) != 0 ||
+				(expected_ace_flags>=0 && ace->Header.AceFlags!=expected_ace_flags) ||
 				ace->Mask != FILE_ALL_ACCESS) return false;
 		const auto sid = const_cast<DWORD *>(&ace->SidStart);
 		if (!IsValidSid(sid)) return false;
@@ -450,9 +459,410 @@ std::unique_ptr<ParentPins> ParentPins::open_read_only(
 	out->helper_size=bound.helper_size;
 #endif
 	FILETIME exit{}, kernel{}, user{};
+	out->lease_peer_path=peer;
+	out->install_path=root;
+	out->install_slot=depth-1;
 	out->pid=GetCurrentProcessId();
 	if (!out->pid || !GetProcessTimes(GetCurrentProcess(),&out->creation,&exit,&kernel,&user)) return {};
 	return std::unique_ptr<ParentPins>(new(std::nothrow) ParentPins(std::move(out)));
+}
+
+SignedOwnerInventoryPins::SignedOwnerInventoryPins(std::unique_ptr<ParentPins> p_pins,const String &p_sha,uint32_t p_size,
+		std::vector<uint8_t> p_request):pins(std::move(p_pins)), helper_sha(p_sha), helper_size(p_size),
+		signed_request(std::move(p_request)) {}
+SignedOwnerInventoryPins::~SignedOwnerInventoryPins() = default;
+
+std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify(
+		const PackedByteArray &bridge,const PackedByteArray &bridge_signature,
+		const PackedByteArray &bundle,const PackedByteArray &bundle_signature,
+		const PackedByteArray &target,const PackedByteArray &target_signature) {
+	constexpr int64_t max_manifest=8*1024*1024;
+	constexpr int64_t sig_bytes=512;
+	if (bridge.size()<2 || bridge.size()>max_manifest || target.size()<2 || target.size()>max_manifest ||
+			bundle.size()<2 || bundle.size()>16384 || bridge_signature.size()!=sig_bytes ||
+			bundle_signature.size()!=sig_bytes || target_signature.size()!=sig_bytes) return {};
+	const PackedByteArray prior=bridge, prior_sig=bridge_signature, binding=bundle,
+			binding_sig=bundle_signature, successor=target, successor_sig=target_signature;
+	if (!trenvoq_release_trust::verify_detached_signature(prior,prior_sig)) return {};
+	auto pins=ParentPins::open_read_only(binding,binding_sig,successor,successor_sig);
+	if (!pins || !pins->held || pins->held->pid!=GetCurrentProcessId()) return {};
+	DetachedDispatcherDescriptor bound;
+	if (!DescriptorReader(std::string_view(reinterpret_cast<const char *>(binding.ptr()),binding.size())).read(bound))
+		return {};
+	const auto &source=pins->held->image;
+	const auto &source_id=pins->held->image_id;
+	const auto image_sha=digest(source,length(source_id)).ascii();
+	const auto successor_sha=bytes_sha256(successor.ptr(),successor.size()).ascii();
+	if (image_sha.length()!=64 || successor_sha.length()!=64 ||
+			!owner_inventory::matches(
+				std::string_view(reinterpret_cast<const char *>(prior.ptr()),prior.size()),
+				std::string_view(reinterpret_cast<const char *>(successor.ptr()),successor.size()),
+				bound,std::string_view(successor_sha.get_data(),successor_sha.length()),
+				std::string_view(image_sha.get_data(),image_sha.length()),length(source_id))) return {};
+	BY_HANDLE_FILE_INFORMATION after{};
+	if (!GetFileInformationByHandle(source.h,&after) || !same_file(source_id,after) ||
+			length(source_id)!=length(after) || CompareFileTime(&source_id.ftLastWriteTime,&after.ftLastWriteTime)!=0 ||
+			!only_default_stream(source)) return {};
+	std::vector<uint8_t> wire;
+	if (!encode_signed_diagnostic(wire,successor.ptr(),successor.size(),successor_sig.ptr(),successor_sig.size(),bound.target_version))
+		return {};
+	return std::unique_ptr<SignedOwnerInventoryPins>(new(std::nothrow) SignedOwnerInventoryPins(std::move(pins),
+			String::utf8(bound.helper_sha256.data(),bound.helper_sha256.size()),bound.helper_size,std::move(wire)));
+}
+
+struct ExistingDispatcherOwnerLease::Impl {
+	Pin workspace, lease;
+	std::wstring path;
+	DWORD volume=0;
+};
+ExistingDispatcherOwnerLease::ExistingDispatcherOwnerLease(std::unique_ptr<Impl> p_pins):held(std::move(p_pins)) {}
+ExistingDispatcherOwnerLease::~ExistingDispatcherOwnerLease() = default;
+
+std::unique_ptr<ExistingDispatcherOwnerLease> SignedOwnerInventoryPins::try_hold_existing_dispatcher_owner_lease() const {
+	if (!pins || !pins->held || pins->held->pid!=GetCurrentProcessId()) return {};
+	const auto &source=*pins->held;
+	if (!source.install_slot || source.install_slot>=source.directories.size()) return {};
+	BY_HANDLE_FILE_INFORMATION root{}, peer{};
+	if (!identify(source.directories[source.install_slot],source.install_path,true,root) ||
+			!identify(source.peer,source.lease_peer_path,true,peer) || !same_file(peer,source.peer_id) ||
+			root.dwVolumeSerialNumber!=peer.dwVolumeSerialNumber || !ordinary_case(source.peer) ||
+			!private_owner_acl(source.peer,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)) return {};
+	// Match C# Inspect exactly: FILE_NAME_NORMALIZED | VOLUME_NAME_GUID.
+	std::array<wchar_t,4096> guid_path{};
+	const DWORD guid_length=GetFinalPathNameByHandleW(source.directories[source.install_slot].h,
+			guid_path.data(),DWORD(guid_path.size()),FILE_NAME_NORMALIZED|VOLUME_NAME_GUID);
+	if (!guid_length || guid_length>=guid_path.size() ||
+			std::wstring_view(guid_path.data(),guid_length).substr(0,11)!=L"\\\\?\\Volume{") return {};
+	const auto *wide=guid_path.data();
+	const int count=static_cast<int>(guid_length);
+	const int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wide,count,nullptr,0,nullptr,nullptr);
+	if (n<=0 || n>4096) return {};
+	std::string canonical(size_t(n),'\0');
+	if (WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,wide,count,canonical.data(),n,nullptr,nullptr)!=n) return {};
+	const auto sha=digest(source.image,length(source.image_id)).ascii();
+	const auto message=preparation_namespace_message(canonical,
+			{root.dwVolumeSerialNumber,root.nFileIndexHigh,root.nFileIndexLow},
+			std::string_view(sha.get_data(),sha.length()));
+	if (message.empty()) return {};
+	const auto suffix=bytes_sha256(reinterpret_cast<const uint8_t *>(message.data()),DWORD(message.size())).ascii();
+	if (suffix.length()!=64) return {};
+	const std::wstring name=L"tq-prep-"+std::wstring(suffix.get_data(),suffix.get_data()+suffix.length());
+	const std::wstring workspace_path=source.lease_peer_path+L"\\"+name;
+	const auto native=GetModuleHandleW(L"ntdll.dll");
+	if (!native) return {};
+	using OpenNative=NTSTATUS (NTAPI *)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,
+			PLARGE_INTEGER,ULONG,ULONG,ULONG,ULONG,PVOID,ULONG);
+	const auto open=reinterpret_cast<OpenNative>(GetProcAddress(native,"NtCreateFile"));
+	if (!open) return {};
+	const auto open_existing=[open](Pin &out,const Pin &parent,std::wstring_view leaf,bool dir) {
+		UNICODE_STRING string{};
+		string.Buffer=const_cast<PWSTR>(leaf.data());
+		string.Length=USHORT(leaf.size()*sizeof(wchar_t));
+		string.MaximumLength=string.Length;
+		OBJECT_ATTRIBUTES attrs{};
+		attrs.Length=sizeof(attrs);
+		attrs.RootDirectory=parent.h;
+		attrs.ObjectName=&string;
+		IO_STATUS_BLOCK io{};
+		HANDLE got=INVALID_HANDLE_VALUE;
+		// Exact existing C# authority: directory shared R/W, lease exclusive.
+		// FILE_OPEN only; neither lease nor workspace is ever created here.
+		const NTSTATUS status=open(&got,dir?0x001200A7u:0xc0120000u,&attrs,&io,
+				nullptr,0,dir?3u:0u,1u,0x00200020u,nullptr,0);
+		if (got && got!=INVALID_HANDLE_VALUE) out.h=got;
+		return status==0 && io.Information==1u && out.h!=INVALID_HANDLE_VALUE;
+	};
+	auto result=std::unique_ptr<ExistingDispatcherOwnerLease::Impl>(new(std::nothrow) ExistingDispatcherOwnerLease::Impl);
+	if (!result) return {};
+	BY_HANDLE_FILE_INFORMATION ws{}, lease{}, retained_peer{}, retained_ws{}, retained_root{};
+	if (!open_existing(result->workspace,source.peer,name,true) ||
+			!identify(result->workspace,workspace_path,true,ws) || !ordinary_case(result->workspace) ||
+			ws.dwVolumeSerialNumber!=peer.dwVolumeSerialNumber ||
+			!private_owner_acl(result->workspace,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE) ||
+			!open_existing(result->lease,result->workspace,L"owner.lease",false) ||
+			!identify(result->lease,workspace_path+L"\\owner.lease",false,lease) ||
+			lease.dwVolumeSerialNumber!=ws.dwVolumeSerialNumber ||
+			!private_owner_acl(result->lease,0) || !only_default_stream(result->lease) ||
+			!identify(result->workspace,workspace_path,true,retained_ws) || !same_file(ws,retained_ws) ||
+			!identify(source.peer,source.lease_peer_path,true,retained_peer) || !same_file(peer,retained_peer) ||
+			!identify(source.directories[source.install_slot],source.install_path,true,retained_root) || !same_file(root,retained_root)) return {};
+	result->path=workspace_path;
+	result->volume=ws.dwVolumeSerialNumber;
+	return std::unique_ptr<ExistingDispatcherOwnerLease>(new(std::nothrow) ExistingDispatcherOwnerLease(std::move(result)));
+}
+
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+namespace {
+std::atomic_uint32_t diagnostic_fixture_spawned{0}, diagnostic_fixture_resumed{0};
+}
+uint64_t fixture_dispatcher_attempt_counts() {
+	return (uint64_t(diagnostic_fixture_spawned.load())<<32)|diagnostic_fixture_resumed.load();
+}
+#endif
+struct SuspendedOwnedDispatcher::Impl {
+	std::unique_ptr<ExistingDispatcherOwnerLease> lease;
+	Pin image, directory, scratch;
+	Pin process, thread, job;
+	Pin input, output, error;
+	FILETIME creation{};
+	struct Exchange;
+	static unsigned __stdcall worker(void *p);
+	~Impl() {
+		// Kill-on-last-close first, while image and lease are still owned.
+		if (job.h!=INVALID_HANDLE_VALUE) { CloseHandle(job.h); job.h=INVALID_HANDLE_VALUE; }
+		if (process.h!=INVALID_HANDLE_VALUE) {
+			if (WaitForSingleObject(process.h,0)==WAIT_TIMEOUT) TerminateProcess(process.h,1);
+			WaitForSingleObject(process.h,2000);
+		}
+	}
+};
+SuspendedOwnedDispatcher::SuspendedOwnedDispatcher(std::unique_ptr<Impl> p_pins):held(std::move(p_pins)) {}
+SuspendedOwnedDispatcher::~SuspendedOwnedDispatcher() = default;
+
+std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspended_existing_dispatcher_once() {
+	if (!pins || !pins->held || !helper_size || helper_size>32u*1024u*1024u || helper_sha.length()!=64 ||
+			pins->held->spawn_used.exchange(true)) return {};
+	auto owned=std::unique_ptr<SuspendedOwnedDispatcher::Impl>(new(std::nothrow) SuspendedOwnedDispatcher::Impl);
+	if (!owned) return {};
+	owned->lease=try_hold_existing_dispatcher_owner_lease();
+	if (!owned->lease) return {}; // No process or IPC when lease is missing/busy.
+	const auto &scope=*owned->lease->held;
+	// Follow the managed owner’s quiescent external phase, not its pointer
+	// authority. Inspect only fixed filenames under exact retained parents.
+	Pin generations;
+	const auto store=scope.path+L"\\.tq-generations";
+	const auto missing=[](const std::wstring &path) {
+		const DWORD attr=GetFileAttributesW(path.c_str());
+		return attr==INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND;
+	};
+	const auto &source=*pins->held;
+	if (!hold_directory(generations,store,scope.volume) ||
+			!private_owner_acl(generations,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE) ||
+			!missing(scope.path+L"\\active") || !missing(store+L"\\pending.v2") ||
+			!missing(source.install_path+L"\\.tq-generations") ||
+			!missing(source.install_path+L"\\active") || !missing(source.install_path+L"\\owner.lease")) return {};
+	const std::wstring folder=scope.path+L"\\.tq-dispatcher";
+	const std::wstring scratch=scope.path+L"\\.tq-dispatcher-scratch";
+	const std::wstring image=folder+L"\\"+std::wstring(helper_leaf);
+	if (!hold_directory(owned->directory,folder,scope.volume) || !hold_directory(owned->scratch,scratch,scope.volume) ||
+			!private_owner_acl(owned->directory,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE) ||
+			!private_owner_acl(owned->scratch,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE) ||
+			pin(owned->image,image,false)!=ERROR_SUCCESS) return {};
+	BY_HANDLE_FILE_INFORMATION exact{};
+	if (!identify(owned->image,image,false,exact) || exact.dwVolumeSerialNumber!=scope.volume ||
+			length(exact)!=helper_size || !only_default_stream(owned->image) || !private_owner_acl(owned->image,0) ||
+			digest(owned->image,helper_size)!=helper_sha) return {};
+	// Query only the two already-pinned private directories. No user scope.
+	const auto only_names=[](const std::wstring &dir,std::wstring_view sole) {
+		WIN32_FIND_DATAW entry{};
+		const auto f=FindFirstFileW((dir+L"\\*").c_str(),&entry);
+		if (f==INVALID_HANDLE_VALUE) return sole.empty() && GetLastError()==ERROR_FILE_NOT_FOUND;
+		bool seen=false, good=true;
+		DWORD tail=ERROR_NO_MORE_FILES;
+		do {
+			const std::wstring_view name(entry.cFileName);
+			if (name==L"." || name==L"..") continue;
+			if (seen || name!=sole || (entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))) { good=false; break; }
+			seen=true;
+		} while (FindNextFileW(f,&entry));
+		if (good) tail=GetLastError();
+		FindClose(f);
+		return good && tail==ERROR_NO_MORE_FILES && (seen==!sole.empty());
+	};
+	if (!only_names(folder,helper_leaf) || !only_names(scratch,{})) return {};
+	std::array<wchar_t,1024> windows{};
+	const UINT len=GetWindowsDirectoryW(windows.data(),UINT(windows.size()));
+	if (len<4 || len>=windows.size() || windows[1]!=L':' || windows[2]!=L'\\') return {};
+	const std::wstring root(windows.data(),len);
+	if (root.find_first_of(L"\"\r\n")!=std::wstring::npos || image.find_first_of(L"\"\r\n")!=std::wstring::npos ||
+			scratch.find_first_of(L"\"\r\n")!=std::wstring::npos) return {};
+	std::wstring environment;
+	auto append=[&environment](std::wstring_view key,const std::wstring &value) {
+		environment.append(key);environment.append(value);environment+=L'\0';
+	};
+	append(L"APPDATA=",scratch);append(L"LOCALAPPDATA=",scratch);append(L"PATH=",root+L"\\System32");
+	append(L"SystemRoot=",root);append(L"TEMP=",scratch);append(L"TMP=",scratch);
+	append(L"USERPROFILE=",scratch);append(L"WINDIR=",root);environment+=L'\0';
+	std::wstring command=L"\""+image+L"\""; // only generated argv[0]; exact lpApplicationName
+
+	owned->job.h=CreateJobObjectW(nullptr,nullptr);
+	if (!owned->job.h) { owned->job.h=INVALID_HANDLE_VALUE; return {}; }
+	JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+	limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+	limits.BasicLimitInformation.ActiveProcessLimit=1;
+	if (!SetInformationJobObject(owned->job.h,JobObjectExtendedLimitInformation,&limits,sizeof(limits))) return {};
+	Pin child_input, child_output, child_error;
+	const auto one_pipe=[](Pin &parent,Pin &child,bool child_reads) {
+		Pin endpoint;
+		Pin &r=child_reads?endpoint:parent;
+		Pin &w=child_reads?parent:endpoint;
+		if (!CreatePipe(&r.h,&w.h,nullptr,4096) ||
+				!DuplicateHandle(GetCurrentProcess(),endpoint.h,GetCurrentProcess(),&child.h,
+						0,TRUE,DUPLICATE_SAME_ACCESS)) return false;
+		DWORD parent_flags=0, child_flags=0;
+		return GetHandleInformation(parent.h,&parent_flags) && !(parent_flags & HANDLE_FLAG_INHERIT) &&
+				GetHandleInformation(child.h,&child_flags) && (child_flags & HANDLE_FLAG_INHERIT);
+	};
+	if (!one_pipe(owned->input,child_input,true) ||
+			!one_pipe(owned->output,child_output,false) ||
+			!one_pipe(owned->error,child_error,false)) return {};
+	std::array<HANDLE,3> inherited={child_input.h,child_output.h,child_error.h};
+	STARTUPINFOEXW start{};
+	start.StartupInfo.cb=sizeof(start);
+	start.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
+	start.StartupInfo.hStdInput=inherited[0];
+	start.StartupInfo.hStdOutput=inherited[1];
+	start.StartupInfo.hStdError=inherited[2];
+	SIZE_T bytes=0;
+	InitializeProcThreadAttributeList(nullptr,2,0,&bytes);
+	if (!bytes || bytes>65536) return {};
+	std::vector<ULONG_PTR> buffer((bytes+sizeof(ULONG_PTR)-1)/sizeof(ULONG_PTR));
+	auto *attrs=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+	if (!InitializeProcThreadAttributeList(attrs,2,0,&bytes)) return {};
+	struct AttributeListCleanup {
+		LPPROC_THREAD_ATTRIBUTE_LIST value;
+		~AttributeListCleanup() { DeleteProcThreadAttributeList(value); }
+	} attributes{attrs};
+	// Windows PROC_THREAD_ATTRIBUTE_JOB_LIST; attach before any child code.
+	constexpr DWORD_PTR job_list=0x0002000du;
+	if (!UpdateProcThreadAttribute(attrs,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,inherited.data(),sizeof(inherited),nullptr,nullptr) ||
+			!UpdateProcThreadAttribute(attrs,0,job_list,&owned->job.h,sizeof(HANDLE),nullptr,nullptr)) return {};
+	start.lpAttributeList=attrs;
+	PROCESS_INFORMATION actual{};
+	if (!CreateProcessW(image.c_str(),command.data(),nullptr,nullptr,TRUE,
+			CREATE_SUSPENDED|EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
+			environment.data(),scratch.c_str(),&start.StartupInfo,&actual)) return {};
+	owned->process.h=actual.hProcess;owned->thread.h=actual.hThread;
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+	++diagnostic_fixture_spawned;
+#endif
+	BOOL in_job=FALSE;
+	FILETIME birth{}, exit{}, kernel{}, user{};
+	std::array<wchar_t,32768> queried{};
+	DWORD cap=DWORD(queried.size());
+	if (!actual.dwProcessId || GetProcessId(owned->process.h)!=actual.dwProcessId ||
+			GetProcessIdOfThread(owned->thread.h)!=actual.dwProcessId || GetThreadId(owned->thread.h)!=actual.dwThreadId ||
+			!IsProcessInJob(owned->process.h,owned->job.h,&in_job) || !in_job ||
+			WaitForSingleObject(owned->process.h,0)!=WAIT_TIMEOUT ||
+			!GetProcessTimes(owned->process.h,&birth,&exit,&kernel,&user) || (!birth.dwLowDateTime && !birth.dwHighDateTime) ||
+			!QueryFullProcessImageNameW(owned->process.h,0,queried.data(),&cap) || !cap || cap>=queried.size()) return {};
+	owned->creation=birth;
+	std::wstring mapped(queried.data(),cap);
+	if (mapped.rfind(L"\\\\?\\",0)!=0) mapped=L"\\\\?\\"+mapped;
+	Pin observed;
+	BY_HANDLE_FILE_INFORMATION current{};
+	if (mapped!=image || pin(observed,mapped,false)!=ERROR_SUCCESS ||
+			!identify(observed,image,false,current) || !same_file(exact,current) || length(current)!=helper_size ||
+			!only_default_stream(observed) || digest(observed,helper_size)!=helper_sha) return {};
+	// Still suspended, returns no handles or capability to resume. The next
+	// phase must own bounded private request/reply before it can permit resume.
+	return std::unique_ptr<SuspendedOwnedDispatcher>(new(std::nothrow) SuspendedOwnedDispatcher(std::move(owned)));
+}
+
+struct SuspendedOwnedDispatcher::Impl::Exchange {
+	std::unique_ptr<SuspendedOwnedDispatcher> child;
+	std::vector<uint8_t> request;
+	DiagnosticHash nonce{}, binding{};
+	std::atomic_bool canceled{false};
+	std::atomic_bool parsed_only{false};
+};
+
+unsigned __stdcall SuspendedOwnedDispatcher::Impl::worker(void *opaque) {
+	const auto transfer=std::unique_ptr<std::shared_ptr<Exchange>>(static_cast<std::shared_ptr<Exchange> *>(opaque));
+	const auto &e=**transfer;
+	auto &proc=*e.child->held;
+	// Cancellation uses the same process Job plus CancelSynchronousIo from the
+	// owning thread. Neither IO pump nor child receives authority handles.
+	const auto move_bytes=[&e](HANDLE pipe,uint8_t *bytes,size_t size,bool writing) {
+		while (size) {
+			if (e.canceled.load()) return false;
+			const DWORD take=DWORD(std::min<size_t>(size,65536));
+			DWORD actual=0;
+			const bool ok=writing?WriteFile(pipe,bytes,take,&actual,nullptr):ReadFile(pipe,bytes,take,&actual,nullptr);
+			if (!ok || actual==0 || actual>take) return false;
+			bytes+=actual;size-=actual;
+		}
+		return true;
+	};
+	const auto eof=[&e](HANDLE pipe) {
+		if (e.canceled.load()) return false;
+		uint8_t byte=0; DWORD read=0;
+		return !ReadFile(pipe,&byte,1,&read,nullptr) && GetLastError()==ERROR_BROKEN_PIPE && read==0;
+	};
+	auto intro=diagnostic_bootstrap(uint32_t(e.request.size()),e.nonce);
+	DiagnosticReply response{};
+	if (!move_bytes(proc.input.h,intro.data(),intro.size(),true) ||
+			!move_bytes(proc.input.h,const_cast<uint8_t *>(e.request.data()),e.request.size(),true) ||
+			!move_bytes(proc.output.h,response.data(),response.size(),false) ||
+			!diagnostic_parsed_only(response,0,0,e.nonce,e.binding)) return 1;
+	auto probe=diagnostic_control(1,1,e.nonce,e.binding);
+	if (!move_bytes(proc.input.h,probe.data(),probe.size(),true) ||
+			!move_bytes(proc.output.h,response.data(),response.size(),false) ||
+			!diagnostic_parsed_only(response,1,1,e.nonce,e.binding)) return 1;
+	auto close=diagnostic_control(2,2,e.nonce,e.binding);
+	if (!move_bytes(proc.input.h,close.data(),close.size(),true)) return 1;
+	CloseHandle(proc.input.h);proc.input.h=INVALID_HANDLE_VALUE;
+	if (!move_bytes(proc.output.h,response.data(),response.size(),false) ||
+			!diagnostic_parsed_only(response,2,2,e.nonce,e.binding) ||
+			!eof(proc.output.h) || !eof(proc.error.h)) return 1;
+	(*transfer)->parsed_only.store(true);
+	return 0;
+}
+
+DispatcherProbeReply SignedOwnerInventoryPins::run_exact_owned_dispatcher_diagnostic_once() {
+	// No wire is supplied via the caller. This is the exact signed envelope
+	// retained at verify() before taking filesystem/process authority.
+	if (signed_request.size()<546 || signed_request.size()>32+8u*1024u*1024u+512u) return DispatcherProbeReply::denied;
+	auto probe=std::shared_ptr<SuspendedOwnedDispatcher::Impl::Exchange>(new(std::nothrow) SuspendedOwnedDispatcher::Impl::Exchange);
+	if (!probe) return DispatcherProbeReply::denied;
+	probe->request=signed_request;
+	Ref<Crypto> crypto=Crypto::create();
+	if (crypto.is_null()) return DispatcherProbeReply::denied;
+	const auto nonce=crypto->generate_random_bytes(32);
+	Ref<HashingContext> hash;
+	hash.instantiate();
+	PackedByteArray exact;
+	if (nonce.size()!=32 || exact.resize(probe->request.size())!=OK ||
+			hash->start(HashingContext::HASH_SHA256)!=OK) return DispatcherProbeReply::denied;
+	std::memcpy(exact.ptrw(),probe->request.data(),probe->request.size());
+	if (hash->update(exact)!=OK) return DispatcherProbeReply::denied;
+	const auto binding=hash->finish();
+	if (binding.size()!=32) return DispatcherProbeReply::denied;
+	std::memcpy(probe->nonce.data(),nonce.ptr(),32);std::memcpy(probe->binding.data(),binding.ptr(),32);
+	if (!std::any_of(probe->nonce.begin(),probe->nonce.end(),[](uint8_t b){return b!=0;}) ||
+			!std::any_of(probe->binding.begin(),probe->binding.end(),[](uint8_t b){return b!=0;})) return DispatcherProbeReply::denied;
+	probe->child=create_suspended_existing_dispatcher_once();
+	if (!probe->child) return DispatcherProbeReply::denied;
+	auto &child=*probe->child->held;
+	// The worker has independent heap ownership so even a canceled pending
+	// kernel call can never dereference the owner's retired stack/resources.
+	auto *task=new(std::nothrow) std::shared_ptr<SuspendedOwnedDispatcher::Impl::Exchange>(probe);
+	if (!task) return DispatcherProbeReply::denied;
+	if (ResumeThread(child.thread.h)!=1) { delete task; return DispatcherProbeReply::denied; }
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+	++diagnostic_fixture_resumed;
+#endif
+	Pin worker;
+	const auto thread=_beginthreadex(nullptr,0,SuspendedOwnedDispatcher::Impl::worker,task,0,nullptr);
+	if (!thread) { delete task;return DispatcherProbeReply::denied; } // owned Job destructor kills exact child
+	worker.h=reinterpret_cast<HANDLE>(thread);
+	const ULONGLONG start=GetTickCount64();
+	if (WaitForSingleObject(worker.h,10000)!=WAIT_OBJECT_0) {
+		probe->canceled.store(true);
+		TerminateJobObject(child.job.h,1);
+		CancelSynchronousIo(worker.h);
+		WaitForSingleObject(worker.h,2000);
+		return DispatcherProbeReply::denied;
+	}
+	DWORD worker_result=1, child_result=1;
+	FILETIME birth{}, exit{}, kernel{}, user{};
+	const ULONGLONG spent=GetTickCount64()-start;
+	if (spent>=10000 || !GetExitCodeThread(worker.h,&worker_result) || worker_result!=0 || !probe->parsed_only.load() ||
+			WaitForSingleObject(child.process.h,DWORD(10000-spent))!=WAIT_OBJECT_0 ||
+			!GetExitCodeProcess(child.process.h,&child_result) || child_result!=0 ||
+			!GetProcessTimes(child.process.h,&birth,&exit,&kernel,&user) || CompareFileTime(&birth,&child.creation)!=0)
+		return DispatcherProbeReply::denied;
+	return DispatcherProbeReply::parsed_only;
 }
 
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
@@ -708,8 +1118,20 @@ ParentPins::ParentPins(std::unique_ptr<Impl> p_pins) : held(std::move(p_pins)) {
 ParentPins::~ParentPins() = default;
 std::unique_ptr<ParentPins> ParentPins::open_read_only(
 		const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,const PackedByteArray &) { return {}; }
+struct ExistingDispatcherOwnerLease::Impl {};
+ExistingDispatcherOwnerLease::~ExistingDispatcherOwnerLease() = default;
+struct SuspendedOwnedDispatcher::Impl {};
+SuspendedOwnedDispatcher::~SuspendedOwnedDispatcher() = default;
+std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspended_existing_dispatcher_once() {return {};}
+DispatcherProbeReply SignedOwnerInventoryPins::run_exact_owned_dispatcher_diagnostic_once() { return DispatcherProbeReply::denied; }
+SignedOwnerInventoryPins::~SignedOwnerInventoryPins() = default;
+std::unique_ptr<ExistingDispatcherOwnerLease> SignedOwnerInventoryPins::try_hold_existing_dispatcher_owner_lease() const { return {}; }
+std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify(
+		const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,
+		const PackedByteArray &,const PackedByteArray &) { return {}; }
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
 bool ParentPins::materialize_then_discard_for_fixture() { return false; }
+uint64_t fixture_dispatcher_attempt_counts() { return 0; }
 #endif
 }
 #endif

@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == 'f52d241d4e156990d8a4c10e490d9d9750ce1d1a' && github.event.head_commit.message == 'Check integrated proven Windows materializer fixes once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == '5e2057c18a5a56601b3c5ee53c5d08990413756e' && github.event.head_commit.message == 'Verify joined same-key Windows owner diagnostic once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -29,6 +29,42 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.405'
+      - name: Preflight exact PowerShell AST and Windows wire contracts before builds
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Wrong preflight source' }
+          foreach($path in @('tests/windows_owned_bootstrap_native_fixture.ps1','tests/windows_generation_signed_admission_smoke.ps1','tests/windows_managed_dispatcher_nativeaot_smoke.ps1')) {
+            $tokens=$null; $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $path).Path,[ref]$tokens,[ref]$errors)
+            if ($null -eq $ast -or @($errors).Count -ne 0) {
+              $errors | ForEach-Object { Write-Error -ErrorAction Continue ("AST error line " + $_.Extent.StartLineNumber + ": " + $_.ErrorId) }
+              throw ("Official PowerShell parser rejected " + $path)
+            }
+          }
+          $tool=Get-Command x86_64-w64-mingw32-g++.exe -ErrorAction SilentlyContinue
+          if (-not $tool) { $tool=Get-Command g++.exe }
+          $gcc=$tool.Source
+          if ((& $gcc -dumpfullversion).Trim() -cne '15.2.0' -or (& $gcc -dumpmachine).Trim() -cne 'x86_64-w64-mingw32') {
+            throw 'Windows wire preflight toolchain pin mismatch'
+          }
+          $out=Join-Path $env:RUNNER_TEMP ('tq-owner-portable-'+[Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($out)
+          try {
+            foreach($test in @('signed_owner_inventory_smoke','owner_preparation_name_smoke','owner_private_diagnostic_smoke')) {
+              $image=Join-Path $out ($test+'.exe')
+              & $gcc -std=c++17 -Wall -Wextra -Werror -pedantic -static-libgcc -static-libstdc++ -I native/godot_modules/trenvoq_windows_managed_native ("tests/fixtures/"+$test+".cpp") -o $image
+              if ($LASTEXITCODE -ne 0) { throw ("Cannot compile Windows preflight " + $test) }
+              & $image
+              if ($LASTEXITCODE -ne 0) { throw ("Windows contract denied " + $test) }
+            }
+          } finally {
+            if(Test-Path -LiteralPath $out) {
+              Get-ChildItem -LiteralPath $out -Filter '*.exe' -File | ForEach-Object { [IO.File]::Delete($_.FullName) }
+              [IO.Directory]::Delete($out,$false)
+            }
+          }
+          Write-Host 'TRENVOQ_WINDOWS_JOIN_PRECHECK_OK powershell_ast=true wire_contracts=3 before_scons=true'
       - name: Verify recovered C# frame decoder and own a same-job helper copy
         id: helper
         shell: pwsh
@@ -72,5 +108,5 @@ jobs:
           $py = Join-Path $venv 'Scripts/python.exe'
           & $py -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --index-url https://pypi.org/simple 'SCons==4.9.1'
           if ($LASTEXITCODE -ne 0) { throw 'Pinned SCons installation failed' }
-          pwsh -NoLogo -NoProfile -File tests/windows_owned_bootstrap_native_fixture.ps1 -Source $src -Editor $editor -Python $py -NativeHelper $env:TRENVOQ_REVIEW_HELPER -HelperSha $env:TRENVOQ_REVIEW_HELPER_SHA -HelperCommit $env:TRENVOQ_REVIEW_HELPER_COMMIT
+          pwsh -NoLogo -NoProfile -File tests/windows_owned_bootstrap_native_fixture.ps1 -Source $src -Editor $editor -Python $py -NativeHelper $env:TRENVOQ_REVIEW_HELPER -HelperSha $env:TRENVOQ_REVIEW_HELPER_SHA -HelperCommit $env:TRENVOQ_REVIEW_HELPER_COMMIT -SameKeyOwnedResumeFixture
           if ($LASTEXITCODE -ne 0) { throw 'Combined real Windows native proof failed' }

@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$Python,
     [Parameter(Mandatory)][string]$NativeHelper,
     [Parameter(Mandatory)][string]$HelperSha,
-    [Parameter(Mandatory)][string]$HelperCommit
+    [Parameter(Mandatory)][string]$HelperCommit,
+    [switch]$SameKeyOwnedResumeFixture
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -54,6 +55,8 @@ $madePrograms=$false
 $madeInstall=$false
 $madePeer=$false
 $child=$null
+$joinedWorkspace=$null
+$oldMode=$env:TRENVOQ_OWNED_RESUME_MODE
 $oldAppData=$env:APPDATA
 $oldWire=$env:TRENVOQ_NATIVE_PROOF_WIRE
 $key=[Security.Cryptography.RSA]::Create(4096)
@@ -65,6 +68,84 @@ function Transform-Once([string]$text,[string]$anchor,[string]$replacement) {
     Require ([regex]::Matches($text,[regex]::Escape($anchor)).Count -eq 1) "Unexpected fixture compile anchor"
     return $text.Replace($anchor,$replacement)
 }
+
+function New-OwnedResumeHelper([string]$temp,[string]$repo,[Security.Cryptography.RSA]$signer,[byte[]]$target) {
+    $sourceTemp=Join-Path $temp 'same-key-native'
+    $projectTemp=Join-Path $sourceTemp 'dispatcher'
+    [void][IO.Directory]::CreateDirectory($projectTemp)
+    $managedRoot=Join-Path $repo 'update/native'
+    foreach($path in @('global.json','managed_dispatcher.cs','trenvoq_managed_dispatcher.csproj')) {
+        [IO.File]::Copy((Join-Path (Join-Path $managedRoot 'dispatcher') $path),(Join-Path $projectTemp $path))
+    }
+    $source=[IO.File]::ReadAllText((Join-Path $managedRoot 'windows_generation_signed_inventory.cs'))
+    $anchor=[regex]'(ReleaseDerBase64\s*=\s*")[A-Za-z0-9+/=]+(")'
+    Require ($anchor.Matches($source).Count -eq 1) 'No exact managed key field to replace'
+    $pub=[Convert]::ToBase64String($signer.ExportSubjectPublicKeyInfo())
+    $source=$anchor.Replace($source,('1'+$pub+'2'),1)
+    Require ($anchor.Match($source).Value.Contains($pub,[StringComparison]::Ordinal)) 'Helper fixture key source mismatch'
+    Put (Join-Path $sourceTemp 'windows_generation_signed_inventory.cs') $source
+    $projectFile=Join-Path $projectTemp 'trenvoq_managed_dispatcher.csproj'
+    Require (([IO.File]::ReadAllText($projectFile)).Contains('<TreatWarningsAsErrors>true</TreatWarningsAsErrors>',[StringComparison]::Ordinal)) 'NativeAOT audit guard removed'
+    $out=Join-Path $sourceTemp 'out'
+    Push-Location $projectTemp
+    try {
+        Require ((& dotnet --version).Trim() -ceq '10.0.405') 'Wrong exact .NET SDK for resumed fixture'
+        & dotnet publish $projectFile -c Release -r win-x64 -o $out '-p:RuntimeFrameworkVersion=10.0.16' '-p:NuGetAudit=true' | Out-Host
+        Require ($LASTEXITCODE -eq 0) 'Same-key disposable NativeAOT helper compile failed'
+        $assets=Get-Content -Raw -LiteralPath 'obj/project.assets.json' | ConvertFrom-Json -AsHashtable
+        $buildKey=@($assets.libraries.Keys | Where-Object { $_ -match '(?i)^Microsoft\.DotNet\.ILCompiler/' })
+        Require ($buildKey.Count -eq 1 -and $buildKey[0] -ceq 'Microsoft.DotNet.ILCompiler/10.0.16') 'Wrong exact ILCompiler pin'
+    } finally { Pop-Location }
+    $sole=Join-Path $sourceTemp 'one-image'
+    [void][IO.Directory]::CreateDirectory($sole)
+    $helper=Join-Path $sole 'TrenvoqManagedDispatcher.exe'
+    [IO.File]::Copy((Join-Path $out 'TrenvoqManagedDispatcher.exe'),$helper)
+    $before=(Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
+    $other=[Security.Cryptography.RSA]::Create(4096)
+    try {
+        [byte[]]$same=SignFixture $target
+        [byte[]]$foreign=$other.SignData($target,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        Require ($same.Length -eq 512 -and $foreign.Length -eq 512) 'Wrong fixture signature length'
+        foreach($control in @('same','cross','truncated')) {
+            $inputBytes=[byte[]]::new(32+$target.Length+512)
+            [Text.Encoding]::ASCII.GetBytes('TQD1').CopyTo($inputBytes,0)
+            $words=@(2,$target.Length,512,1,5,0,9)
+            for($i=0;$i -lt $words.Count;$i++){[BitConverter]::GetBytes([uint32]$words[$i]).CopyTo($inputBytes,4+4*$i)}
+            $target.CopyTo($inputBytes,32)
+            if($control -ceq 'cross'){$foreign.CopyTo($inputBytes,32+$target.Length)}else{$same.CopyTo($inputBytes,32+$target.Length)}
+            if($control -ceq 'truncated'){$inputBytes=[byte[]]$inputBytes[0..16]}
+            $wanted=switch($control){ 'same'{3};'cross'{2};default{1} }
+            $si=[Diagnostics.ProcessStartInfo]::new($helper)
+            $si.WorkingDirectory=$sole;$si.UseShellExecute=$false
+            $si.RedirectStandardInput=$true;$si.RedirectStandardOutput=$true;$si.RedirectStandardError=$true
+            foreach($n in @('GITHUB_ENV','GITHUB_OUTPUT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN_REQUEST_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL')){
+                [void]$si.Environment.Remove($n)
+            }
+            $proc=[Diagnostics.Process]::Start($si)
+            $read=$null
+            try {
+                $read=[IO.MemoryStream]::new()
+                $stdout=$proc.StandardOutput.BaseStream.CopyToAsync($read)
+                $stderr=$proc.StandardError.ReadToEndAsync()
+                $send=$proc.StandardInput.BaseStream.WriteAsync($inputBytes,0,$inputBytes.Length)
+                Require ($send.Wait(5000)) 'Owned helper direct write timeout'
+                $proc.StandardInput.Close()
+                Require ($proc.WaitForExit(8000) -and $stdout.Wait(1000) -and $stderr.Wait(1000)) 'Owned helper direct timeout'
+                $reply=$read.ToArray()
+                Require ($proc.ExitCode -eq 0 -and $stderr.Result.Length -eq 0 -and $reply.Length -eq 8 -and
+                    [Text.Encoding]::ASCII.GetString($reply,0,4) -ceq 'TQR1' -and [BitConverter]::ToUInt32($reply,4) -eq $wanted) ("Same-key direct NativeAOT fixture denied expected control: "+$control)
+            } finally {
+                if(!$proc.HasExited){$proc.Kill();[void]$proc.WaitForExit(2000)}
+                $proc.Dispose()
+                if($null -ne $read){$read.Dispose()}
+            }
+        }
+        Require ((Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $before) 'Verified helper changed'
+    } finally { $other.Dispose() }
+    Write-Host 'TRENVOQ_OWNER_SAME_KEY_PRELINK_NATIVE_OK same_key_parse_only=true cross_denied=true truncated_denied=true'
+    return Get-Item -LiteralPath $helper
+}
+
 try {
     Require (!(Test-Path -LiteralPath $install) -and !(Test-Path -LiteralPath $peer)) 'Refuse existing install or peer'
     foreach ($directory in @($moduleDir,$project,$wire,$profile,$drop)) { [void][IO.Directory]::CreateDirectory($directory) }
@@ -92,6 +173,43 @@ try {
             return fused->materialize_then_discard_for_fixture()?2:1;
         }
 '@)
+    if($SameKeyOwnedResumeFixture) {
+        $anchor='static void _bind_methods() {'
+        $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
+        ClassDB::bind_method(D_METHOD("check_owned_resume_fixture", "bridge", "bridge_sig", "bundle", "bundle_sig", "target", "target_sig"), &TrenvoqWindowsManagedNative::check_owned_resume_fixture);
+        ClassDB::bind_method(D_METHOD("fixture_owned_resume_counts"), &TrenvoqWindowsManagedNative::fixture_owned_resume_counts);
+'@)
+        $anchor='bool managed_update_ready() const { return false; }'
+        $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
+        int64_t fixture_owned_resume_counts() const {
+            return trenvoq_owned_bootstrap::fixture_dispatcher_attempt_counts();
+        }
+        int check_owned_resume_fixture(const PackedByteArray &bridge,const PackedByteArray &bridge_sig,
+                const PackedByteArray &bundle,const PackedByteArray &bundle_sig,const PackedByteArray &target,const PackedByteArray &target_sig) {
+            using namespace trenvoq_owned_bootstrap;
+            auto proof=SignedOwnerInventoryPins::verify(bridge,bridge_sig,bundle,bundle_sig,target,target_sig);
+            if(!proof) return 0;
+            return proof->run_exact_owned_dispatcher_diagnostic_once()==DispatcherProbeReply::parsed_only?2:1;
+        }
+'@)
+        $rows=@(
+            @{path='AuroraFox.exe';size=37;sha256=('a'*64)},@{path='api/install_api.ps1';size=8;sha256=('b'*64)},
+            @{path='computer/install_computer.ps1';size=9;sha256=('c'*64)}
+        )
+        $blobs=@{}
+        foreach($row in $rows) {
+            $leaf='tq-v2-'+$row.sha256+'.part-000'
+            $blobs[$row.sha256]=@{release_ref='v1.5.0.9';parts=@(
+                @{name=$leaf;size=$row.size;sha256=$row.sha256;url=('https://github.com/Treninem/AI/releases/download/v1.5.0.9/'+$leaf)}
+            )}
+        }
+        $joinedTarget=$utf8.GetBytes((@{schema_version=2;channel='stable';version='1.5.0.9';windows_managed=@{
+            schema='trenvoq.windows.managed.v2';layout='trenvoq.windows.managed-core.v1';target_version='1.5.0.9';
+            target_commit=('7'*40);min_compatible_version='1.5.0.5';managed_files=$rows;blobs=$blobs
+        }}|ConvertTo-Json -Compress -Depth 10))
+        $helper=New-OwnedResumeHelper $work $root $key $joinedTarget
+        $HelperSha=(Get-FileHash -LiteralPath $helper.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
     Put $register $text
 
     # Compile the actual PE resource writer and its production internal
@@ -110,6 +228,15 @@ try {
     $rcSources=@($nativeFiles | ForEach-Object { Join-Path (Join-Path $root 'update/native') $_ })
     $rcSources+=Join-Path $root 'tests/fixtures/windows_generation_static_rcdata_fixture.cs'
     foreach($entry in $rcSources) { Require (Test-Path -LiteralPath $entry -PathType Leaf) 'Missing exact resource fixture source' }
+    if($SameKeyOwnedResumeFixture) {
+        $tempParser=Join-Path $work 'same-key-native/windows_generation_signed_inventory.cs'
+        $rcSources=@($rcSources | ForEach-Object {
+            if([IO.Path]::GetFileName($_) -ceq 'windows_generation_signed_inventory.cs'){$tempParser}else{$_}
+        })
+        $rcSources+=Join-Path $root 'tests/fixtures/windows_generation_external_dispatcher_fixture.cs'
+        $rcSources+=Join-Path $root 'tests/fixtures/windows_generation_embedded_dispatcher_provision_fixture.cs'
+        $rcSources+=Join-Path $root 'tests/fixtures/windows_owner_joined_prestage.cs'
+    }
     Add-Type -Path $rcSources
     $writerType=[Trenvoq.Tests.StaticBridgeResourceFixture]
     $readerType=$writerType.Assembly.GetType('Trenvoq.Update.Native.WindowsGenerationStagedAdmission+SiblingPreparation+PreparedLayout',$true)
@@ -198,6 +325,9 @@ binary_format/embed_pck=true
 binary_format/architecture="x86_64"
 application/modify_resources=false
 '@
+    if($SameKeyOwnedResumeFixture) {
+        $preset=$preset.Replace('custom_features="trenvoq_owned_bootstrap_fixture"', 'custom_features="trenvoq_owned_bootstrap_fixture,trenvoq_owned_resume_fixture"')
+    }
     Put (Join-Path $project 'export_presets.cfg') ($preset.Replace('@TEMPLATE@',$templateCopy.Replace('\','/')))
     $code=Invoke-AuroraBoundedProcess -FilePath $editor -ArgumentList ($projectArgs+@('--import')) -Phase 'combined-owned-bootstrap-import' -TimeoutSeconds 180
     Require ($code -eq 0) 'Owned fixture import failed'
@@ -213,6 +343,7 @@ application/modify_resources=false
             @{path='AuroraFox.exe';size=1;sha256=('a'*64)},@{path='api/install_api.ps1';size=1;sha256=('a'*64)},@{path='computer/install_computer.ps1';size=1;sha256=('a'*64)}
         );blobs=@{('a'*64)=@{}}
     }}|ConvertTo-Json -Compress -Depth 10))
+    if($SameKeyOwnedResumeFixture){$target=$joinedTarget}
     $targetHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($target)).ToLowerInvariant()
     $meta=@{schema='trenvoq.windows.dispatcher.bundle.v2';channel='stable';bridge_version='1.5.0.5';bridge_sha256=$imageSha;
         target_version='1.5.0.9';target_manifest_sha256=$targetHash;
@@ -238,6 +369,24 @@ application/modify_resources=false
     $acl.SetSecurityDescriptorSddlForm("O:$($sid)D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;$sid)")
     [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($peer),$acl)
     $madePeer=$true
+    if($SameKeyOwnedResumeFixture) {
+        $bridge=$utf8.GetBytes((@{version='1.5.0.5';channel='stable';windows_components=@{descriptor=@{
+            schema='trenvoq.windows.components.v1';base_version='1.5.0.4';target_version='1.5.0.5';
+            files=@(@{path='AuroraFox.exe';size=([IO.FileInfo]::new($installed).Length);sha256=$imageSha})
+        }}}|ConvertTo-Json -Compress -Depth 10))
+        $bridgeSig=SignFixture $bridge
+        $targetSig=SignFixture $target
+        $bundleSig=SignFixture $bundle
+        [IO.File]::WriteAllBytes((Join-Path $wire 'bridge.json'),$bridge)
+        [IO.File]::WriteAllBytes((Join-Path $wire 'bridge.sig'),$bridgeSig)
+        $joinedWorkspace=[TrenvoqExternalDispatcherFixture]::PrepareExactOwnedAppForResume(
+            $install,$peer,$bridge,$bridgeSig,$target,$targetSig,$bundle,$bundleSig)
+        Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
+            (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$') 'Unexpected stage path returned'
+        $leasePath=Join-Path $joinedWorkspace 'owner.lease'
+        $lease=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $lease.Dispose() # Setup owner really released its own lease.
+    }
     $env:APPDATA=$profile
     $env:TRENVOQ_NATIVE_PROOF_WIRE=$wire
     $psi=[Diagnostics.ProcessStartInfo]::new($installed)
@@ -247,21 +396,71 @@ application/modify_resources=false
     foreach($n in @('GITHUB_ENV','GITHUB_OUTPUT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN_REQUEST_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL')){
         [void]$psi.Environment.Remove($n)
     }
+    if($SameKeyOwnedResumeFixture) {
+        foreach($mode in @('busy','released')) {
+            if(Test-Path -LiteralPath $log){[IO.File]::Delete($log)}
+            Require ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $imageSha) 'App executable changed before native test'
+            $psi.Environment['TRENVOQ_OWNED_RESUME_MODE']=$mode
+            $blocker=$null
+            try {
+                if($mode -ceq 'busy'){$blocker=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
+                $child=[Diagnostics.Process]::Start($psi)
+                Require ($child.WaitForExit(45000)) 'Owned resumed Windows fixture exceeded deadline'
+                $needle=if($mode -ceq 'busy'){'TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true'}
+                        else{'TRENVOQ_WINDOWS_APP_OWNED_RESUME_PARSED_ONLY spawned=1 resumed=1 invalid_evidence_denied=true activation=false ready=false'}
+                if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log}
+                Require ($child.ExitCode -eq 0 -and (Test-Path -LiteralPath $log) -and
+                    (Select-String -Quiet -SimpleMatch -LiteralPath $log $needle)) ('Owned resumed fixture failed: '+$mode)
+                $child.Dispose();$child=$null
+            } finally { if($null -ne $blocker){$blocker.Dispose()} }
+            $lease=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+            $lease.Dispose() # The app left no owned updater handle alive.
+        }
+        $installedHelper=Join-Path $joinedWorkspace '.tq-dispatcher/TrenvoqManagedDispatcher.exe'
+        Require ((Get-FileHash -LiteralPath $installedHelper -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $HelperSha -and
+            !(Test-Path -LiteralPath (Join-Path $joinedWorkspace 'active')) -and
+            !(Test-Path -LiteralPath (Join-Path $joinedWorkspace '.tq-generations/pending.v2')) -and
+            @(Get-ChildItem -LiteralPath (Join-Path $joinedWorkspace '.tq-dispatcher-scratch') -Force).Count -eq 0) 'Joined fixture changed staged helper, wrote a pointer or left scratch state'
+    } else {
     $child=[Diagnostics.Process]::Start($psi)
     Require ($child.WaitForExit(45000)) 'Owned Windows fixture exceeded deadline'
     if(Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
     Require ($child.ExitCode -eq 0 -and (Test-Path -LiteralPath $log) -and
         (Select-String -Quiet -SimpleMatch -LiteralPath $log 'TRENVOQ_WINDOWS_OWNED_BOOTSTRAP_COMBINED_OK exact_05=true scanner=true protected_materialization=true signed_target=true helper_started=false ready=false')) 'Native positive/negative fixture failed'
     Require (@(Get-ChildItem -LiteralPath $peer -Force).Count -eq 0) 'Materializer left contents in fixture peer'
+    }
     Require ((Get-FileHash -LiteralPath $installed).Hash.ToLowerInvariant() -ceq $imageSha) 'Installed fixture image changed'
     Require (@(& git -C $root status --porcelain).Count -eq 0) 'Repository changed during test'
 } finally {
     $key.Dispose()
     $env:APPDATA=$oldAppData
     $env:TRENVOQ_NATIVE_PROOF_WIRE=$oldWire
+    $env:TRENVOQ_OWNED_RESUME_MODE=$oldMode
     if($child) {
         if(!$child.HasExited){ $child.Kill(); $child.WaitForExit(3000)|Out-Null }
         $child.Dispose()
+    }
+    if($joinedWorkspace) {
+        # Only the VM-owned workspace just allocated and returned by native
+        # setup. Reject links and unsafe shapes before deleting anything.
+        Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
+            (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$') 'Refuse cleanup outside owned workspace'
+        $todo=[Collections.Generic.Queue[string]]::new()
+        $known=[Collections.Generic.List[object]]::new()
+        $todo.Enqueue($joinedWorkspace)
+        while($todo.Count) {
+            $next=$todo.Dequeue()
+            foreach($item in (Get-ChildItem -LiteralPath $next -Force)) {
+                Require ($known.Count -lt 64 -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Refuse unsafe workspace cleanup'
+                $known.Add($item)
+                if($item.PSIsContainer){$todo.Enqueue($item.FullName)}
+            }
+        }
+        for($i=$known.Count-1;$i -ge 0;$i--) {
+            $item=$known[$i]
+            if($item.PSIsContainer){[IO.Directory]::Delete($item.FullName,$false)}else{[IO.File]::Delete($item.FullName)}
+        }
+        [IO.Directory]::Delete($joinedWorkspace,$false)
     }
     if($madePeer) { [IO.Directory]::Delete($peer,$false) }
     if($madeInstall) {
