@@ -64,6 +64,8 @@ func _run() -> void:
 		and row.get_node_or_null("DesktopFileMenu") != null and not Chrome.install(main), "Exactly one caption, eight resize grips and the minimum size must remain"):
 		return
 	var menu := row.get_node("DesktopFileMenu") as MenuButton
+	var help := row.get_node("DesktopHelpMenu") as MenuButton
+	var blank_caption := row.get_node("PreviewStatusTrailingGap") as Control
 	var zoom := group.get_node("PreviewCaptionZoom") as Button
 	var close := group.get_child(2) as Button
 	for dimensions in [Vector2i(1050, 620), Vector2i(420, 340)]:
@@ -73,6 +75,19 @@ func _run() -> void:
 		if not _require(rect.encloses(group.get_global_rect()) and group.get_global_rect().position.x > menu.get_global_rect().end.x,
 			"Caption and menus overlap or escape the window at %s" % dimensions):
 			return
+		if dimensions.x == 420:
+			var drag_rect := blank_caption.get_global_rect()
+			if not _require(blank_caption.is_visible_in_tree() and blank_caption.mouse_filter == Control.MOUSE_FILTER_IGNORE
+				and rect.encloses(drag_rect) and drag_rect.size.x >= 24 and drag_rect.size.y >= 24
+				and drag_rect.position.x >= help.get_global_rect().end.x and drag_rect.end.x <= group.get_global_rect().position.x
+				and row.get_global_rect().encloses(drag_rect), "Minimum window must have a real, blank draggable caption lane"):
+				return
+			for name in [&"DesktopFileMenu", &"DesktopEditMenu", &"DesktopViewMenu", &"DesktopHelpMenu"]:
+				var item := row.get_node(NodePath(name)) as MenuButton
+				if not _require(item.is_visible_in_tree() and not item.text.is_empty() and not item.get_global_rect().intersects(drag_rect),
+					"Caption drag target must not hide or cover %s" % name):
+					return
+			print("TRENVOQ_MIN_CAPTION_DRAG_ZONE rect=", drag_rect, " window=", dimensions)
 		for child: Control in layer.get_children():
 			var grip := child.get_global_rect()
 			if not _require(rect.encloses(grip) and grip.has_area() and not grip.intersects(group.get_global_rect()) and not grip.intersects(menu.get_global_rect()),
@@ -110,11 +125,11 @@ func _run() -> void:
 		if not _require(await _wait_for_caption(false, zoom, layer) and root.mode == Window.MODE_WINDOWED and _window_rect() == before,
 			"Restore must restore the previous window geometry and re-enable resize"):
 			return
-		var help := row.get_node("DesktopHelpMenu") as Control
-		var drag_point := Vector2((help.get_global_rect().end.x + group.get_global_rect().position.x) * 0.5, row.get_global_rect().get_center().y)
-		if not _require(group.get_global_rect().position.x - help.get_global_rect().end.x > 4.0, "Blank caption area must remain at minimum size"):
+		var drag_rect := blank_caption.get_global_rect()
+		if not _require(blank_caption.is_visible_in_tree() and drag_rect.size.x >= 24 and drag_rect.size.y >= 24,
+			"Restoring to minimum width must preserve the reachable blank caption lane"):
 			return
-		_click(drag_point, true)
+		_click(drag_rect.get_center(), true)
 		if not _require(await _wait_for_caption(true, zoom, layer), "Caption double-click must maximize"):
 			return
 		if uses_work_area and not _require(root.mode in [Window.MODE_WINDOWED, Window.MODE_MAXIMIZED] and _window_rect() == work,

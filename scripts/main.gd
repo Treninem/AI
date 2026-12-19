@@ -118,6 +118,11 @@ var feedback_correction_hint: Label
 var feedback_reanalyze_button: Button
 var _rendered_chat_id := ""
 var _rendered_message_count := 0
+# The desktop can open on recent messages before building older cards.
+const STARTUP_HISTORY_THRESHOLD := 32
+const STARTUP_RECENT_MESSAGES := 8
+const STARTUP_BACKFILL_PER_FRAME := 24
+const STARTUP_BACKFILL_BUDGET_USEC := 16000
 
 const BACKGROUND: Texture2D = preload("res://assets/ui/aurora_background.svg")
 const FOX_LOGO: Texture2D = preload("res://assets/ui/fox_logo.svg")
@@ -181,8 +186,15 @@ func _ready() -> void:
 		get_window().files_dropped.connect(_on_files_dropped)
 	if not get_viewport().size_changed.is_connected(_on_viewport_resized):
 		get_viewport().size_changed.connect(_on_viewport_resized)
-	_refresh_chat_list()
-	_render_active_chat()
+	var startup_chat := chats.get_active_chat()
+	var startup_messages: Array = startup_chat.get("messages", [])
+	var desktop_history := OS.get_name() in ["Windows", "Linux"] and has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop"))
+	if desktop_history and (startup_messages.size() > STARTUP_HISTORY_THRESHOLD or chats.chats.size() > STARTUP_HISTORY_THRESHOLD):
+		active_title.text = str(startup_chat.get("title", "Новый чат"))
+		_restore_recent_then_backfill(chats.active_chat_id, startup_messages)
+	else:
+		_refresh_chat_list()
+		_render_active_chat()
 	await get_tree().process_frame
 	var available := await ai.is_available()
 	_set_status(
@@ -190,6 +202,93 @@ func _ready() -> void:
 		else "Встроенный AI недоступен • текстовый интерфейс работает",
 		available
 	)
+
+func _restore_recent_then_backfill(chat_id: String, messages: Array) -> void:
+	# Leave the OS a render opportunity with a real composer first.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if chats.active_chat_id != chat_id or not _rendered_chat_id.is_empty():
+		return
+	var live := message_list
+	var older_count := messages.size() - STARTUP_RECENT_MESSAGES if messages.size() > STARTUP_HISTORY_THRESHOLD else 0
+	if older_count > 0:
+		# Use the normal renderer for the recent suffix and future appended messages.
+		_rendered_chat_id = chat_id
+		_rendered_message_count = older_count
+	_render_active_chat()
+	var recent_anchor := _first_startup_message_row(live)
+	if older_count > 0 and recent_anchor == null:
+		# Invalid or pending-only suffix: preserve the normal full-render fallback.
+		_rendered_chat_id = ""
+		_rendered_message_count = 0
+		_render_active_chat()
+		older_count = 0
+	await get_tree().process_frame
+	if is_instance_valid(chat_list) and chat_list.get_child_count() == 0:
+		_refresh_chat_list()
+	if older_count == 0 or not _startup_anchor_current(chat_id, live, recent_anchor):
+		return
+
+	# Older cards use the existing builders but do not trigger visible layout
+	# passes until the one atomic prepend. Never hand this list to other events.
+	var staging := VBoxContainer.new()
+	staging.name = "StartupHistoryStaging"
+	staging.set_meta(&"startup_history_last_day", "")
+	staging.add_theme_constant_override("separation", live.get_theme_constant("separation"))
+	staging.hide()
+	add_child(staging)
+	var next := 0
+	while next < older_count and _startup_anchor_current(chat_id, live, recent_anchor):
+		var batch_start := Time.get_ticks_usec()
+		var stop := mini(next + STARTUP_BACKFILL_PER_FRAME, older_count)
+		message_list = staging
+		while next < stop:
+			if messages[next] is Dictionary:
+				_add_message_card(messages[next])
+			next += 1
+			if Time.get_ticks_usec() - batch_start >= STARTUP_BACKFILL_BUDGET_USEC:
+				break
+		message_list = live
+		await get_tree().process_frame
+	if not _startup_anchor_current(chat_id, live, recent_anchor):
+		staging.queue_free()
+		return
+
+	var last_old_day := ""
+	for ix in range(staging.get_child_count() - 1, -1, -1):
+		var separator := staging.get_child(ix)
+		if separator.has_meta(&"trenvoq_message_day"):
+			last_old_day = str(separator.get_meta(&"trenvoq_message_day"))
+			break
+	if not last_old_day.is_empty():
+		for separator in live.get_children():
+			if separator.has_meta(&"trenvoq_message_day"):
+				if str(separator.get_meta(&"trenvoq_message_day")) == last_old_day:
+					live.remove_child(separator)
+					separator.queue_free()
+				break
+	var y_before := recent_anchor.position.y
+	var insertion := 0
+	for child in staging.get_children():
+		child.reparent(live, false)
+		live.move_child(child, insertion)
+		insertion += 1
+	staging.queue_free()
+	# Wait for the prepend's layout before compensating in the scrollbar.
+	# Adding the shift to its current value also keeps any intervening wheel delta.
+	await get_tree().process_frame
+	if _startup_anchor_current(chat_id, live, recent_anchor):
+		var shift := roundi(recent_anchor.position.y - y_before)
+		message_scroll.scroll_vertical += shift
+
+func _first_startup_message_row(list: VBoxContainer) -> Control:
+	for row in list.get_children():
+		if row is Control and not row.is_queued_for_deletion() and row.get_node_or_null("MessageCard") != null:
+			return row
+	return null
+
+func _startup_anchor_current(chat_id: String, list: VBoxContainer, anchor: Variant) -> bool:
+	return chats.active_chat_id == chat_id and message_list == list and is_instance_valid(anchor) and not anchor.is_queued_for_deletion() and anchor.get_parent() == list
 
 func _run_installed_knowledge_pack_smoke() -> void:
 	var result_path := OS.get_environment("AURORAFOX_KNOWLEDGE_SMOKE_RESULT")
@@ -909,7 +1008,13 @@ func _bubble_width() -> float:
 func _add_message_card(message: Dictionary) -> void:
 	var adaptive := find_child("TrenvoqTitleBar", true, false) != null
 	if adaptive:
-		preload("res://scripts/trenvoq_desktop_layout.gd").add_day_separator(message_list, message)
+		var staged := message_list.has_meta(&"startup_history_last_day")
+		var day := str(message.get("time", "")).left(10)
+		if not staged or day != str(message_list.get_meta(&"startup_history_last_day")):
+			var before := message_list.get_child_count()
+			preload("res://scripts/trenvoq_desktop_layout.gd").add_day_separator(message_list, message)
+			if staged and message_list.get_child_count() > before:
+				message_list.set_meta(&"startup_history_last_day", day)
 	var role := str(message.get("role", "assistant"))
 	var is_user := role == "user"
 	var row := HBoxContainer.new()

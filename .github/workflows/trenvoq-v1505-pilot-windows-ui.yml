@@ -49,12 +49,19 @@ jobs:
             @{ Script = 'trenvoq_native_layout_validation_smoke'; Marker = 'TRENVOQ_NATIVE_CLIENT_LAYOUT_PASS native_platform=true desktop=true' },
             @{ Script = 'trenvoq_chat_edge_scrollbar_smoke'; Marker = 'TRENVOQ_CHAT_EDGE_SCROLLBAR_OK' },
             @{ Script = 'trenvoq_account_label_hover_smoke'; Marker = 'TRENVOQ_ACCOUNT_LABEL_HOVER_OK' },
-            @{ Script = 'trenvoq_chat_column_smoke'; Marker = 'TRENVOQ_CHAT_COLUMN_PASS' }
+            @{ Script = 'trenvoq_chat_column_smoke'; Marker = 'TRENVOQ_CHAT_COLUMN_PASS' },
+            @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_OK rows=1000'; Seed = 'manual' },
+            @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_OK rows=1000'; Seed = 'bottom' },
+            @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_NEW_CHAT_OK'; Seed = 'new' }
           )
           $logs = Join-Path $env:RUNNER_TEMP 'trenvoq-pilot-ui-evidence'
           New-Item -ItemType Directory -Force $logs | Out-Null
+          $messages = @(0..999 | ForEach-Object {
+            @{ id = "synthetic-$_"; role = if ($_ % 2 -eq 0) { 'user' } else { 'assistant' }; time = '2026-12-01T10:00:00'; content = ('FIXTURE-{0:0000} Synthetic history for startup and scroll tests. ' -f $_) * 4; metadata = @{}; feedback = @{}; attachments = @() }
+          })
+          $fixture = @{ active_chat_id = 'synthetic-active'; chats = @(@{ id = 'synthetic-active'; title = 'Synthetic chat'; created_at = '2026-12-01T10:00:00'; updated_at = '2026-12-01T10:00:00'; messages = $messages }) } | ConvertTo-Json -Depth 9 -Compress
           foreach ($case in $cases) {
-            $name = $case.Script
+            $name = if ($case.Seed) { "$($case.Script)-$($case.Seed)" } else { $case.Script }
             $stdout = Join-Path $logs "$name.out"
             $stderr = Join-Path $logs "$name.err"
             $profile = Join-Path $env:RUNNER_TEMP "trenvoq-pilot-$name"
@@ -62,11 +69,21 @@ jobs:
             $originalAppData = $env:APPDATA
             try {
               $env:APPDATA = $profile
-              $p = Start-Process -FilePath $env:TRENVOQ_PILOT_GODOT -WorkingDirectory $env:GITHUB_WORKSPACE -ArgumentList @('--path', '.', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--script', "res://tests/$name.gd") -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+              if ($case.Seed) {
+                $fixtureDir = Join-Path $profile 'Godot\app_userdata\AuroraFox'
+                New-Item -ItemType Directory -Force $fixtureDir | Out-Null
+                Set-Content -LiteralPath (Join-Path $fixtureDir 'aurorafox_chats.json') -Value $fixture -Encoding utf8NoBOM
+                $env:TRENVOQ_PILOT_BOTTOM = if ($case.Seed -eq 'bottom') { '1' } else { '0' }
+                $env:TRENVOQ_PILOT_NEW = if ($case.Seed -eq 'new') { '1' } else { '0' }
+              }
+              $p = Start-Process -FilePath $env:TRENVOQ_PILOT_GODOT -WorkingDirectory $env:GITHUB_WORKSPACE -ArgumentList @('--path', '.', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--script', "res://tests/$($case.Script).gd") -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
               if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Timed out: $name" }
               $exit = $p.ExitCode
               $p.Dispose()
-            } finally { $env:APPDATA = $originalAppData }
+            } finally {
+              $env:APPDATA = $originalAppData
+              Remove-Item Env:TRENVOQ_PILOT_BOTTOM,Env:TRENVOQ_PILOT_NEW -ErrorAction SilentlyContinue
+            }
             Get-Content -LiteralPath $stdout,$stderr
             if ($exit -ne 0 -or -not (Select-String -LiteralPath $stdout -Pattern $case.Marker -SimpleMatch)) { throw "Windows UI case failed: $name" }
           }
