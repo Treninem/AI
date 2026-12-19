@@ -18,7 +18,7 @@ func _ready() -> void:
 	fixture_dir = data_dir
 	loopback = "http://127.0.0.1:%d/" % port
 	super._ready()
-	settings["auto_check"] = false
+	settings["auto_check"] = OS.get_environment("TRENVOQ_FIXTURE_MODE") == "signed"
 	settings["auto_download"] = false
 	settings["auto_apply"] = false
 

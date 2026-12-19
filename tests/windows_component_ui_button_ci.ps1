@@ -44,7 +44,8 @@ function Set-FixtureProfile([string]$Mode) {
     $profile=Join-Path $root $Mode
     $data=Join-Path $profile 'Godot\app_userdata\AuroraFox'
     New-Item -ItemType Directory -Force -Path $data | Out-Null
-    [IO.File]::WriteAllText((Join-Path $data 'aurora_update_settings.json'),'{"auto_check":false,"auto_download":false,"auto_apply":false}')
+    $options=@{auto_check=($Mode -eq 'signed');auto_download=$false;auto_apply=$false}
+    [IO.File]::WriteAllText((Join-Path $data 'aurora_update_settings.json'),(ConvertTo-Json -Compress -InputObject $options))
     $env:APPDATA=$profile
     $env:TRENVOQ_FIXTURE_MODE=$Mode
     return $data
@@ -149,7 +150,7 @@ try {
     $sum=($wireRows | Measure-Object -Property bytes -Sum).Sum
     $goodNames=@($manifest.windows_components.asset.parts | ForEach-Object {$_.name})
     if ($wireRows.Count -eq 0 -or @($wireRows | Where-Object {$_.name -cnotin $goodNames}).Count -ne 0 -or $sum -ne $manifest.windows_components.asset.size) { throw 'Unexpected network categorization or byte count.' }
-    Write-Output "TRENVOQ_WINDOWS_COMPONENT_BUTTON_OK verified_signature=true bad_signature_rejected=true installed_restart=true transferred=$sum model_bytes=0 production_feed=false"
+    Write-Output "TRENVOQ_WINDOWS_COMPONENT_BUTTON_OK automatic_offer=true verified_signature=true bad_signature_rejected=true installed_restart=true transferred=$sum model_bytes=0 production_feed=false"
 } catch {
     foreach ($n in @('server.stderr.txt','tampered.stdout.txt','tampered.stderr.txt','signed.stdout.txt','signed.stderr.txt')) {
         $p=Join-Path $root $n

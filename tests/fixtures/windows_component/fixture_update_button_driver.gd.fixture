@@ -39,19 +39,24 @@ func _run() -> void:
 		_write_record(updater, "verified_before_handoff")
 	)
 	var overlay := main.get_node_or_null("UpdateOverlay")
-	if overlay == null or not overlay.has_method("show_updates"):
-		_fail("installed update overlay missing")
-		return
-	overlay.call("show_updates")
-	var check: Button
-	for n in overlay.find_children("*", "Button", true, false):
-		if n is Button and (n as Button).text == "Проверить сейчас":
-			check = n as Button
-			break
-	if check == null or check.disabled:
-		_fail("actual manual check button missing")
-		return
-	check.pressed.emit()
+	# Invalid signed input uses the manual path for immediate error feedback.
+	# The positive case never presses Check: the normal startup check finds the offer.
+	if mode == "tampered":
+		if overlay == null or not overlay.has_method("show_updates"):
+			_fail("installed update overlay missing")
+			return
+		overlay.call("show_updates")
+		var check: Button
+		for n in overlay.find_children("*", "Button", true, false):
+			if n is Button and (n as Button).text == "Проверить сейчас":
+				check = n as Button
+				break
+		if check == null or check.disabled:
+			_fail("actual manual check button missing")
+			return
+		check.pressed.emit()
+	else:
+		offered = bool(updater.call("has_sidebar_update_offer"))
 	deadline = Time.get_ticks_msec() + 150000
 	while not offered and last_error.is_empty() and Time.get_ticks_msec() < deadline:
 		await get_tree().create_timer(0.10).timeout
@@ -63,13 +68,13 @@ func _run() -> void:
 		get_tree().quit(0)
 		return
 	if not offered or not last_error.is_empty() or not bool(updater.call("has_sidebar_update_offer")) or int(updater.get("fixture_http_gets")) != 0:
-		_fail("signed check did not produce a manually selected offer")
+		_fail("signed automatic check did not produce an offer before any download")
 		return
 	var info: Dictionary = updater.get("latest_info")
 	if info.get("version") != OS.get_environment("TRENVOQ_FIXTURE_TARGET") or not str(info.get("windows_component_key", "")).begins_with("win-component-v1-"):
 		_fail("unexpected component plan")
 		return
-	var popup: Variant = overlay.get("popup")
+	var popup: Variant = overlay.get("popup") if overlay != null else null
 	if popup is PopupPanel:
 		popup.hide()
 	await get_tree().process_frame
