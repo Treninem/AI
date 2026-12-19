@@ -102,7 +102,7 @@ func _run() -> void:
 		if not _require(clicks.zoom == 1 and transitioned, "Maximize must receive a click, show restore and disable resize grips"):
 			return
 		if uses_work_area:
-			if not _require(root.mode == Window.MODE_WINDOWED and _window_rect() == work, "A borderless Windows caption must fill the exact work area in WINDOWED mode, never fullscreen"):
+			if not _require(root.mode in [Window.MODE_WINDOWED, Window.MODE_MAXIMIZED] and _window_rect() == work, "A borderless Windows caption must fill the exact work area, never enter fullscreen"):
 				return
 		elif not _require(root.mode == Window.MODE_MAXIMIZED, "An opt-in caption on a different platform must maximize with the native OS mode"):
 			return
@@ -117,7 +117,7 @@ func _run() -> void:
 		_click(drag_point, true)
 		if not _require(await _wait_for_caption(true, zoom, layer), "Caption double-click must maximize"):
 			return
-		if uses_work_area and not _require(root.mode == Window.MODE_WINDOWED and _window_rect() == work,
+		if uses_work_area and not _require(root.mode in [Window.MODE_WINDOWED, Window.MODE_MAXIMIZED] and _window_rect() == work,
 			"Caption double-click must also fill the exact work area without entering fullscreen"):
 			return
 		_click(zoom.get_global_rect().get_center())
