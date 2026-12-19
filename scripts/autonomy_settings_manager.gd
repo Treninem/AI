@@ -19,6 +19,7 @@ var coordinator: AuroraAutonomousCoordinator
 var core_pipeline: CoreImprovementPipeline
 var learning_curator: AuroraLearningCurator
 var _binding := false
+var startup_preferences_applied := false
 
 func _ready() -> void:
 	_load()
@@ -35,6 +36,7 @@ func _bootstrap() -> void:
 		await get_tree().process_frame
 	_bind_existing()
 	_apply()
+	startup_preferences_applied = coordinator != null and core_pipeline != null and learning_curator != null
 	_binding = false
 
 func _bind_existing() -> void:

@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory=$true)][int]$ParentPid,
     [Parameter(Mandatory=$true)][string]$ExeName,
     [Parameter(Mandatory=$true)][string]$ExpectedSha256,
-    [Parameter(Mandatory=$true)][string]$HealthFile
+    [Parameter(Mandatory=$true)][string]$HealthFile,
+    [string]$ExpectedVersion = '',
+    [string]$HealthNonce = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +29,26 @@ function Get-UpdateSha256([string]$Path) {
     } finally {
         $stream.Dispose()
     }
+}
+
+function Test-UpdateHealthReceipt([string]$Path, [string]$Version, [string]$Nonce, [int]$ProcessId) {
+    try {
+        $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $expected = "ok|$Version|$Nonce|$ProcessId"
+        if ($item.Length -ne $expected.Length) { return $false }
+        $buffer = New-Object byte[] ($expected.Length + 1)
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            $count = 0
+            while ($count -lt $buffer.Length) {
+                $read = $stream.Read($buffer, $count, $buffer.Length - $count)
+                if ($read -eq 0) { break }
+                $count += $read
+            }
+            return $count -eq $expected.Length -and [Text.Encoding]::ASCII.GetString($buffer, 0, $count) -ceq $expected
+        } finally { $stream.Dispose() }
+    } catch { return $false }
 }
 
 function Write-UpdateLog([string]$Message) {
@@ -166,6 +188,10 @@ $parentExited = $false
 Write-UpdateLog "Updater started package=$Package install=$InstallDir parent=$ParentPid"
 
 try {
+    $boundReceipt = -not [string]::IsNullOrEmpty($ExpectedVersion) -or -not [string]::IsNullOrEmpty($HealthNonce)
+    if ($boundReceipt -and ($ExpectedVersion -cnotmatch '^\d{1,8}(\.\d{1,8}){3}$' -or $HealthNonce -cnotmatch '^[a-f0-9]{64}$')) {
+        throw 'Invalid version or nonce for update health receipt'
+    }
     # Godot launches this helper from its own install directory. PowerShell's
     # Set-Location does not update the native process working directory, which
     # would keep the installation locked during Move-Item.
@@ -235,12 +261,25 @@ try {
         if ([IO.Path]::GetExtension($newExe).ToLowerInvariant() -notin @('.cmd', '.bat') -and $HealthFile -match '\s') {
             $healthArgument = '"' + $HealthFile + '"'
         }
-        $newProcess = Start-AuroraProcess -Executable $newExe -Arguments @('--', '--aurora-update-health', $healthArgument) -PassThru
+        $launchArguments = @('--', '--aurora-update-health', $healthArgument)
+        if ($boundReceipt) {
+            $launchArguments += @('--aurora-update-version', $ExpectedVersion, '--aurora-update-nonce', $HealthNonce)
+        }
+        $newProcess = Start-AuroraProcess -Executable $newExe -Arguments $launchArguments -PassThru
 
         $deadline = (Get-Date).AddSeconds(45)
         $healthy = $false
         while ((Get-Date) -lt $deadline) {
-            if (Test-Path -LiteralPath $HealthFile -PathType Leaf) { $healthy = $true; break }
+            if ($boundReceipt) {
+                if ($newProcess -and -not $newProcess.HasExited -and (Test-UpdateHealthReceipt $HealthFile $ExpectedVersion $HealthNonce $newProcess.Id)) {
+                    $healthy = $true
+                    break
+                }
+            } elseif (Test-Path -LiteralPath $HealthFile -PathType Leaf) {
+                # An older Update button supplies no bound receipt arguments.
+                $healthy = $true
+                break
+            }
             if ($newProcess -and $newProcess.HasExited) { break }
             Start-Sleep -Milliseconds 350
         }
@@ -250,6 +289,9 @@ try {
         Write-UpdateLog "Startup failed, rolling back: $startupError"
         try { if ($newProcess -and -not $newProcess.HasExited) { Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue } } catch {}
         Stop-AuroraRuntimeProcesses -Root $InstallDir
+        if ($boundReceipt -and (Test-Path -LiteralPath $HealthFile -PathType Leaf)) {
+            Remove-Item -LiteralPath $HealthFile -Force -ErrorAction SilentlyContinue
+        }
 
         # Do not destroy the failed tree until the old tree is back in place.
         # If either move fails, the backup remains intact for offline recovery.

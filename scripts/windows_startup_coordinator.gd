@@ -47,6 +47,10 @@ func _stabilize_startup() -> void:
 						old_parent.remove_child(button)
 					header.add_child(button)
 
+	var updater := get_node_or_null("/root/AuroraUpdate") as AuroraUpdateManager
+	if updater != null:
+		updater.confirm_windows_update_after_startup(main)
+
 func _warm_core(ai: AIClient) -> void:
 	var result: Dictionary = await ai.warmup()
 	if not bool(result.get("ok", false)):

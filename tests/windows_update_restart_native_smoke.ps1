@@ -15,6 +15,7 @@ $root = Join-Path ([IO.Path]::GetTempPath()) "TRENVOQ updater smoke $([Guid]::Ne
 $null = New-Item -ItemType Directory -Path $root
 $previousReceipt = $env:TRENVOQ_CI_OLD_RESTART_RECEIPT
 $previousCandidateReceipt = $env:TRENVOQ_CI_CANDIDATE_RECEIPT
+$previousHealthCase = $env:TRENVOQ_CI_HEALTH_CASE
 
 function Assert-True([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
@@ -39,7 +40,9 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
     $stagingInput = Join-Path $caseDir 'zip content'
     $profile = Join-Path $caseDir 'isolated profile'
     $runtime = Join-Path $install 'voice\models'
-    foreach ($directory in @($stagingInput, $profile, $runtime)) {
+    $core = Join-Path $install 'core_runtime\engine'
+    $candidateCore = Join-Path $stagingInput 'core_runtime\engine'
+    foreach ($directory in @($stagingInput, $profile, $runtime, $core, $candidateCore)) {
         $null = New-Item -ItemType Directory -Force -Path $directory
     }
     $settings = Join-Path $profile 'settings fixture.json'
@@ -51,6 +54,10 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
     $package = Join-Path $caseDir 'next package.zip'
     [IO.File]::WriteAllText($settings, '{"standby":true,"fixture":"unchanged"}')
     [IO.File]::WriteAllText($runtimeMarker, 'locally-preserved')
+    $model = Join-Path $core 'aurorafox-core.gguf'
+    [IO.File]::WriteAllText($model, 'synthetic unchanged model bytes')
+    Copy-Item -LiteralPath $model -Destination $candidateCore
+    $modelSha = (Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash
     [IO.File]::WriteAllText($health, 'stale marker must not count')
     $settingsSha = (Get-FileHash -LiteralPath $settings -Algorithm SHA256).Hash
     $runtimeSha = (Get-FileHash -LiteralPath $runtimeMarker -Algorithm SHA256).Hash
@@ -65,9 +72,14 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
         [IO.File]::WriteAllText($candidate, 'not a native executable')
     }
     $newSha = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
-    Compress-Archive -LiteralPath $candidate -DestinationPath $package
+    Compress-Archive -Path (Join-Path $stagingInput '*') -DestinationPath $package
     $packageSha = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
     $badHash = $Case -eq 'wrong hash'
+    $bound = $Case.StartsWith('bound ')
+    $success = $Case -in @('success', 'bound success')
+    $version = '1.5.0.4'
+    $nonce = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
+    $env:TRENVOQ_CI_HEALTH_CASE = $Case
     $expectedSha = if ($badHash) { '0' * 64 } else { $packageSha }
     $env:TRENVOQ_CI_OLD_RESTART_RECEIPT = $receipt
     $env:TRENVOQ_CI_CANDIDATE_RECEIPT = $candidateReceipt
@@ -75,7 +87,9 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
     $parent = Start-Process -FilePath $exe -ArgumentList '--fixture-parent' -WorkingDirectory $install -WindowStyle Hidden -PassThru
     $helper = $null
     try {
-        $command = "& $(Quote-Single $updater) -Package $(Quote-Single $package) -InstallDir $(Quote-Single $install) -ParentPid $($parent.Id) -ExeName 'AuroraFox.exe' -ExpectedSha256 '$expectedSha' -HealthFile $(Quote-Single $health); exit `$LASTEXITCODE"
+        $command = "& $(Quote-Single $updater) -Package $(Quote-Single $package) -InstallDir $(Quote-Single $install) -ParentPid $($parent.Id) -ExeName 'AuroraFox.exe' -ExpectedSha256 '$expectedSha' -HealthFile $(Quote-Single $health)"
+        if ($bound) { $command += " -ExpectedVersion '$version' -HealthNonce '$nonce'" }
+        $command += "; exit `$LASTEXITCODE"
         if ($Case -eq 'success') {
             # Simulate a child with the wrong inherited module search path. Do
             # this inside the child, avoiding PowerShell launch-time cleanup
@@ -100,10 +114,17 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
         Assert-True ($log.Contains('Switching application directories') -ne $badHash) "$Case did not exercise the expected switch boundary."
         Assert-True ($log.Contains('Launching updated AuroraFox for health confirmation') -ne $badHash) "$Case did not exercise the expected candidate restart boundary."
         Assert-True ((Get-FileHash -LiteralPath $settings -Algorithm SHA256).Hash -eq $settingsSha) "$Case altered settings."
-        if ($Case -eq 'success') {
+        if ($success) {
             Assert-True ($exitCode -eq 0) 'Successful update did not return zero.'
             Assert-True ([IO.File]::Exists($health)) 'Candidate did not write the expected spaced health path.'
-            Assert-True ([IO.File]::ReadAllText($health) -eq 'ok fixture-candidate') 'Candidate marker payload mismatch.'
+            $marker = [IO.File]::ReadAllText($health)
+            if ($bound) {
+                Assert-True ($marker -cmatch ("^ok\|$([regex]::Escape($version))\|$nonce\|\d+$")) 'Candidate bound marker payload mismatch.'
+                $child = Get-Process -Id ([int]($marker.Split('|')[-1])) -ErrorAction SilentlyContinue
+                if ($child) { Assert-True ($child.WaitForExit(5000)) 'Healthy fixture candidate did not exit.' }
+            } else {
+                Assert-True ($marker -eq 'ok fixture-candidate') 'Candidate legacy marker payload mismatch.'
+            }
             Assert-True ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $newSha) 'Success did not keep the new executable.'
             Assert-True (-not [IO.File]::Exists($package)) 'Successful update did not clean package.'
             Assert-True (-not [IO.File]::Exists($receipt)) 'Old executable unexpectedly relaunched on success.'
@@ -114,7 +135,7 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
             } else {
                 Assert-True ($log.Contains('rollback completed')) "$Case missed the rollback completion message."
             }
-            Assert-True ([IO.File]::Exists($candidateReceipt) -eq ($Case -eq 'missing health')) "$Case did not exercise the expected child launch boundary."
+            Assert-True ([IO.File]::Exists($candidateReceipt) -eq ($Case -eq 'missing health' -or $bound)) "$Case did not exercise the expected child launch boundary."
             if ($badHash) {
                 Assert-True ([IO.File]::Exists($health) -and [IO.File]::ReadAllText($health) -eq 'stale marker must not count') 'Hash rejection altered the existing health marker.'
             } else {
@@ -125,6 +146,7 @@ function Invoke-NativeUpdateCase([string]$Case, [string]$OldExe, [string]$Replac
             Assert-True (Wait-Receipt $receipt) "$Case did not relaunch the old executable."
             Assert-True ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $oldSha) "$Case did not restore the old executable."
         }
+        Assert-True ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -eq $modelSha) "$Case altered unchanged synthetic model bytes."
         Assert-True ((Get-FileHash -LiteralPath $runtimeMarker -Algorithm SHA256).Hash -eq $runtimeSha) "$Case did not preserve local runtime files."
         Assert-True (@(Get-ChildItem -LiteralPath $caseDir -Force | Where-Object { $_.Name -like 'installed program.__*' }).Count -eq 0) "$Case left a staging or backup directory."
     } finally {
@@ -160,6 +182,24 @@ static class UpdateFixture {
         if (String.IsNullOrEmpty(ran)) return 4;
         File.WriteAllText(ran, "candidate-started");
         return 9;
+#elif BOUND
+        if (args.Length != 7 || args[0] != "--" || args[1] != "--aurora-update-health" || args[3] != "--aurora-update-version" || args[5] != "--aurora-update-nonce") return 3;
+        var scenario = Environment.GetEnvironmentVariable("TRENVOQ_CI_HEALTH_CASE");
+        var ran = Environment.GetEnvironmentVariable("TRENVOQ_CI_CANDIDATE_RECEIPT");
+        if (String.IsNullOrEmpty(ran)) return 4;
+        File.WriteAllText(ran, "candidate-started");
+        if (scenario == "bound missing health") {
+            Thread.Sleep(1250);
+            return 9;
+        }
+        var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+        var version = scenario == "bound wrong version" ? "1.5.0.2" : args[4];
+        var nonce = scenario == "bound wrong nonce" ? new String('f', 64) : args[6];
+        var marker = "ok|" + version + "|" + nonce + "|" + (scenario == "bound wrong pid" ? pid + 1 : pid);
+        if (scenario == "bound early legacy") marker = "ok fixture-candidate";
+        File.WriteAllText(args[2], marker);
+        Thread.Sleep(scenario == "bound success" ? 2500 : 1250);
+        return 0;
 #else
         if (args.Length != 3 || args[0] != "--" || args[1] != "--aurora-update-health") return 3;
         File.WriteAllText(args[2], "ok fixture-candidate");
@@ -169,7 +209,7 @@ static class UpdateFixture {
 }
 '@ | Set-Content -LiteralPath $source -Encoding UTF8
     $binaries = @{}
-    foreach ($variant in @('OLD', 'HEALTHY', 'NOHEALTH')) {
+    foreach ($variant in @('OLD', 'HEALTHY', 'NOHEALTH', 'BOUND')) {
         $binary = Join-Path $root "$variant.exe"
         & $csc '/nologo' '/target:exe' "/define:$variant" "/out:$binary" $source
         if ($LASTEXITCODE -ne 0) { throw "C# fixture compilation failed for $variant." }
@@ -179,9 +219,14 @@ static class UpdateFixture {
     Invoke-NativeUpdateCase 'missing health' $binaries.OLD $binaries.NOHEALTH
     Invoke-NativeUpdateCase 'launch exception' $binaries.OLD ''
     Invoke-NativeUpdateCase 'wrong hash' $binaries.OLD $binaries.HEALTHY
+    foreach ($case in @('bound success', 'bound missing health', 'bound wrong version', 'bound wrong nonce', 'bound wrong pid', 'bound early legacy')) {
+        Invoke-NativeUpdateCase $case $binaries.OLD $binaries.BOUND
+    }
+    Write-Host 'TRENVOQ_WINDOWS_NATIVE_BOUND_RECEIPT_OK valid=true missing=true wrong_version=true wrong_nonce=true wrong_pid=true legacy_early=true model_hash=true'
     Write-Host 'TRENVOQ_WINDOWS_NATIVE_UPDATER_OK success=true missing_health=true launch_exception=true wrong_hash=true isolated_module_path=true settings=true payload_retained=true'
 } finally {
     $env:TRENVOQ_CI_OLD_RESTART_RECEIPT = $previousReceipt
     $env:TRENVOQ_CI_CANDIDATE_RECEIPT = $previousCandidateReceipt
+    $env:TRENVOQ_CI_HEALTH_CASE = $previousHealthCase
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }

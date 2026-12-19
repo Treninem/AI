@@ -55,7 +55,6 @@ func _ready() -> void:
 	current_version = str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
 	_load_settings()
 	_ensure_dirs()
-	_confirm_windows_update_health()
 	set_process(true)
 	call_deferred("_initial_check")
 
@@ -731,6 +730,10 @@ func _apply_windows_update(visible_errors := true) -> Dictionary:
 	var health := ProjectSettings.globalize_path(UPDATES_DIR + "/health-%s.ok" % str(latest_info.get("version", "next")))
 	if FileAccess.file_exists(health): DirAccess.remove_absolute(health)
 	var expected := str(latest_info.get("selected_asset", {}).get("sha256", ""))
+	var expected_version := str(latest_info.get("version", ""))
+	var nonce := Crypto.new().generate_random_bytes(32).hex_encode()
+	if expected_version.is_empty() or not _is_update_health_nonce(nonce):
+		return _fail("Не удалось подготовить подтверждение запуска Windows", visible_errors)
 	var args := PackedStringArray([
 		"-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
 		"-File", ProjectSettings.globalize_path(helper_user),
@@ -739,7 +742,9 @@ func _apply_windows_update(visible_errors := true) -> Dictionary:
 		"-ParentPid", str(OS.get_process_id()),
 		"-ExeName", exe_name,
 		"-ExpectedSha256", expected,
-		"-HealthFile", health
+		"-HealthFile", health,
+		"-ExpectedVersion", expected_version,
+		"-HealthNonce", nonce
 	])
 	var pid := OS.create_process("powershell.exe", args, false)
 	if pid <= 0: return _fail("Не удалось запустить updater helper", visible_errors)
@@ -812,18 +817,85 @@ func _copy_text_resource(source: String, target: String) -> bool:
 	dst.close()
 	return true
 
-func _confirm_windows_update_health() -> void:
-	if OS.get_name() != "Windows": return
-	var args := OS.get_cmdline_user_args()
-	for i in range(args.size() - 1):
-		if args[i] == "--aurora-update-health":
-			var health := str(args[i + 1])
-			var f := FileAccess.open(health, FileAccess.WRITE)
-			if f != null:
-				f.store_string("ok %s %s" % [current_version, Time.get_datetime_string_from_system()])
-				f.close()
-				_log("post-update health marker written")
-			return
+# Only the normal Windows main-scene startup coordinator calls this. The helper
+# can safely keep its legacy marker format, but the autoload is no longer proof
+# that the replacement application has loaded or restored its preferences.
+func confirm_windows_update_after_startup(main: Node) -> void:
+	if OS.get_name() != "Windows":
+		return
+	var canonical := ProjectSettings.globalize_path(UPDATES_DIR + "/health-%s.ok" % current_version)
+	var receipt := _decode_windows_update_receipt_args(OS.get_cmdline_user_args(), canonical)
+	if receipt.is_empty():
+		return
+	await _publish_update_health_when_ready(main, canonical, str(receipt.get("nonce", "")))
+
+func _windows_update_path_key(value: String) -> String:
+	return value.replace("\\", "/").to_lower()
+
+func _decode_windows_update_receipt_args(args: PackedStringArray, canonical: String) -> Dictionary:
+	if canonical.is_empty() or args.size() < 2 or args[0] != "--aurora-update-health":
+		return {}
+	var expected := _windows_update_path_key(canonical)
+	if args.size() == 6 and args[2] == "--aurora-update-version" and args[4] == "--aurora-update-nonce":
+		if _windows_update_path_key(args[1]) != expected or args[3] != current_version or not _is_update_health_nonce(args[5]):
+			return {}
+		return {"nonce": args[5]}
+	if args.size() == 2 and _windows_update_path_key(args[1]) == expected:
+		return {"nonce": ""}
+	# 1.5.0.3 used an unquoted Start-Process argument. Match only the exact
+	# tokenization of the app-owned expected path; never join external input.
+	var fixed_tokens := expected.replace("\t", " ").split(" ", false)
+	if args.size() - 1 != fixed_tokens.size():
+		return {}
+	for i in range(fixed_tokens.size()):
+		if _windows_update_path_key(args[i + 1]) != fixed_tokens[i]:
+			return {}
+	return {"nonce": ""}
+
+func _is_update_health_nonce(nonce: String) -> bool:
+	if nonce.length() != 64: return false
+	for character in nonce:
+		if not "0123456789abcdef".contains(character):
+			return false
+	return true
+
+func _post_update_startup_ready(main: Node) -> bool:
+	if not is_inside_tree() or not is_instance_valid(main) or main != get_tree().current_scene:
+		return false
+	if not main.is_node_ready() or main.get("installed_smoke_mode") != false or not (main.get("input") is TextEdit):
+		return false
+	var autonomy := main.get_node_or_null("AutonomySettings") as AutonomySettingsManager
+	var guard := main.get_node_or_null("UpdateAutonomyGuard") as UpdateAutonomyGuard
+	if autonomy == null or not autonomy.startup_preferences_applied or guard == null:
+		return false
+	if guard.updater != self or guard.coordinator != autonomy.coordinator or guard.core_pipeline != autonomy.core_pipeline:
+		return false
+	if autonomy.coordinator.autonomous_enabled:
+		var timer: Timer = autonomy.coordinator._timer
+		return timer != null and not timer.is_stopped() and not autonomy.coordinator._state_recovery_blocked
+	return true
+
+func _publish_update_health_when_ready(main: Node, health: String, nonce := "") -> bool:
+	if health.is_empty() or (not nonce.is_empty() and not _is_update_health_nonce(nonce)): return false
+	var deadline := Time.get_ticks_msec() + 12000
+	while not _post_update_startup_ready(main):
+		if not is_inside_tree() or not is_instance_valid(main) or Time.get_ticks_msec() >= deadline:
+			return false
+		await get_tree().process_frame
+	if FileAccess.file_exists(health): return false
+	var temporary := health + ".tmp-" + str(OS.get_process_id())
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if file == null: return false
+	var receipt := "ok|%s|%s|%d" % [current_version, nonce, OS.get_process_id()] if not nonce.is_empty() else "ok %s %s" % [current_version, Time.get_datetime_string_from_system()]
+	var written := file.store_string(receipt)
+	file.flush()
+	written = written and file.get_error() == OK
+	file.close()
+	if not written or DirAccess.rename_absolute(temporary, health) != OK:
+		DirAccess.remove_absolute(temporary)
+		return false
+	_log("post-update health marker written after main and autonomy startup")
+	return true
 
 func _ensure_dirs() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(UPDATES_DIR))
