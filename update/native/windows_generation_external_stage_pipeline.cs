@@ -49,6 +49,8 @@ namespace Trenvoq.Update.Native {
                     lock(phaseGate) {
                         CheckExternalPhase(expectedManifest);
                         if(materializeAttempted) throw new IOException("Sibling stage was already used");
+                        if(cachePort!=null && !cachePort.VerifiedClosed)
+                            throw new IOException("Sibling staging requires retained cache port verified closed");
                         var dir=Inspect(slot,true);
                         using(var entries=Directory.EnumerateFileSystemEntries(dir.Path).GetEnumerator()) {
                             if(entries.MoveNext()) throw new IOException("Sibling slot is not fresh and empty");

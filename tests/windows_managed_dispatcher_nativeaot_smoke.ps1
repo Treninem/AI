@@ -79,6 +79,73 @@ function Invoke-Frame([string] $exe, [string[]] $arguments, [byte[]] $request, [
     }
 }
 
+function Invoke-PrivateSession([string] $exe,[string[]] $argsList,[byte[]] $frame,
+        [ValidateSet('valid','replay','wrong-nonce','foreign','truncated')][string] $mode) {
+    $psi=[Diagnostics.ProcessStartInfo]::new($exe)
+    $psi.WorkingDirectory=$root
+    $psi.UseShellExecute=$false
+    $psi.RedirectStandardInput=$true
+    $psi.RedirectStandardOutput=$true
+    $psi.RedirectStandardError=$true
+    foreach($arg in $argsList){ [void]$psi.ArgumentList.Add($arg) }
+    foreach($key in @('GITHUB_ENV','GITHUB_OUTPUT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN',
+            'ACTIONS_ID_TOKEN_REQUEST_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL')){ [void]$psi.Environment.Remove($key) }
+    foreach($key in @('HOME','USERPROFILE','APPDATA','LOCALAPPDATA','XDG_DATA_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME')){
+        $folder=Join-Path $root "profile-$key"
+        [void][IO.Directory]::CreateDirectory($folder)
+        $psi.Environment[$key]=$folder
+    }
+    $child=[Diagnostics.Process]::Start($psi)
+    try {
+        $errorTask=$child.StandardError.ReadToEndAsync()
+        $stdin=$child.StandardInput.BaseStream
+        $stdout=$child.StandardOutput.BaseStream
+        $nonce=[Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+        $digest=[Security.Cryptography.SHA256]::HashData($frame)
+        $header=[byte[]]([Text.Encoding]::ASCII.GetBytes('TQP2')+[BitConverter]::GetBytes([int]$frame.Length)+$nonce)
+        $stdin.Write($header,0,$header.Length)
+        $stdin.Write($frame,0,$frame.Length)
+        $stdin.Flush()
+        $verify={
+            param([uint32]$sequence,[uint32]$operation,[uint32]$status)
+            $reply=[byte[]]::new(80)
+            $mem=[Memory[byte]]::new($reply)
+            $read=$stdout.ReadExactlyAsync($mem).AsTask()
+            if(!$read.Wait(10000)){throw 'persistent fixture deadline'}
+            if([Text.Encoding]::ASCII.GetString($reply,0,4) -cne 'TQA2' -or
+                [BitConverter]::ToUInt32($reply,4) -ne $sequence -or [BitConverter]::ToUInt32($reply,8) -ne $operation -or
+                [BitConverter]::ToUInt32($reply,12) -ne $status -or
+                [Convert]::ToHexString($reply,16,32) -cne [Convert]::ToHexString($nonce) -or
+                [Convert]::ToHexString($reply,48,32) -cne [Convert]::ToHexString($digest)) { throw 'persistent fixture reply mismatch' }
+        }
+        & $verify 0 0 $(if($mode -ceq 'foreign'){2}else{3})
+        if($mode -cne 'foreign'){
+            for($i=1;$i -le 3;++$i){
+                $op=if($i -eq 3){[uint32]2}else{[uint32]1}
+                $seq=if($mode -ceq 'replay' -and $i -eq 2){[uint32]1}else{[uint32]$i}
+                $sentNonce=[byte[]]$nonce.Clone()
+                if($mode -ceq 'wrong-nonce'){ $sentNonce[0]=$sentNonce[0] -bxor 1 }
+                $wire=[byte[]]([Text.Encoding]::ASCII.GetBytes('TQC2')+[BitConverter]::GetBytes($seq)+[BitConverter]::GetBytes($op)+$sentNonce+$digest)
+                if($mode -ceq 'truncated'){ $stdin.Write($wire,0,20); break }
+                $stdin.Write($wire,0,$wire.Length)
+                $stdin.Flush()
+                if($mode -ceq 'wrong-nonce' -or ($mode -ceq 'replay' -and $i -eq 2)){ break }
+                if($op -eq 2){ $child.StandardInput.Close() }
+                & $verify $i $op 3
+            }
+        }
+        $child.StandardInput.Close()
+        if(!$child.WaitForExit(10000)){ throw 'persistent test child did not exit' }
+        $wanted=if($mode -cin @('valid','foreign')){0}else{1}
+        if($child.ExitCode -ne $wanted -or $stdout.ReadByte() -ne -1 -or $errorTask.Result -ne ''){
+            throw "persistent fixture did not fail/close as expected for $mode"
+        }
+    } finally {
+        if(!$child.HasExited){ $child.Kill(); $child.WaitForExit(3000)|Out-Null }
+        $child.Dispose()
+    }
+}
+
 try {
     $rsa = [Security.Cryptography.RSA]::Create(4096)
     $bridge = [Text.Encoding]::UTF8.GetBytes('{"channel":"stable","version":"1.5.0.5","windows_components":{"descriptor":{"schema":"trenvoq.windows.components.v1","base_version":"1.5.0.4","target_version":"1.5.0.5","files":[{"path":"AuroraFox.exe","size":1,"sha256":"' + ('1' * 64) + '"}]}}}')
@@ -162,6 +229,13 @@ exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
     Invoke-Frame $productionPath $productionArguments ([byte[]]@(1,2,3)) 1
     Invoke-Frame $hostPath $fixtureArguments (Convert-Request 1 $bridge $bridgeSig) 3
     Invoke-Frame $hostPath $fixtureArguments (Convert-Request 2 $managed $managedSig $validVersion) 3
+    $sessionWire=Convert-Request 2 $managed $managedSig $validVersion
+    Invoke-PrivateSession $hostPath $fixtureArguments $sessionWire valid
+    Invoke-PrivateSession $hostPath $fixtureArguments $sessionWire replay
+    Invoke-PrivateSession $hostPath $fixtureArguments $sessionWire wrong-nonce
+    Invoke-PrivateSession $hostPath $fixtureArguments $sessionWire truncated
+    Invoke-PrivateSession $productionPath $productionArguments $sessionWire foreign
+    Write-Output 'TRENVOQ_PERSISTENT_HELPER_TRANSCRIPT_OK signed_exact=true two_roundtrips=true replay_nonce_truncation_denied=true activation=false'
     Invoke-Frame $hostPath $fixtureArguments (Convert-Request 2 $managed $managedSig @(1,5,0,7)) 2
     $managed[2] = [byte]($managed[2] -bxor 1)
     Invoke-Frame $hostPath $fixtureArguments (Convert-Request 2 $managed $managedSig $validVersion) 2

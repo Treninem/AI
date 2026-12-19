@@ -57,7 +57,7 @@ try {
             Write-Output 'TRENVOQ_EMBEDDED_DISPATCHER_PROVISION_OK signed_resource=true fixed_external_slot=true torn_denied=true replay_denied=true launched=false'
         } else {
         [TrenvoqExternalDispatcherFixture]::Native($root,$pe,$helper,$key)
-        Write-Output 'TRENVOQ_EXTERNAL_DISPATCHER_OWNED_ROUNDTRIP_OK external_lease=true prior_untouched=true no_pending=true private_pipes=true exact_target_frame=true production_key_fixture_denied=true replay_denied=true activation=false'
+        Write-Output 'TRENVOQ_EXTERNAL_DISPATCHER_OWNED_ROUNDTRIP_OK external_lease=true prior_untouched=true no_pending=true private_pipes=true exact_target_frame=true production_key_fixture_denied=true replay_denied=true activation=false persistent_transport_negative=true cancelled_before_launch=true'
         }
     }
 } finally { $key.Dispose(); if(Test-Path -LiteralPath $root){Remove-Item -Recurse -Force -LiteralPath $root} }

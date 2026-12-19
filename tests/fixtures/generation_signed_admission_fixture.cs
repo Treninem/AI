@@ -644,6 +644,25 @@ public static class TrenvoqSignedAdmissionFixture {
         }
     }
 
+    public static void CheckRetainedCacheRequest(RSA key) {
+        var data=new [] {new byte[]{7,1},new byte[]{7,8},new byte[]{9,10}};
+        var raw=LatestTransfer(data);
+        var sig=Sign(key,raw);
+        var digest=Sha(raw);
+        WindowsGenerationStagedAdmission.VerifyExactManagedCacheRequest(raw,sig,digest,Checked.ToString(4),digest,Checked);
+        Reject(delegate { WindowsGenerationStagedAdmission.VerifyExactManagedCacheRequest(raw,sig,new string('0',64),Checked.ToString(4),digest,Checked); },
+            "Managed cache request differs from the native selected target");
+        Reject(delegate { WindowsGenerationStagedAdmission.VerifyExactManagedCacheRequest(raw,sig,digest,"1.5.0.10",digest,Checked); },
+            "Managed cache request differs from the native selected target");
+        var bad=(byte[])sig.Clone(); bad[0]^=1;
+        Reject(delegate { WindowsGenerationStagedAdmission.VerifyExactManagedCacheRequest(raw,bad,digest,Checked.ToString(4),digest,Checked); },
+            "Invalid release signature");
+        data[0][0]^=1;
+        var other=LatestTransfer(data);
+        Reject(delegate { WindowsGenerationStagedAdmission.VerifyExactManagedCacheRequest(other,Sign(key,other),digest,Checked.ToString(4),digest,Checked); },
+            "Managed cache signed bytes differ from the native selected target");
+    }
+
     public static void CheckExternalStagePipeline(string root,string first,string next,string privatePeer,RSA key,bool trial=false,bool expectBoot=false,
             OpenFixtureSidebarBlob openSidebarBlob=null,PrepareFixtureSidebarFeed openFeed=null) {
         Directory.CreateDirectory(Path.Combine(root,"api"));
@@ -683,7 +702,13 @@ public static class TrenvoqSignedAdmissionFixture {
                 if(openSidebarBlob!=null || !trial || !expectBoot) throw new IOException("Ambiguous joined fixture ingress");
                 openSidebarBlob=PrepareParentSidebar(openFeed,key,before,target,latest,sig);
             }
-            using(var fetch=WindowsGenerationStagedAdmission.ManagedCacheSession.BeginSibling(layout,digest)) {
+            using(var fetch=layout.OpenRetainedCachePort()) {
+                Reject(delegate { using(var replay=layout.OpenRetainedCachePort()) {} },
+                    "Retained managed cache port already issued or stage started");
+                if(!fetch.BeginManagedCache(latest,sig,digest,Checked.ToString(4)))
+                    throw new IOException("Retained cache port did not begin");
+                Reject(delegate { layout.MaterializeSealed(digest); },
+                    "Sibling staging requires retained cache port verified closed");
                 for(int i=0;i<received.NeededCount;i++) {
                     var requested=received.NeededAt(i);
                     var expected=requested.Sha256==Sha(target[0])?target[0]:target[2];
@@ -695,7 +720,7 @@ public static class TrenvoqSignedAdmissionFixture {
                         var block=new byte[65536];
                         for(int chunk=0;chunk<requested.Count;chunk++) {
                             var part=requested.At(chunk);
-                            long offset=fetch.Offset(requested.Sha256,chunk);
+                            long offset=fetch.ManagedPartOffset(requested.Sha256,chunk);
                             if(part.Offset!=consumed || offset<0 || offset>part.Length)
                                 throw new IOException("Unexpected fixture sidebar part geometry");
                             long within=0;
@@ -708,17 +733,19 @@ public static class TrenvoqSignedAdmissionFixture {
                                 if(!resumePrefix) {
                                     var exact=count==block.Length?block:new byte[count];
                                     if(!ReferenceEquals(exact,block)) Array.Copy(block,exact,count);
-                                    fetch.Append(requested.Sha256,chunk,within,exact);
+                                    fetch.AppendManagedPart(requested.Sha256,chunk,within,exact);
                                 }
                                 within+=count; consumed+=count;
                             }
-                            fetch.Finish(requested.Sha256,chunk);
+                            fetch.FinishManagedPart(requested.Sha256,chunk);
                         }
                         if(consumed!=expected.LongLength) throw new IOException("Incomplete fixture sidebar part coverage");
                         RequireFixtureSidebarEnd(source);
                     }
                 }
-                if(!fetch.Close(true)) throw new IOException("Sibling cache did not seal");
+                if(!fetch.CloseManagedCache(true)) throw new IOException("Sibling cache did not seal");
+                Reject(delegate { fetch.BeginManagedCache(latest,sig,digest,Checked.ToString(4)); },
+                    "Retained managed cache begin is one-shot");
             }
             if(trial) {
                 Reject(delegate { layout.MaterializeAndRunSiblingOwnedInert(bridge,bridgeSig,latest,bridgeSig,1000); },

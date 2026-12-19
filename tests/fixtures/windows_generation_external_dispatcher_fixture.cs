@@ -109,7 +109,14 @@ public static partial class TrenvoqExternalDispatcherFixture {
             var scratch=Path.Combine(home,".tq-dispatcher-scratch");
             Func<WindowsGenerationTrialContainment.DispatcherInventoryDiagnostic> launch=()=>
                 WindowsGenerationTrialContainment.RunAuthenticatedDispatcher(layout,bridge,bridgeSig,
-                    target,targetSig,bundle,bundleSig,15000);
+                    target,targetSig,bundle,bundleSig,15000,persistentProbe:true);
+            bool cancelled=false;
+            try {
+                WindowsGenerationTrialContainment.RunAuthenticatedDispatcher(layout,bridge,bridgeSig,
+                    target,targetSig,bundle,bundleSig,15000,persistentProbe:true,
+                    cancel:new System.Threading.CancellationToken(true));
+            } catch(OperationCanceledException) { cancelled=true; }
+            if(!cancelled) throw new IOException("Cancelled persistent helper attempted ownership");
             Expect(()=>WindowsGenerationTrialContainment.RunAuthenticatedDispatcher(layout,bridge,bridgeSig,
                 altered,Sign(fixture,altered),alteredBundle,Sign(fixture,alteredBundle),15000),
                 "does not match prepared bridge/target");

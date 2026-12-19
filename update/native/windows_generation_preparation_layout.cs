@@ -125,7 +125,12 @@ namespace Trenvoq.Update.Native {
                     return name.EndsWith(suffix,StringComparison.Ordinal) && ValidName(name.Substring(0,name.Length-suffix.Length));
                 }
 
-                public void Dispose() { lock(phaseGate) { Close(pins); } }
+                public void Dispose() {
+                    lock(phaseGate) {
+                        try { cachePort?.Dispose(); }
+                        finally { Close(pins); }
+                    }
+                }
             }
         }
     }
