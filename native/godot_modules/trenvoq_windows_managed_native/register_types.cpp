@@ -1,4 +1,5 @@
 #include "register_types.h"
+#include "managed_inventory.h"
 #include "release_trust.h"
 
 #include "core/config/engine.h"
@@ -18,7 +19,7 @@ protected:
 
 public:
 	bool managed_update_ready() const { return false; }
-	Dictionary scan_managed_install() const { return Dictionary(); }
+	Dictionary scan_managed_install() const { return trenvoq_managed_inventory::scan_own_install(); }
 	bool verify_release_signature(const PackedByteArray &p_raw, const PackedByteArray &p_signature) const {
 		return trenvoq_release_trust::verify_detached_signature(p_raw, p_signature);
 	}
