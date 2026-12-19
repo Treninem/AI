@@ -29,6 +29,8 @@ public static class TrenvoqReviewNativePipeFixture {
         phase="client_pid";if(!GetNamedPipeClientProcessId(server.SafePipeHandle,out uint pid)||pid!=parentPid)
             throw new IOException("Child saw the wrong kernel client PID");
         byte[] wire=new byte[12];
+        phase="verify_kernel_read_mode";
+        if(server.ReadMode!=PipeTransmissionMode.Message) throw new IOException("Wrong kernel message mode");
         phase="read_frame";int n=server.ReadAsync(wire.AsMemory(),cancel.Token).AsTask().GetAwaiter().GetResult();
         if(n==0){ output.Write("TEOF"u8);output.Flush();return; }
         if(n!=wire.Length||!server.IsMessageComplete)

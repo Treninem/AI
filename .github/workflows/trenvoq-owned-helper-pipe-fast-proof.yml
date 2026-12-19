@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   pipe:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '0ce8fb093e87b6e211a231904fbffe97407703e2' && github.event.head_commit.message == 'Identify isolated pipe fixture EOF phase once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'b5a97d05de20c5161030af846ce1f75aea2401ea' && github.event.head_commit.message == 'Correct imported Windows pipe read-mode cache once'
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
