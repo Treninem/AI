@@ -1,0 +1,101 @@
+name: TRENVOQ eight settings screenshots (isolated review)
+on:
+  push:
+    branches: [review/trenvoq-settings-eight-capture]
+    paths: ['.github/workflows/trenvoq-settings-eight-capture.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-settings-eight-capture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 2f4759b799a880143a8ff47ce29eb6bdf8e88bb2
+          persist-credentials: false
+      - name: Fetch official Godot 4.7.1, then render eight actual pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2f4759b799a880143a8ff47ce29eb6bdf8e88bb2
+          curl -fLsS --retry 5 --retry-all-errors --max-time 180 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$RUNNER_TEMP/godot.zip"
+          unzip -qo "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          godot="$RUNNER_TEMP/godot/Godot_v4.7.1-stable_linux.x86_64"
+          chmod +x "$godot"
+          "$godot" --version | grep -E '^4\.7\.1\.stable'
+          cat >tests/one_shot_eight_settings_capture.gd <<'GODOT_TEST'
+          extends SceneTree
+          
+          const SIZE := Vector2i(1440, 1600)
+          
+          func _initialize() -> void:
+          	_run.call_deferred()
+          
+          func _run() -> void:
+          	root.gui_embed_subwindows = true
+          	root.size = SIZE
+          	root.position = Vector2i(80, 60)
+          	root.get_node("AuroraUpdate").set_auto_check(false)
+          	var main := (load("res://main.tscn") as PackedScene).instantiate() as Control
+          	root.add_child(main)
+          	await create_timer(2.5).timeout
+          	var account := main.find_child("DesktopAccountButton", true, false) as Button
+          	var menu := main.find_child("DesktopAccountMenu", true, false) as MenuButton
+          	assert(account != null and menu != null, "Account controls missing")
+          	account.pressed.emit()
+          	await process_frame
+          	var account_popup := menu.get_popup()
+          	assert(account_popup.visible and account_popup.get_item_index(2) >= 0, "Settings missing from Account menu")
+          	account_popup.hide()
+          	account_popup.id_pressed.emit(2)
+          	await create_timer(0.7).timeout
+          	var settings := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
+          	var popup := settings.popup
+          	assert(popup.visible and not popup.force_native, "Settings not embedded and visible")
+          	var stack := popup.find_child("SettingsPages", true, false) as TabContainer
+          	var keys := ["general", "voice", "files", "autonomy", "tools", "updates", "account", "developer"]
+          	for i in range(keys.size()):
+          		var key: String = keys[i]
+          		var nav := popup.find_child("SettingsNav_" + key, true, false) as Button
+          		assert(nav != null and nav.is_visible_in_tree() and not nav.disabled, "Settings nav missing: " + key)
+          		nav.pressed.emit()
+          		await create_timer(0.24).timeout
+          		await RenderingServer.frame_post_draw
+          		assert(stack.get_current_tab_control().name == StringName("SettingsPage_" + key), "Incorrect selected page: " + key)
+          		var img := root.get_texture().get_image()
+          		assert(img != null and img.get_size() == SIZE, "Incorrect framebuffer dimensions")
+          		assert(img.save_png("artifacts/settings/%02d-%s.png" % [i + 1, key]) == OK, "Screenshot write failed")
+          		print("SETTINGS_SCREENSHOT_OK ", key)
+          	quit(0)
+          GODOT_TEST
+          mkdir -p artifacts/settings
+          export XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export LANG=C.UTF-8
+          timeout 140s "$godot" --headless --editor --path . --quit
+          xvfb-run -a -s '-screen 0 1600x1720x24' timeout 65s "$godot" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/one_shot_eight_settings_capture.gd
+          python3 - <<'PY'
+          import hashlib, struct
+          from pathlib import Path
+          keys = ('general', 'voice', 'files', 'autonomy', 'tools', 'updates', 'account', 'developer')
+          expected = [f'{i:02d}-{key}.png' for i, key in enumerate(keys, 1)]
+          paths = sorted(Path('artifacts/settings').glob('*'))
+          assert [p.name for p in paths] == expected
+          hashes = set()
+          for p in paths:
+              data = p.read_bytes()
+              assert len(data) > 20000 and data.startswith(b'\x89PNG\r\n\x1a\n')
+              assert struct.unpack('>II', data[16:24]) == (1440, 1600)
+              sha = hashlib.sha256(data).hexdigest()
+              hashes.add(sha)
+              print(p.name, sha)
+          assert len(hashes) == 8
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-eight-real-settings-pngs
+          path: artifacts/settings/*.png
+          retention-days: 7
+          if-no-files-found: error
