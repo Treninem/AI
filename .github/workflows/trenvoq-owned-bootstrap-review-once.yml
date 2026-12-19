@@ -1,0 +1,76 @@
+name: TRENVOQ review-only combined Windows native bootstrap
+
+on:
+  push:
+    branches: [review/trenvoq-managed-native-recovery]
+    paths:
+      - '.github/workflows/trenvoq-owned-bootstrap-review-once.yml'
+
+permissions:
+  contents: read
+  actions: none
+  id-token: none
+  deployments: none
+  packages: none
+
+jobs:
+  combined-owned-native:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == '91cc69aaf3826d8abe9405ab65f6b6dbe9d9c0bd' && github.event.head_commit.message == 'Check combined Windows native bootstrap once'
+    runs-on: windows-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.405'
+      - name: Verify recovered C# frame decoder and own a same-job helper copy
+        id: helper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Wrong exact checked source' }
+          pwsh -NoLogo -NoProfile -File tests/windows_generation_signed_admission_smoke.ps1 -CompileDisposableMainFixtureOnly
+          if ($LASTEXITCODE -ne 0) { throw 'Recovered native C# admission and cache decoder failed' }
+          pwsh -NoLogo -NoProfile -File tests/windows_managed_dispatcher_nativeaot_smoke.ps1 -NativeAot -RetainForStaticReceipt
+          if ($LASTEXITCODE -ne 0) { throw 'Recovered actual child protocol or native helper custody failed' }
+      - name: Build exact Windows scanner and native parent, then exercise the guarded materializer
+        shell: pwsh
+        env:
+          TRENVOQ_REVIEW_HELPER: ${{ steps.helper.outputs.helper }}
+          TRENVOQ_REVIEW_HELPER_SHA: ${{ steps.helper.outputs.sha256 }}
+          TRENVOQ_REVIEW_HELPER_COMMIT: ${{ steps.helper.outputs.commit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = 'a13da4feb8d8aefc283c3763d33a2f170a18d541'
+          $work = Join-Path $env:RUNNER_TEMP ('tq-owned-tools-'+[Guid]::NewGuid().ToString('N'))
+          $src = Join-Path $work 'godot-source'
+          $zip = Join-Path $work 'godot.zip'
+          $editorDir = Join-Path $work 'editor'
+          $venv = Join-Path $work 'scons'
+          [void][IO.Directory]::CreateDirectory($work)
+          git init $src
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot create disposable Godot checkout' }
+          git -C $src fetch --no-tags --depth=1 https://github.com/godotengine/godot.git $pin
+          if ($LASTEXITCODE -ne 0) { throw 'Official source fetch failed' }
+          git -C $src checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git -C $src rev-parse HEAD).Trim() -cne $pin) { throw 'Godot source pin mismatch' }
+          Invoke-WebRequest 'https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_win64.exe.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1') {
+            throw 'Unexpected official editor archive digest'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $editorDir
+          $editor = (Get-ChildItem -LiteralPath $editorDir -Filter '*_console.exe' | Select-Object -First 1).FullName
+          if (-not $editor -or (& $editor --version) -notmatch '^4\.7\.1\.stable\.official\.a13da4feb$') { throw 'Wrong official editor executable' }
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture build environment failed' }
+          $py = Join-Path $venv 'Scripts/python.exe'
+          & $py -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --index-url https://pypi.org/simple 'SCons==4.9.1'
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned SCons installation failed' }
+          pwsh -NoLogo -NoProfile -File tests/windows_owned_bootstrap_native_fixture.ps1 -Source $src -Editor $editor -Python $py -NativeHelper $env:TRENVOQ_REVIEW_HELPER -HelperSha $env:TRENVOQ_REVIEW_HELPER_SHA -HelperCommit $env:TRENVOQ_REVIEW_HELPER_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'Combined real Windows native proof failed' }

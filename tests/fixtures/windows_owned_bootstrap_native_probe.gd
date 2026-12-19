@@ -1,0 +1,48 @@
+extends Node
+
+func _ready() -> void:
+	var service := Engine.get_singleton("TrenvoqWindowsManagedNative")
+	if not OS.has_feature("trenvoq_owned_bootstrap_fixture") or service == null or service.managed_update_ready():
+		_fail("missing isolated compiled fixture")
+		return
+	var root := OS.get_environment("TRENVOQ_NATIVE_PROOF_WIRE").replace("\\", "/").simplify_path()
+	var runner := OS.get_environment("RUNNER_TEMP").replace("\\", "/").simplify_path()
+	if not root.is_absolute_path() or runner.is_empty() or not root.to_lower().begins_with(runner.to_lower() + "/"):
+		_fail("fixture wire outside runner")
+		return
+	var bundle := FileAccess.get_file_as_bytes(root.path_join("bundle.json"))
+	var bsig := FileAccess.get_file_as_bytes(root.path_join("bundle.sig"))
+	var target := FileAccess.get_file_as_bytes(root.path_join("target.json"))
+	var tsig := FileAccess.get_file_as_bytes(root.path_join("target.sig"))
+	if bundle.is_empty() or target.is_empty() or bsig.size() != 512 or tsig.size() != 512:
+		_fail("fixture envelope missing")
+		return
+	var inventory: Dictionary = service.scan_managed_install()
+	if inventory.is_empty() or inventory.get("version") != "1.5.0.5" or inventory.get("files", []).size() != 3:
+		_fail("actual default install native inventory")
+		return
+	var bytes_hash := FileAccess.get_sha256(OS.get_executable_path())
+	var rows: Array = inventory["files"]
+	if rows[0].get("sha256") != bytes_hash or rows[0].get("path") != "AuroraFox.exe" \
+			or rows[1].get("state") != "missing" or rows[2].get("state") != "missing":
+		_fail("native scanner byte/shape mismatch")
+		return
+	var bad := bsig.duplicate()
+	bad[0] = bad[0] ^ 1
+	var wrong := FileAccess.get_file_as_bytes(root.path_join("wrong-bundle.json"))
+	var wrong_sig := FileAccess.get_file_as_bytes(root.path_join("wrong-bundle.sig"))
+	if service.check_bootstrap_fixture(bundle, bad, target, tsig) != 0 \
+			or service.check_bootstrap_fixture(PackedByteArray(), bsig, target, tsig) != 0 \
+			or service.check_bootstrap_fixture(wrong, wrong_sig, target, tsig) != 0:
+		_fail("missing, modified or valid-but-mismatched envelope granted pins")
+		return
+	var test_status: int = service.check_bootstrap_fixture(bundle, bsig, target, tsig)
+	if test_status != 2 or service.managed_update_ready():
+		_fail("real native pins/materializer did not finish, result=" + str(test_status))
+		return
+	print("TRENVOQ_WINDOWS_OWNED_BOOTSTRAP_COMBINED_OK exact_05=true scanner=true protected_materialization=true signed_target=true helper_started=false ready=false")
+	get_tree().quit(0)
+
+func _fail(reason: String) -> void:
+	printerr("TRENVOQ_WINDOWS_OWNED_BOOTSTRAP_FAIL ",reason)
+	get_tree().quit(1)
