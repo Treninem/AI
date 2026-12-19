@@ -26,6 +26,7 @@ using System.Threading;
 public class OldTestApp {
   public static void Main() {
     var path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fixture-exit-old");
+    File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fixture-child.tsv"),"started old image "+System.Diagnostics.Process.GetCurrentProcess().Id+Environment.NewLine);
     for(int count=0;count<1800&&!File.Exists(path);count++) Thread.Sleep(50);
   }
 }
@@ -39,8 +40,11 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 public class NewTestApp {
   public static void Main(string[] args) {
-    if(args.Length!=4||args[0]!="--"||args[1]!="--trenvoq-component-ready"||!args[3].StartsWith("a")) return;
     var installed=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+    var report=Path.Combine(installed,"fixture-child.tsv");
+    File.AppendAllText(report,"started new image "+Process.GetCurrentProcess().Id+" args="+String.Join("|",args)+Environment.NewLine);
+    if(args.Length!=4||args[0]!="--"||args[1]!="--trenvoq-component-ready"||!args[3].StartsWith("a")) return;
+    try {
     string digest;
     using(var sha=SHA256.Create()) {
       digest=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(installed.ToLowerInvariant()))).Replace("-","").ToLowerInvariant();
@@ -54,6 +58,10 @@ public class NewTestApp {
     }
     var marker=Path.Combine(installed,"fixture-exit-new");
     for(int count=0;count<1200&&!File.Exists(marker);count++) Thread.Sleep(50);
+    } catch (Exception problem) {
+      File.AppendAllText(report,problem.ToString()+Environment.NewLine);
+      throw;
+    }
   }
 }
 '@
@@ -82,8 +90,14 @@ try {
         $zip=[IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Create)
         try { $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$newBinary,'AuroraFox.exe') } finally { $zip.Dispose() }
         $nonce=if($case -eq 'accept'){ 'a'*64 } else { 'b'*64 }
+        $fixtureBody=[Text.Encoding]::UTF8.GetBytes('synthetic prior authenticated input, no remote access')
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try { $manifestDigest=([BitConverter]::ToString($sha.ComputeHash($fixtureBody))).Replace('-','').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+        [byte[]]$envelope=[BitConverter]::GetBytes([uint32]$fixtureBody.Length)+[BitConverter]::GetBytes([uint32]128)+$fixtureBody+([byte[]]::new(128))
+        [IO.File]::WriteAllBytes((Join-Path $job 'signed-input.bin'), $envelope)
         $spec=@{
-            manifest_sha256=('0'*64); old_sha256=$oldHash; new_sha256=$newHash; nonce=$nonce
+            manifest_sha256=$manifestDigest; old_sha256=$oldHash; new_sha256=$newHash; nonce=$nonce
             old_bytes=(Get-Item -LiteralPath $oldBinary).Length; new_bytes=(Get-Item -LiteralPath $newBinary).Length
             base_version='1.5.0.4'; target_version='1.5.0.5'
         }
@@ -119,7 +133,7 @@ try {
             if ($status.nonce -cne $nonce -or $status.state -cne $expectedState -or
                 (Get-FileHash -LiteralPath $app).Hash.ToLowerInvariant() -cne $expected -or
                 [IO.File]::ReadAllText((Join-Path $install 'unins000.dat')) -cne 'registration that must not be changed') {
-                foreach($log in @($helperOut,$helperErr,$statusPath)) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
+                foreach($log in @($helperOut,$helperErr,$statusPath,(Join-Path $install 'fixture-child.tsv'))) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
                 throw "Wrong installed application result for $case."
             }
             $model.Dispose(); $model=$null

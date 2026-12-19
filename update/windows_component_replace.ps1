@@ -291,8 +291,10 @@ function Invoke-TrenvoqComponentReplace {
     if ($prepared -cne $claimJson) { throw 'No exact prepared transaction; no recovery mutation.' }
 
     if ($Action -eq 'Accept') {
-        if ($state -ne 'restore_replace' -or $null -eq $Candidate -or $Candidate.HasExited -or
-            -not [string]::Equals($Candidate.MainModule.FileName,$Lease.Live,[StringComparison]::OrdinalIgnoreCase)) { throw 'No live matching replacement process.' }
+        if ($state -ne 'restore_replace') { throw "Prepared target and rollback state not confirmed ($state)." }
+        if ($null -eq $Candidate) { throw 'Candidate process was never launched.' }
+        if ($Candidate.HasExited) { throw "Candidate process exited before readiness (code $($Candidate.ExitCode))." }
+        if (-not [string]::Equals($Candidate.MainModule.FileName,$Lease.Live,[StringComparison]::OrdinalIgnoreCase)) { throw 'Candidate process image did not match the verified target.' }
         $expected="ok|$($spec.target_version)|$($spec.nonce)|$($Candidate.Id)"
         if ((Read-TrenvoqComponentRecord $Lease.Receipt) -cne $expected -or $Candidate.HasExited -or
             ([TrenvoqComponentReplaceIO]::Seen($Lease.Live)) -cne $new) { throw 'Bound startup proof not verified.' }
