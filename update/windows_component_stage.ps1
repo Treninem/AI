@@ -17,23 +17,25 @@ if (-not (Test-Path -LiteralPath $inventory -PathType Leaf)) { throw 'Component 
 foreach ($inputJson in @($VerifiedTargetJson,$ChangedPathsJson,$VerifiedAppPathsJson)) {
     if ($inputJson.Length -gt 4194304 -or -not $inputJson.TrimStart().StartsWith('[')) { throw 'Expected bounded inventory arrays.' }
 }
-$rows = @(ConvertFrom-Json -InputObject $VerifiedTargetJson)
-$changed = @(ConvertFrom-Json -InputObject $ChangedPathsJson)
-$app = @(ConvertFrom-Json -InputObject $VerifiedAppPathsJson)
+# WinPS 5.1 writes a top-level JSON array as one pipeline object, while
+# PS 7 can enumerate it. Assign first, then normalize the resulting value.
+$rows = ConvertFrom-Json -InputObject $VerifiedTargetJson
+$changed = ConvertFrom-Json -InputObject $ChangedPathsJson
+$app = ConvertFrom-Json -InputObject $VerifiedAppPathsJson
 $target = [System.Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
 $all = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($row in $rows) {
+foreach ($row in @($rows)) {
     if ($row -isnot [pscustomobject] -or @($row.PSObject.Properties).Count -ne 3 -or
         $row.path -isnot [string] -or $row.sha256 -isnot [string] -or
         ($row.size -isnot [long] -and $row.size -isnot [int]) -or -not $all.Add($row.path)) { throw 'Invalid signed inventory row.' }
     $target.Add($row.path,$row)
 }
 $appSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-foreach ($path in $app) {
+foreach ($path in @($app)) {
     if ($path -isnot [string] -or -not $target.ContainsKey($path) -or -not $appSet.Add($path)) { throw 'Invalid signed app scope.' }
 }
 $changedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-foreach ($path in $changed) {
+foreach ($path in @($changed)) {
     if ($path -isnot [string] -or -not $appSet.Contains($path) -or -not $changedSet.Add($path)) { throw 'Invalid changed app scope.' }
 }
 
@@ -231,9 +233,10 @@ if (-not ('TrenvoqComponentStage' -as [type])) {
         Add-Type -TypeDefinition $source -Language CSharp
     }
 }
+$stageRows = @($target.Values | ForEach-Object { $_ })
 $stage = [TrenvoqComponentStage]::Build($InstallRoot,$Package,$PackageSize,$PackageSha256,
-    [string[]]@($rows | ForEach-Object {$_.path}),[long[]]@($rows | ForEach-Object {$_.size}),
-    [string[]]@($rows | ForEach-Object {$_.sha256}),[string[]]@($changed))
+    [string[]]@($stageRows | ForEach-Object {$_.path}),[long[]]@($stageRows | ForEach-Object {$_.size}),
+    [string[]]@($stageRows | ForEach-Object {$_.sha256}),[string[]]@($changedSet))
 # A stage left by a failure is never considered a commit/launch candidate.
 $proof = & $inventory -Root $stage -Phase VerifyStaging -PermitListJson $VerifiedTargetJson | ConvertFrom-Json
 if (-not $proof.ok -or $proof.phase -cne 'VerifyStaging' -or -not $proof.reparse_free) { throw 'Full staging inventory did not pass.' }

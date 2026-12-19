@@ -79,6 +79,73 @@ class WindowsComponentArtifactTests(unittest.TestCase):
               f"overlay_bytes={payload.stat().st_size} "
               f"unchanged_model_bytes={len(model)} overlay_model_bytes=0")
 
+    def test_unsigned_feed_has_exact_transport_and_canonical_base(self):
+        model = random.Random(92).randbytes(8192)
+        app = b"updated application only"
+        self.write(self.base, [("TRENVOQ.exe", b"old"), ("models/core.gguf", model)])
+        self.write(self.target, [("models/core.gguf", model), ("TRENVOQ.exe", app)])
+        descriptor = self.build(component_feed=True)
+        filename = "TRENVOQ-AI-Windows-components.zip"
+        url = "https://github.com/Treninem/AI/releases/download/v1.5.0.5/" + filename
+        root = json.loads((self.out / "component-feed.unsigned.json").read_text())
+        self.assertEqual(set(root), {"descriptor", "asset", "base_files"})
+        self.assertEqual(root["descriptor"], descriptor)
+        self.assertEqual(root["asset"]["url"], url)
+        self.assertEqual(root["asset"]["sha256"], descriptor["overlay"]["sha256"])
+        self.assertEqual(root["asset"]["size"], descriptor["overlay"]["size"])
+        self.assertEqual([row["path"] for row in root["base_files"]], ["models/core.gguf", "TRENVOQ.exe"])
+        old_map = {row["path"].lower(): row for row in root["base_files"]}
+        self.assertEqual(root["descriptor"]["base_inventory_sha256"], c._inventory_digest(old_map))
+        self.assertEqual(old_map["trenvoq.exe"]["sha256"], hashlib.sha256(b"old").hexdigest())
+        self.assertEqual(c.FEED_PART_BYTES, 64 * 1024 * 1024)
+        self.assertEqual(len(root["asset"]["parts"]), 1)
+        part = root["asset"]["parts"][0]
+        self.assertEqual(part["name"], filename + ".chunk-000")
+        self.assertEqual(part["url"], url + ".chunk-000")
+        overlay = (self.out / filename).read_bytes()
+        self.assertEqual(part["size"], len(overlay))
+        self.assertEqual((self.out / part["name"]).read_bytes(), overlay)
+        self.assertEqual(part["sha256"], hashlib.sha256(overlay).hexdigest())
+        with zipfile.ZipFile(self.out / filename) as archive:
+            self.assertEqual(archive.namelist(), ["TRENVOQ.exe"])
+            self.assertEqual(archive.read("TRENVOQ.exe"), app)
+
+    def test_feed_multipart_reassembles_exact_overlay_and_is_deterministic(self):
+        data = random.Random(32).randbytes(2048)
+        self.write(self.base, [("app.exe", b"old"), ("support.dat", b"same")])
+        self.write(self.target, [("support.dat", b"same"), ("app.exe", data)])
+        other = self.root / "other"
+        with mock.patch.object(c, "FEED_PART_BYTES", 256):
+            self.build(component_feed=True)
+            self.write(self.base, [("support.dat", b"same"), ("app.exe", b"old")])
+            self.write(self.target, [("app.exe", data), ("support.dat", b"same")])
+            self.build(other, component_feed=True)
+        for file in self.out.iterdir():
+            self.assertEqual(file.read_bytes(), (other / file.name).read_bytes())
+        asset = json.loads((self.out / "component-feed.unsigned.json").read_text())["asset"]
+        self.assertGreater(len(asset["parts"]), 2)
+        rebuilt = bytearray()
+        for i, part in enumerate(asset["parts"]):
+            self.assertEqual(part["name"], f"{c.FEED_OVERLAY_NAME}.chunk-{i:03d}")
+            self.assertEqual(part["url"], f"{asset['url']}.chunk-{i:03d}")
+            data = (self.out / part["name"]).read_bytes()
+            self.assertEqual(part["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(part["size"], len(data))
+            self.assertTrue(0 < len(data) <= 256)
+            rebuilt += data
+        self.assertEqual(bytes(rebuilt), (self.out / c.FEED_OVERLAY_NAME).read_bytes())
+        self.assertEqual(asset["size"], len(rebuilt))
+        self.assertEqual(asset["sha256"], hashlib.sha256(rebuilt).hexdigest())
+
+    def test_feed_failure_does_not_publish_partial_output(self):
+        self.write(self.base, [("app.exe", b"old")])
+        self.write(self.target, [("app.exe", b"new")])
+        with mock.patch.object(c, "FEED_PART_BYTES", 8), mock.patch.object(c, "FEED_MAX_PARTS", 1):
+            with self.assertRaisesRegex(c.ArtifactError, "too many"):
+                self.build(component_feed=True)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.root.glob(".component-*")))
+
     def test_regular_additions_and_deletions(self):
         self.write(self.base, [("config.ini", b"old"), ("remove.dat", b"gone")])
         self.write(self.target, [("config.ini", b"changed"), ("data/add.dat", b"new")])
@@ -90,7 +157,7 @@ class WindowsComponentArtifactTests(unittest.TestCase):
     def test_unsafe_paths_and_collisions(self):
         self.write(self.base, [("TRENVOQ.exe", b"old")])
         bad = [
-            ["../x"], ["/absolute"], [r"nested\x"], ["C:/z"], ["D/a:ads"], ["CON.log"],
+            ["../x"], ["/absolute"], ["C:/z"], ["D/a:ads"], ["CON.log"],
             ["p/NUL.txt"], ["name."], [".hidden"], ["a/../b"], ["Windows File"],
             ["имя"], ["a" * 121], ["a", "a"], ["A", "a"], ["P/x", "p/y"],
             ["p", "p/q"], ["P/", "p/x"], ["p", "p/"],
@@ -99,6 +166,19 @@ class WindowsComponentArtifactTests(unittest.TestCase):
             with self.subTest(names=names):
                 self.write(self.target, [(name, b"" if name.endswith("/") else b"data") for name in names])
                 self.rejects("path|colliding|conflict")
+
+    def test_raw_backslash_rejected_even_when_zipfile_normalizes_windows_paths(self):
+        self.write(self.base, [("TRENVOQ.exe", b"old")])
+        # ZipInfo normalizes a Windows path when writing. Encode the raw bytes
+        # into both ZIP headers, without changing their declared length.
+        self.write(self.target, [("nested@x", b"data")])
+        raw = self.target.read_bytes()
+        self.assertEqual(raw.count(b"nested@x"), 2)
+        self.target.write_bytes(raw.replace(b"nested@x", b"nested\\x"))
+        self.rejects("path|normalization")
+        # Exercise CPython's Windows filename normalization on Linux as well.
+        with mock.patch.object(zipfile.os, "sep", "\\"):
+            self.rejects("normalization")
 
     def test_links_reparse_and_unknown_compression(self):
         self.write(self.base, [("TRENVOQ.exe", b"old")])

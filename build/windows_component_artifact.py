@@ -3,6 +3,8 @@
 This release-side tool neither extracts an input archive nor signs/publishes anything.
 Versions/commits describe the caller's staged builds; intake authenticity belongs to
 the release pipeline. The eight-field descriptor matches windows_component_plan.gd.
+Optional --component-feed produces a transport wrapper for later managed signing;
+it is not a signed update feed and does not contact the declared GitHub origin.
 """
 from __future__ import annotations
 
@@ -30,6 +32,10 @@ MAX_PREFIXES = 131_072
 MAX_CENTRAL_BYTES = 16 * 1024 * 1024
 MAX_ARCHIVE_BYTES = MAX_TOTAL_BYTES + 256 * 1024 * 1024
 CHUNK = 1 << 20
+FEED_PART_BYTES = 64 << 20
+FEED_MAX_PARTS = 1000
+FEED_OVERLAY_NAME = "TRENVOQ-AI-Windows-components.zip"
+FEED_ROOT = "https://github.com/Treninem/AI/releases/download/v"
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,7})(?:\.(?:0|[1-9][0-9]{0,7})){3}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 PART = re.compile(r"[A-Za-z0-9_.-]{1,120}")
@@ -209,11 +215,66 @@ def _describe_file(path: Path) -> dict[str, int | str]:
         return {"size": path.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
 
 
+def _write_json(path: Path, payload: dict) -> None:
+    path.write_text(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8", newline="\n",
+    )
+
+
+def _write_feed(staging: Path, overlay: Path, descriptor: dict, base: dict[str, dict]) -> None:
+    summary = descriptor["overlay"]
+    url = f"{FEED_ROOT}{descriptor['target_version']}/{FEED_OVERLAY_NAME}"
+    parts = []
+    whole = hashlib.sha256()
+    total = 0
+    with overlay.open("rb") as source:
+        # Split the exact ZIP bytes, not logical files. Every part of an eligible
+        # feed is independently bounded and verified, including one-part feeds.
+        while total < summary["size"]:
+            if len(parts) >= FEED_MAX_PARTS:
+                raise ArtifactError("too many component feed parts")
+            name = f"{FEED_OVERLAY_NAME}.chunk-{len(parts):03d}"
+            size = min(FEED_PART_BYTES, summary["size"] - total)
+            left = size
+            digest = hashlib.sha256()
+            with (staging / name).open("xb") as output:
+                while left:
+                    data = source.read(min(left, CHUNK))
+                    if not data:
+                        raise ArtifactError("component overlay truncated while splitting")
+                    output.write(data)
+                    digest.update(data)
+                    whole.update(data)
+                    left -= len(data)
+            total += size
+            parts.append({
+                "name": name, "url": f"{url}.chunk-{len(parts):03d}",
+                "size": size, "sha256": digest.hexdigest(),
+            })
+        if source.read(1) or whole.hexdigest() != summary["sha256"]:
+            raise ArtifactError("component overlay changed while splitting")
+    if not parts or _inventory_digest(base) != descriptor["base_inventory_sha256"]:
+        raise ArtifactError("invalid component feed inventory")
+    _write_json(staging / "component-feed.unsigned.json", {
+        "descriptor": descriptor,
+        "asset": {"url": url, **summary, "parts": parts},
+        "base_files": [base[key] for key in sorted(base)],
+    })
+
+
 def build_component_artifact(
     base_zip: Path, target_zip: Path, output: Path, *,
     base_version: str, target_version: str, base_commit: str, target_commit: str,
+    component_feed: bool = False,
 ) -> dict:
-    """Write overlay.zip and descriptor.unsigned.json in a new output directory."""
+    """Write unsigned artifacts in a new output directory.
+
+    Default: overlay.zip and descriptor.unsigned.json. Feed mode: canonical
+    GitHub overlay filename, matching chunk files, descriptor.unsigned.json
+    and component-feed.unsigned.json; the latter is a manifest item, not a
+    replacement for the release manifest or signature.
+    """
     if (
         not VERSION.fullmatch(base_version) or not VERSION.fullmatch(target_version)
         or tuple(map(int, target_version.split("."))) <= tuple(map(int, base_version.split(".")))
@@ -234,7 +295,7 @@ def build_component_artifact(
                 changed = [key for key in sorted(new) if old.get(key) != new[key]]
                 if not changed:
                     raise ArtifactError("empty overlay is not supported by planner v1")
-                payload = staging / "overlay.zip"
+                payload = staging / (FEED_OVERLAY_NAME if component_feed else "overlay.zip")
                 with zipfile.ZipFile(payload, "w", allowZip64=True) as overlay:
                     for key in changed:
                         info = zipfile.ZipInfo(new[key]["path"], (1980, 1, 1, 0, 0, 0))
@@ -255,10 +316,9 @@ def build_component_artifact(
             "target_inventory_sha256": _inventory_digest(new),
             "files": [new[key] for key in sorted(new)], "overlay": summary,
         }
-        (staging / "descriptor.unsigned.json").write_text(
-            json.dumps(descriptor, sort_keys=True, separators=(",", ":")) + "\n",
-            encoding="utf-8", newline="\n",
-        )
+        _write_json(staging / "descriptor.unsigned.json", descriptor)
+        if component_feed:
+            _write_feed(staging, payload, descriptor, old)
         staging.rename(output)
         return descriptor
     except (OSError, zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError, zlib.error, struct.error) as exc:
@@ -274,6 +334,8 @@ def main() -> None:
         parser.add_argument("--" + name, required=True, type=Path)
     for name in ("base-version", "target-version", "base-commit", "target-commit"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--component-feed", action="store_true",
+                        help="also build the unsigned resumable GitHub transport wrapper and chunks")
     args = parser.parse_args()
     try:
         build_component_artifact(**vars(args))
