@@ -157,12 +157,19 @@ try {
     $appLocal = $env:LOCALAPPDATA
     [Environment]::SetEnvironmentVariable('APPDATA',$environment['APPDATA'])
     [Environment]::SetEnvironmentVariable('LOCALAPPDATA',$environment['LOCALAPPDATA'])
+    # Fresh fixture assets use the same serial importer as the owned trial.
+    # This file lives only inside the private archive and is never shipped.
+    Require ([IO.File]::ReadAllText($config) -notmatch '(?m)^\[editor\]\s*$') 'Unexpected existing editor section in the packaging fixture'
+    [IO.File]::AppendAllText($config,([Environment]::NewLine + [Environment]::NewLine + '[editor]' + [Environment]::NewLine + 'import/use_multiple_threads=false' + [Environment]::NewLine),$utf8)
+    . (Join-Path $PSScriptRoot 'windows_bounded_process.ps1')
     try {
-        & $GodotConsole --headless --path $project --editor --import --quit
-        if ($LASTEXITCODE -ne 0) { throw 'Isolated product project import failed' }
+        # --import already waits for editor initialization and requests its own exit.
+        $rc=Invoke-AuroraBoundedProcess -FilePath $GodotConsole -ArgumentList @('--headless','--path',('"' + $project + '"'),'--import') -Phase 'packaging-serial-preimport' -TimeoutSeconds 180
+        if ($rc -ne 0) { throw ('Isolated product project import failed: exit={0} nt_hex=0x{0:X8}' -f $rc) }
+        Require (Test-Path -LiteralPath (Join-Path $project '.godot/imported') -PathType Container) 'Packaging import did not produce its cache'
         $export = Join-Path $drop 'AuroraFox.exe'
-        & $GodotConsole --headless --path $project --export-debug 'Windows Desktop' $export
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $export)) { throw 'Embedded-PCK fixture export failed' }
+        $rc=Invoke-AuroraBoundedProcess -FilePath $GodotConsole -ArgumentList @('--headless','--path',('"' + $project + '"'),'--export-debug','"Windows Desktop"',('"' + $export + '"')) -Phase 'packaging-export' -TimeoutSeconds 180
+        if ($rc -ne 0 -or -not (Test-Path -LiteralPath $export -PathType Leaf)) { throw ('Embedded-PCK fixture export failed: exit={0} nt_hex=0x{0:X8}' -f $rc) }
     } finally { $env:APPDATA = $appRoaming; $env:LOCALAPPDATA = $appLocal }
     $exe = Join-Path $install 'AuroraFox.exe'
     [IO.File]::Copy($export,$exe)
