@@ -43,6 +43,28 @@ func _initialize() -> void:
 	unsigned["windows_components"]["descriptor"]["target_inventory_sha256"] = Plan.inventory_sha256(unsigned["windows_components"]["descriptor"]["files"])
 	var invalid := JSON.stringify(unsigned).to_utf8_buffer()
 	ok = ok and Previous.reconstruct(Previous.encode(invalid, c.sign(HashingContext.HASH_SHA256, _digest(invalid), key)), ver, nonce, verify).is_empty()
+	var sentinel := ProjectSettings.globalize_path("user://fixture")
+	var install := sentinel.path_join("app")
+	var exe := install.path_join("AuroraFox.exe")
+	var tx := sentinel.path_join(".tq-upd-" + install.replace("/", "\\").to_lower().sha256_text().substr(0, 32))
+	DirAccess.make_dir_recursive_absolute(tx)
+	var claim := {"manifest": result["manifest_sha256"], "base": result["base_version"], "target": ver, "nonce": nonce,
+		"old": "8:" + result["old_sha256"], "new": "12:" + result["new_sha256"], "live": exe, "stage": "fixture-only"}
+	var record := JSON.stringify(claim)
+	var f := FileAccess.open(tx.path_join("prepared.json"), FileAccess.WRITE)
+	f.store_string(record)
+	f.close()
+	f = FileAccess.open(tx.path_join("committed.json"), FileAccess.WRITE)
+	f.store_string(record)
+	f.close()
+	f = FileAccess.open(tx.path_join("signed-input.bin"), FileAccess.WRITE)
+	f.store_buffer(blob)
+	f.close()
+	ok = ok and Previous.find_authentic_predecessor(exe, ver, verify) == result
+	f = FileAccess.open(tx.path_join("restored.json"), FileAccess.WRITE)
+	f.store_string(record)
+	f.close()
+	ok = ok and Previous.find_authentic_predecessor(exe, ver, verify).is_empty()
 	if ok:
 		print("WINDOWS_COMPONENT_PREVIOUS_SIGNED_INTENT_OK")
 	else:

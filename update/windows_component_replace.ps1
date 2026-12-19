@@ -156,7 +156,123 @@ function Assert-TrenvoqComponentReplaceSpec([hashtable]$Spec) {
     if ([version]$Spec.target_version -le [version]$Spec.base_version -or $Spec.old_sha256 -ceq $Spec.new_sha256) { throw 'Expected one forward executable replacement.' }
 }
 
-function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRoot,[hashtable]$VerifiedSpec) {
+function Get-TrenvoqComponentClaimJson([hashtable]$Spec,[string]$Live,[string]$Stage) {
+    $claim=[ordered]@{
+        manifest=$Spec.manifest_sha256; base=$Spec.base_version; target=$Spec.target_version; nonce=$Spec.nonce
+        old="$($Spec.old_bytes):$($Spec.old_sha256)"; new="$($Spec.new_bytes):$($Spec.new_sha256)"
+        live=$Live; stage=$Stage
+    }
+    return ConvertTo-Json -Compress -InputObject $claim
+}
+
+function Get-TrenvoqGenerationRecordHash([string]$Value) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value)))).Replace('-','').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
+# Pure authorization checks for a generation successor; no NTFS calls.
+function Test-TrenvoqCommittedPredecessor(
+    [hashtable]$Previous,[hashtable]$Next,[string]$ExpectedClaim,
+    [AllowNull()][string]$Prepared,[AllowNull()][string]$Committed,[AllowNull()][string]$Restored,
+    [string]$ActualLive,[string]$ActualBackup,[string]$ActualQuarantine
+) {
+    Assert-TrenvoqComponentReplaceSpec $Previous
+    Assert-TrenvoqComponentReplaceSpec $Next
+    $previousOld="$($Previous.old_bytes):$($Previous.old_sha256)"
+    $previousNew="$($Previous.new_bytes):$($Previous.new_sha256)"
+    $nextBase="$($Next.old_bytes):$($Next.old_sha256)"
+    return (-not [string]::IsNullOrEmpty($ExpectedClaim) -and $Prepared -ceq $ExpectedClaim -and
+        $Committed -ceq $ExpectedClaim -and [string]::IsNullOrEmpty($Restored) -and
+        $Previous.target_version -ceq $Next.base_version -and $previousNew -ceq $nextBase -and
+        $Previous.manifest_sha256 -cne $Next.manifest_sha256 -and
+        $ActualLive -ceq $nextBase -and $ActualBackup -ceq $previousOld -and $ActualQuarantine -ceq '')
+}
+
+function Resolve-TrenvoqComponentGeneration(
+    [string]$Txn,[string]$Live,[string]$Stage,[hashtable]$Next,
+    [AllowNull()][hashtable]$VerifiedPrevious
+) {
+    # Only called under the shared per-install lease. Existing fixed layout
+    # remains generation zero. Later layouts are append-only and bounded.
+    $head=$Txn
+    $count=0
+    $latestSelection=$null
+    $desired=Get-TrenvoqComponentClaimJson $Next $Live $Stage
+    $generations=@([IO.Directory]::EnumerateDirectories($Txn) | Sort-Object)
+    if ($generations.Count -gt 8) { throw 'Unexpected updater generation count.' }
+    foreach($generation in $generations) {
+        $count++
+        if ([IO.Path]::GetFileName($generation) -cne ('generation-{0:d4}' -f $count)) { throw 'Unrecognized updater generation sequence.' }
+        $pins=[TrenvoqComponentReplaceIO]::PinDirectories($generation)
+        try {
+            Assert-TrenvoqComponentReplaceAcl $generation $true
+            $record=Read-TrenvoqComponentRecord (Join-Path $generation 'selection.json')
+            if ($null -eq $record) { throw 'Incomplete generation creation; preserve all evidence.' }
+            $selection=ConvertFrom-Json -InputObject $record
+            $oldCommit=Read-TrenvoqComponentRecord (Join-Path $head 'committed.json')
+            $oldPrepared=Read-TrenvoqComponentRecord (Join-Path $head 'prepared.json')
+            if ($selection.schema -ne 1 -or $selection.generation -ne $count -or
+                $selection.claim -isnot [string] -or [string]::IsNullOrEmpty($selection.claim) -or
+                [string]::IsNullOrEmpty($oldCommit) -or $oldCommit -cne $oldPrepared -or
+                $null -ne (Read-TrenvoqComponentRecord (Join-Path $head 'restored.json')) -or
+                $selection.prior_commit_sha256 -cne (Get-TrenvoqGenerationRecordHash $oldCommit) -or
+                ($null -ne $latestSelection -and $latestSelection.claim -cne $oldCommit)) {
+                throw 'Generation history is incomplete or inconsistent.'
+            }
+            $head=$generation
+            $latestSelection=$selection
+        } finally { foreach($h in $pins) { $h.Dispose() } }
+    }
+    $prepared=Read-TrenvoqComponentRecord (Join-Path $head 'prepared.json')
+    $committed=Read-TrenvoqComponentRecord (Join-Path $head 'committed.json')
+    $restored=Read-TrenvoqComponentRecord (Join-Path $head 'restored.json')
+    if (($null -ne $latestSelection -and $latestSelection.claim -ceq $desired) -or
+        ($count -eq 0 -and $prepared -ceq $desired)) { return $head }
+    if ($count -eq 0 -and $null -eq $prepared -and $null -eq $committed -and $null -eq $restored) {
+        if (([TrenvoqComponentReplaceIO]::Seen((Join-Path $head 'previous.exe'))) -cne '' -or
+            ([TrenvoqComponentReplaceIO]::Seen((Join-Path $head 'failed.exe'))) -cne '') { throw 'Unjournaled rollback bytes; preserve every file.' }
+        return $head
+    }
+
+    # Advancing a head is explicitly requested by a trusted caller with both
+    # signed descriptors. Never infer signed identity from on-disk JSON.
+    if ($null -eq $VerifiedPrevious -or $null -eq $committed -or $count -ge 8) {
+        throw 'Prior committed descriptor required, or generation storage limit reached.'
+    }
+    $prior=ConvertFrom-Json -InputObject $committed
+    $priorStage=$prior.stage
+    if ($priorStage -isnot [string] -or [IO.Path]::GetFileName($priorStage) -cne 'AuroraFox.exe' -or
+        [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($priorStage)) -cnotmatch '^\.trenvoq-staging-[a-f0-9]{32}\z' -or
+        -not [string]::Equals([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($priorStage)),[IO.Path]::GetDirectoryName($Txn),[StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals([IO.Path]::GetFullPath($priorStage),$priorStage,[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Invalid prior stage evidence.'
+    }
+    $expected=Get-TrenvoqComponentClaimJson $VerifiedPrevious $Live $priorStage
+    $actualLive=[TrenvoqComponentReplaceIO]::Seen($Live)
+    $actualBackup=[TrenvoqComponentReplaceIO]::Seen((Join-Path $head 'previous.exe'))
+    $actualQuarantine=[TrenvoqComponentReplaceIO]::Seen((Join-Path $head 'failed.exe'))
+    $approved=Test-TrenvoqCommittedPredecessor $VerifiedPrevious $Next $expected $prepared $committed $restored $actualLive $actualBackup $actualQuarantine
+    if (($null -ne $latestSelection -and $latestSelection.claim -cne $expected) -or -not $approved -or
+        ([TrenvoqComponentReplaceIO]::Seen($Stage)) -cne "$($Next.new_bytes):$($Next.new_sha256)") {
+        throw 'Prior terminal, exact installed base or stage proof failed; no retirement.'
+    }
+    # Logical retirement only: reserve a new child with an authoritative
+    # receipt to its verified predecessor. All previous backups remain intact.
+    $nextNumber=$count+1
+    $nextRoot=Join-Path $Txn ('generation-{0:d4}' -f $nextNumber)
+    [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($nextRoot)
+    $nextPins=[TrenvoqComponentReplaceIO]::PinDirectories($nextRoot)
+    try {
+        Assert-TrenvoqComponentReplaceAcl $nextRoot $true
+        if (@([IO.Directory]::EnumerateFileSystemEntries($nextRoot)).Count -ne 0) { throw 'Unrecognized existing generation.' }
+        $seal=[ordered]@{schema=1; generation=$nextNumber; prior_commit_sha256=(Get-TrenvoqGenerationRecordHash $committed); claim=$desired}
+        Write-TrenvoqComponentRecord (Join-Path $nextRoot 'selection.json') (ConvertTo-Json -Compress -InputObject $seal)
+    } finally { foreach($h in $nextPins) { $h.Dispose() } }
+    return $nextRoot
+}
+
+function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRoot,[hashtable]$VerifiedSpec,[hashtable]$VerifiedPrevious) {
     Assert-TrenvoqComponentReplaceSpec $VerifiedSpec
     Initialize-TrenvoqComponentReplaceIO
     $parent=[IO.Path]::GetDirectoryName($InstallRoot)
@@ -165,7 +281,7 @@ function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRo
     $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($InstallRoot))
     if ($drive.DriveType -ne 'Fixed' -or $drive.DriveFormat -cne 'NTFS') { throw 'Expected a fixed NTFS volume.' }
     $parentPins=[TrenvoqComponentReplaceIO]::PinDirectories($parent)
-    $installPins=$null; $stagePins=$null; $txPins=$null; $handle=$null
+    $installPins=$null; $stagePins=$null; $txPins=$null; $generationPins=$null; $handle=$null
     try {
         $installPins=[TrenvoqComponentReplaceIO]::PinDirectories($InstallRoot)
         $stagePins=[TrenvoqComponentReplaceIO]::PinDirectories($StageRoot)
@@ -180,16 +296,20 @@ function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRo
         $txPins=[TrenvoqComponentReplaceIO]::PinDirectories($tx)
         Assert-TrenvoqComponentReplaceAcl $tx $true
         $handle=[TrenvoqComponentReplaceIO]::Lease((Join-Path $tx 'lease'))
+        $live=Join-Path $InstallRoot 'AuroraFox.exe'
+        $stageExe=Join-Path $StageRoot 'AuroraFox.exe'
+        $generation=Resolve-TrenvoqComponentGeneration $tx $live $stageExe $VerifiedSpec $VerifiedPrevious
+        $generationPins=[TrenvoqComponentReplaceIO]::PinDirectories($generation)
         return @{
-            Handle=$handle; Pins=$parentPins.ToArray()+$installPins.ToArray()+$stagePins.ToArray()+$txPins.ToArray();
-            Spec=$VerifiedSpec.Clone(); Root=$tx; Live=(Join-Path $InstallRoot 'AuroraFox.exe'); Stage=(Join-Path $StageRoot 'AuroraFox.exe');
-            Backup=(Join-Path $tx 'previous.exe'); Quarantine=(Join-Path $tx 'failed.exe');
-            Prepared=(Join-Path $tx 'prepared.json'); Committed=(Join-Path $tx 'committed.json'); Restored=(Join-Path $tx 'restored.json');
-            Receipt=(Join-Path $tx ('r-'+$VerifiedSpec.nonce.Substring(0,32)+'.ok'));
+            Handle=$handle; Pins=$parentPins.ToArray()+$installPins.ToArray()+$stagePins.ToArray()+$txPins.ToArray()+$generationPins.ToArray();
+            Spec=$VerifiedSpec.Clone(); Root=$generation; Live=$live; Stage=$stageExe;
+            Backup=(Join-Path $generation 'previous.exe'); Quarantine=(Join-Path $generation 'failed.exe');
+            Prepared=(Join-Path $generation 'prepared.json'); Committed=(Join-Path $generation 'committed.json'); Restored=(Join-Path $generation 'restored.json');
+            Receipt=(Join-Path $generation ('r-'+$VerifiedSpec.nonce.Substring(0,32)+'.ok'));
         }
     } catch {
         if ($handle) { $handle.Dispose() }
-        foreach($group in @($txPins,$stagePins,$installPins,$parentPins)) { if ($group) { foreach($h in $group) { $h.Dispose() } } }
+        foreach($group in @($generationPins,$txPins,$stagePins,$installPins,$parentPins)) { if ($group) { foreach($h in $group) { $h.Dispose() } } }
         throw
     }
 }
@@ -243,11 +363,7 @@ function Invoke-TrenvoqComponentReplace {
     $old="$($spec.old_bytes):$($spec.old_sha256)"
     $new="$($spec.new_bytes):$($spec.new_sha256)"
     $state=Get-TrenvoqComponentObservedState ([TrenvoqComponentReplaceIO]::Seen($Lease.Live)) ([TrenvoqComponentReplaceIO]::Seen($Lease.Stage)) ([TrenvoqComponentReplaceIO]::Seen($Lease.Backup)) ([TrenvoqComponentReplaceIO]::Seen($Lease.Quarantine)) $old $new
-    $claim=[ordered]@{
-        manifest=$spec.manifest_sha256; base=$spec.base_version; target=$spec.target_version; nonce=$spec.nonce; old=$old; new=$new
-        live=$Lease.Live; stage=$Lease.Stage
-    }
-    $claimJson=ConvertTo-Json -Compress -InputObject $claim
+    $claimJson=Get-TrenvoqComponentClaimJson $spec $Lease.Live $Lease.Stage
     $prepared=Read-TrenvoqComponentRecord $Lease.Prepared
     $committed=Read-TrenvoqComponentRecord $Lease.Committed
     $restored=Read-TrenvoqComponentRecord $Lease.Restored

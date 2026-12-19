@@ -37,7 +37,7 @@ static func make_request(selection: Dictionary, manifest_digest: String, nonce: 
 		"spec": {"manifest_sha256": manifest_digest, "base_version": from, "target_version": to, "nonce": nonce,
 			"old_sha256": old["sha256"], "old_bytes": old_size, "new_sha256": changed[0]["sha256"], "new_bytes": new_size}}
 
-static func start(job: Dictionary, archive: String) -> Dictionary:
+static func start(job: Dictionary, archive: String, signed_input: PackedByteArray) -> Dictionary:
 	if OS.get_name() != "Windows" or OS.has_feature("editor") or job.is_empty():
 		return {}
 	var install := OS.get_executable_path().get_base_dir().replace("/", "\\")
@@ -57,6 +57,17 @@ static func start(job: Dictionary, archive: String) -> Dictionary:
 		if not _write_text(root.path_join(name), contents):
 			return {}
 	if not _write_text(root.path_join("activate.json"), JSON.stringify(job)) or DirAccess.copy_absolute(archive, root.path_join("overlay.zip")) != OK:
+		return {}
+	if signed_input.is_empty() or signed_input.size() > 8400000:
+		return {}
+	var input := FileAccess.open(root.path_join("signed-input.bin"), FileAccess.WRITE)
+	if input == null:
+		return {}
+	input.store_buffer(signed_input)
+	input.flush()
+	var written := input.get_error() == OK
+	input.close()
+	if not written:
 		return {}
 	var pid := OS.create_process(shell, PackedStringArray(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
 		"-ExecutionPolicy", "Bypass", "-File", root.path_join("windows_component_apply_job.ps1"),

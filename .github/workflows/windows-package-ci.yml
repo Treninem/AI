@@ -76,6 +76,8 @@ jobs:
   process-contract:
     runs-on: windows-latest
     timeout-minutes: 10
+    outputs:
+      direct_setup: ${{ steps.direct-setup.outputs.requested }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,7 +87,18 @@ jobs:
           AURORA_EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: >-
           python -c "import os, subprocess, sys; actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); print('AURORA_CI_CHECKOUT_SHA=' + actual); sys.exit(0 if actual == os.environ['AURORA_EXPECTED_HEAD_SHA'] else 'Candidate checkout SHA mismatch')"
-      - name: Verify native component handoff and bound restart on a disposable app
+      - name: Check for an explicitly requested setup-only candidate
+        id: direct-setup
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'integration/aurorafox-v15-recovery-20261218'
+        shell: pwsh
+        run: |
+          $subject = git log -1 --format=%s
+          if ($subject -ceq 'Build verified TRENVOQ Windows setup candidate') {
+            # No tag, release, upload to stable, or signing secrets are used.
+            'requested=true' >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Verify two successive component handoffs and a rollback on a disposable app
         shell: powershell
         run: .\tests\windows_component_apply_job_smoke.ps1
 
@@ -132,7 +145,7 @@ jobs:
   package-windows:
     # While owner is iterating on this draft, run the fast process contract only.
     # A ready PR, main push or explicit dispatch still builds the installer.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || github.head_ref != 'integration/aurorafox-v15-recovery-20261218'
+    if: needs.process-contract.outputs.direct_setup == 'true' || github.event_name != 'pull_request' || !github.event.pull_request.draft || github.head_ref != 'integration/aurorafox-v15-recovery-20261218'
     needs: process-contract
     runs-on: windows-latest
     timeout-minutes: 180
@@ -384,7 +397,7 @@ jobs:
 
       - name: Create setup, optional portable ZIP and hashes
         env:
-          AURORA_WINDOWS_ARTIFACT_VARIANT: ${{ inputs.delivery }}
+          AURORA_WINDOWS_ARTIFACT_VARIANT: ${{ (needs.process-contract.outputs.direct_setup == 'true' || inputs.delivery == 'setup-only') && 'setup-only' || 'standard' }}
         shell: pwsh
         run: |
           $text = Get-Content project.godot -Raw
@@ -413,7 +426,7 @@ jobs:
           retention-days: 14
 
       - name: Upload only the Windows installer for direct download
-        if: inputs.delivery == 'setup-only'
+        if: inputs.delivery == 'setup-only' || needs.process-contract.outputs.direct_setup == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: TRENVOQ-AI-Windows-Setup-Only
@@ -424,7 +437,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Windows artifacts
-        if: inputs.delivery != 'setup-only'
+        if: inputs.delivery != 'setup-only' && needs.process-contract.outputs.direct_setup != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: TRENVOQ-AI-Windows

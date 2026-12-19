@@ -19,6 +19,9 @@ func _initialize() -> void:
 	ok = ok and not Readiness.matches_record(claim, JSON.stringify(d.merged({"target": "1.5.0.6"}, true)))
 	ok = ok and Readiness.claim_path(args, "1.5.0.4", exe).is_empty()
 	ok = ok and Readiness.claim_path(args + PackedStringArray(["C:/unrelated.txt"]), ver, exe).is_empty()
+	var second := Readiness.claim_path(args + PackedStringArray(["generation-0001"]), ver, exe)
+	ok = ok and str(second.get("receipt", "")).ends_with("/generation-0001/r-" + nonce.substr(0, 32) + ".ok")
+	ok = ok and Readiness.claim_path(args + PackedStringArray(["generation-0009"]), ver, exe).is_empty()
 	ok = ok and Readiness.claim_path(args, ver, "C:/wrong.exe").is_empty()
 	if ok:
 		print("WINDOWS_COMPONENT_READINESS_CLAIM_OK")

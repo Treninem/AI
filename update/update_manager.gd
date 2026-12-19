@@ -34,6 +34,7 @@ const ComponentOffer = preload("res://update/windows_component_offer.gd")
 const ComponentPreflight = preload("res://update/windows_component_preflight.gd")
 const ComponentReadiness = preload("res://update/windows_component_readiness.gd")
 const ComponentHandoff = preload("res://update/windows_component_handoff.gd")
+const ComponentPrevious = preload("res://update/windows_component_previous.gd")
 const COMPONENT_CACHE_PREFIX := "win-component-v1-"
 const COMPONENT_DIR := UPDATES_DIR + "/components"
 
@@ -53,6 +54,7 @@ var latest_info: Dictionary = {}
 var downloaded_path := ""
 var _downloaded_identity := ""
 var _sidebar_update_busy := false
+var _component_signed_envelope := PackedByteArray()
 var _windows_auto_apply_pending := false
 var _windows_auto_apply_poll := 0.0
 var checking := false
@@ -164,7 +166,7 @@ func check_for_updates(manual := true) -> Dictionary:
 		return {"ok": true, "available": false, "version": remote}
 	if _component_profile():
 		checking = true
-		return await _check_verified_windows_component(info, manual, _signed_payload_digest(manifest_bytes))
+		return await _check_verified_windows_component(info, manual, _signed_payload_digest(manifest_bytes), manifest_bytes, signature_result.get("signature", PackedByteArray()))
 	var asset := _platform_asset(info)
 	if asset.is_empty():
 		return _fail("Для этой платформы в релизе нет пакета обновления", manual)
@@ -196,7 +198,8 @@ func _signed_payload_digest(payload: PackedByteArray) -> String:
 		return ""
 	return ctx.finish().hex_encode()
 
-func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_digest := "") -> Dictionary:
+func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_digest := "",
+		manifest_bytes := PackedByteArray(), signature_bytes := PackedByteArray()) -> Dictionary:
 	var version := str(info.get("version", ""))
 	var recipe := ComponentOffer.prepare(info, current_version)
 	if recipe.get("action") != "verify_installed_inventory":
@@ -212,6 +215,7 @@ func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_
 		"windows_component_key": key, "windows_component_plan": offer["plan"],
 		"windows_component_recipe": recipe["descriptor"], "windows_component_base_files": recipe["base_files"],
 		"windows_component_manifest": manifest_digest})
+	_component_signed_envelope = ComponentPrevious.encode(manifest_bytes, signature_bytes)
 	update_available.emit(latest_info)
 	var result := {"ok": true, "available": true, "info": latest_info}
 	if bool(settings.get("auto_download", true)) and not _has_matching_download():
@@ -255,6 +259,7 @@ func _set_selected_update(info: Dictionary) -> void:
 	var previous := _update_identity(latest_info)
 	var next := _update_identity(info)
 	latest_info = info
+	_component_signed_envelope = PackedByteArray()
 	if previous != next:
 		_windows_auto_apply_pending = false
 		downloaded_path = ""
@@ -696,7 +701,12 @@ func _start_component_activation(manual: bool) -> Dictionary:
 	var request := ComponentHandoff.make_request(latest_info, str(latest_info.get("windows_component_manifest", "")), nonce)
 	if request.is_empty() or not _verified_file(downloaded_path, request["package_bytes"], request["package_sha256"]):
 		return _fail("Маленький пакет не прошёл последнюю проверку перед установкой.", manual)
-	var started := ComponentHandoff.start(request, downloaded_path)
+	var previous := ComponentPrevious.find_authentic_predecessor(OS.get_executable_path(), current_version, _verify_manifest_signature)
+	if not previous.is_empty():
+		request["previous"] = previous
+	if _component_signed_envelope.is_empty():
+		return _fail("Не удалось сохранить исходное подписанное описание маленького обновления.", manual)
+	var started := ComponentHandoff.start(request, downloaded_path, _component_signed_envelope)
 	if started.is_empty():
 		return _fail("Не удалось запустить помощник маленького обновления.", manual)
 	_sidebar_update_busy = true

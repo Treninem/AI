@@ -1,5 +1,9 @@
 # AuroraFox Changelog
 
+## V1.5.0.4 - 2026-12-19
+
+- TRENVOQ Windows transition candidate: direct full installer and tested component-update groundwork, not a published release
+
 ## V1.5.0.3 - 2026-12-18 (Windows preview candidate)
 
 - Windows preview candidate: TRENVOQ visual and installer icon, Knowledge deduplication, idle resource improvements, resumable downloads and guarded automatic-update hand-off. Not a signed stable release.

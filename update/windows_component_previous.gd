@@ -90,7 +90,7 @@ static func find_authentic_predecessor(executable: String, current: String, veri
 	var parent := install.get_base_dir()
 	if parent.is_empty() or parent == install:
 		return {}
-	var tx := parent.path_join(".trenvoq-exe-updater-" + install.replace("/", "\\").to_lower().sha256_text())
+	var tx := parent.path_join(".tq-upd-" + install.replace("/", "\\").to_lower().sha256_text().substr(0, 32))
 	var result := {}
 	for number in range(9):
 		var g := tx if number == 0 else tx.path_join("generation-%04d" % number)

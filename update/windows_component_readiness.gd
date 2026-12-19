@@ -4,7 +4,7 @@ extends RefCounted
 const Plan = preload("res://update/windows_component_plan.gd")
 
 static func claim_path(args: PackedStringArray, version: String, executable: String) -> Dictionary:
-	if args.size() != 3 or args[0] != "--trenvoq-component-ready" or args[1] != version or Plan._version(version).is_empty() or not Plan._hex(args[2], 64):
+	if args.size() not in [3, 4] or args[0] != "--trenvoq-component-ready" or args[1] != version or Plan._version(version).is_empty() or not Plan._hex(args[2], 64):
 		return {}
 	var exe := executable.replace("\\", "/").simplify_path()
 	if not exe.is_absolute_path() or exe.get_file().to_lower() != "aurorafox.exe":
@@ -16,6 +16,13 @@ static func claim_path(args: PackedStringArray, version: String, executable: Str
 	# Mirrors Open-TrenvoqComponentReplaceLease: canonical Windows separators.
 	var id := install.replace("/", "\\").to_lower().sha256_text()
 	var tx := parent.path_join(".tq-upd-" + id.substr(0, 32))
+	if args.size() == 4:
+		var allowed := PackedStringArray()
+		for generation in range(1, 9):
+			allowed.append("generation-%04d" % generation)
+		if args[3] not in allowed:
+			return {}
+		tx = tx.path_join(args[3])
 	return {"exe": exe, "dir": tx, "version": version, "nonce": args[2], "record": tx.path_join("prepared.json"),
 		"receipt": tx.path_join("r-" + args[2].substr(0, 32) + ".ok")}
 

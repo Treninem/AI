@@ -16,7 +16,7 @@ function Read-TrenvoqCandidateInput {
     $requestPath = Join-Path $PSScriptRoot 'activate.json'
     if ((Get-Item -LiteralPath $requestPath).Length -gt 8192) { throw 'Component activation request too large.' }
     $r = [IO.File]::ReadAllText($requestPath) | ConvertFrom-Json
-    if ($r -isnot [pscustomobject] -or @($r.PSObject.Properties).Count -ne 4 -or
+    if ($r -isnot [pscustomobject] -or @($r.PSObject.Properties).Count -notin @(4,5) -or
         $r.package_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
         ($r.package_bytes -isnot [int] -and $r.package_bytes -isnot [long]) -or $r.package_bytes -lt 1 -or $r.package_bytes -gt 17179869184L -or
         $r.spec -isnot [pscustomobject] -or $r.job_nonce -cne $JobNonce) { throw 'Invalid component activation request.' }
@@ -24,7 +24,14 @@ function Read-TrenvoqCandidateInput {
     foreach ($field in $r.spec.PSObject.Properties) { $parsed[$field.Name] = $field.Value }
     Assert-TrenvoqComponentReplaceSpec $parsed
     if ($parsed.nonce -cne $JobNonce) { throw 'Activation nonce mismatch.' }
-    return @{spec=$parsed; digest=$r.package_sha256; size=[long]$r.package_bytes}
+    $previous = $null
+    if ($r.PSObject.Properties['previous']) {
+        if ($r.previous -isnot [pscustomobject]) { throw 'Invalid predecessor spec.' }
+        $previous = @{}
+        foreach ($field in $r.previous.PSObject.Properties) { $previous[$field.Name] = $field.Value }
+        Assert-TrenvoqComponentReplaceSpec $previous
+    } elseif (@($r.PSObject.Properties).Count -ne 4) { throw 'Unexpected component activation fields.' }
+    return @{spec=$parsed; previous=$previous; digest=$r.package_sha256; size=[long]$r.package_bytes}
 }
 
 $install = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
@@ -32,6 +39,18 @@ $app = Join-Path $install 'AuroraFox.exe'
 $resolved = Read-TrenvoqCandidateInput
 $spec = $resolved.spec
 $package = Join-Path $PSScriptRoot 'overlay.zip'
+$proofPath = Join-Path $PSScriptRoot 'signed-input.bin'
+if ((Get-Item -LiteralPath $proofPath).Length -gt 8396808) { throw 'Signed activation input too large.' }
+$signedInput = [IO.File]::ReadAllBytes($proofPath)
+if ($signedInput.Length -lt 137) { throw 'Missing original signed activation input.' }
+$bodyBytes = [BitConverter]::ToUInt32($signedInput,0)
+$sigBytes = [BitConverter]::ToUInt32($signedInput,4)
+if ($bodyBytes -lt 1 -or $bodyBytes -gt 8388608 -or $sigBytes -lt 128 -or $sigBytes -gt 8192 -or
+    8L + $bodyBytes + $sigBytes -ne $signedInput.Length) { throw 'Malformed signed activation input.' }
+$sha = [Security.Cryptography.SHA256]::Create()
+try { $verified = ([BitConverter]::ToString($sha.ComputeHash($signedInput,8,[int]$bodyBytes))).Replace('-','').ToLowerInvariant() }
+finally { $sha.Dispose() }
+if ($verified -cne $spec.manifest_sha256) { throw 'Activation input no longer matches the app-verified manifest.' }
 $stateOut = Join-Path $PSScriptRoot 'status.json'
 $ready = Join-Path $PSScriptRoot 'ready-to-quit.json'
 $target = @([ordered]@{path='AuroraFox.exe';size=$spec.new_bytes;sha256=$spec.new_sha256})
@@ -49,7 +68,9 @@ try {
     $staged = & (Join-Path $PSScriptRoot 'windows_component_stage.ps1') @stageArgs | ConvertFrom-Json
     if ($staged.ok -ne $true -or $staged.phase -cne 'VerifyStaging' -or @($staged.files).Count -ne 1 -or
         $staged.files[0].sha256 -cne $spec.new_sha256) { throw 'The verified executable stage is not ready.' }
-    $lease = Open-TrenvoqComponentReplaceLease -InstallRoot $install -StageRoot $staged.staged_root -VerifiedSpec $spec
+    $open = @{InstallRoot=$install;StageRoot=$staged.staged_root;VerifiedSpec=$spec}
+    if ($null -ne $resolved.previous) { $open.VerifiedPrevious=$resolved.previous }
+    $lease = Open-TrenvoqComponentReplaceLease @open
     # Refuse a stale base or unresolved older transaction while the app is
     # still running. Begin repeats this preflight under the same lease.
     $expectedOld = "$($spec.old_bytes):$($spec.old_sha256)"
@@ -58,7 +79,9 @@ try {
         (Test-Path -LiteralPath $lease.Restored) -or (Test-Path -LiteralPath $lease.Backup)) {
         throw 'No exact clean component base; the application stays open.'
     }
-    # Keep the transaction usable even on hosts without Win32 long-path opt-in.
+    $savedProof = [IO.File]::Open((Join-Path $lease.Root 'signed-input.bin'),'CreateNew','Write','None')
+    try { $savedProof.Write($signedInput,0,$signedInput.Length); $savedProof.Flush($true) }
+    finally { $savedProof.Dispose() }
     foreach ($candidatePath in @($lease.Live,$lease.Stage,$lease.Prepared,$lease.Backup,$lease.Receipt)) {
         if ($candidatePath.Length -gt 240) { throw 'Component path is too long; the application stays open.' }
     }
@@ -68,7 +91,10 @@ try {
     $didBegin=$true
     $activation = Invoke-TrenvoqComponentReplace -Lease $lease -Action Begin
     if ($activation.state -cne 'await_bound_startup') { throw 'No verified replacement process may be launched.' }
-    $child = Start-Process -FilePath $activation.executable -WorkingDirectory $install -PassThru -ArgumentList @('--','--trenvoq-component-ready',$activation.version,$activation.nonce)
+    $childArgs = @('--','--trenvoq-component-ready',$activation.version,$activation.nonce)
+    $generation = [IO.Path]::GetFileName($lease.Root)
+    if ($generation -cmatch '^generation-000[1-8]$') { $childArgs += $generation }
+    $child = Start-Process -FilePath $activation.executable -WorkingDirectory $install -PassThru -ArgumentList $childArgs
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     while (-not $child.HasExited -and $deadline.Elapsed.TotalSeconds -lt 35 -and -not (Test-Path -LiteralPath $activation.receipt -PathType Leaf)) {
         Start-Sleep -Milliseconds 100
@@ -76,7 +102,7 @@ try {
     $accepted = Invoke-TrenvoqComponentReplace -Lease $lease -Action Accept -Candidate $child
     if ($accepted.state -cne 'committed') { throw 'Updater could not commit the component change.' }
     $isCommitted=$true
-    Write-TrenvoqComponentRecord $stateOut (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;state='updated'})
+    Write-TrenvoqComponentRecord $stateOut (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;state='updated';process_id=$child.Id})
 } catch {
     $reason=$_.Exception.Message
     try {
