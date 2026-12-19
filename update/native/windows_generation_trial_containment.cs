@@ -43,6 +43,21 @@ namespace Trenvoq.Update.Native {
         // are not authorization. Re-measure file identity and parent here.
         internal static WindowsGenerationTrialContainment OpenSuspended(string applicationPath,
                 SafeFileHandle heldImage, SafeFileHandle heldGenerationParent, SafeFileHandle heldLease) {
+            return OpenSuspendedCore(applicationPath, heldImage, heldGenerationParent, heldLease, null);
+        }
+
+        // No routing material from outside process authority. The isolated
+        // preflight supervisor holds this child, but cannot resume it here.
+        internal static WindowsGenerationTrialContainment OpenInertPreflightSuspended(string applicationPath,
+                SafeFileHandle heldImage, SafeFileHandle heldGenerationParent, SafeFileHandle heldLease,
+                WindowsGenerationInertPreflight route) {
+            if (route == null) throw new ArgumentNullException("route");
+            return OpenSuspendedCore(applicationPath, heldImage, heldGenerationParent, heldLease, route);
+        }
+
+        private static WindowsGenerationTrialContainment OpenSuspendedCore(string applicationPath,
+                SafeFileHandle heldImage, SafeFileHandle heldGenerationParent, SafeFileHandle heldLease,
+                WindowsGenerationInertPreflight route) {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT)
                 throw new PlatformNotSupportedException("Windows Job List launch containment is required");
             if (String.IsNullOrEmpty(applicationPath) || applicationPath.IndexOf('"') >= 0 ||
@@ -72,14 +87,16 @@ namespace Trenvoq.Update.Native {
                     throw new IOException("Image, generation directory and lease do not share the canonical install root");
                 using (var named = Reopen(applicationPath)) Match(owned[0], pin, canonical, named);
 
-                var trial = CreateOwned(applicationPath, owned, pin, canonical);
+                var trial = CreateOwned(applicationPath, owned, pin, canonical, route);
                 handedOff = true;
+                try { if (route != null) route.Bind(trial); }
+                catch { trial.Dispose(); throw; }
                 return trial;
             } finally { if (!handedOff) DisposePins(owned); }
         }
 
         private static WindowsGenerationTrialContainment CreateOwned(string path, SafeFileHandle[] pins, FileInfo identity,
-                string canonical) {
+                string canonical, WindowsGenerationInertPreflight route) {
             var ownerJob = CreateJobObjectW(IntPtr.Zero, null); // anonymous, non-inheritable
             SafeFileHandle worker = null;
             bool handedOff = false;
@@ -99,7 +116,8 @@ namespace Trenvoq.Update.Native {
                     startup.Startup.Size = (uint)Marshal.SizeOf(typeof(StartupInfoEx));
                     startup.Attributes = attributes.List;
                     ProcessInfo started;
-                    if (!CreateProcessW(path, null, IntPtr.Zero, IntPtr.Zero, false,
+                    var command = route == null ? null : route.CommandFor(path);
+                    if (!CreateProcessW(path, command, IntPtr.Zero, IntPtr.Zero, false,
                             CreateSuspended | ExtendedStartup | CreateNoWindow, IntPtr.Zero, Path.GetDirectoryName(path),
                             ref startup, out started))
                         ThrowLast();
@@ -137,6 +155,32 @@ namespace Trenvoq.Update.Native {
                         } finally { worker.Dispose(); }
                     }
                 }
+            }
+        }
+
+        internal void ReverifyInertObservation(uint pid, long created, Version releaseVersion) {
+            if (pid != ProcessId || created != CreationFileTime || job.IsClosed || process.IsClosed ||
+                    GetProcessId(process) != pid || WaitForSingleObject(process, 0) != WaitTimeout)
+                throw new IOException("Foreign or stopped generation trial");
+            bool inside;
+            if (!IsProcessInJob(process, job, out inside)) ThrowLast();
+            if (!inside) throw new IOException("Trial containment lost");
+            long birth, exit, kernel, user;
+            if (!GetProcessTimes(process, out birth, out exit, out kernel, out user)) ThrowLast();
+            if (birth != created) throw new IOException("Generation trial process instance changed");
+            var path = new StringBuilder(32768);
+            var n = (uint)path.Capacity;
+            if (!QueryFullProcessImageNameW(process, 0, path, ref n)) ThrowLast();
+            var installed = path.ToString();
+            var pin = CheckPlain(ownedPins[0], false);
+            using (var actual = Reopen(installed)) {
+                Match(ownedPins[0], pin, CanonicalImage, actual);
+                var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(installed);
+                var native = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
+                if (releaseVersion == null || native != releaseVersion)
+                    throw new IOException("Held generation PE version differs from signed release");
+                if (WaitForSingleObject(process, 0) != WaitTimeout)
+                    throw new IOException("Generation trial stopped before verification completed");
             }
         }
 

@@ -112,6 +112,9 @@ public static class TrenvoqGenerationImageFixtureNative {
     private static extern uint ResumeThread(SafeFileHandle h);
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool GetExitCodeProcess(SafeFileHandle h, out uint exit);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern uint GetProcessId(SafeFileHandle h);
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -190,6 +193,14 @@ public static class TrenvoqGenerationImageFixtureNative {
             if (ResumeThread(thread) != 1) throw new IOException("Unexpected fixture suspend count");
         }
 
+        internal uint FixtureExitCodeWhenExited(uint timeoutMilliseconds) {
+            if (WaitForSingleObject(process, timeoutMilliseconds) != 0)
+                throw new IOException("Owned inert child did not exit naturally");
+            uint code;
+            if (!GetExitCodeProcess(process, out code)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            return code;
+        }
+
         public ImageEvidence Attest(PathPin held, FileVersionPin expected, uint expectedPid, long expectedCreation) {
             if (held.Key != expected.FinalKey || held.FileId != expected.FileId || held.Volume != expected.Volume
                     || held.Hash != expected.Sha256 || held.Length != expected.Length)
@@ -248,13 +259,21 @@ public static class TrenvoqGenerationImageFixtureNative {
 
     internal static SuspendedProbe CreateGodotPreflightFixtureProbe(string candidatePath, PathPin held, FileVersionPin pinned,
             int port, string nonce, bool silent, string logPath) {
+        return CreateGodotFixtureProbe(candidatePath, held, pinned, port, nonce, silent, logPath, false);
+    }
+
+    internal static SuspendedProbe CreateGodotFixtureProbe(string candidatePath, PathPin held, FileVersionPin pinned,
+            int port, string nonce, bool silent, string logPath, bool productionProtocol) {
         if (port < 1024 || port > 65535 || !System.Text.RegularExpressions.Regex.IsMatch(nonce, "^[0-9a-f]{32}$"))
             throw new IOException("Invalid test Godot preflight routing");
         if (candidatePath.IndexOf('"') >= 0 || !Path.IsPathRooted(logPath) || logPath.IndexOf('"') >= 0)
             throw new IOException("Invalid test Godot image or log path");
+        var route = port.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + nonce;
+        var tail = productionProtocol
+            ? (silent ? "" : " -- trenvoq-v2-inert-preflight " + route)
+            : " -- trenvoq_native_preflight " + route + " " + (silent ? "silent" : "ready");
         var command = new StringBuilder("\"" + candidatePath + "\" --headless --disable-crash-handler --log-file \"" + logPath
-            + "\" -- trenvoq_native_preflight "
-            + port.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + nonce + " " + (silent ? "silent" : "ready"));
+            + "\"" + tail);
         return CreateSuspended(candidatePath, held, pinned, command);
     }
 

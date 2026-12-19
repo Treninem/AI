@@ -27,6 +27,20 @@ public static class TrenvoqProductionTrialEntryFixture {
                 ExpectDenied(delegate {
                     using (var bad = WindowsGenerationTrialContainment.OpenSuspended(intended,image.Handle,targetDir.Handle,unrelated.SafeFileHandle)) {}
                 }, "Image, generation directory and lease do not share the canonical install root");
+                using (var route = new WindowsGenerationInertPreflight())
+                using (var routed = WindowsGenerationTrialContainment.OpenInertPreflightSuspended(
+                        intended, image.Handle, targetDir.Handle, lease.SafeFileHandle, route))
+                using (var waitRouted = routed.DuplicateWaitHandle()) {
+                    try {
+                        route.Observe(new Version(1,5,0,5), 250);
+                        throw new IOException("Suspended generation unexpectedly produced preflight readiness");
+                    } catch (TimeoutException) { }
+                    if (WindowsGenerationTrialContainment.WaitForExit(waitRouted,0))
+                        throw new IOException("Routed fixture exited before controlled stop");
+                    route.Dispose();
+                    if (!WindowsGenerationTrialContainment.WaitForExit(waitRouted,5000))
+                        throw new IOException("Routed fixture survived route closure");
+                }
                 using (var trial = WindowsGenerationTrialContainment.OpenSuspended(
                         intended, image.Handle, targetDir.Handle, lease.SafeFileHandle))
                 using (var observer = trial.DuplicateWaitHandle()) {

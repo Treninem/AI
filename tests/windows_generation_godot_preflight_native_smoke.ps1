@@ -1,12 +1,17 @@
 # Apply ONLY in disposable Windows debug export workspace; never ship these files.
-param([Parameter(Mandatory)][string] $GodotConsole)
+param([Parameter(Mandatory)][string] $GodotConsole,[switch] $ProductionInert)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not $env:RUNNER_TEMP -or $env:GITHUB_ACTIONS -cne 'true') {
     throw 'Disposable Windows runner required.'
 }
 $GodotConsole = (Resolve-Path $GodotConsole).Path
-if (-not (Select-String -LiteralPath 'project.godot' -Pattern '^config/name="TRENVOQ Generation CI Fixture"$' -Quiet) -or
+if ($ProductionInert) {
+    if (-not (Select-String -LiteralPath 'project.godot' -Pattern '^config/name="AuroraFox"$' -Quiet) -or
+        -not (Select-String -LiteralPath 'project.godot' -Pattern '^run/main_scene\.windows="res://startup/windows_generation_boot\.tscn"$' -Quiet)) {
+        throw 'Expected production Boot project with no disposable export overlay.'
+    }
+} elseif (-not (Select-String -LiteralPath 'project.godot' -Pattern '^config/name="TRENVOQ Generation CI Fixture"$' -Quiet) -or
     -not (Select-String -LiteralPath 'project.godot' -Pattern '^run/main_scene="res://fixture/boot_fixture.tscn"$' -Quiet)) {
     throw 'Expected disposable Godot boot fixture overlay.'
 }
@@ -40,7 +45,8 @@ $m = $firstPreset.Match($baseline)
 Assert-Fixture ($m.Success -and $m.Value.Contains('name="Windows Desktop"')) 'Expected first Windows preset'
 $windows = $m.Value
 $feature = [regex]::new('(?m)^custom_features=""(?=\r?$)')
-$windowsNew = $feature.Replace($windows,'custom_features="trenvoq_generation_ci,trenvoq_generation_ci_native_preflight"',1)
+$flags = if ($ProductionInert) { 'trenvoq_generation_secondary' } else { 'trenvoq_generation_ci,trenvoq_generation_ci_native_preflight' }
+$windowsNew = $feature.Replace($windows,('custom_features="' + $flags + '"'),1)
 Assert-Fixture ($windowsNew -cne $windows) 'Windows feature line did not change'
 foreach ($name in @('file_version','product_version','modify_resources')) {
     $rx = [regex]::new("(?m)^application/$name=.*(?:\r?\n|\z)")
@@ -83,7 +89,7 @@ try {
         $env:LOCALAPPDATA = Join-Path $caseDir 'local'
         [void](New-Item -ItemType Directory -Path $env:APPDATA,$env:LOCALAPPDATA)
         $log = Join-Path $caseDir 'engine.log'
-        $modeFixture = [TrenvoqGodotPreflightNativeFixture]::new($exe,$image,$catalog,$version,($case -ne 'ready'),$log)
+        $modeFixture = [TrenvoqGodotPreflightNativeFixture]::new($exe,$image,$catalog,$version,($case -ne 'ready'),$log,[bool]$ProductionInert)
         if ($case -eq 'ready') {
             $receipt = $modeFixture.ObserveOnce(12000)
             Assert-Fixture ($receipt.ProcessId -gt 0 -and $receipt.CreationFileTime -gt 0 -and
@@ -91,13 +97,14 @@ try {
             Expect-FixtureFailure { [void]$modeFixture.ObserveOnce(1000) } 'Invalid or repeated fixture observation'
         } elseif ($case -eq 'silent') {
             Expect-FixtureFailure { [void]$modeFixture.ObserveOnce(4500) } 'Owned Godot fixture did not report inert preflight'
-            [void]$modeFixture.ConfirmStillOwned()
+            if (-not $ProductionInert) { [void]$modeFixture.ConfirmStillOwned() }
         } else {
             $wrong = $modeFixture.ConnectWrongPeerFixture()
             Expect-FixtureFailure { [void]$modeFixture.ObserveOnce(8000) } 'Wrong native Godot loopback peer'
             $wrong.Dispose()
             $wrong = $null
         }
+        if ($ProductionInert) { Assert-Fixture ($modeFixture.AwaitInertExit(9000) -eq 78) "Production secondary did not finish in HOLD: $case" }
         $modeFixture.Dispose()
         $modeFixture = $null
         if (Test-Path -LiteralPath $log) {
@@ -110,7 +117,11 @@ try {
     foreach ($key in $protected.Keys) {
         Assert-Fixture ([IO.File]::ReadAllText((Join-Path $root $key),$utf8) -ceq $protected[$key]) 'Protected sentinel changed'
     }
-    Write-Output 'TRENVOQ_WINDOWS_GODOT_NATIVE_PREFLIGHT_OK receipt=real_inert_boot native_pid=true version_nonce=true wrong_peer_denied=true no_ready_denied=true main=false pointer_unchanged=true'
+    if ($ProductionInert) {
+        Write-Output 'TRENVOQ_WINDOWS_PRODUCTION_INERT_PREFLIGHT_OK actual_boot=true native_pid=true domain_separated=true main=false pointer_unchanged=true'
+    } else {
+        Write-Output 'TRENVOQ_WINDOWS_GODOT_NATIVE_PREFLIGHT_OK receipt=real_inert_boot native_pid=true version_nonce=true wrong_peer_denied=true no_ready_denied=true main=false pointer_unchanged=true'
+    }
 } finally {
     try { if ($null -ne $wrong) { $wrong.Dispose() } }
     finally {

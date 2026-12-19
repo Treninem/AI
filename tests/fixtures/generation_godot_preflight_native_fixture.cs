@@ -17,6 +17,7 @@ public sealed class TrenvoqGodotPreflightNativeFixture : IDisposable {
     private readonly Identity.FileVersionPin pin;
     private readonly string version;
     private readonly string nonce;
+    private readonly bool productionProtocol;
     private bool used;
 
     [DllImport("iphlpapi.dll", ExactSpelling = true)]
@@ -24,7 +25,12 @@ public sealed class TrenvoqGodotPreflightNativeFixture : IDisposable {
         [MarshalAs(UnmanagedType.Bool)] bool order, uint family, uint tableClass, uint reserved);
 
     public TrenvoqGodotPreflightNativeFixture(string app, Identity.PathPin held, Identity.FileVersionPin artifact,
-            string pinnedProjectVersion, bool silent, string logPath) {
+            string pinnedProjectVersion, bool silent, string logPath)
+        : this(app, held, artifact, pinnedProjectVersion, silent, logPath, false) {}
+
+    public TrenvoqGodotPreflightNativeFixture(string app, Identity.PathPin held, Identity.FileVersionPin artifact,
+            string pinnedProjectVersion, bool silent, string logPath, bool productionProtocol) {
+        this.productionProtocol = productionProtocol;
         image = held;
         pin = artifact;
         version = pinnedProjectVersion;
@@ -38,7 +44,7 @@ public sealed class TrenvoqGodotPreflightNativeFixture : IDisposable {
             server.ExclusiveAddressUse = true;
             server.Start(1);
             var port = ((IPEndPoint)server.LocalEndpoint).Port;
-            child = Identity.CreateGodotPreflightFixtureProbe(app, image, pin, port, nonce, silent, logPath);
+            child = Identity.CreateGodotFixtureProbe(app, image, pin, port, nonce, silent, logPath, productionProtocol);
             child.Attest(image, pin, child.ProcessId, child.CreationFileTime);
             child.ResumeReadinessFixtureOnce();
         } catch { server.Stop(); if (child != null) child.Dispose(); throw; }
@@ -61,7 +67,12 @@ public sealed class TrenvoqGodotPreflightNativeFixture : IDisposable {
         } catch { impostor.Dispose(); throw; }
     }
 
-    private byte[] Frame() { return Encoding.ASCII.GetBytes("TQ_GODOT_PARKED_1\n" + nonce + "\n" + version + "\n"); }
+    private byte[] Frame() { return Encoding.ASCII.GetBytes((productionProtocol ? "TQ_INERT_RELEASE_PREFLIGHT_1\n" : "TQ_GODOT_PARKED_1\n") + nonce + "\n" + version + "\n"); }
+
+    public uint AwaitInertExit(uint milliseconds) {
+        if (!productionProtocol) throw new IOException("Natural exit probe only applies to production inert child");
+        return child.FixtureExitCodeWhenExited(milliseconds);
+    }
 
     public Identity.ImageEvidence ObserveOnce(int timeoutMs) {
         if (used || timeoutMs < 100 || timeoutMs > 20000) throw new IOException("Invalid or repeated fixture observation");

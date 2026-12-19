@@ -6,6 +6,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not $env:RU
 }
 $source = @(
     (Join-Path $PSScriptRoot '../update/native/windows_generation_trial_containment.cs'),
+    (Join-Path $PSScriptRoot '../update/native/windows_generation_inert_preflight.cs'),
     (Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'),
     (Join-Path $PSScriptRoot 'fixtures/generation_production_trial_entry_fixture.cs')
 )
@@ -16,7 +17,7 @@ if ($ntfs.DriveType -ne 'Fixed' -or $ntfs.DriveFormat -ne 'NTFS') { throw 'Fixed
 try {
     [void][IO.Directory]::CreateDirectory($root)
     [TrenvoqProductionTrialEntryFixture]::Check($root,(Join-Path ([Environment]::SystemDirectory) 'cmd.exe'))
-    Write-Output 'TRENVOQ_WINDOWS_PRODUCTION_TRIAL_CONTAINMENT_OK native_job_list=true keep_lease=true sibling_denied=true wrong_lease_denied=true killed_on_last_job_close=true child_never_resumed=true'
+    Write-Output 'TRENVOQ_WINDOWS_PRODUCTION_TRIAL_CONTAINMENT_OK native_job_list=true keep_lease=true sibling_denied=true wrong_lease_denied=true killed_on_last_job_close=true child_never_resumed=true routed_no_ready_denied=true'
 } finally {
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root,$true) }
 }
