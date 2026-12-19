@@ -214,7 +214,7 @@ namespace Trenvoq.Update.Native {
                 $sourceRoot=(& git rev-parse --show-toplevel).Trim()
                 if ($LASTEXITCODE -ne 0) { throw 'Cannot locate exact product source checkout' }
                 $archive=Join-Path $dir 'main-fixture-project.zip'
-                & git -C $sourceRoot archive --format=zip "--output=$archive" HEAD
+                & git -c core.autocrlf=false -c core.eol=lf -C $sourceRoot archive --format=zip "--output=$archive" HEAD
                 if ($LASTEXITCODE -ne 0) { throw 'Cannot archive exact product source' }
                 $projectScratch=Join-Path $dir 'main-fixture-project'
                 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$projectScratch)
@@ -223,8 +223,19 @@ namespace Trenvoq.Update.Native {
                     'startup/windows_generation_startup_admission.gd'='6483a61f652a21ba253c0e81d24ecef40be23130c5d1d349b62d01196df22654'
                 }
                 foreach ($relative in $pins.Keys) {
-                    if ((Get-FileHash -LiteralPath (Join-Path $projectScratch $relative) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pins[$relative]) {
-                        throw 'Exact disposable startup overlay base hash mismatch'
+                    $path=Join-Path $projectScratch $relative
+                    $raw=[IO.File]::ReadAllBytes($path)
+                    $rawHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw)).ToLowerInvariant()
+                    if ($rawHash -cne $pins[$relative]) {
+                        # Only normalize CRLF on the fixture copy. The exact
+                        # pinned LF bytes must still match, or abort the test.
+                        $strictUtf8=[Text.UTF8Encoding]::new($false,$true)
+                        $clean=$strictUtf8.GetBytes($strictUtf8.GetString($raw).Replace("`r`n","`n"))
+                        $cleanHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($clean)).ToLowerInvariant()
+                        if ($cleanHash -cne $pins[$relative]) {
+                            throw "Exact disposable startup overlay base hash mismatch for ${relative}: raw=$rawHash lf=$cleanHash"
+                        }
+                        [IO.File]::WriteAllBytes($path,$clean)
                     }
                 }
                 $fixtures=Join-Path $PSScriptRoot 'fixtures/windows_generation'
