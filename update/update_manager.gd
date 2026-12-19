@@ -31,6 +31,7 @@ const PART_MAX_BYTES := 512 * 1024 * 1024
 const WINDOWS_COMPONENT_DOWNLOAD_ENABLED := false
 const ComponentOffer = preload("res://update/windows_component_offer.gd")
 const ComponentPreflight = preload("res://update/windows_component_preflight.gd")
+const ComponentReadiness = preload("res://update/windows_component_readiness.gd")
 const COMPONENT_CACHE_PREFIX := "win-component-v1-"
 const COMPONENT_DIR := UPDATES_DIR + "/components"
 
@@ -910,8 +911,13 @@ func _copy_text_resource(source: String, target: String) -> bool:
 func confirm_windows_update_after_startup(main: Node) -> void:
 	if OS.get_name() != "Windows":
 		return
+	var args := OS.get_cmdline_user_args()
+	var component_claim := ComponentReadiness.prepare(args, current_version, OS.get_executable_path())
+	if not component_claim.is_empty():
+		await _publish_update_health_when_ready(main, component_claim["receipt"], component_claim["nonce"])
+		return
 	var canonical := ProjectSettings.globalize_path(UPDATES_DIR + "/health-%s.ok" % current_version)
-	var receipt := _decode_windows_update_receipt_args(OS.get_cmdline_user_args(), canonical)
+	var receipt := _decode_windows_update_receipt_args(args, canonical)
 	if receipt.is_empty():
 		return
 	await _publish_update_health_when_ready(main, canonical, str(receipt.get("nonce", "")))

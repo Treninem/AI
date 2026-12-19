@@ -1,0 +1,315 @@
+# Windows component replacement library. Dot-sourcing defines functions only.
+# Internal caller must authenticate descriptor AND private staging first. It
+# must retain the returned lease across file changes and the readiness wait.
+# Same-principal external tampering is outside the per-user install boundary.
+# Never enable this path without native failure/restart tests for the exact build.
+
+function Initialize-TrenvoqComponentReplaceIO {
+    if ($env:OS -ne 'Windows_NT') { throw 'Native Windows is required.' }
+    if ('TrenvoqComponentReplaceIO' -as [type]) { return }
+    $source = @'
+using System;
+using System.IO;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
+
+public static class TrenvoqComponentReplaceIO {
+    const uint Attr=0x80, Read=0x80000000, ReadWrite=0xc0000000;
+    const uint ShareRead=1, ShareWrite=2, ShareDelete=4, Open=3, OpenAlways=4;
+    const uint NoFollow=0x00200000, Backup=0x02000000, Reparse=0x400, Dir=0x10;
+    [StructLayout(LayoutKind.Sequential)] struct Info {
+        public uint Attr,C0,C1,A0,A1,W0,W1,Volume,High,Low,Links,I0,I1;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Security {
+        public int Length; public IntPtr Descriptor; public int Inherit;
+    }
+    [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern SafeFileHandle Create(string p,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle h,out Info info);
+    [DllImport("kernel32.dll")] static extern uint GetFileType(SafeFileHandle h);
+    [DllImport("kernel32.dll",EntryPoint="GetFinalPathNameByHandleW",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern uint FinalName(SafeFileHandle h,StringBuilder name,uint size,uint flags);
+    [DllImport("kernel32.dll",EntryPoint="CreateDirectoryW",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool CreateDirectoryPrivate(string path,ref Security security);
+    [DllImport("advapi32.dll",EntryPoint="ConvertStringSecurityDescriptorToSecurityDescriptorW",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool ParseSecurity(string s,uint revision,out IntPtr sd,out uint size);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+
+    static void Check(bool yes,string reason) { if(!yes) throw new InvalidDataException(reason); }
+    static SafeFileHandle Pin(string path,bool directory,uint share,uint access,uint creation) {
+        var h=Create(@"\\?\"+path,access,share,IntPtr.Zero,creation,NoFollow|Backup,IntPtr.Zero);
+        int error=Marshal.GetLastWin32Error();
+        try {
+            if(h.IsInvalid) throw new System.ComponentModel.Win32Exception(error,"updater cannot open exact path");
+            Info info;
+            Check(GetFileInformationByHandle(h,out info)&&GetFileType(h)==1,"fixture not disk object");
+            Check((info.Attr&Reparse)==0 && ((info.Attr&Dir)!=0)==directory && (directory||info.Links==1),"fixture link or unexpected object");
+            var buffer=new StringBuilder(32768);
+            var length=FinalName(h,buffer,(uint)buffer.Capacity,0);
+            Check(length>0&&length<(uint)buffer.Capacity&&String.Equals(buffer.ToString(),@"\\?\"+path,StringComparison.OrdinalIgnoreCase),"fixture path alias");
+            return h;
+        } catch {h.Dispose();throw;}
+    }
+
+    public static List<SafeFileHandle> PinDirectories(string path) {
+        Check(path.Length > 3 && path[1]==':' && path[2]=='\\' && path.IndexOf(':',2)<0 && String.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase),"fixture path must be canonical absolute drive path");
+        var pins=new List<SafeFileHandle>();
+        string drive=Path.GetPathRoot(path);
+        string current=drive;
+        try {
+            pins.Add(Pin(current,true,ShareRead|ShareWrite,Attr,Open));
+            foreach(string part in path.Substring(drive.Length).Split('\\')) {
+                current=Path.Combine(current,part);
+                pins.Add(Pin(current,true,ShareRead|ShareWrite,Attr,Open));
+            }
+            return pins;
+        } catch { foreach(var h in pins) h.Dispose();throw; }
+    }
+
+    public static void EnsurePrivateDirectory(string path) {
+        string sid;
+        using(var user=WindowsIdentity.GetCurrent()) sid=user.User.Value;
+        IntPtr descriptor; uint size;
+        Check(ParseSecurity("O:"+sid+"D:P(A;OICI;FA;;;"+sid+")(A;OICI;FA;;;SY)",1,out descriptor,out size),"fixture DACL conversion failed");
+        try {
+            var sa=new Security {Length=Marshal.SizeOf(typeof(Security)),Descriptor=descriptor};
+            if (!CreateDirectoryPrivate(@"\\?\"+path,ref sa) && Marshal.GetLastWin32Error()!=183)
+                throw new IOException("cannot create private updater directory");
+        } finally { LocalFree(descriptor); }
+    }
+
+    public static SafeFileHandle Lease(string path) {
+        return Pin(path,false,0,ReadWrite,OpenAlways);
+    }
+    public static SafeFileHandle Identify(string path) {
+        return Pin(path,false,ShareRead|ShareWrite|ShareDelete,Attr,Open);
+    }
+    public static string Identity(SafeFileHandle h) {
+        Info info;
+        Check(GetFileInformationByHandle(h,out info),"fixture identity unavailable");
+        return info.Volume.ToString("x8")+info.I0.ToString("x8")+info.I1.ToString("x8");
+    }
+    public static FileStream Observe(string path) {
+        return new FileStream(Pin(path,false,ShareRead|ShareWrite|ShareDelete,Read,Open),FileAccess.Read);
+    }
+    public static string Digest(FileStream file) {
+        Check(file.Length>0 && file.Length<=4294967296L,"executable size bound");
+        file.Position=0;
+        using(var sha=SHA256.Create()) {
+            return BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant();
+        }
+    }
+    public static string Seen(string path) {
+        try { using(var file=Observe(path)) return file.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+Digest(file); }
+        catch(System.ComponentModel.Win32Exception err) {
+            // Access errors and missing parents are not proof of absent leaf.
+            if(err.NativeErrorCode==2) return "";
+            throw;
+        }
+    }
+}
+'@
+    Add-Type -TypeDefinition $source -Language CSharp
+}
+
+function Assert-TrenvoqComponentReplaceAcl([string]$Path,[bool]$Private) {
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $administrators='S-1-5-32-544'
+    $system='S-1-5-18'
+    $acl=Get-Acl -LiteralPath $Path
+    $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($Private) {
+        if ($owner -cne $sid -or -not $acl.AreAccessRulesProtected) { throw 'Updater/stage directory is not privately owned.' }
+    } elseif ($owner -cnotin @($sid,$system,$administrators)) { throw 'Untrusted installer directory or file owner.' }
+    $seen=@{}
+    # Mutating rights: write data/attrs, child deletion, delete, WRITE_DAC/OWNER.
+    $mutating = 0xD0156
+    foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        $id=$rule.IdentityReference.Value
+        if ($Private) {
+            if ($id -cnotin @($sid,$system) -or $rule.IsInherited -or $rule.AccessControlType -ne 'Allow' -or
+                $rule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+                [int]$rule.InheritanceFlags -ne 3 -or [int]$rule.PropagationFlags -ne 0) { throw 'Unexpected updater/stage access rules.' }
+            $seen[$id]=$true
+        } elseif ($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $mutating) -ne 0 -and
+                  $id -cnotin @($sid,$system,$administrators)) { throw 'Another identity can modify the install namespace.' }
+    }
+    if ($Private -and (-not $seen[$sid] -or -not $seen[$system])) { throw 'Incomplete private access rules.' }
+}
+
+function Assert-TrenvoqComponentReplaceSpec([hashtable]$Spec) {
+    if ($Spec.Count -ne 8) { throw 'Unsupported component transaction descriptor.' }
+    foreach($key in @('manifest_sha256','old_sha256','new_sha256','nonce')) {
+        if ($Spec[$key] -isnot [string] -or $Spec[$key] -cnotmatch '^[a-f0-9]{64}\z') { throw "Invalid $key." }
+    }
+    foreach($key in @('base_version','target_version')) {
+        if ($Spec[$key] -isnot [string] -or $Spec[$key] -cnotmatch '^(0|[1-9][0-9]{0,7})(\.(0|[1-9][0-9]{0,7})){3}\z') { throw "Invalid $key." }
+    }
+    foreach($key in @('old_bytes','new_bytes')) {
+        if (($Spec[$key] -isnot [long] -and $Spec[$key] -isnot [int]) -or $Spec[$key] -le 0 -or $Spec[$key] -gt 4294967296L) { throw "Invalid $key." }
+    }
+    if ([version]$Spec.target_version -le [version]$Spec.base_version -or $Spec.old_sha256 -ceq $Spec.new_sha256) { throw 'Expected one forward executable replacement.' }
+}
+
+function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRoot,[hashtable]$VerifiedSpec) {
+    Assert-TrenvoqComponentReplaceSpec $VerifiedSpec
+    Initialize-TrenvoqComponentReplaceIO
+    $parent=[IO.Path]::GetDirectoryName($InstallRoot)
+    if (-not [string]::Equals($parent,[IO.Path]::GetDirectoryName($StageRoot),[StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFileName($StageRoot) -cnotmatch '^\.trenvoq-staging-[a-f0-9]{32}\z') { throw 'Expected the isolated same-parent component stage.' }
+    $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($InstallRoot))
+    if ($drive.DriveType -ne 'Fixed' -or $drive.DriveFormat -cne 'NTFS') { throw 'Expected a fixed NTFS volume.' }
+    $parentPins=[TrenvoqComponentReplaceIO]::PinDirectories($parent)
+    $installPins=$null; $stagePins=$null; $txPins=$null; $handle=$null
+    try {
+        $installPins=[TrenvoqComponentReplaceIO]::PinDirectories($InstallRoot)
+        $stagePins=[TrenvoqComponentReplaceIO]::PinDirectories($StageRoot)
+        Assert-TrenvoqComponentReplaceAcl $parent $false
+        Assert-TrenvoqComponentReplaceAcl $InstallRoot $false
+        Assert-TrenvoqComponentReplaceAcl $StageRoot $true
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try { $identity=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($InstallRoot.ToLowerInvariant())))).Replace('-','').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+        $tx=Join-Path $parent ('.trenvoq-exe-updater-'+$identity)
+        [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($tx)
+        $txPins=[TrenvoqComponentReplaceIO]::PinDirectories($tx)
+        Assert-TrenvoqComponentReplaceAcl $tx $true
+        $handle=[TrenvoqComponentReplaceIO]::Lease((Join-Path $tx 'lease'))
+        return @{
+            Handle=$handle; Pins=$parentPins.ToArray()+$installPins.ToArray()+$stagePins.ToArray()+$txPins.ToArray();
+            Spec=$VerifiedSpec.Clone(); Root=$tx; Live=(Join-Path $InstallRoot 'AuroraFox.exe'); Stage=(Join-Path $StageRoot 'AuroraFox.exe');
+            Backup=(Join-Path $tx 'previous.exe'); Quarantine=(Join-Path $tx 'failed.exe');
+            Prepared=(Join-Path $tx 'prepared.json'); Committed=(Join-Path $tx 'committed.json'); Restored=(Join-Path $tx 'restored.json');
+            Receipt=(Join-Path $tx ('ready-'+$VerifiedSpec.nonce+'.ok'));
+        }
+    } catch {
+        if ($handle) { $handle.Dispose() }
+        foreach($group in @($txPins,$stagePins,$installPins,$parentPins)) { if ($group) { foreach($h in $group) { $h.Dispose() } } }
+        throw
+    }
+}
+
+function Close-TrenvoqComponentReplaceLease([hashtable]$Lease) {
+    if ($Lease.Handle) { $Lease.Handle.Dispose() }
+    foreach($h in $Lease.Pins) { if ($h) { $h.Dispose() } }
+}
+
+function Write-TrenvoqComponentRecord([string]$Path,[string]$Value) {
+    $bytes=[Text.Encoding]::UTF8.GetBytes($Value)
+    if ($bytes.Length -gt 8192) { throw 'Updater record too large.' }
+    $stream=[IO.File]::Open($Path,'CreateNew','Write','None')
+    try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) }
+    finally { $stream.Dispose() }
+}
+
+function Read-TrenvoqComponentRecord([string]$Path) {
+    $stream=$null
+    try {
+        $stream=[TrenvoqComponentReplaceIO]::Observe($Path)
+        if ($stream.Length -le 0 -or $stream.Length -gt 8192) { throw 'Invalid updater record size.' }
+        $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$false,1024,$true)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } catch {
+        $cause=$_.Exception
+        while ($cause.InnerException) { $cause=$cause.InnerException }
+        if ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -eq 2) { return $null }
+        throw
+    } finally { if ($stream) { $stream.Dispose() } }
+}
+
+function Get-TrenvoqComponentObservedState([string]$Live,[string]$Stage,[string]$Backup,[string]$Quarantine,[string]$Old,[string]$New) {
+    if ($Live -ceq $Old -and $Stage -ceq $New -and $Backup -ceq '' -and $Quarantine -ceq '') { return 'idle_old' }
+    if ($Live -ceq $New -and $Stage -ceq '' -and $Backup -ceq $Old -and $Quarantine -ceq '') { return 'restore_replace' }
+    if ($Live -ceq '' -and $Stage -cin @('',$New) -and $Backup -ceq $Old -and $Quarantine -ceq '') { return 'restore_absent' }
+    if ($Live -ceq $Old -and $Stage -ceq '' -and $Backup -ceq '' -and $Quarantine -ceq $New) { return 'restored_old' }
+    return 'hold'
+}
+
+function Invoke-TrenvoqComponentReplace {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][hashtable]$Lease,
+        [Parameter(Mandatory=$true)][ValidateSet('Begin','Accept','Recover')][string]$Action,
+        [Diagnostics.Process]$Candidate
+    )
+    if (-not $Lease.Handle -or $Lease.Handle.IsClosed -or $Lease.Handle.IsInvalid) { throw 'Exclusive updater lease required.' }
+    $spec=$Lease.Spec
+    Assert-TrenvoqComponentReplaceSpec $spec
+    $old="$($spec.old_bytes):$($spec.old_sha256)"
+    $new="$($spec.new_bytes):$($spec.new_sha256)"
+    $state=Get-TrenvoqComponentObservedState ([TrenvoqComponentReplaceIO]::Seen($Lease.Live)) ([TrenvoqComponentReplaceIO]::Seen($Lease.Stage)) ([TrenvoqComponentReplaceIO]::Seen($Lease.Backup)) ([TrenvoqComponentReplaceIO]::Seen($Lease.Quarantine)) $old $new
+    $claim=[ordered]@{
+        manifest=$spec.manifest_sha256; base=$spec.base_version; target=$spec.target_version; nonce=$spec.nonce; old=$old; new=$new
+        live=$Lease.Live; stage=$Lease.Stage
+    }
+    $claimJson=ConvertTo-Json -Compress -InputObject $claim
+    $prepared=Read-TrenvoqComponentRecord $Lease.Prepared
+    $committed=Read-TrenvoqComponentRecord $Lease.Committed
+    $restored=Read-TrenvoqComponentRecord $Lease.Restored
+    if (($null -ne $prepared -and $prepared -cne $claimJson) -or
+        ($null -ne $committed -and ($committed -cne $claimJson -or $prepared -cne $claimJson)) -or
+        ($null -ne $restored -and ($restored -cne $claimJson -or $prepared -cne $claimJson -or $null -ne $committed))) { throw 'Unrecognized transaction evidence; preserve every file.' }
+    if ($null -ne $restored) {
+        if ($Action -ne 'Recover' -or ([TrenvoqComponentReplaceIO]::Seen($Lease.Live)) -cne $old -or
+            ([TrenvoqComponentReplaceIO]::Seen($Lease.Backup)) -cne '') { throw 'Restored evidence conflicts with files; preserve every file.' }
+        return @{state='old_ready_to_relaunch'; executable=$Lease.Live}
+    }
+
+    if ($Action -eq 'Begin') {
+        if ($state -ne 'idle_old' -or $null -ne $prepared -or $null -ne $committed -or $null -ne (Read-TrenvoqComponentRecord $Lease.Receipt)) { throw 'Not a clean component transaction.' }
+        Assert-TrenvoqComponentReplaceAcl $Lease.Live $false
+        Assert-TrenvoqComponentReplaceAcl $Lease.Stage $false
+        $oldId=[TrenvoqComponentReplaceIO]::Identify($Lease.Live)
+        $newId=$null
+        try {
+            $newId=[TrenvoqComponentReplaceIO]::Identify($Lease.Stage)
+            Write-TrenvoqComponentRecord $Lease.Prepared $claimJson
+            if (([TrenvoqComponentReplaceIO]::Seen($Lease.Live)) -cne $old -or ([TrenvoqComponentReplaceIO]::Seen($Lease.Stage)) -cne $new -or
+                ([TrenvoqComponentReplaceIO]::Seen($Lease.Backup)) -cne '') { throw 'Files changed before swap; recover conservatively.' }
+            $liveCheck=[TrenvoqComponentReplaceIO]::Identify($Lease.Live)
+            $stageCheck=$null
+            try {
+                $stageCheck=[TrenvoqComponentReplaceIO]::Identify($Lease.Stage)
+                if (([TrenvoqComponentReplaceIO]::Identity($oldId)) -cne ([TrenvoqComponentReplaceIO]::Identity($liveCheck)) -or
+                    ([TrenvoqComponentReplaceIO]::Identity($newId)) -cne ([TrenvoqComponentReplaceIO]::Identity($stageCheck))) { throw 'Executable identities changed before swap.' }
+                [IO.File]::Replace($Lease.Stage,$Lease.Live,$Lease.Backup,$false)
+            } finally { if ($stageCheck) { $stageCheck.Dispose() }; $liveCheck.Dispose() }
+        } finally { if ($newId) { $newId.Dispose() }; $oldId.Dispose() }
+        if (([TrenvoqComponentReplaceIO]::Seen($Lease.Live)) -cne $new -or ([TrenvoqComponentReplaceIO]::Seen($Lease.Backup)) -cne $old) { throw 'Post-swap verification failed; recover conservatively.' }
+        return @{state='await_bound_startup'; executable=$Lease.Live; receipt=$Lease.Receipt; version=$spec.target_version; nonce=$spec.nonce}
+    }
+
+    if ($null -ne $committed) {
+        if ($state -ne 'restore_replace') { throw 'Committed evidence conflicts with files; preserve every file.' }
+        return @{state='already_committed'; retained_backup=$Lease.Backup}
+    }
+    if ($prepared -cne $claimJson) { throw 'No exact prepared transaction; no recovery mutation.' }
+
+    if ($Action -eq 'Accept') {
+        if ($state -ne 'restore_replace' -or $null -eq $Candidate -or $Candidate.HasExited -or
+            -not [string]::Equals($Candidate.MainModule.FileName,$Lease.Live,[StringComparison]::OrdinalIgnoreCase)) { throw 'No live matching replacement process.' }
+        $expected="ok|$($spec.target_version)|$($spec.nonce)|$($Candidate.Id)"
+        if ((Read-TrenvoqComponentRecord $Lease.Receipt) -cne $expected -or $Candidate.HasExited -or
+            ([TrenvoqComponentReplaceIO]::Seen($Lease.Live)) -cne $new) { throw 'Bound startup proof not verified.' }
+        Write-TrenvoqComponentRecord $Lease.Committed $claimJson
+        return @{state='committed'; retained_backup=$Lease.Backup}
+    }
+
+    # Caller must stop any known candidate and wait before requesting recovery.
+    # No force flag, clobber fallback, or unconditional cleanup is permitted.
+    switch -CaseSensitive ($state) {
+        'restore_replace' { [IO.File]::Replace($Lease.Backup,$Lease.Live,$Lease.Quarantine,$false) }
+        'restore_absent' { [IO.File]::Move($Lease.Backup,$Lease.Live) }
+        'restored_old' {}
+        'idle_old' {}
+        default { throw 'Uncertain executable state; preserve every artifact.' }
+    }
+    if (([TrenvoqComponentReplaceIO]::Seen($Lease.Live)) -cne $old) { throw 'Rollback verification failed; do not relaunch.' }
+    Write-TrenvoqComponentRecord $Lease.Restored $claimJson
+    return @{state='old_ready_to_relaunch'; executable=$Lease.Live}
+}

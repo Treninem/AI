@@ -113,6 +113,10 @@ jobs:
         shell: pwsh
         run: .\tests\windows_component_single_replace_transaction_smoke.ps1
 
+      - name: Verify native component replacement library and rollback
+        shell: pwsh
+        run: .\tests\windows_component_replace_library_smoke.ps1
+
       - name: Verify component artifact and two-update contract
         run: |
           python -m unittest discover -s tests -p test_windows_component_artifact.py
@@ -225,6 +229,7 @@ jobs:
             'windows_component_download_candidate_smoke.gd',
             'windows_component_offer_smoke.gd',
             'windows_component_manager_guard_smoke.gd',
+            'windows_component_readiness_smoke.gd',
             'windows_component_preflight_smoke.gd',
             'windows_component_activation_contract_smoke.gd'
           )) {

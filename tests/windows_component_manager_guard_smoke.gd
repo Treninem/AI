@@ -39,8 +39,27 @@ func _run() -> void:
 	if manager._valid_component_cache_key("win-component-v1-../outside") or manager._valid_component_cache_key("win-component-v1-" + "C".repeat(64)):
 		_fail("untrusted cache key accepted", manager)
 		return
+	var bytes := "verified component payload".to_utf8_buffer()
+	var digest := "verified component payload".sha256_text()
+	var p1 := "AuroraFox-components.zip.chunk-000"
+	var allowed_url := "https://github.com/Treninem/AI/releases/download/v1.5.0.5/" + p1
+	var parts := [{"name": p1, "url": allowed_url, "sha256": digest, "size": bytes.size()}]
+	var part_dir := ProjectSettings.globalize_path(manager.COMPONENT_DIR.path_join(key).path_join("parts"))
+	DirAccess.make_dir_recursive_absolute(part_dir)
+	var cached := FileAccess.open(part_dir.path_join(p1), FileAccess.WRITE)
+	if cached == null:
+		_fail("could not initialize signed chunk fixture", manager)
+		return
+	cached.store_buffer(bytes)
+	cached.close()
+	asset = {"url": allowed_url, "sha256": digest, "size": bytes.size(), "parts": parts}
+	manager._set_selected_update({"version": "1.5.0.5", "selected_asset": asset, "windows_component_key": key})
+	var completed := await manager.download_update(false)
+	if not completed.get("ok", false) or not completed.get("verified", false) or completed.get("resumed_parts", 0) != 1 or FileAccess.get_file_as_bytes(completed.get("path", "")) != bytes or manager.legacy_download_calls or manager._windows_auto_apply_pending:
+		_fail("component scoped cache was not verified and assembled", manager)
+		return
 	manager.free()
-	print("WINDOWS_COMPONENT_MANAGER_GUARD_OK")
+	print("WINDOWS_COMPONENT_MANAGER_GUARD_OK cached_parts=1 legacy_downloads=0")
 	quit(0)
 
 func _fail(label: String, manager: Node) -> void:
