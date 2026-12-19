@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == 'f62f55ff7b465554ae39305e57f8c52106f212cc' && github.event.head_commit.message == 'Verify joined helper key substitution correction once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == '4060c335a38aabf3920a755cdcf46a269598a45b' && github.event.head_commit.message == 'Verify held image digest rewind on joined Windows owner once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -51,9 +51,9 @@ jobs:
           $out=Join-Path $env:RUNNER_TEMP ('tq-owner-portable-'+[Guid]::NewGuid().ToString('N'))
           [void][IO.Directory]::CreateDirectory($out)
           try {
-            foreach($test in @('signed_owner_inventory_smoke','owner_preparation_name_smoke','owner_private_diagnostic_smoke')) {
+            foreach($test in @('signed_owner_inventory_smoke','owner_preparation_name_smoke','owner_private_diagnostic_smoke','windows_owned_digest_rewind_smoke')) {
               $image=Join-Path $out ($test+'.exe')
-              & $gcc -std=c++17 -Wall -Wextra -Werror -pedantic -static-libgcc -static-libstdc++ -I native/godot_modules/trenvoq_windows_managed_native ("tests/fixtures/"+$test+".cpp") -o $image
+              & $gcc -std=c++17 -Wall -Wextra -Werror -pedantic -static-libgcc -static-libstdc++ -I native/godot_modules/trenvoq_windows_managed_native ("tests/fixtures/"+$test+".cpp") -lbcrypt -o $image
               if ($LASTEXITCODE -ne 0) { throw ("Cannot compile Windows preflight " + $test) }
               & $image
               if ($LASTEXITCODE -ne 0) { throw ("Windows contract denied " + $test) }
@@ -64,7 +64,7 @@ jobs:
               [IO.Directory]::Delete($out,$false)
             }
           }
-          Write-Host 'TRENVOQ_WINDOWS_JOIN_PRECHECK_OK powershell_ast=true wire_contracts=3 before_scons=true'
+          Write-Host 'TRENVOQ_WINDOWS_JOIN_PRECHECK_OK powershell_ast=true wire_and_kernel_contracts=4 before_scons=true'
       - name: Verify recovered C# frame decoder and own a same-job helper copy
         id: helper
         shell: pwsh

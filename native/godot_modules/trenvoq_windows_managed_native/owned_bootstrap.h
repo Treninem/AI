@@ -75,6 +75,7 @@ public:
 
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
 uint64_t fixture_dispatcher_attempt_counts();
+uint32_t fixture_dispatcher_lease_status();
 #endif
 
 } // namespace trenvoq_owned_bootstrap

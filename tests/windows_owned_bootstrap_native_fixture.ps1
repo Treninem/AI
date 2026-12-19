@@ -182,9 +182,13 @@ try {
         $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
         ClassDB::bind_method(D_METHOD("check_owned_resume_fixture", "bridge", "bridge_sig", "bundle", "bundle_sig", "target", "target_sig"), &TrenvoqWindowsManagedNative::check_owned_resume_fixture);
         ClassDB::bind_method(D_METHOD("fixture_owned_resume_counts"), &TrenvoqWindowsManagedNative::fixture_owned_resume_counts);
+        ClassDB::bind_method(D_METHOD("fixture_owned_resume_lease_status"), &TrenvoqWindowsManagedNative::fixture_owned_resume_lease_status);
 '@)
         $anchor='bool managed_update_ready() const { return false; }'
         $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
+        int64_t fixture_owned_resume_lease_status() const {
+            return trenvoq_owned_bootstrap::fixture_dispatcher_lease_status();
+        }
         int64_t fixture_owned_resume_counts() const {
             return trenvoq_owned_bootstrap::fixture_dispatcher_attempt_counts();
         }

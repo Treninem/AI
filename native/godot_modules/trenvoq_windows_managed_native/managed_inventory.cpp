@@ -17,9 +17,11 @@
 #endif
 #include <windows.h>
 #include <winternl.h>
+#include "owned_file_digest_io.h"
 #include <aclapi.h>
 #include <shlobj.h>
 #include <new>
+#include <mutex>
 #include <atomic>
 #include <vector>
 #include <process.h>
@@ -39,6 +41,7 @@ namespace trenvoq_managed_inventory {
 namespace {
 struct Pin {
 	HANDLE h = INVALID_HANDLE_VALUE;
+	mutable std::mutex digest_cursor;
 	Pin() = default;
 	Pin(const Pin &) = delete;
 	Pin &operator=(const Pin &) = delete;
@@ -102,21 +105,19 @@ bool same_file(const BY_HANDLE_FILE_INFORMATION &a, const BY_HANDLE_FILE_INFORMA
 }
 
 String digest(const Pin &p, uint64_t count) {
+	// Native admission retains the same image across several independent
+	// digests. A synchronous NT file handle keeps its position at EOF.
+	// Serialize only the cursor on this exact retained object.
+	const std::lock_guard<std::mutex> cursor(p.digest_cursor);
 	Ref<HashingContext> hash;
 	hash.instantiate();
 	if (hash->start(HashingContext::HASH_SHA256) != OK) return {};
 	PackedByteArray buffer;
-	uint64_t left = count;
-	while (left) {
-		const DWORD need = left < 65536 ? DWORD(left) : 65536;
-		if (buffer.resize(need) != OK) return {};
-		DWORD read = 0;
-		if (!ReadFile(p.h, buffer.ptrw(), need, &read, nullptr) || read != need || hash->update(buffer) != OK) return {};
-		left -= read;
-	}
-	unsigned char end;
-	DWORD read = 0;
-	if (!ReadFile(p.h, &end, 1, &read, nullptr) || read) return {};
+	if (!trenvoq_read_owned_digest_exact(p.h,count,[&](const uint8_t *bytes,DWORD size) {
+		if (buffer.resize(size)!=OK) return false;
+		std::memcpy(buffer.ptrw(),bytes,size);
+		return hash->update(buffer)==OK;
+	})) return {};
 	const PackedByteArray result = hash->finish();
 	return result.size() == 32 ? String::hex_encode_buffer(result.ptr(), result.size()) : String();
 }
@@ -476,40 +477,57 @@ std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify(
 		const PackedByteArray &bridge,const PackedByteArray &bridge_signature,
 		const PackedByteArray &bundle,const PackedByteArray &bundle_signature,
 		const PackedByteArray &target,const PackedByteArray &target_signature) {
+	const auto deny=[](unsigned stage) -> std::unique_ptr<SignedOwnerInventoryPins> {
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+		std::fprintf(stderr,"TRENVOQ_WINDOWS_OWNER_WITNESS_DENIED phase=%u\n",stage);
+#else
+		(void)stage;
+#endif
+		return {};
+	};
 	constexpr int64_t max_manifest=8*1024*1024;
 	constexpr int64_t sig_bytes=512;
 	if (bridge.size()<2 || bridge.size()>max_manifest || target.size()<2 || target.size()>max_manifest ||
 			bundle.size()<2 || bundle.size()>16384 || bridge_signature.size()!=sig_bytes ||
-			bundle_signature.size()!=sig_bytes || target_signature.size()!=sig_bytes) return {};
+			bundle_signature.size()!=sig_bytes || target_signature.size()!=sig_bytes) return deny(1);
 	const PackedByteArray prior=bridge, prior_sig=bridge_signature, binding=bundle,
 			binding_sig=bundle_signature, successor=target, successor_sig=target_signature;
-	if (!trenvoq_release_trust::verify_detached_signature(prior,prior_sig)) return {};
+	if (!trenvoq_release_trust::verify_detached_signature(prior,prior_sig)) return deny(2);
 	auto pins=ParentPins::open_read_only(binding,binding_sig,successor,successor_sig);
-	if (!pins || !pins->held || pins->held->pid!=GetCurrentProcessId()) return {};
+	if (!pins || !pins->held || pins->held->pid!=GetCurrentProcessId()) return deny(3);
 	DetachedDispatcherDescriptor bound;
 	if (!DescriptorReader(std::string_view(reinterpret_cast<const char *>(binding.ptr()),binding.size())).read(bound))
-		return {};
+		return deny(4);
 	const auto &source=pins->held->image;
 	const auto &source_id=pins->held->image_id;
 	const auto image_sha=digest(source,length(source_id)).ascii();
 	const auto successor_sha=bytes_sha256(successor.ptr(),successor.size()).ascii();
-	if (image_sha.length()!=64 || successor_sha.length()!=64 ||
-			!owner_inventory::matches(
+	if (image_sha.length()!=64 || successor_sha.length()!=64) return deny(5);
+	if (!owner_inventory::matches(
 				std::string_view(reinterpret_cast<const char *>(prior.ptr()),prior.size()),
 				std::string_view(reinterpret_cast<const char *>(successor.ptr()),successor.size()),
 				bound,std::string_view(successor_sha.get_data(),successor_sha.length()),
-				std::string_view(image_sha.get_data(),image_sha.length()),length(source_id))) return {};
+				std::string_view(image_sha.get_data(),image_sha.length()),length(source_id))) return deny(6);
 	BY_HANDLE_FILE_INFORMATION after{};
 	if (!GetFileInformationByHandle(source.h,&after) || !same_file(source_id,after) ||
 			length(source_id)!=length(after) || CompareFileTime(&source_id.ftLastWriteTime,&after.ftLastWriteTime)!=0 ||
-			!only_default_stream(source)) return {};
+			!only_default_stream(source)) return deny(7);
 	std::vector<uint8_t> wire;
 	if (!encode_signed_diagnostic(wire,successor.ptr(),successor.size(),successor_sig.ptr(),successor_sig.size(),bound.target_version))
-		return {};
+		return deny(8);
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+	std::fprintf(stderr,"TRENVOQ_WINDOWS_OWNER_WITNESS_VERIFIED\n");
+#endif
 	return std::unique_ptr<SignedOwnerInventoryPins>(new(std::nothrow) SignedOwnerInventoryPins(std::move(pins),
 			String::utf8(bound.helper_sha256.data(),bound.helper_sha256.size()),bound.helper_size,std::move(wire)));
 }
 
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+namespace {
+std::atomic_uint32_t diagnostic_fixture_lease_status{0xffffffffu};
+}
+uint32_t fixture_dispatcher_lease_status() { return diagnostic_fixture_lease_status.load(); }
+#endif
 struct ExistingDispatcherOwnerLease::Impl {
 	Pin workspace, lease;
 	std::wstring path;
@@ -569,6 +587,13 @@ std::unique_ptr<ExistingDispatcherOwnerLease> SignedOwnerInventoryPins::try_hold
 		// FILE_OPEN only; neither lease nor workspace is ever created here.
 		const NTSTATUS status=open(&got,dir?0x001200A7u:0xc0120000u,&attrs,&io,
 				nullptr,0,dir?3u:0u,1u,0x00200020u,nullptr,0);
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+		if (!dir && leaf==L"owner.lease") {
+			diagnostic_fixture_lease_status.store(static_cast<ULONG>(status));
+			std::fprintf(stderr,"TRENVOQ_WINDOWS_OWNER_LEASE_OPEN_STATUS ntstatus=0x%08lx\n",
+					static_cast<unsigned long>(static_cast<ULONG>(status)));
+		}
+#endif
 		if (got && got!=INVALID_HANDLE_VALUE) out.h=got;
 		return status==0 && io.Information==1u && out.h!=INVALID_HANDLE_VALUE;
 	};
@@ -1132,6 +1157,7 @@ std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify(
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
 bool ParentPins::materialize_then_discard_for_fixture() { return false; }
 uint64_t fixture_dispatcher_attempt_counts() { return 0; }
+uint32_t fixture_dispatcher_lease_status() { return 0xffffffffu; }
 #endif
 }
 #endif
