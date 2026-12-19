@@ -1,0 +1,144 @@
+[CmdletBinding()]
+param([switch] $NativeAot)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$repo = Split-Path -Parent $PSScriptRoot
+$productionParser = Join-Path $repo 'update/native/windows_generation_signed_inventory.cs'
+$productionDispatcher = Join-Path $repo 'update/native/dispatcher'
+$root = Join-Path ([IO.Path]::GetTempPath()) ('tq-aot-dispatcher-' + [Guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($root)
+
+function Require([bool] $ok, [string] $reason) { if (!$ok) { throw $reason } }
+
+function Convert-Request([uint32] $op, [byte[]] $raw, [byte[]] $sig, [uint32[]] $version = @(0,0,0,0),
+                         [switch] $Trailing, [uint32] $DeclaredSize = 0) {
+    $stream = [IO.MemoryStream]::new()
+    $writer = [IO.BinaryWriter]::new($stream)
+    try {
+        $writer.Write([Text.Encoding]::ASCII.GetBytes('TQD1'))
+        $writer.Write($op)
+        if ($DeclaredSize) { $writer.Write($DeclaredSize) } else { $writer.Write([uint32]$raw.Length) }
+        $writer.Write([uint32]$sig.Length)
+        foreach ($part in $version) { $writer.Write($part) }
+        $writer.Write($raw)
+        $writer.Write($sig)
+        if ($Trailing) { $writer.Write([byte]0xaa) }
+        $writer.Flush()
+        return ,$stream.ToArray()
+    } finally { $writer.Dispose() }
+}
+
+function Invoke-Frame([string] $exe, [string[]] $arguments, [byte[]] $request, [uint32] $expected) {
+    $params = [Diagnostics.ProcessStartInfo]::new($exe)
+    $params.WorkingDirectory = $root
+    $params.UseShellExecute = $false
+    $params.RedirectStandardInput = $true
+    $params.RedirectStandardOutput = $true
+    $params.RedirectStandardError = $true
+    foreach ($arg in $arguments) { [void]$params.ArgumentList.Add($arg) }
+    foreach ($key in @('HOME','USERPROFILE','APPDATA','LOCALAPPDATA','XDG_DATA_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME')) {
+        $target = Join-Path $root "profile-$key"
+        [void][IO.Directory]::CreateDirectory($target)
+        $params.Environment[$key] = $target
+    }
+    $process = [Diagnostics.Process]::Start($params)
+    try {
+        $out = [IO.MemoryStream]::new()
+        $outTask = $process.StandardOutput.BaseStream.CopyToAsync($out)
+        $errors = $process.StandardError.ReadToEndAsync()
+        # Test requests are small. Real caller must independently deadline the
+        # whole operation, including pipe send and process wait.
+        $process.StandardInput.BaseStream.Write($request, 0, $request.Length)
+        $process.StandardInput.Close()
+        if (!$process.WaitForExit(20000)) { $process.Kill(); $process.WaitForExit(); throw 'dispatcher deadline exceeded' }
+        [void]$outTask.GetAwaiter().GetResult()
+        $err = $errors.GetAwaiter().GetResult()
+        $reply = $out.ToArray()
+        Require ($process.ExitCode -eq 0 -and $reply.Length -eq 8 -and $err -eq '') "dispatcher '$exe' did not return one frame and empty stderr (code=$($process.ExitCode); bytes=$($reply.Length)): $err"
+        Require ([Text.Encoding]::ASCII.GetString($reply,0,4) -ceq 'TQR1') 'Invalid response domain'
+        Require ([BitConverter]::ToUInt32($reply,4) -eq $expected) "wrong verdict: got $([BitConverter]::ToUInt32($reply,4)); expected $expected"
+    } finally {
+        if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
+    }
+}
+
+try {
+    $rsa = [Security.Cryptography.RSA]::Create(4096)
+    $bridge = [Text.Encoding]::UTF8.GetBytes('{"channel":"stable","version":"1.5.0.5","windows_components":{"descriptor":{"schema":"trenvoq.windows.components.v1","base_version":"1.5.0.4","target_version":"1.5.0.5","files":[{"path":"AuroraFox.exe","size":1,"sha256":"' + ('1' * 64) + '"}]}}}')
+    $a = 'a' * 64
+    $managed = [Text.Encoding]::UTF8.GetBytes('{"schema_version":2,"version":"1.5.0.6","channel":"stable","windows_managed":{"schema":"trenvoq.windows.managed.v2","layout":"trenvoq.windows.managed-core.v1","target_version":"1.5.0.6","target_commit":"' + ('b' * 40) +
+        '","min_compatible_version":"1.5.0.5","managed_files":[{"path":"AuroraFox.exe","size":1,"sha256":"' + $a +
+        '"},{"path":"api/install_api.ps1","size":1,"sha256":"' + $a +
+        '"},{"path":"computer/install_computer.ps1","size":1,"sha256":"' + $a + '"}],"blobs":{"' + $a + '":{}}}}')
+    $bridgeSig = $rsa.SignData($bridge, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $managedSig = $rsa.SignData($managed, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $productionSource = [IO.File]::ReadAllText($productionParser)
+    $pub = [Convert]::ToBase64String($rsa.ExportSubjectPublicKeyInfo())
+    $sourceAnchor = [regex]'(ReleaseDerBase64\s*=\s*")[A-Za-z0-9+/=]+(")'
+    Require ($sourceAnchor.Matches($productionSource).Count -eq 1) 'No exact production trust field in source'
+    $separateFixtureSource = $sourceAnchor.Replace($productionSource, ('${1}' + $pub + '${2}'), 1)
+    $rsa.Dispose()
+
+    $tempSource = Join-Path $root 'native'
+    $tempDispatcher = Join-Path $tempSource 'dispatcher'
+    [void][IO.Directory]::CreateDirectory($tempDispatcher)
+    Copy-Item (Join-Path $productionDispatcher '*.cs') $tempDispatcher
+    Copy-Item (Join-Path $productionDispatcher '*.csproj') $tempDispatcher
+    Copy-Item (Join-Path $productionDispatcher 'global.json') $tempDispatcher
+    $tempParser = Join-Path $tempSource 'windows_generation_signed_inventory.cs'
+    [IO.File]::WriteAllText($tempParser, $productionSource)
+    $separateFixture = Join-Path $root 'isolated_ephemeral_control.cs'
+    [IO.File]::WriteAllText($separateFixture, $separateFixtureSource)
+    $entry = Join-Path $root 'fixture-entry.ps1'
+    @'
+param($Dispatcher, $Parser)
+$ErrorActionPreference = 'Stop'
+Add-Type -Path @($Dispatcher,$Parser)
+exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
+'@ | Set-Content -LiteralPath $entry -Encoding utf8
+    $dispatcherSource = Join-Path $tempDispatcher 'managed_dispatcher.cs'
+    $hostPath = (Get-Process -Id $PID).Path
+    $fixtureArguments = @('-NoProfile','-NonInteractive','-File',$entry,$dispatcherSource,$separateFixture)
+    $productionArguments = @('-NoProfile','-NonInteractive','-File',$entry,$dispatcherSource,$tempParser)
+    $productionPath = $hostPath
+    if ($NativeAot) {
+        Require ([Environment]::Is64BitProcess) 'x64 NativeAOT smoke only'
+        $rid = if ($IsWindows) { 'win-x64' } elseif ($IsLinux) { 'linux-x64' } else { throw 'unsupported NativeAOT fixture platform' }
+        $published = Join-Path $root 'aot'
+        Push-Location $tempDispatcher
+        try {
+            Require ((& dotnet --version) -ceq '10.0.100') 'Supply exact .NET SDK 10.0.100'
+            & dotnet publish trenvoq_managed_dispatcher.csproj --configuration Release --runtime $rid --output $published
+            Require ($LASTEXITCODE -eq 0) 'NativeAOT compile failed'
+        } finally { Pop-Location }
+        $leaf = if ($IsWindows) { 'TrenvoqManagedDispatcher.exe' } else { 'TrenvoqManagedDispatcher' }
+        $built = Join-Path $published $leaf
+        Require ([IO.File]::Exists($built)) 'Missing standalone NativeAOT exact executable'
+        $alone = Join-Path $root 'single-image'
+        [void][IO.Directory]::CreateDirectory($alone)
+        $productionPath = Join-Path $alone $leaf
+        [IO.File]::Copy($built, $productionPath)
+        Require ((Get-ChildItem -LiteralPath $alone -Force | Measure-Object).Count -eq 1) 'No native runtime sidecars allowed'
+        $productionArguments = @()
+    }
+
+    $validVersion = @(1,5,0,6)
+    Invoke-Frame $productionPath $productionArguments (Convert-Request 1 $bridge $bridgeSig) 2
+    Invoke-Frame $productionPath $productionArguments (Convert-Request 2 $managed $managedSig $validVersion) 2
+    Invoke-Frame $productionPath $productionArguments (Convert-Request 3 $bridge $bridgeSig) 1
+    Invoke-Frame $productionPath $productionArguments (Convert-Request 1 $bridge $bridgeSig -DeclaredSize 8388609) 1
+    Invoke-Frame $productionPath $productionArguments (Convert-Request 1 $bridge $bridgeSig -Trailing) 1
+    Invoke-Frame $productionPath $productionArguments ([byte[]]@(1,2,3)) 1
+    Invoke-Frame $hostPath $fixtureArguments (Convert-Request 1 $bridge $bridgeSig) 3
+    Invoke-Frame $hostPath $fixtureArguments (Convert-Request 2 $managed $managedSig $validVersion) 3
+    Invoke-Frame $hostPath $fixtureArguments (Convert-Request 2 $managed $managedSig @(1,5,0,7)) 2
+    $managed[2] = [byte]($managed[2] -bxor 1)
+    Invoke-Frame $hostPath $fixtureArguments (Convert-Request 2 $managed $managedSig $validVersion) 2
+    if ($NativeAot) {
+        Write-Output 'TRENVOQ_NATIVEAOT_DISPATCHER_EXE_ONLY_OK direct_image=true foreign_denied=true bounded=true activation=false'
+    } else {
+        Write-Output 'TRENVOQ_MANAGED_DISPATCHER_PROCESS_OK nativeaot=false production_key_foreign_denied=true bounded=true activation=false'
+    }
+    Write-Output 'TRENVOQ_MANAGED_DISPATCHER_ISOLATED_TRUST_OK legacy=true v2=true bad_target_denied=true tamper_denied=true'
+} finally { Remove-Item -Recurse -Force -LiteralPath $root }

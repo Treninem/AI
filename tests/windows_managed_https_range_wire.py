@@ -34,5 +34,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(416)
 
 with HTTPServer(("127.0.0.1", 0), Handler) as server:
-    Path(sys.argv[1]).write_text(str(server.server_port), encoding="ascii")
+    ready = Path(sys.argv[1])
+    temp = ready.with_name(ready.name + ".pending")
+    temp.write_text(str(server.server_port), encoding="ascii")
+    temp.rename(ready)  # Publish only after closing the file, including on Windows.
     server.serve_forever()

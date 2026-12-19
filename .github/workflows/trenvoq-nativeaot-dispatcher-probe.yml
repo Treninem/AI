@@ -1,0 +1,38 @@
+name: TRENVOQ Windows NativeAOT dispatcher spike
+
+on:
+  push:
+    branches: [fix/trenvoq-v1505-windows-pilot]
+    paths:
+      - '.github/workflows/trenvoq-nativeaot-dispatcher-probe.yml'
+      - 'update/native/dispatcher/**'
+      - 'update/native/windows_generation_signed_inventory.cs'
+      - 'tests/windows_managed_dispatcher_nativeaot_smoke.ps1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trenvoq-nativeaot-dispatcher-probe
+  cancel-in-progress: true
+
+jobs:
+  nativeaot-read-only-dispatch:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.100'
+      - name: Compile and verify isolated native dispatcher
+        shell: pwsh
+        run: |
+          $log = & pwsh -NoLogo -NoProfile -File ./tests/windows_managed_dispatcher_nativeaot_smoke.ps1 -NativeAot 2>&1
+          $code = $LASTEXITCODE
+          $log | Write-Output
+          if ($code -ne 0 -or -not ($log | Select-String -SimpleMatch 'TRENVOQ_NATIVEAOT_DISPATCHER_EXE_ONLY_OK direct_image=true foreign_denied=true bounded=true activation=false')) {
+            throw 'Windows NativeAOT dispatcher proof failed'
+          }
