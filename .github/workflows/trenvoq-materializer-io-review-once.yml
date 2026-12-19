@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   exact-native-io:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-materializer-native-diagnosis' && github.event.before == 'debc13d8091d966d2ad8d408fd21e155f03b3e00' && github.event.head_commit.message == 'Check fixed same-directory materializer rename once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-materializer-native-diagnosis' && github.event.before == '1437776942e3d669b6a886b32de0182b9b0654c9' && github.event.head_commit.message == 'Diagnose exact owned workspace before native lease once'
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -23,7 +23,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Compile and run only exact NTFS syscall fixture
+      - name: Probe exact disposable Windows prepared workspace and ownership lease
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -40,15 +40,18 @@ jobs:
           Write-Host "TRENVOQ_MATERIALIZER_TOOLCHAIN_PIN_OK windows_build=26100 image=20261213.340.1 mingw=$version machine=$machine"
           $scratch=Join-Path $env:RUNNER_TEMP ('tq-io-build-'+[Guid]::NewGuid().ToString('N'))
           [void][IO.Directory]::CreateDirectory($scratch)
-          $probe=Join-Path $scratch 'materializer-io.exe'
+          $probe=Join-Path $scratch 'owner-workspace-lease.exe'
           try {
-            & $gcc -std=c++17 -O0 -municode -DUNICODE -D_UNICODE -static-libgcc -static-libstdc++ -I native/godot_modules/trenvoq_windows_managed_native tests/fixtures/windows_materializer_io_smoke.cpp -ladvapi32 -o $probe
+            & $gcc -std=c++17 -O0 -municode -DUNICODE -D_UNICODE -static-libgcc -static-libstdc++ -I native/godot_modules/trenvoq_windows_managed_native tests/fixtures/windows_owner_workspace_lease_diagnosis.cpp -ladvapi32 -lbcrypt -o $probe
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $probe -PathType Leaf)) { throw 'Focused materializer fixture compile failed' }
             foreach($key in @('GITHUB_ENV','GITHUB_OUTPUT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN_REQUEST_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL')){
               [Environment]::SetEnvironmentVariable($key,$null,'Process')
             }
-            & $probe
-            if ($LASTEXITCODE -ne 0) { throw "Focused NTFS I/O reported failure (exit $LASTEXITCODE)" }
+            $file=(Resolve-Path -LiteralPath 'tests/fixtures/windows_owner_workspace_lease_diagnosis.ps1').Path
+            $tokens=$null; $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+            if ($null -eq $ast -or @($errors).Count -ne 0) { throw 'Official fixture PowerShell parser denied' }
+            & $file -Probe $probe
           } finally {
             if (Test-Path -LiteralPath $probe) { [IO.File]::Delete($probe) }
             [IO.Directory]::Delete($scratch,$false)
