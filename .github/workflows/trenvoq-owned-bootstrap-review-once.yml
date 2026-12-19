@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == '4060c335a38aabf3920a755cdcf46a269598a45b' && github.event.head_commit.message == 'Verify held image digest rewind on joined Windows owner once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-managed-native-recovery' && github.event.before == 'f9c8489e8ee13ffcaeb224ae14719fbf05f708f9' && github.event.head_commit.message == 'Verify deployed workspace namespace in joined Windows owner once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:

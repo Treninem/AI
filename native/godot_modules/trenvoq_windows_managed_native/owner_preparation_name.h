@@ -14,7 +14,7 @@ inline std::string preparation_namespace_message(std::string_view canonical_inst
 	std::string out("trenvoq-private-sibling-v2\n");out.append(canonical_install_utf8);out+='\n';
 	constexpr char hex[]="0123456789abcdef";
 	for (unsigned j=0;j<3;++j) {
-		if(j)out+=':';
+		if(j==1)out+=':'; // C# SiblingNamespace uses volume:highlow (no second separator).
 		for (int shift=28;shift>=0;shift-=4)out+=hex[(volume_file_id[j]>>shift)&0xfu];
 	}
 	out+='\n';out.append(bridge_sha);out+='\n';
