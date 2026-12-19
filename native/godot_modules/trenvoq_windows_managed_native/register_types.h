@@ -1,0 +1,9 @@
+#ifndef TRENVOQ_WINDOWS_MANAGED_NATIVE_REGISTER_TYPES_H
+#define TRENVOQ_WINDOWS_MANAGED_NATIVE_REGISTER_TYPES_H
+
+#include "modules/register_module_types.h"
+
+void initialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel p_level);
+void uninitialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel p_level);
+
+#endif

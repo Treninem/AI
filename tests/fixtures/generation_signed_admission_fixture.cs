@@ -290,6 +290,82 @@ public static class TrenvoqSignedAdmissionFixture {
             throw new IOException("Read-only selector changed protected data");
     }
 
+    public static void CheckCacheSession(string root,string first,string next,string privateAnchor,RSA key) {
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(Path.Combine(root,"api"));
+        Directory.CreateDirectory(Path.Combine(root,"computer"));
+        var exe=Path.Combine(root,Paths[0]); File.Copy(first,exe);
+        var source=File.ReadAllBytes(exe);
+        var target=new [] {File.ReadAllBytes(next),new byte[]{7,8},new byte[]{9,10}};
+        File.WriteAllBytes(Path.Combine(root,Paths[1]),target[1]);
+        File.WriteAllBytes(Path.Combine(root,Paths[2]),target[2]);
+        var old=Bridge(source);
+        var latest=LatestTransfer(target);
+        var oldSig=Sign(key,old); var sig=Sign(key,latest);
+        var digest=Sha(target[0]);
+        var cached=Path.Combine(privateAnchor,"managed-cache",digest,"p-000.ok");
+        using(var pins=Identity.Open(root,true,false))
+        using(var live=Identity.Open(exe,false,true))
+        using(var cachePins=Identity.Open(privateAnchor,true,false))
+        using(var lease=new FileStream(Path.Combine(root,"owner.lease"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)) {
+            Func<WindowsGenerationStagedAdmission.ManagedCacheSession> begin=()=>
+                WindowsGenerationStagedAdmission.ManagedCacheSession.Begin(pins.Handle,live.Handle,lease.SafeFileHandle,
+                    cachePins.Handle,old,oldSig,latest,sig,Sha(latest),Checked);
+            using(var rejected=begin()) {
+                Reject(delegate { rejected.Offset(Sha(target[1]),0); },"Cache call does not name next independently selected part");
+                if(rejected.Close(true)) throw new IOException("Nonselected digest opened writer session");
+            }
+            using(var paused=begin()) {
+                if(paused.Offset(digest,0)!=0) throw new IOException("Fresh cache offset was not zero");
+                paused.Append(digest,0,0,new [] {target[0][0],target[0][1]});
+                if(paused.Close(false)) throw new IOException("Incomplete transfer sealed");
+            }
+            using(var resumed=begin()) {
+                long offset=resumed.Offset(digest,0);
+                if(offset!=2) throw new IOException("Cache writer did not resume two bytes");
+                while(offset<target[0].Length) {
+                    var take=(int)Math.Min(65536,target[0].Length-offset);
+                    var block=new byte[take]; Array.Copy(target[0],offset,block,0,take);
+                    resumed.Append(digest,0,offset,block); offset+=take;
+                }
+                resumed.Finish(digest,0);
+                if(!resumed.Close(true)) throw new IOException("Verified cache did not seal");
+            }
+            using(var reuse=begin()) {
+                if(reuse.Offset(digest,0)!=target[0].Length) throw new IOException("Sealed verified part was not reusable");
+                reuse.Finish(digest,0);
+                if(!reuse.Close(true)) throw new IOException("Reused cache did not reverify whole digest");
+            }
+            if(Sha(File.ReadAllBytes(cached))!=digest || Sha(File.ReadAllBytes(exe))!=Sha(source))
+                throw new IOException("Cache session changed source, or sealed incorrect bytes");
+            // Independently exercise storage whole hashing across two
+            // already verified leaves; their concatenation is not the signed
+            // whole. Tiny leaf lengths are fixture-only, not a catalog input.
+            var wrongWhole=Sha(new byte[]{1,2,3,5});
+            var a=new byte[]{1,2}; var b=new byte[]{3,4};
+            var p0=new WindowsGenerationSignedInventory.TransferPart(0,0,a.Length,Sha(a));
+            var p1=new WindowsGenerationSignedInventory.TransferPart(1,2,b.Length,Sha(b));
+            var wrongBlob=new WindowsGenerationSignedInventory.Blob(wrongWhole,4,Checked,new [] {p0,p1});
+            using(var storage=new WindowsManagedCacheStorage(cachePins.Handle)) {
+                storage.EnsureContentDirectory(wrongWhole);
+                using(var part=storage.OpenIncrementalPart(wrongWhole,0,p0.Length,p0.Sha256)) {
+                    part.Append(0,a);
+                    part.Finish();
+                }
+                using(var part=storage.OpenIncrementalPart(wrongWhole,1,p1.Length,p1.Sha256)) {
+                    part.Append(0,b);
+                    part.Finish();
+                }
+                try {
+                    storage.VerifyWhole(wrongBlob);
+                    throw new IOException("Bad whole cache unexpectedly sealed");
+                } catch(InvalidDataException e) {
+                    if(e.Message!="whole cache digest or length differs from signed asset") throw;
+                }
+            }
+        }
+    }
+
     public static void CheckInertRun(string root,string first,string next,RSA fixtureKey,bool expectActualBoot) {
         var stage = Path.Combine(root,".tq-generations",Slot);
         Directory.CreateDirectory(Path.Combine(stage,"api"));

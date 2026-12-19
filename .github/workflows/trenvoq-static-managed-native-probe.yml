@@ -1,0 +1,68 @@
+name: TRENVOQ Windows static managed provider spike
+
+on:
+  push:
+    branches: [fix/trenvoq-v1505-windows-pilot]
+    paths:
+      - '.github/workflows/trenvoq-static-managed-native-probe.yml'
+      - 'native/godot_modules/trenvoq_windows_managed_native/**'
+      - 'tests/windows_generation_static_managed_native_smoke.py'
+      - 'tests/fixtures/managed_static_registration_probe.gd'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trenvoq-static-managed-native-probe
+  cancel-in-progress: true
+
+jobs:
+  same-process-single-exe:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch pinned official engine source and editor
+        shell: pwsh
+        run: |
+          $pin = 'a13da4feb8d8aefc283c3763d33a2f170a18d541'
+          $work = Join-Path $env:RUNNER_TEMP ('tq-static-'+[Guid]::NewGuid().ToString('N'))
+          $src = Join-Path $work 'godot-source'
+          $zip = Join-Path $work 'godot.zip'
+          $editorDir = Join-Path $work 'editor'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          git init $src
+          if ($LASTEXITCODE -ne 0) { throw 'Source workspace setup failed' }
+          git -C $src fetch --no-tags --depth=1 https://github.com/godotengine/godot.git $pin
+          if ($LASTEXITCODE -ne 0) { throw 'Official source fetch failed' }
+          git -C $src checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git -C $src rev-parse HEAD).Trim() -cne $pin) { throw 'Official source pin mismatch' }
+          Invoke-WebRequest 'https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_win64.exe.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1') {
+            throw 'Unexpected official editor archive digest'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $editorDir
+          $editor = (Get-ChildItem -LiteralPath $editorDir -Filter '*_console.exe' | Select-Object -First 1).FullName
+          if (-not $editor -or (& $editor --version) -notmatch '^4\.7\.1\.stable\.official\.a13da4feb$') { throw 'Wrong official editor executable' }
+          "TRENVOQ_STATIC_SOURCE=$src" >> $env:GITHUB_ENV
+          "TRENVOQ_STATIC_EDITOR=$editor" >> $env:GITHUB_ENV
+          "TRENVOQ_STATIC_WORK=$work" >> $env:GITHUB_ENV
+      - name: Compile static capability-denial smoke and export one EXE
+        shell: pwsh
+        run: |
+          $venv = Join-Path $env:TRENVOQ_STATIC_WORK 'scons'
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw 'SCons environment setup failed' }
+          $py = Join-Path $venv 'Scripts/python.exe'
+          & $py -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --index-url https://pypi.org/simple 'SCons==4.9.1'
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned SCons installation failed' }
+          $log = Join-Path $env:TRENVOQ_STATIC_WORK 'static.log'
+          & $py tests/windows_generation_static_managed_native_smoke.py --godot-source $env:TRENVOQ_STATIC_SOURCE --godot-editor $env:TRENVOQ_STATIC_EDITOR --jobs 4 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch 'TRENVOQ_STATIC_NATIVE_EXE_ONLY_OK linked=true embedded_pck=true same_pid=true no_dll=true ready=false' -Quiet)) {
+            throw 'Static embedded-native registration is not verified'
+          }
