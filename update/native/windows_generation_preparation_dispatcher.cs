@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using Inventory = Trenvoq.Update.Native.WindowsGenerationSignedInventory;
 using Preparation = Trenvoq.Update.Native.WindowsGenerationStagedAdmission.SiblingPreparation.PreparedLayout;
@@ -18,8 +19,10 @@ namespace Trenvoq.Update.Native {
         // pipes in one exchange; it is not an install capability or receipt.
         internal static DispatcherInventoryDiagnostic RunAuthenticatedDispatcher(Preparation preparation,
                 byte[] bridgeRaw, byte[] bridgeSignature, byte[] targetRaw, byte[] targetSignature,
-                byte[] bundleRaw, byte[] bundleSignature, int deadlineMs) {
+                byte[] bundleRaw, byte[] bundleSignature, int deadlineMs,bool persistentProbe=false,
+                CancellationToken cancel=default) {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+            cancel.ThrowIfCancellationRequested();
             if (preparation == null || deadlineMs < 250 || deadlineMs > 30000 ||
                     targetRaw == null || targetRaw.Length < 2 || targetRaw.Length > 8 * 1024 * 1024 ||
                     targetSignature == null || targetSignature.Length != 512)
@@ -43,7 +46,7 @@ namespace Trenvoq.Update.Native {
                         throw new IOException("External dispatcher pins no longer agree");
                     var wire = EncodePreparedInventoryDiagnostic(raw,signature,selected);
                     return RoundTripOwnedDispatcher(image,imagePin,canonical,bundlePath,scratchPath,
-                        DispatcherDosPath(isolated),wire,deadline,deadlineMs);
+                        DispatcherDosPath(isolated),wire,deadline,deadlineMs,persistentProbe,cancel);
                 });
             if (reply != 2 && reply != 3)
                 throw new IOException("Owned dispatcher returned an unexpected response to a fixed target frame");

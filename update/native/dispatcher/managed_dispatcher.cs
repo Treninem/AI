@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using Trenvoq.Update.Native;
 
@@ -20,12 +21,73 @@ namespace Trenvoq.Update.Dispatcher {
             SignedInventoryParsedOnly = 3,
         }
 
-        public static int Main() => RunOne(Console.OpenStandardInput(), Console.OpenStandardOutput());
+        public static int Main() => RunOwnedEntry(Console.OpenStandardInput(), Console.OpenStandardOutput());
+
+        public static int RunOwnedEntry(Stream request,Stream response) {
+            Span<byte> magic=stackalloc byte[4];
+            try { request.ReadExactly(magic); }
+            catch(IOException) { return EmitOne(response,Verdict.Malformed); }
+            if(magic.SequenceEqual("TQP2"u8)) return ServePrivateSession(request,response);
+            return EmitOne(response,ReadRequest(request,magic));
+        }
+
+        // Diagnostic transport only. No path, cache operation or grant.
+        private static int ServePrivateSession(Stream input,Stream output) {
+            try {
+                Span<byte> bootstrap=stackalloc byte[36];
+                input.ReadExactly(bootstrap);
+                int length=BinaryPrimitives.ReadInt32LittleEndian(bootstrap);
+                var nonce=bootstrap.Slice(4);
+                if(length<HeaderBytes+2+SignatureBytes || length>HeaderBytes+MaxManifest+SignatureBytes)
+                    return 1;
+                byte[] original=new byte[length];
+                input.ReadExactly(original);
+                if(Word(original,4)!=2) return 1;
+                byte[] binding=SHA256.HashData(original);
+                Verdict verdict;
+                using(var exact=new MemoryStream(original,false)) verdict=ReadRequest(exact);
+                SessionReply(output,0,0,(uint)verdict,nonce,binding);
+                if(verdict!=Verdict.SignedInventoryParsedOnly) return 0;
+                Span<byte> command=stackalloc byte[76];
+                for(uint sequence=1;sequence<=4;++sequence) {
+                    input.ReadExactly(command);
+                    uint operation=Word(command,8);
+                    if(!command.Slice(0,4).SequenceEqual("TQC2"u8) || Word(command,4)!=sequence ||
+                            !CryptographicOperations.FixedTimeEquals(command.Slice(12,32),nonce) ||
+                            !CryptographicOperations.FixedTimeEquals(command.Slice(44,32),binding))
+                        return 1;
+                    if(operation==2 && sequence>=2) {
+                        if(input.ReadByte()!=-1) return 1;
+                        SessionReply(output,sequence,2,3,nonce,binding);
+                        return 0;
+                    }
+                    if(operation!=1 || sequence==4) return 1;
+                    SessionReply(output,sequence,1,3,nonce,binding);
+                }
+                return 1;
+            } catch(IOException) { return 1; }
+        }
+
+        private static void SessionReply(Stream output,uint sequence,uint operation,uint status,
+                ReadOnlySpan<byte> nonce,ReadOnlySpan<byte> binding) {
+            Span<byte> message=stackalloc byte[80];
+            "TQA2"u8.CopyTo(message);
+            BinaryPrimitives.WriteUInt32LittleEndian(message.Slice(4,4),sequence);
+            BinaryPrimitives.WriteUInt32LittleEndian(message.Slice(8,4),operation);
+            BinaryPrimitives.WriteUInt32LittleEndian(message.Slice(12,4),status);
+            nonce.CopyTo(message.Slice(16,32));
+            binding.CopyTo(message.Slice(48,32));
+            output.Write(message);
+            output.Flush();
+        }
 
         // Exactly one request; the authorized parent must close its input pipe
         // and enforce a bounded child lifetime. No persistent state or retries.
         public static int RunOne(Stream request, Stream response) {
-            var verdict = ReadRequest(request);
+            return EmitOne(response,ReadRequest(request));
+        }
+
+        private static int EmitOne(Stream response,Verdict verdict) {
             try {
                 Span<byte> reply = stackalloc byte[8];
                 ReplyMagic.AsSpan().CopyTo(reply);
@@ -38,10 +100,11 @@ namespace Trenvoq.Update.Dispatcher {
             }
         }
 
-        private static Verdict ReadRequest(Stream request) {
+        private static Verdict ReadRequest(Stream request,ReadOnlySpan<byte> prefix=default) {
             Span<byte> header = stackalloc byte[HeaderBytes];
             try {
-                request.ReadExactly(header);
+                prefix.CopyTo(header);
+                request.ReadExactly(header.Slice(prefix.Length));
                 if (!header.Slice(0,4).SequenceEqual(RequestMagic))
                     return Verdict.Malformed;
 

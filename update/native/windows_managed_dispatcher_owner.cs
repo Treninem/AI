@@ -7,6 +7,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 using Inventory = Trenvoq.Update.Native.WindowsGenerationSignedInventory;
@@ -73,7 +74,7 @@ namespace Trenvoq.Update.Native {
 
         private static uint RoundTripOwnedDispatcher(SafeFileHandle image, FileInfo identity, string canonical,
                 string bundleDir, string scratch, string scratchDos, byte[] request,
-                Stopwatch deadline, int deadlineMs) {
+                Stopwatch deadline, int deadlineMs,bool persistentProbe=false,CancellationToken cancel=default) {
             var owner = CreateJobObjectW(IntPtr.Zero,null);
             SafeFileHandle process = null;
             IntPtr env = IntPtr.Zero;
@@ -109,6 +110,7 @@ namespace Trenvoq.Update.Native {
                         startup.Startup.Output = inheritable[1];
                         startup.Startup.Error = inheritable[2];
                         startup.Attributes = attr.List;
+                        cancel.ThrowIfCancellationRequested();
                         DispatcherRemaining(deadline,deadlineMs);
                         // lpApplicationName is exact; only generated argv[0]; no shell.
                         if (!CreateProcessW(executable,new StringBuilder("\""+executable+"\""),
@@ -142,10 +144,17 @@ namespace Trenvoq.Update.Native {
 
                             // Each task is bounded by the same deadline. On failure,
                             // close the Job first so no child end can hold a pipe open.
-                            var writing = Task.Run(() => { input.Write(request,0,request.Length); input.Dispose(); });
-                            var reading = Task.Run(() => ReadDispatcherReply(output));
+                            Task<uint> reading;
+                            Task writing;
+                            if(persistentProbe) {
+                                reading=Task.Run(() => ProbeAuthenticatedPrivateSession(input,output,request));
+                                writing=Task.CompletedTask;
+                            } else {
+                                writing=Task.Run(() => { input.Write(request,0,request.Length); input.Dispose(); });
+                                reading=Task.Run(() => ReadDispatcherReply(output));
+                            }
                             var err = Task.Run(() => errors.ReadByte());
-                            if (!Task.WaitAll(new Task[] {reading,writing,err},DispatcherRemaining(deadline,deadlineMs)) ||
+                            if (!Task.WaitAll(new Task[] {reading,writing,err},DispatcherRemaining(deadline,deadlineMs),cancel) ||
                                     !WaitForExit(process,(uint)DispatcherRemaining(deadline,deadlineMs)))
                                 throw new IOException("Dispatcher request exceeded its deadline");
                             if (err.Result != -1 || !GetExitCodeProcess(process,out uint exit) || exit != 0 ||
@@ -167,6 +176,62 @@ namespace Trenvoq.Update.Native {
                 if (process != null) process.Dispose();
                 if (env != IntPtr.Zero) Marshal.FreeHGlobal(env);
             }
+        }
+
+        // Bounded attestation transcript, never a cache or stage grant.
+        private static uint ProbeAuthenticatedPrivateSession(Stream input,Stream output,byte[] preparedFrame) {
+            if(preparedFrame==null || preparedFrame.Length<546 || preparedFrame.Length>32+8*1024*1024+512)
+                throw new IOException("Owned persistent probe needs a bounded exact signed frame");
+            Span<byte> bootstrap=stackalloc byte[40];
+            "TQP2"u8.CopyTo(bootstrap);
+            BinaryPrimitives.WriteInt32LittleEndian(bootstrap.Slice(4,4),preparedFrame.Length);
+            var nonce=bootstrap.Slice(8,32);
+            RandomNumberGenerator.Fill(nonce);
+            byte[] binding=SHA256.HashData(preparedFrame);
+            input.Write(bootstrap);
+            input.Write(preparedFrame);
+            input.Flush();
+            uint status=ReadPrivateSessionReply(output,0,0,nonce,binding);
+            if(status==2) {
+                input.Dispose();
+                if(output.ReadByte()!=-1) throw new IOException("Rejected persistent helper returned trailing data");
+                return status;
+            }
+            if(status!=3) throw new IOException("Persistent helper did not verify the exact signed inventory");
+            for(uint seq=1;seq<=3;++seq) {
+                uint op=seq==3?2u:1u;
+                WritePrivateSessionControl(input,seq,op,nonce,binding);
+                if(op==2) input.Dispose(); // EOF completes one-shot close.
+                if(ReadPrivateSessionReply(output,seq,op,nonce,binding)!=3)
+                    throw new IOException("Persistent helper probe verdict changed");
+            }
+            if(output.ReadByte()!=-1) throw new IOException("Persistent helper returned trailing data");
+            return 3;
+        }
+
+        private static void WritePrivateSessionControl(Stream input,uint seq,uint operation,ReadOnlySpan<byte> nonce,
+                ReadOnlySpan<byte> binding) {
+            Span<byte> frame=stackalloc byte[76];
+            "TQC2"u8.CopyTo(frame);
+            BinaryPrimitives.WriteUInt32LittleEndian(frame.Slice(4,4),seq);
+            BinaryPrimitives.WriteUInt32LittleEndian(frame.Slice(8,4),operation);
+            nonce.CopyTo(frame.Slice(12,32));
+            binding.CopyTo(frame.Slice(44,32));
+            input.Write(frame);
+            input.Flush();
+        }
+
+        private static uint ReadPrivateSessionReply(Stream output,uint seq,uint operation,ReadOnlySpan<byte> nonce,
+                ReadOnlySpan<byte> binding) {
+            Span<byte> frame=stackalloc byte[80];
+            output.ReadExactly(frame);
+            if(!frame.Slice(0,4).SequenceEqual("TQA2"u8) ||
+                    BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(4,4))!=seq ||
+                    BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(8,4))!=operation ||
+                    !CryptographicOperations.FixedTimeEquals(frame.Slice(16,32),nonce) ||
+                    !CryptographicOperations.FixedTimeEquals(frame.Slice(48,32),binding))
+                throw new IOException("Wrong nonce, sequence or signed frame in persistent helper reply");
+            return BinaryPrimitives.ReadUInt32LittleEndian(frame.Slice(12,4));
         }
 
         private static uint ReadDispatcherReply(Stream stream) {
