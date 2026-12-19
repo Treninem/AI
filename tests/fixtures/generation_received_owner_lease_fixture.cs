@@ -10,6 +10,7 @@ using System.Text;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 using Trenvoq.Update.Native;
+using Identity = TrenvoqGenerationImageFixtureNative;
 using Prepared=Trenvoq.Update.Native.WindowsGenerationStagedAdmission.SiblingPreparation.PreparedLayout;
 
 public static partial class TrenvoqSignedAdmissionFixture {

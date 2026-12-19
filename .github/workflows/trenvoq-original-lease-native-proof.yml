@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   lease:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '8a2d7dc1e9cc706cf2e1bdb5733cd0fcd0286957' && github.event.head_commit.message == 'Verify original retained Windows lease custody once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'eed8320b599bf8618c66f38342f459c6df93ae32' && github.event.head_commit.message == 'Correct source alias for original Windows lease custody once'
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
