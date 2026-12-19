@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   exact-native-io:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-materializer-native-diagnosis' && github.event.before == 'f3841955a4b4d53d201b1b1989b50cfbe79cc058' && github.event.head_commit.message == 'Check Windows materializer setup once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-materializer-native-diagnosis' && github.event.before == '27956ed5e32bcbc57ac941d22a95aa5bf9174be3' && github.event.head_commit.message == 'Check fixed materializer fixture suffix once'
     runs-on: windows-latest
     timeout-minutes: 8
     steps:

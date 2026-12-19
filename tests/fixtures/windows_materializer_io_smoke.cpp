@@ -1,6 +1,7 @@
 // Standalone disposable Windows NTFS probe for the exact materializer syscalls.
 // No Godot build, secrets, application startup, or product paths.
 #include "fixture_materializer_io.h"
+#include "fixture_materializer_suffix.h"
 #include <aclapi.h>
 #include <sddl.h>
 #include <array>
@@ -223,10 +224,12 @@ int wmain() {
 	if (std::wstring_view(fs)!=L"NTFS") return refuse_setup(110,"runner_temp_not_ntfs");
 	FILETIME birth{}, exit{}, kernel{}, user{};
 	if (!GetProcessTimes(GetCurrentProcess(),&birth,&exit,&kernel,&user)) return refuse_setup(111,"process_creation_clock",GetLastError());
-	wchar_t suffix[33]{};
-	if (std::swprintf(suffix,33,L"%08lx%08lx%08lx%08lx",
-			static_cast<unsigned long>(GetCurrentProcessId()),static_cast<unsigned long>(birth.dwHighDateTime),
-			static_cast<unsigned long>(birth.dwLowDateTime),static_cast<unsigned long>(GetTickCount()))!=32) return refuse_setup(112,"owned_suffix_format");
+	const auto encoded=encode_fixture_suffix({uint32_t(GetCurrentProcessId()),uint32_t(birth.dwHighDateTime),
+			uint32_t(birth.dwLowDateTime),uint32_t(GetTickCount())});
+	const wchar_t *suffix=encoded.data();
+	if (!fixture_directory_leaf(std::wstring(fixture_prefix)+suffix))
+		return refuse_setup(112,"owned_suffix_format");
+
 	const std::wstring peer_path=root+L"\\tq-native-material-io-"+suffix;
 	const auto sd=std::unique_ptr<void,decltype(&LocalFree)>(fixture_descriptor(),LocalFree);
 	if (!sd) return refuse_setup(113,"private_security_descriptor",GetLastError());
