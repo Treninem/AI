@@ -152,9 +152,9 @@ def main() -> None:
     )
 
     core_runtime = read("scripts/aurora_core_runtime.gd")
-    core_chat = core_runtime.split("func _chat_local(messages: Array, temperature: float) -> Dictionary:", 1)[1].split(
-        "func _chat_ollama", 1
-    )[0]
+    _, scoped_decl, scoped_body = core_runtime.partition("\nfunc _chat_local_model_scoped(")
+    require(bool(scoped_decl), "AuroraCoreRuntime lacks scoped local-model dispatch")
+    core_chat = scoped_body.split("\nfunc ", 1)[0]
     require('if OS.get_name() == "Android":' in core_chat, "AuroraCoreRuntime lacks Android branch")
     require("android_runtime.is_available()" in core_chat, "AuroraCoreRuntime does not validate Android runtime")
     require('caps.get("llama_cpp", false)' in core_chat, "AuroraCoreRuntime does not require Android llama.cpp capability")

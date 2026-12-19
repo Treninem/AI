@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import configparser
 import json
 import re
 from pathlib import Path
@@ -115,11 +116,20 @@ def test_windows_package_is_only_artifact_producer_not_repair_release_writer() -
 
 
 def test_public_update_key_is_embedded_in_windows_and_android() -> None:
-    presets = (ROOT / "export_presets.cfg").read_text(encoding="utf-8")
-    windows, android = presets.split("[preset.1]", 1)
-    assert 'include_filter="update/release_public.pub"' in windows
-    assert "update/release_public.pub" in android
-    assert "models/aurorafox-core.gguf" in android
+    presets = configparser.ConfigParser(interpolation=None)
+    presets.read_string((ROOT / "export_presets.cfg").read_text(encoding="utf-8"))
+    by_platform = {}
+    for section in presets.sections():
+        if re.fullmatch(r"preset\.\d+", section):
+            platform = json.loads(presets[section]["platform"])
+            assert platform not in by_platform, f"Ambiguous {platform} export preset"
+            by_platform[platform] = {
+                entry.strip()
+                for entry in json.loads(presets[section]["include_filter"]).split(",")
+            }
+    assert "update/release_public.pub" in by_platform["Windows Desktop"]
+    assert "update/release_public.pub" in by_platform["Android"]
+    assert "models/aurorafox-core.gguf" in by_platform["Android"]
 
 
 def test_production_android_release_identity_is_pinned_end_to_end() -> None:
