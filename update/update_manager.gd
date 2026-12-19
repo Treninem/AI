@@ -30,6 +30,7 @@ const PART_MAX_BYTES := 512 * 1024 * 1024
 # Candidate-only until native activation, installed restart and rollback pass.
 const WINDOWS_COMPONENT_DOWNLOAD_ENABLED := false
 const WINDOWS_COMPONENT_APPLY_ENABLED := false
+const WINDOWS_COMPONENT_CANDIDATE_FEATURE := "trenvoq_component_candidate"
 const ComponentOffer = preload("res://update/windows_component_offer.gd")
 const ComponentPreflight = preload("res://update/windows_component_preflight.gd")
 const ComponentReadiness = preload("res://update/windows_component_readiness.gd")
@@ -190,7 +191,7 @@ func check_for_updates(manual := true) -> Dictionary:
 	return response
 
 func _component_profile() -> bool:
-	return WINDOWS_COMPONENT_DOWNLOAD_ENABLED and OS.get_name() == "Windows" and not OS.has_feature("editor")
+	return (WINDOWS_COMPONENT_DOWNLOAD_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE)) and OS.get_name() == "Windows" and not OS.has_feature("editor")
 
 func _signed_payload_digest(payload: PackedByteArray) -> String:
 	var ctx := HashingContext.new()
@@ -684,7 +685,7 @@ func _safe_component(value: String) -> String:
 func apply_downloaded_update(manual := true) -> Dictionary:
 	# Overlay activation is a separate cycle; never use full directory replace.
 	if _component_profile() or latest_info.has("windows_component_key"):
-		if not WINDOWS_COMPONENT_APPLY_ENABLED or not _component_profile() or not _has_matching_download():
+		if not (WINDOWS_COMPONENT_APPLY_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE)) or not _component_profile() or not _has_matching_download():
 			return _fail("Маленький пакет проверен, но его установка пока отключена.", manual)
 		return _start_component_activation(manual)
 	if not _has_matching_download():

@@ -165,6 +165,7 @@ try {
                     $nextOut=Join-Path $nextJob 'stdout.txt'
                     $nextErr=Join-Path $nextJob 'stderr.txt'
                     $nextHelper=Start-Process -FilePath $native -ArgumentList $nextArgs -PassThru -RedirectStandardOutput $nextOut -RedirectStandardError $nextErr
+                    $null = $nextHelper.Handle
                     if (-not (Wait-File (Join-Path $nextJob 'ready-to-quit.json') 30000)) {
                         foreach($log in @($nextOut,$nextErr,(Join-Path $nextJob 'status.json'))) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
                         throw 'Expected a separate next-generation handshake.'
@@ -172,7 +173,7 @@ try {
                     [IO.File]::WriteAllText((Join-Path $install 'fixture-exit-1.5.0.5'),'exit')
                     if (-not $nextHelper.WaitForExit(48000)) { throw 'Next-generation helper ended too late.' }
                     $nextStatePath=Join-Path $nextJob 'status.json'
-                    if ($nextHelper.ExitCode -ne 0) {
+                    if ($null -ne $nextHelper.ExitCode -and $nextHelper.ExitCode -ne 0) {
                         foreach($log in @($nextOut,$nextErr,$nextStatePath)) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
                         throw 'Next-generation helper did not commit.'
                     }

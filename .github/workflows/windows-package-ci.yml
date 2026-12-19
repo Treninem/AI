@@ -258,6 +258,20 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Windows Godot validation failed: $script" }
           }
 
+      - name: Enable the component updater only in this private setup candidate
+        if: needs.process-contract.outputs.direct_setup == 'true'
+        shell: pwsh
+        run: |
+          $presetPath = (Resolve-Path export_presets.cfg).Path
+          $presets = [IO.File]::ReadAllText($presetPath)
+          $marker = 'custom_features=""'
+          $index = $presets.IndexOf($marker, [StringComparison]::Ordinal)
+          if ($index -lt 0 -or $presets.Substring(0,$index) -notmatch 'platform="Windows Desktop"') {
+            throw 'Cannot isolate the Windows candidate preset.'
+          }
+          $active = $presets.Substring(0,$index) + 'custom_features="trenvoq_component_candidate"' + $presets.Substring($index + $marker.Length)
+          [IO.File]::WriteAllText($presetPath,$active,[Text.UTF8Encoding]::new($false))
+
       - name: Build Windows package
         shell: pwsh
         run: .\build\build_windows.ps1 -Godot '${{ steps.godot.outputs.path }}' -SkipModelSetup
@@ -389,6 +403,10 @@ jobs:
           if ($runExit -ne 0) { throw "Installed AuroraFox.exe exited with $runExit" }
           .\tests\windows_installed_voice_smoke.ps1 -InstallDir $installDir -ReportDir 'artifacts\windows-offline-voice'
           .\tests\windows_installed_local_services_smoke.ps1 -InstallDir $installDir -ReportDir 'artifacts\windows-offline-services'
+          if ('${{ needs.process-contract.outputs.direct_setup }}' -eq 'true') {
+            $candidateVersion = (Get-Content project\version.json -Raw | ConvertFrom-Json).numeric
+            .\tests\windows_installed_component_readiness_smoke.ps1 -InstallDir $installDir -Version $candidateVersion
+          }
           $uninstaller = Get-ChildItem $installDir -Filter 'unins*.exe' | Select-Object -First 1
           if (-not $uninstaller) { throw 'Uninstaller missing' }
           $uninstallLog = Join-Path $logDir 'current-uninstall.log'
