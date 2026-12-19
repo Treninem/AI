@@ -83,7 +83,10 @@ func _build_ui() -> void:
 		_apply_violet_desktop()
 		_install_desktop_thinking()
 		if message_scroll != null:
-			message_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float): _queue_desktop_message_hover())
+			message_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float):
+				_hide_desktop_selection_action()
+				_queue_desktop_message_hover()
+			)
 			message_scroll.mouse_exited.connect(_queue_desktop_message_hover)
 		var title_row := DesktopLayout.install(self)
 		if title_row != null:
@@ -229,6 +232,7 @@ func _refresh_attachment_bar() -> void:
 
 
 func _on_viewport_resized() -> void:
+	_hide_desktop_selection_action()
 	if _uses_violet_desktop() and find_child("TrenvoqTitleRow", true, false) != null:
 		DesktopLayout.fit(self, get_viewport_rect().size)
 	super._on_viewport_resized()
@@ -786,8 +790,15 @@ var _desktop_reply_quote := ""
 var _desktop_reply_chat_id := ""
 var _desktop_reply_preview: HBoxContainer
 var _desktop_reply_label: Label
+var _desktop_selection_action: Button
+var _desktop_selection_source: WeakRef
+var _desktop_selection_chat_id := ""
+var _desktop_selection_text := ""
+var _desktop_selection_start := Vector2.INF
+var _desktop_selection_epoch := 0
 
 func _render_active_chat() -> void:
+	_hide_desktop_selection_action()
 	var overlay := get_node_or_null("VoiceOverlay")
 	if overlay != null and chats != null:
 		overlay.call("stop_live_voice_on_chat_change", chats.active_chat_id)
@@ -1172,10 +1183,104 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed:
 		_desktop_keyboard_navigation = true
 		_queue_desktop_message_hover()
+		if event.keycode in [KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END]:
+			_hide_desktop_selection_action()
 	elif event is InputEventMouse or event is InputEventScreenTouch:
 		_desktop_keyboard_navigation = false
-		var point: Vector2 = event.position
-		_update_desktop_message_hover(get_viewport().get_canvas_transform().affine_inverse() * point)
+		var point: Vector2 = get_viewport().get_canvas_transform().affine_inverse() * event.position
+		_update_desktop_message_hover(point)
+		if event is InputEventMouseButton:
+			_handle_desktop_selection_pointer(event, point)
+
+func _handle_desktop_selection_pointer(event: InputEventMouseButton, point: Vector2) -> void:
+	var over_action := (is_instance_valid(_desktop_selection_action) and _desktop_selection_action.visible
+		and _desktop_selection_action.get_global_rect().has_point(point))
+	if event.button_index == MOUSE_BUTTON_LEFT:
+		if over_action:
+			return # Keep native text focus/selection until the button commits.
+		if event.pressed:
+			_hide_desktop_selection_action()
+			_desktop_selection_start = point
+		elif _desktop_selection_start != Vector2.INF:
+			var start := _desktop_selection_start
+			_desktop_selection_start = Vector2.INF
+			# TextEdit/RichTextLabel process this mouse release after _input.
+			_show_desktop_selection_action.call_deferred(start, point, _desktop_selection_epoch)
+	elif event.pressed and not over_action:
+		_hide_desktop_selection_action()
+
+func _show_desktop_selection_action(start: Vector2, point: Vector2, epoch: int) -> void:
+	if epoch != _desktop_selection_epoch or chats == null or message_scroll == null or not message_scroll.is_visible_in_tree():
+		return
+	var label := get_viewport().gui_get_focus_owner() as RichTextLabel
+	if label == null or label.name != &"MessageContent":
+		return
+	var card := label.get_parent()
+	while card != null and card != message_list and not card.has_meta(&"author_is_user"):
+		card = card.get_parent()
+	if card == null or card == message_list or not message_list.is_ancestor_of(card) or card.get_meta(&"author_is_user", true):
+		return
+	var viewport_rect := message_scroll.get_global_rect()
+	if not viewport_rect.has_point(start) or not label.get_global_rect().has_point(start):
+		return
+	var fragment := label.get_selected_text()
+	if fragment.strip_edges().is_empty():
+		return
+	if not is_instance_valid(_desktop_selection_action):
+		var theme: Theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
+		var action := Button.new()
+		action.name = "TrenvoqSelectionAddDraft"
+		action.focus_mode = Control.FOCUS_NONE
+		action.z_index = 4
+		action.add_theme_font_size_override(&"font_size", 13)
+		action.add_theme_stylebox_override(&"normal", theme.get_stylebox(&"panel", &"PopupMenu"))
+		action.add_theme_stylebox_override(&"hover", theme.get_stylebox(&"hover", &"PopupMenu"))
+		action.add_theme_stylebox_override(&"pressed", theme.get_stylebox(&"hover", &"PopupMenu"))
+		action.add_theme_stylebox_override(&"disabled", theme.get_stylebox(&"panel", &"PopupMenu"))
+		action.pressed.connect(_add_desktop_selection_to_draft)
+		add_child(action)
+		_desktop_selection_action = action
+	var action := _desktop_selection_action
+	var too_long := fragment.length() > MAX_REPLY_QUOTE
+	action.text = "Выделите до %d символов" % MAX_REPLY_QUOTE if too_long else "Добавить в черновик"
+	action.accessibility_name = action.text
+	action.disabled = too_long
+	action.size = action.get_combined_minimum_size()
+	if action.size.x + 8.0 > viewport_rect.size.x or action.size.y + 8.0 > viewport_rect.size.y:
+		action.hide()
+		return
+	var source_rect := label.get_global_rect()
+	var y := source_rect.position.y - action.size.y - 5.0
+	if y < viewport_rect.position.y + 4.0:
+		y = source_rect.end.y + 5.0
+	if y > viewport_rect.end.y - action.size.y - 4.0:
+		y = point.y - action.size.y - 5.0
+	action.global_position = Vector2(
+		clampf(point.x - action.size.x * 0.5, viewport_rect.position.x + 4.0, viewport_rect.end.x - action.size.x - 4.0),
+		clampf(y, viewport_rect.position.y + 4.0, viewport_rect.end.y - action.size.y - 4.0)
+	)
+	_desktop_selection_source = weakref(label)
+	_desktop_selection_chat_id = chats.active_chat_id
+	_desktop_selection_text = fragment
+	action.show()
+
+func _hide_desktop_selection_action() -> void:
+	_desktop_selection_epoch += 1
+	if is_instance_valid(_desktop_selection_action):
+		_desktop_selection_action.hide()
+	_desktop_selection_source = null
+	_desktop_selection_chat_id = ""
+	_desktop_selection_text = ""
+	_desktop_selection_start = Vector2.INF
+
+func _add_desktop_selection_to_draft() -> void:
+	var label := _desktop_selection_source.get_ref() as RichTextLabel if _desktop_selection_source != null else null
+	var fragment := _desktop_selection_text
+	var valid := (label != null and message_list != null and message_list.is_ancestor_of(label)
+		and chats != null and _desktop_selection_chat_id == chats.active_chat_id and label.get_selected_text() == fragment)
+	_hide_desktop_selection_action()
+	if valid and not fragment.is_empty() and fragment.length() <= MAX_REPLY_QUOTE:
+		_set_desktop_reply(fragment)
 
 func _queue_desktop_message_hover() -> void:
 	call_deferred("_update_desktop_message_hover", get_global_mouse_position())
