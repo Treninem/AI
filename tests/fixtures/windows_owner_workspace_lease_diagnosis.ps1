@@ -38,7 +38,9 @@ public static class TqOwnerDiagnoseExpected {
         var ids=info.volume.ToString("x8",CultureInfo.InvariantCulture)+":"+info.idHigh.ToString("x8",CultureInfo.InvariantCulture)+
             info.idLow.ToString("x8",CultureInfo.InvariantCulture);
         var scope="trenvoq-private-sibling-v2\n"+path.ToString()+"\n"+ids+"\n"+sha+"\n";
-        return new [] {"tq-prep-"+H(scope),H(path.ToString()),H(path.ToString().ToUpperInvariant()),H(ids),H(scope)};
+        return new [] {"tq-prep-"+H(scope),H(path.ToString()),H(path.ToString().ToUpperInvariant()),H(ids),H(scope),
+            info.volume.ToString("x8",CultureInfo.InvariantCulture),info.idHigh.ToString("x8",CultureInfo.InvariantCulture),
+            info.idLow.ToString("x8",CultureInfo.InvariantCulture)};
     }
 }
 '@
@@ -66,7 +68,7 @@ try {
     foreach($case in @('busy','released')) {
         try {
             if($case -ceq 'busy'){$holder=[IO.File]::Open($lease,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
-            & $Probe $dirName $name $case $proof[1] $proof[2] $proof[3] $proof[4]
+            & $Probe $dirName $name $case $proof[1] $proof[2] $proof[3] $proof[4] $proof[5] $proof[6] $proof[7]
             if($LASTEXITCODE -ne 0){throw ('Focused owner workspace probe failed, exit '+$LASTEXITCODE)}
         } finally { if($holder){$holder.Dispose();$holder=$null} }
     }

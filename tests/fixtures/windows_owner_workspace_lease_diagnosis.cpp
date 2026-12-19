@@ -168,12 +168,13 @@ static bool probe(NtCreate open,const Pin &peer,const std::wstring &workspace,co
 int wmain(int argc,wchar_t **argv) {
 	wchar_t ci[12]{}, raw[1024]{};
 	const DWORD n=GetEnvironmentVariableW(L"RUNNER_TEMP",raw,1024);
-	if(argc!=8||GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,12)!=4||std::wstring_view(ci)!=L"true"||
+	if(argc!=11||GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,12)!=4||std::wstring_view(ci)!=L"true"||
 			n<4||n>=1024||raw[1]!=L':'||raw[2]!=L'\\'||
 			!exact_leaf(argv[1],L"tq-owner-lease-diag-",32)||!exact_leaf(argv[2],L"tq-prep-",64)||
 			(std::wstring_view(argv[3])!=L"busy"&&std::wstring_view(argv[3])!=L"released")||
 			!exact_leaf(argv[4],L"",64)||!exact_leaf(argv[5],L"",64)||
-			!exact_leaf(argv[6],L"",64)||!exact_leaf(argv[7],L"",64))return 2;
+			!exact_leaf(argv[6],L"",64)||!exact_leaf(argv[7],L"",64)||
+			!exact_leaf(argv[8],L"",8)||!exact_leaf(argv[9],L"",8)||!exact_leaf(argv[10],L"",8))return 2;
 	const std::wstring base=L"\\\\?\\"+std::wstring(raw,n)+L"\\"+argv[1];
 	const std::wstring install=base+L"\\Programs\\AuroraFox", parent=base+L"\\TRENVOQ.ManagedUpdate";
 	Pin root,peer,alternate;
@@ -215,6 +216,30 @@ int wmain(int argc,wchar_t **argv) {
 	const auto first_lf=message.find('\n'), second_lf=message.find('\n',first_lf+1), third_lf=message.find('\n',second_lf+1);
 	const std::string ids=second_lf==std::string::npos||third_lf==std::string::npos?std::string():
 			message.substr(second_lf+1,third_lf-second_lf-1);
+	const auto scalar=[](std::wstring_view word) {
+		uint32_t n=0;
+		for(wchar_t c:word) n=(n<<4)|uint32_t(c<=L'9'?c-L'0':c-L'a'+10);
+		return n;
+	};
+	const uint32_t cv=scalar(argv[8]),ch=scalar(argv[9]),cl=scalar(argv[10]);
+	const auto reverse=[](uint32_t n){return ((n&255u)<<24)|((n&0xff00u)<<8)|((n&0xff0000u)>>8)|(n>>24);};
+	Pin plain;
+	hold(plain,install.substr(4),FILE_READ_ATTRIBUTES|READ_CONTROL,FILE_SHARE_READ);
+	BY_HANDLE_FILE_INFORMATION ri2{};
+	const bool two_native_match=read_identity(plain.h,install,true,ri2)&&same_id(rid,ri2);
+	const auto lower_hex=[](uint32_t n) {
+		std::string out;
+		for(int shift=28;shift>=0;shift-=4)out+="0123456789abcdef"[(n>>shift)&15u];
+		return out;
+	};
+	const std::string managed_tuple=lower_hex(cv)+":"+lower_hex(ch)+":"+lower_hex(cl);
+	const std::string native_tuple=lower_hex(rid.dwVolumeSerialNumber)+":"+
+			lower_hex(rid.nFileIndexHigh)+":"+lower_hex(rid.nFileIndexLow);
+	std::printf("TRENVOQ_OWNER_NAMESPACE_SCALARS volume=%u high=%u low=%u high_as_low=%u low_as_high=%u volume_byteswap=%u high_byteswap=%u low_byteswap=%u native_reopen_same=%u native_format=%u expected_format=%u\n",
+			unsigned(cv==rid.dwVolumeSerialNumber),unsigned(ch==rid.nFileIndexHigh),unsigned(cl==rid.nFileIndexLow),
+			unsigned(ch==rid.nFileIndexLow),unsigned(cl==rid.nFileIndexHigh),
+			unsigned(cv==reverse(rid.dwVolumeSerialNumber)),unsigned(ch==reverse(rid.nFileIndexHigh)),unsigned(cl==reverse(rid.nFileIndexLow)),
+			unsigned(two_native_match),unsigned(ids==native_tuple),unsigned(digest_matches(managed_tuple,argv[6])));
 	std::printf("TRENVOQ_OWNER_NAMESPACE_COMPONENTS path_exact=%u path_casefolded=%u volume_fileid=%u whole_message=%u hash_available=%u message_nonempty=%u\n",
 			unsigned(digest_matches(utf8,argv[4])),unsigned(digest_matches(folded_path,argv[5])),
 			unsigned(digest_matches(ids,argv[6])),unsigned(digest_matches(message,argv[7])),
