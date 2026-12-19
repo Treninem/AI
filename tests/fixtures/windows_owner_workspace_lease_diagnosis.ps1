@@ -27,17 +27,18 @@ public static class TqOwnerDiagnoseExpected {
     private static extern bool GetFileInformationByHandle(SafeFileHandle h,out Info info);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
     private static extern uint GetFinalPathNameByHandleW(SafeFileHandle h,StringBuilder name,uint cap,uint flags);
-    public static string Namespace(string disposableInstall,string sha) {
+    public static string[] Namespace(string disposableInstall,string sha) {
         using var root=CreateFileW(disposableInstall,0x00020080,1,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
         if(root.IsInvalid || !GetFileInformationByHandle(root,out var info) || (info.attrs&0x410)!=0x10) throw new Win32Exception(Marshal.GetLastWin32Error());
         var path=new StringBuilder(32768);
         uint n=GetFinalPathNameByHandleW(root,path,(uint)path.Capacity,1);
         if(n==0||n>=path.Capacity||!path.ToString().StartsWith(@"\\?\Volume{",StringComparison.OrdinalIgnoreCase))
             throw new IOException("Synthetic install has no canonical volume GUID");
-        var scope="trenvoq-private-sibling-v2\n"+path.ToString()+"\n"+
-            info.volume.ToString("x8",CultureInfo.InvariantCulture)+":"+info.idHigh.ToString("x8",CultureInfo.InvariantCulture)+
-            info.idLow.ToString("x8",CultureInfo.InvariantCulture)+"\n"+sha+"\n";
-        return "tq-prep-"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scope))).ToLowerInvariant();
+        string H(string s)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
+        var ids=info.volume.ToString("x8",CultureInfo.InvariantCulture)+":"+info.idHigh.ToString("x8",CultureInfo.InvariantCulture)+
+            info.idLow.ToString("x8",CultureInfo.InvariantCulture);
+        var scope="trenvoq-private-sibling-v2\n"+path.ToString()+"\n"+ids+"\n"+sha+"\n";
+        return new [] {"tq-prep-"+H(scope),H(path.ToString()),H(path.ToString().ToUpperInvariant()),H(ids),H(scope)};
     }
 }
 '@
@@ -55,7 +56,8 @@ $holder=$null
 try {
     [void][IO.Directory]::CreateDirectory($install)
     [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($peer),$acl)
-    $name=[TqOwnerDiagnoseExpected]::Namespace($install,('a'*64))
+    $proof=[TqOwnerDiagnoseExpected]::Namespace($install,('a'*64))
+    $name=$proof[0]
     $workspace=Join-Path $peer $name
     [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($workspace),$acl)
     $lease=Join-Path $workspace 'owner.lease'
@@ -64,7 +66,7 @@ try {
     foreach($case in @('busy','released')) {
         try {
             if($case -ceq 'busy'){$holder=[IO.File]::Open($lease,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
-            & $Probe $dirName $name $case
+            & $Probe $dirName $name $case $proof[1] $proof[2] $proof[3] $proof[4]
             if($LASTEXITCODE -ne 0){throw ('Focused owner workspace probe failed, exit '+$LASTEXITCODE)}
         } finally { if($holder){$holder.Dispose();$holder=$null} }
     }

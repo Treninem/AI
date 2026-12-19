@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   exact-native-io:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-materializer-native-diagnosis' && github.event.before == '1437776942e3d669b6a886b32de0182b9b0654c9' && github.event.head_commit.message == 'Diagnose exact owned workspace before native lease once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-materializer-native-diagnosis' && github.event.before == 'c1c62e262331c03bd62819e7a2c2dd6dd61bf696' && github.event.head_commit.message == 'Diagnose owner namespace component parity once'
     runs-on: windows-latest
     timeout-minutes: 8
     steps:

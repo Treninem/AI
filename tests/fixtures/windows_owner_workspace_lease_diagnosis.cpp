@@ -168,10 +168,12 @@ static bool probe(NtCreate open,const Pin &peer,const std::wstring &workspace,co
 int wmain(int argc,wchar_t **argv) {
 	wchar_t ci[12]{}, raw[1024]{};
 	const DWORD n=GetEnvironmentVariableW(L"RUNNER_TEMP",raw,1024);
-	if(argc!=4||GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,12)!=4||std::wstring_view(ci)!=L"true"||
+	if(argc!=8||GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,12)!=4||std::wstring_view(ci)!=L"true"||
 			n<4||n>=1024||raw[1]!=L':'||raw[2]!=L'\\'||
 			!exact_leaf(argv[1],L"tq-owner-lease-diag-",32)||!exact_leaf(argv[2],L"tq-prep-",64)||
-			(std::wstring_view(argv[3])!=L"busy"&&std::wstring_view(argv[3])!=L"released"))return 2;
+			(std::wstring_view(argv[3])!=L"busy"&&std::wstring_view(argv[3])!=L"released")||
+			!exact_leaf(argv[4],L"",64)||!exact_leaf(argv[5],L"",64)||
+			!exact_leaf(argv[6],L"",64)||!exact_leaf(argv[7],L"",64))return 2;
 	const std::wstring base=L"\\\\?\\"+std::wstring(raw,n)+L"\\"+argv[1];
 	const std::wstring install=base+L"\\Programs\\AuroraFox", parent=base+L"\\TRENVOQ.ManagedUpdate";
 	Pin root,peer,alternate;
@@ -204,6 +206,19 @@ int wmain(int argc,wchar_t **argv) {
 	const auto hash=digest_hex(message);
 	const std::wstring name=L"tq-prep-"+std::wstring(hash.begin(),hash.end());
 	const bool name_pass=!message.empty() && name==argv[2];
+	const auto digest_matches=[](const std::string &value,const wchar_t *expect){
+		const auto hash=digest_hex(value);
+		return std::wstring(hash.begin(),hash.end())==expect;
+	};
+	std::string folded_path=utf8;
+	for(char &c:folded_path)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
+	const auto first_lf=message.find('\n'), second_lf=message.find('\n',first_lf+1), third_lf=message.find('\n',second_lf+1);
+	const std::string ids=second_lf==std::string::npos||third_lf==std::string::npos?std::string():
+			message.substr(second_lf+1,third_lf-second_lf-1);
+	std::printf("TRENVOQ_OWNER_NAMESPACE_COMPONENTS path_exact=%u path_casefolded=%u volume_fileid=%u whole_message=%u hash_available=%u message_nonempty=%u\n",
+			unsigned(digest_matches(utf8,argv[4])),unsigned(digest_matches(folded_path,argv[5])),
+			unsigned(digest_matches(ids,argv[6])),unsigned(digest_matches(message,argv[7])),
+			unsigned(hash.size()==64),unsigned(!message.empty()));
 	std::printf("TRENVOQ_OWNER_NAMESPACE_PARITY exact_guid_prefix=%u folded_guid_prefix=%u exact_csharp_name=%u\n",
 			unsigned(exact_prefix),unsigned(folded_prefix),unsigned(name_pass));
 	if(!folded_prefix||!name_pass)return 6;
