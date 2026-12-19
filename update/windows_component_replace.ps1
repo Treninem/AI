@@ -185,7 +185,7 @@ function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRo
             Spec=$VerifiedSpec.Clone(); Root=$tx; Live=(Join-Path $InstallRoot 'AuroraFox.exe'); Stage=(Join-Path $StageRoot 'AuroraFox.exe');
             Backup=(Join-Path $tx 'previous.exe'); Quarantine=(Join-Path $tx 'failed.exe');
             Prepared=(Join-Path $tx 'prepared.json'); Committed=(Join-Path $tx 'committed.json'); Restored=(Join-Path $tx 'restored.json');
-            Receipt=(Join-Path $tx ('ready-'+$VerifiedSpec.nonce+'.ok'));
+            Receipt=(Join-Path $tx ('r-'+$VerifiedSpec.nonce.Substring(0,32)+'.ok'));
         }
     } catch {
         if ($handle) { $handle.Dispose() }

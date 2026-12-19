@@ -12,7 +12,7 @@ func _initialize() -> void:
 		"stage": "C:\\Users\\Test User\\AppData\\Local\\Programs\\.trenvoq-staging-xxx\\AuroraFox.exe"}
 	var prefix := "C:/Users/Test User/AppData/Local/Programs/.trenvoq-exe-updater-"
 	var ok := not claim.is_empty() and str(claim.get("receipt", "")).begins_with(prefix)
-	ok = ok and str(claim.get("receipt", "")).ends_with("/ready-" + nonce + ".ok")
+	ok = ok and str(claim.get("receipt", "")).ends_with("/r-" + nonce.substr(0, 32) + ".ok")
 	ok = ok and Readiness.matches_record(claim, JSON.stringify(d))
 	ok = ok and not Readiness.matches_record(claim, JSON.stringify(d.merged({"nonce": "2".repeat(64)}, true)))
 	ok = ok and not Readiness.matches_record(claim, JSON.stringify(d.merged({"live": "D:/wrong/AuroraFox.exe"}, true)))

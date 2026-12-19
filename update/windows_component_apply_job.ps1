@@ -58,6 +58,10 @@ try {
         (Test-Path -LiteralPath $lease.Restored) -or (Test-Path -LiteralPath $lease.Backup)) {
         throw 'No exact clean component base; the application stays open.'
     }
+    # Keep the transaction usable even on hosts without Win32 long-path opt-in.
+    foreach ($candidatePath in @($lease.Live,$lease.Stage,$lease.Prepared,$lease.Backup,$lease.Receipt)) {
+        if ($candidatePath.Length -gt 240) { throw 'Component path is too long; the application stays open.' }
+    }
     Write-TrenvoqComponentRecord $ready (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;pid=$PID})
     if (-not $parent.WaitForExit(30000)) { throw 'Application did not close when ready for component activation.' }
     $didExit=$true

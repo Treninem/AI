@@ -50,7 +50,7 @@ public class NewTestApp {
       digest=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(installed.ToLowerInvariant()))).Replace("-","").ToLowerInvariant();
     }
     var transaction=Path.Combine(Directory.GetParent(installed).FullName,".trenvoq-exe-updater-"+digest);
-    var receipt=Path.Combine(transaction,"ready-"+args[3]+".ok");
+    var receipt=Path.Combine(transaction,"r-"+args[3].Substring(0,32)+".ok");
     using (var process=Process.GetCurrentProcess()) {
       var text="ok|"+args[2]+"|"+args[3]+"|"+process.Id;
       File.WriteAllText(receipt+".tmp",text,new UTF8Encoding(false));

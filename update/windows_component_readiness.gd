@@ -17,7 +17,7 @@ static func claim_path(args: PackedStringArray, version: String, executable: Str
 	var id := install.replace("/", "\\").to_lower().sha256_text()
 	var tx := parent.path_join(".trenvoq-exe-updater-" + id)
 	return {"exe": exe, "dir": tx, "version": version, "nonce": args[2], "record": tx.path_join("prepared.json"),
-		"receipt": tx.path_join("ready-" + args[2] + ".ok")}
+		"receipt": tx.path_join("r-" + args[2].substr(0, 32) + ".ok")}
 
 static func matches_record(claim: Dictionary, raw: String) -> bool:
 	if raw.is_empty() or raw.to_utf8_buffer().size() > 8192:
