@@ -1,0 +1,87 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][string]$InstallRoot,
+    [Parameter(Mandatory=$true)][int]$ParentPid,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$JobNonce
+)
+# Private installed-app helper, not a release entry point. The caller verifies the
+# manifest signature and scopes the sole changed managed path before creating this
+# job. Local writes by other processes of the same installed-app SID are outside
+# this helper's threat boundary.
+$ErrorActionPreference = 'Stop'
+if ($env:OS -ne 'Windows_NT') { throw 'Native Windows required.' }
+. (Join-Path $PSScriptRoot 'windows_component_replace.ps1')
+
+function Read-TrenvoqCandidateInput {
+    $requestPath = Join-Path $PSScriptRoot 'activate.json'
+    if ((Get-Item -LiteralPath $requestPath).Length -gt 8192) { throw 'Component activation request too large.' }
+    $r = [IO.File]::ReadAllText($requestPath) | ConvertFrom-Json
+    if ($r -isnot [pscustomobject] -or @($r.PSObject.Properties).Count -ne 4 -or
+        $r.package_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        ($r.package_bytes -isnot [int] -and $r.package_bytes -isnot [long]) -or $r.package_bytes -lt 1 -or $r.package_bytes -gt 17179869184L -or
+        $r.spec -isnot [pscustomobject] -or $r.job_nonce -cne $JobNonce) { throw 'Invalid component activation request.' }
+    $parsed = @{}
+    foreach ($field in $r.spec.PSObject.Properties) { $parsed[$field.Name] = $field.Value }
+    Assert-TrenvoqComponentReplaceSpec $parsed
+    if ($parsed.nonce -cne $JobNonce) { throw 'Activation nonce mismatch.' }
+    return @{spec=$parsed; digest=$r.package_sha256; size=[long]$r.package_bytes}
+}
+
+$install = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
+$app = Join-Path $install 'AuroraFox.exe'
+$resolved = Read-TrenvoqCandidateInput
+$spec = $resolved.spec
+$package = Join-Path $PSScriptRoot 'overlay.zip'
+$stateOut = Join-Path $PSScriptRoot 'status.json'
+$ready = Join-Path $PSScriptRoot 'ready-to-quit.json'
+$target = @([ordered]@{path='AuroraFox.exe';size=$spec.new_bytes;sha256=$spec.new_sha256})
+$targetJson = ConvertTo-Json -Compress -InputObject $target
+$parent = [Diagnostics.Process]::GetProcessById($ParentPid)
+$child = $null; $lease=$null; $didBegin=$false; $didExit=$false; $isCommitted=$false
+try {
+    # Release the process only after retaining a handle to the exact owner.
+    $null = $parent.Handle
+    if ($parent.HasExited -or -not [string]::Equals($parent.MainModule.FileName,$app,[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Activation owner is not the expected running application.'
+    }
+    $stageArgs = @{InstallRoot=$install;Package=$package;PackageSize=$resolved.size;PackageSha256=$resolved.digest
+        VerifiedTargetJson=$targetJson;ChangedPathsJson='["AuroraFox.exe"]';VerifiedAppPathsJson='["AuroraFox.exe"]';ExecutableOnly=$true}
+    $staged = & (Join-Path $PSScriptRoot 'windows_component_stage.ps1') @stageArgs | ConvertFrom-Json
+    if ($staged.ok -ne $true -or $staged.phase -cne 'VerifyStaging' -or @($staged.files).Count -ne 1 -or
+        $staged.files[0].sha256 -cne $spec.new_sha256) { throw 'The verified executable stage is not ready.' }
+    $lease = Open-TrenvoqComponentReplaceLease -InstallRoot $install -StageRoot $staged.staged_root -VerifiedSpec $spec
+    Write-TrenvoqComponentRecord $ready (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;pid=$PID})
+    if (-not $parent.WaitForExit(30000)) { throw 'Application did not close when ready for component activation.' }
+    $didExit=$true
+    $didBegin=$true
+    $activation = Invoke-TrenvoqComponentReplace -Lease $lease -Action Begin
+    if ($activation.state -cne 'await_bound_startup') { throw 'No verified replacement process may be launched.' }
+    $child = Start-Process -FilePath $activation.executable -WorkingDirectory $install -PassThru -ArgumentList @('--','--trenvoq-component-ready',$activation.version,$activation.nonce)
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $child.HasExited -and $deadline.Elapsed.TotalSeconds -lt 35 -and -not (Test-Path -LiteralPath $activation.receipt -PathType Leaf)) {
+        Start-Sleep -Milliseconds 100
+    }
+    $accepted = Invoke-TrenvoqComponentReplace -Lease $lease -Action Accept -Candidate $child
+    if ($accepted.state -cne 'committed') { throw 'Updater could not commit the component change.' }
+    $isCommitted=$true
+    Write-TrenvoqComponentRecord $stateOut (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;state='updated'})
+} catch {
+    $reason=$_.Exception.Message
+    try {
+        # Only the exact Process owned by this invocation may be stopped.
+        # Unknown process/filesystem state retains all native evidence.
+        if (-not $isCommitted -and $child -and -not $child.HasExited) { $child.Kill(); $null=$child.WaitForExit(10000) }
+        if (-not $isCommitted -and $didBegin -and $didExit -and (!$child -or $child.HasExited)) {
+            $restored = Invoke-TrenvoqComponentReplace -Lease $lease -Action Recover
+            if ($restored.state -ceq 'old_ready_to_relaunch') { $null = Start-Process -FilePath $restored.executable -WorkingDirectory $install }
+        }
+        if (-not (Test-Path -LiteralPath $stateOut)) {
+            Write-TrenvoqComponentRecord $stateOut (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;state='failed';message=$reason})
+        }
+    } catch { Write-Error -ErrorAction Continue $_ }
+    throw "Component activation did not complete: $reason"
+} finally {
+    if ($child) { $child.Dispose() }
+    if ($parent) { $parent.Dispose() }
+    if ($lease) { Close-TrenvoqComponentReplaceLease -Lease $lease }
+}

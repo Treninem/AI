@@ -1,0 +1,88 @@
+extends RefCounted
+## Frozen request for the trusted, packaged Windows component helper.
+## This does not bypass the updater's published-signature and inventory gates.
+const Plan = preload("res://update/windows_component_plan.gd")
+const SCRIPTS := ["windows_component_apply_job.ps1", "windows_component_replace.ps1",
+	"windows_component_stage.ps1", "windows_component_inventory.ps1"]
+const APP := "AuroraFox.exe"
+
+static func make_request(selection: Dictionary, manifest_digest: String, nonce: String) -> Dictionary:
+	if not Plan._hex(manifest_digest, 64) or not Plan._hex(nonce, 64):
+		return {}
+	var plan: Variant = selection.get("windows_component_plan")
+	var descriptor: Variant = selection.get("windows_component_recipe")
+	var base: Variant = selection.get("windows_component_base_files")
+	var asset: Variant = selection.get("selected_asset")
+	if not plan is Dictionary or plan.get("mode") != "components" or not descriptor is Dictionary or not base is Array or not asset is Dictionary:
+		return {}
+	var changed: Variant = plan.get("changed")
+	if not changed is Array or changed.size() != 1 or not changed[0] is Dictionary or changed[0].get("path") != APP or not plan.get("delete", []).is_empty():
+		return {}
+	var old := {}
+	for p in base:
+		if p is Dictionary and p.get("path") == APP and old.is_empty():
+			old = p
+	var from: Variant = descriptor.get("base_version")
+	var to: Variant = descriptor.get("target_version")
+	var older := Plan._version(from)
+	var newer := Plan._version(to)
+	var package_size := Plan._size(asset.get("size"), Plan.MAX_TOTAL_BYTES)
+	var old_size := Plan._size(old.get("size"), Plan.MAX_FILE_BYTES)
+	var new_size := Plan._size(changed[0].get("size"), Plan.MAX_FILE_BYTES)
+	if older.is_empty() or newer.is_empty() or not Plan._forward(older, newer) or selection.get("version") != to or package_size <= 0 or old_size <= 0 or new_size <= 0:
+		return {}
+	if not Plan._hex(asset.get("sha256"), 64) or asset.get("sha256") != plan.get("expected_overlay_sha256") or package_size != plan.get("expected_overlay_bytes") or not Plan._hex(old.get("sha256"), 64) or not Plan._hex(changed[0].get("sha256"), 64) or old.get("sha256") == changed[0].get("sha256"):
+		return {}
+	return {"job_nonce": nonce, "package_sha256": asset["sha256"], "package_bytes": package_size,
+		"spec": {"manifest_sha256": manifest_digest, "base_version": from, "target_version": to, "nonce": nonce,
+			"old_sha256": old["sha256"], "old_bytes": old_size, "new_sha256": changed[0]["sha256"], "new_bytes": new_size}}
+
+static func start(job: Dictionary, archive: String) -> Dictionary:
+	if OS.get_name() != "Windows" or OS.has_feature("editor") or job.is_empty():
+		return {}
+	var install := OS.get_executable_path().get_base_dir().replace("/", "\\")
+	var sys := OS.get_environment("SystemRoot").replace("\\", "/")
+	var shell := sys.path_join("System32/WindowsPowerShell/v1.0/powershell.exe")
+	if not sys.is_absolute_path() or not FileAccess.file_exists(shell):
+		return {}
+	var nonce := str(job.get("job_nonce", ""))
+	if not Plan._hex(nonce, 64):
+		return {}
+	var parent := ProjectSettings.globalize_path("user://updates/component-activation")
+	var root := parent.path_join(nonce)
+	if DirAccess.make_dir_recursive_absolute(parent) != OK or DirAccess.make_dir_absolute(root) != OK:
+		return {}
+	for name: String in SCRIPTS:
+		var contents := FileAccess.get_file_as_string("res://update/" + name)
+		if not _write_text(root.path_join(name), contents):
+			return {}
+	if not _write_text(root.path_join("activate.json"), JSON.stringify(job)) or DirAccess.copy_absolute(archive, root.path_join("overlay.zip")) != OK:
+		return {}
+	var pid := OS.create_process(shell, PackedStringArray(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+		"-ExecutionPolicy", "Bypass", "-File", root.path_join("windows_component_apply_job.ps1"),
+		"-InstallRoot", install, "-ParentPid", str(OS.get_process_id()), "-JobNonce", nonce]), false)
+	if pid <= 0:
+		return {}
+	return {"pid": pid, "nonce": nonce, "job_root": root}
+
+static func _write_text(path: String, value: String) -> bool:
+	if value.is_empty():
+		return false
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(value)
+	f.flush()
+	var ok := f.get_error() == OK
+	f.close()
+	return ok
+
+static func ready(job: Dictionary) -> bool:
+	var path := str(job.get("job_root", "")).path_join("ready-to-quit.json")
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var text := f.get_as_text() if f.get_length() <= 8192 else ""
+	f.close()
+	var response: Variant = JSON.parse_string(text)
+	return response is Dictionary and response.size() == 2 and response.get("nonce") == job.get("nonce") and response.get("pid") == job.get("pid")

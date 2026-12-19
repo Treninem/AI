@@ -117,9 +117,15 @@ jobs:
         shell: pwsh
         run: .\tests\windows_component_replace_library_smoke.ps1
 
+      - name: Verify native component handoff and bound restart on a disposable app
+        shell: powershell
+        run: .\tests\windows_component_apply_job_smoke.ps1
+
       - name: Verify component artifact and two-update contract
         run: |
           python -m unittest discover -s tests -p test_windows_component_artifact.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_windows_component_baseline.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_windows_two_update_acceptance.py
 
@@ -230,6 +236,7 @@ jobs:
             'windows_component_offer_smoke.gd',
             'windows_component_manager_guard_smoke.gd',
             'windows_component_readiness_smoke.gd',
+            'windows_component_handoff_smoke.gd',
             'windows_component_preflight_smoke.gd',
             'windows_component_activation_contract_smoke.gd'
           )) {

@@ -29,9 +29,11 @@ const PART_TIMEOUT_MAX_SECONDS := 900.0
 const PART_MAX_BYTES := 512 * 1024 * 1024
 # Candidate-only until native activation, installed restart and rollback pass.
 const WINDOWS_COMPONENT_DOWNLOAD_ENABLED := false
+const WINDOWS_COMPONENT_APPLY_ENABLED := false
 const ComponentOffer = preload("res://update/windows_component_offer.gd")
 const ComponentPreflight = preload("res://update/windows_component_preflight.gd")
 const ComponentReadiness = preload("res://update/windows_component_readiness.gd")
+const ComponentHandoff = preload("res://update/windows_component_handoff.gd")
 const COMPONENT_CACHE_PREFIX := "win-component-v1-"
 const COMPONENT_DIR := UPDATES_DIR + "/components"
 
@@ -162,7 +164,7 @@ func check_for_updates(manual := true) -> Dictionary:
 		return {"ok": true, "available": false, "version": remote}
 	if _component_profile():
 		checking = true
-		return await _check_verified_windows_component(info, manual)
+		return await _check_verified_windows_component(info, manual, _signed_payload_digest(manifest_bytes))
 	var asset := _platform_asset(info)
 	if asset.is_empty():
 		return _fail("Для этой платформы в релизе нет пакета обновления", manual)
@@ -188,7 +190,13 @@ func check_for_updates(manual := true) -> Dictionary:
 func _component_profile() -> bool:
 	return WINDOWS_COMPONENT_DOWNLOAD_ENABLED and OS.get_name() == "Windows" and not OS.has_feature("editor")
 
-func _check_verified_windows_component(info: Dictionary, manual: bool) -> Dictionary:
+func _signed_payload_digest(payload: PackedByteArray) -> String:
+	var ctx := HashingContext.new()
+	if ctx.start(HashingContext.HASH_SHA256) != OK or ctx.update(payload) != OK:
+		return ""
+	return ctx.finish().hex_encode()
+
+func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_digest := "") -> Dictionary:
 	var version := str(info.get("version", ""))
 	var recipe := ComponentOffer.prepare(info, current_version)
 	if recipe.get("action") != "verify_installed_inventory":
@@ -202,7 +210,8 @@ func _check_verified_windows_component(info: Dictionary, manual: bool) -> Dictio
 	checking = false
 	_set_selected_update({"version": recipe["target"], "selected_asset": offer["asset"],
 		"windows_component_key": key, "windows_component_plan": offer["plan"],
-		"windows_component_recipe": recipe["descriptor"], "windows_component_base_files": recipe["base_files"]})
+		"windows_component_recipe": recipe["descriptor"], "windows_component_base_files": recipe["base_files"],
+		"windows_component_manifest": manifest_digest})
 	update_available.emit(latest_info)
 	var result := {"ok": true, "available": true, "info": latest_info}
 	if bool(settings.get("auto_download", true)) and not _has_matching_download():
@@ -668,10 +677,11 @@ func _safe_component(value: String) -> String:
 	return out if not out.is_empty() else "update"
 
 func apply_downloaded_update(manual := true) -> Dictionary:
-	# An overlay is never a full Windows archive. Native activation is not
-	# enabled in this candidate, including explicit settings and sidebar calls.
+	# Overlay activation is a separate cycle; never use full directory replace.
 	if _component_profile() or latest_info.has("windows_component_key"):
-		return _fail("Маленький пакет проверен, но его установка пока отключена.", manual)
+		if not WINDOWS_COMPONENT_APPLY_ENABLED or not _component_profile() or not _has_matching_download():
+			return _fail("Маленький пакет проверен, но его установка пока отключена.", manual)
+		return _start_component_activation(manual)
 	if not _has_matching_download():
 		return _fail("Нет файла, соответствующего выбранному подписанному обновлению", manual)
 	update_applying.emit(latest_info)
@@ -680,6 +690,37 @@ func apply_downloaded_update(manual := true) -> Dictionary:
 	if OS.get_name() == "Android":
 		return _apply_android_update(manual)
 	return _fail("Автообновление пока поддерживает Windows и Android", manual)
+
+func _start_component_activation(manual: bool) -> Dictionary:
+	var nonce := Crypto.new().generate_random_bytes(32).hex_encode()
+	var request := ComponentHandoff.make_request(latest_info, str(latest_info.get("windows_component_manifest", "")), nonce)
+	if request.is_empty() or not _verified_file(downloaded_path, request["package_bytes"], request["package_sha256"]):
+		return _fail("Маленький пакет не прошёл последнюю проверку перед установкой.", manual)
+	var started := ComponentHandoff.start(request, downloaded_path)
+	if started.is_empty():
+		return _fail("Не удалось запустить помощник маленького обновления.", manual)
+	_sidebar_update_busy = true
+	sidebar_update_busy_changed.emit(true)
+	update_applying.emit(latest_info)
+	_wait_component_owner_handoff.call_deferred(started, manual)
+	return {"ok": true, "applying": true, "waiting_for_helper": true}
+
+func _wait_component_owner_handoff(job: Dictionary, manual: bool) -> void:
+	var deadline := Time.get_ticks_msec() + 180000
+	var pid := int(job.get("pid", -1))
+	while is_inside_tree() and pid > 0 and OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
+		if ComponentHandoff.ready(job) and OS.is_process_running(pid):
+			_log("windows component owner handed off after signed staging and scoped lease")
+			get_tree().quit()
+			return
+		await get_tree().create_timer(0.10).timeout
+	# A helper never begins mutation until this application exits. Don't exit
+	# if readiness was not confirmed, and don't permit repeated active requests.
+	if pid > 0 and OS.is_process_running(pid):
+		OS.kill(pid)
+	_sidebar_update_busy = false
+	sidebar_update_busy_changed.emit(false)
+	_fail("Установка маленького обновления не началась. Текущая версия не заменялась.", manual)
 
 func set_auto_check(value: bool) -> void:
 	settings["auto_check"] = value
