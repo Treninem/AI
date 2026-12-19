@@ -127,7 +127,7 @@ public static class TrenvoqComponentStage {
         string sid;
         using(var user=WindowsIdentity.GetCurrent()) sid=user.User.Value;
         IntPtr descriptor; uint size;
-        Check(ParseSecurity("D:P(A;OICI;FA;;;"+sid+")(A;OICI;FA;;;SY)",1,out descriptor,out size),"cannot prepare private DACL");
+        Check(ParseSecurity("O:"+sid+"D:P(A;OICI;FA;;;"+sid+")(A;OICI;FA;;;SY)",1,out descriptor,out size),"cannot prepare private DACL");
         try {
             var sa=new Security { Length=Marshal.SizeOf(typeof(Security)),Descriptor=descriptor };
             Check(CreatePrivateDirectory(@"\\?\"+path,ref sa),"cannot exclusively create private staging");
