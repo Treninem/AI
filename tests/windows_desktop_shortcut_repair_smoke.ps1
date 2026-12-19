@@ -45,3 +45,5 @@ try {
     if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -ErrorAction SilentlyContinue }
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root,$true) }
 }
+# Expected no-op child exit codes are tested above, not workflow failures.
+exit 0
