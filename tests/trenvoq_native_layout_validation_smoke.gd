@@ -93,7 +93,7 @@ func _run() -> void:
 		var screen := root.current_screen
 		var work := DisplayServer.screen_get_usable_rect(screen)
 		var full := Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
-		var requires_alternative := active and work == full and work.has_area()
+		var uses_work_area := active and root.borderless
 		var clicks := {"zoom": 0}
 		zoom.pressed.connect(func(): clicks.zoom += 1)
 		_click(zoom.get_global_rect().get_center())
@@ -101,10 +101,10 @@ func _run() -> void:
 		print("TRENVOQ_CAPTION_ZOOM clicks=", clicks.zoom, " mode=", root.mode, " rect=", _window_rect(), " work=", work, " full=", full, " resize=", layer.visible)
 		if not _require(clicks.zoom == 1 and transitioned, "Maximize must receive a click, show restore and disable resize grips"):
 			return
-		if requires_alternative:
-			if not _require(root.mode == Window.MODE_WINDOWED and _window_rect() == work, "A taskbar-less monitor must be covered by an ordinary window, never fullscreen"):
+		if uses_work_area:
+			if not _require(root.mode == Window.MODE_WINDOWED and _window_rect() == work, "A borderless Windows caption must fill the exact work area in WINDOWED mode, never fullscreen"):
 				return
-		elif not _require(root.mode == Window.MODE_MAXIMIZED, "A normal monitor must maximize with native OS window mode"):
+		elif not _require(root.mode == Window.MODE_MAXIMIZED, "An opt-in caption on a different platform must maximize with the native OS mode"):
 			return
 		_click(zoom.get_global_rect().get_center())
 		if not _require(await _wait_for_caption(false, zoom, layer) and root.mode == Window.MODE_WINDOWED and _window_rect() == before,
@@ -116,6 +116,9 @@ func _run() -> void:
 			return
 		_click(drag_point, true)
 		if not _require(await _wait_for_caption(true, zoom, layer), "Caption double-click must maximize"):
+			return
+		if uses_work_area and not _require(root.mode == Window.MODE_WINDOWED and _window_rect() == work,
+			"Caption double-click must also fill the exact work area without entering fullscreen"):
 			return
 		_click(zoom.get_global_rect().get_center())
 		if not _require(await _wait_for_caption(false, zoom, layer) and root.mode == Window.MODE_WINDOWED and _window_rect() == before,

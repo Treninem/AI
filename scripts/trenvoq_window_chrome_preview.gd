@@ -446,15 +446,14 @@ static func _toggle_maximize(window: Window) -> void:
 		window.mode = Window.MODE_WINDOWED
 		return
 	if OS.get_name() == "Windows" and window.borderless and window.mode == Window.MODE_WINDOWED:
-		var screen := window.current_screen
-		var usable := DisplayServer.screen_get_usable_rect(screen)
-		var full := Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
-		# On Windows Godot 4.7.1 turns borderless MAXIMIZED into FULLSCREEN
-		# when those two rectangles are equal (e.g. no visible taskbar).
-		# Use an ordinary window covering the actual work area in that case.
-		if usable == full and usable.has_area() and usable.size.x >= window.min_size.x and usable.size.y >= window.min_size.y:
-			window.set_meta(WORK_AREA_RESTORE, Rect2i(window.position, window.size))
-			window.position = usable.position
-			window.size = usable.size
+		# Godot's Windows borderless maximize can remain WINDOWED on a
+		# taskbar monitor and silently become FULLSCREEN without a taskbar.
+		# Our caption owns this reversible work-area state explicitly.
+		var usable := DisplayServer.screen_get_usable_rect(window.current_screen)
+		if not usable.has_area() or usable.size.x < window.min_size.x or usable.size.y < window.min_size.y:
 			return
+		window.set_meta(WORK_AREA_RESTORE, Rect2i(window.position, window.size))
+		window.position = usable.position
+		window.size = usable.size
+		return
 	window.mode = Window.MODE_MAXIMIZED
