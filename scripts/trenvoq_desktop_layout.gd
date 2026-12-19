@@ -748,6 +748,60 @@ static func _add_date_wing(row: HBoxContainer, region: Rect2) -> void:
 	wing.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(wing)
 
+static func _label_textedit_menu(menu: PopupMenu, labels: Dictionary) -> void:
+	if menu == null:
+		return
+	menu.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
+	for id in labels:
+		var index := menu.get_item_index(id)
+		if index >= 0:
+			menu.set_item_text(index, labels[id])
+
+static func _style_composer_context_menu(entry: TextEdit) -> void:
+	var menu := entry.get_menu()
+	# Keep TextEdit's native menu items and handlers. Only change their
+	# presentation, so shortcut and enabled/check state updates still work.
+	_label_textedit_menu(menu, {
+		TextEdit.MENU_EMOJI_AND_SYMBOL: "Эмодзи и символы",
+		TextEdit.MENU_CUT: "Вырезать",
+		TextEdit.MENU_COPY: "Копировать",
+		TextEdit.MENU_PASTE: "Вставить",
+		TextEdit.MENU_SELECT_ALL: "Выделить всё",
+		TextEdit.MENU_CLEAR: "Очистить",
+		TextEdit.MENU_UNDO: "Отменить",
+		TextEdit.MENU_REDO: "Повторить",
+		TextEdit.MENU_SUBMENU_TEXT_DIR: "Направление текста",
+		TextEdit.MENU_DISPLAY_UCC: "Показывать управляющие символы",
+		TextEdit.MENU_SUBMENU_INSERT_UCC: "Вставить управляющий символ",
+	})
+	var writing := menu.get_item_submenu_node(menu.get_item_index(TextEdit.MENU_SUBMENU_TEXT_DIR))
+	var controls := menu.get_item_submenu_node(menu.get_item_index(TextEdit.MENU_SUBMENU_INSERT_UCC))
+	_label_textedit_menu(writing, {
+		TextEdit.MENU_DIR_INHERITED: "Как в интерфейсе",
+		TextEdit.MENU_DIR_AUTO: "Определять автоматически",
+		TextEdit.MENU_DIR_LTR: "Слева направо",
+		TextEdit.MENU_DIR_RTL: "Справа налево",
+	})
+	_label_textedit_menu(controls, {
+		TextEdit.MENU_INSERT_LRM: "Метка слева направо (LRM)",
+		TextEdit.MENU_INSERT_RLM: "Метка справа налево (RLM)",
+		TextEdit.MENU_INSERT_LRE: "Вложение слева направо (LRE)",
+		TextEdit.MENU_INSERT_RLE: "Вложение справа налево (RLE)",
+		TextEdit.MENU_INSERT_LRO: "Принудительно слева направо (LRO)",
+		TextEdit.MENU_INSERT_RLO: "Принудительно справа налево (RLO)",
+		TextEdit.MENU_INSERT_PDF: "Конец форматирования направления (PDF)",
+		TextEdit.MENU_INSERT_ALM: "Метка арабского письма (ALM)",
+		TextEdit.MENU_INSERT_LRI: "Изоляция слева направо (LRI)",
+		TextEdit.MENU_INSERT_RLI: "Изоляция справа налево (RLI)",
+		TextEdit.MENU_INSERT_FSI: "Изоляция по первому сильному знаку (FSI)",
+		TextEdit.MENU_INSERT_PDI: "Конец изоляции направления (PDI)",
+		TextEdit.MENU_INSERT_ZWJ: "Соединитель нулевой ширины (ZWJ)",
+		TextEdit.MENU_INSERT_ZWNJ: "Разъединитель нулевой ширины (ZWNJ)",
+		TextEdit.MENU_INSERT_WJ: "Соединитель слов (WJ)",
+		TextEdit.MENU_INSERT_SHY: "Мягкий перенос (SHY)",
+	})
+
+
 static func _fit_composer(main: Control) -> void:
 	var composer := main.find_child("ComposerPanel", true, false) as PanelContainer
 	var row := main.find_child("InputRow", true, false) as HBoxContainer
@@ -760,6 +814,7 @@ static func _fit_composer(main: Control) -> void:
 	composer.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	entry.placeholder_text = ""
 	entry.accessibility_name = "Текст сообщения"
+	_style_composer_context_menu(entry)
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
 	entry.add_theme_font_size_override(&"font_size", 13)
 	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(34, 30))

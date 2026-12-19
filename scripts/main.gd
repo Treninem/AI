@@ -1057,6 +1057,7 @@ func _add_message_card(message: Dictionary) -> void:
 	body.add_child(meta)
 	var content := RichTextLabel.new()
 	content.name = "MessageContent"
+	content.selection_enabled = adaptive
 	content.bbcode_enabled = false
 	content.fit_content = true
 	content.scroll_active = false

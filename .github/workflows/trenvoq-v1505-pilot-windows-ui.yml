@@ -53,6 +53,8 @@ jobs:
             @{ Script = 'trenvoq_chat_edge_scrollbar_smoke'; Marker = 'TRENVOQ_CHAT_EDGE_SCROLLBAR_OK' },
             @{ Script = 'trenvoq_account_label_hover_smoke'; Marker = 'TRENVOQ_ACCOUNT_LABEL_HOVER_OK' },
             @{ Script = 'trenvoq_chat_column_smoke'; Marker = 'TRENVOQ_CHAT_COLUMN_PASS' },
+            @{ Script = 'trenvoq_message_text_selection_smoke'; Marker = 'TRENVOQ_MESSAGE_TEXT_SELECTION_OK' },
+            @{ Script = 'trenvoq_composer_context_menu_smoke'; Marker = 'TRENVOQ_COMPOSER_CONTEXT_MENU_OK' },
             @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_OK rows=1000'; Seed = 'manual' },
             @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_OK rows=1000'; Seed = 'bottom' },
             @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_NEW_CHAT_OK'; Seed = 'new' }
@@ -97,4 +99,97 @@ jobs:
           name: trenvoq-v1505-windows-ui-check
           path: ${{ runner.temp }}/trenvoq-pilot-ui-evidence
           if-no-files-found: ignore
+          retention-days: 7
+
+  unsigned-pilot-package:
+    needs: native-ui
+    if: github.ref == 'refs/heads/fix/trenvoq-v1505-windows-pilot'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the tested source, version and embedded trust key
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          if (-not ([IO.File]::ReadAllText((Resolve-Path 'project.godot')).Contains('config/version="1.5.0.5"'))) { throw 'Wrong target version' }
+          if ((git rev-parse 'HEAD:update/release_public.pub').Trim() -cne '51978f08964455a8a973e2942a4642cf879ad5c4') { throw 'Published verification key differs from Golden 04' }
+          .\tests\version_sync_test.ps1
+      - name: Fetch and verify exact previously installed Windows candidate
+        shell: pwsh
+        env:
+          AURORA_ARTIFACT_READ_TOKEN: ${{ github.token }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'trenvoq-verified-1.5.0.4.zip'
+          $payload = Join-Path $env:RUNNER_TEMP 'trenvoq-verified-1.5.0.4'
+          $source = 'https://api.github.com/repos/Treninem/AI/actions/artifacts/17283678682/zip'
+          curl.exe --fail --location --proto '=https' --proto-redir '=https' --max-time 1200 --retry 2 --silent --show-error -H "Authorization: Bearer $env:AURORA_ARTIFACT_READ_TOKEN" -H 'Accept: application/vnd.github+json' -o $zip $source
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch the exact private setup-only artifact.' }
+          if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne '973e939a6e7232e6924e5d5bd0a5c37b75940f5f31ee99349de525df1873d61b') { throw 'Outer archive does not match the first verified installer.' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $payload
+          Remove-Item -LiteralPath $zip
+          $setup=Join-Path $payload 'TRENVOQ-AI-V1.5.0.4-Setup-Windows.exe'
+          if (-not (Test-Path -LiteralPath $setup) -or (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() -cne 'a851442218a0ef0aa471e7f60f5df950a8887407d0ca335ecb2c36f875fabc91') { throw 'Inner Windows setup digest differs.' }
+          "TRENVOQ_SETUP_EXACT=$setup" >> $env:GITHUB_ENV
+      - name: Export the real Windows application with component updates enabled
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'trenvoq-unsigned-pilot'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $base = 'https://github.com/godotengine/godot/releases/download/4.7.1-stable'
+          Invoke-WebRequest "$base/Godot_v4.7.1-stable_win64.exe.zip" -OutFile (Join-Path $dir 'godot.zip')
+          Expand-Archive (Join-Path $dir 'godot.zip') (Join-Path $dir 'godot')
+          $godot = (Get-ChildItem (Join-Path $dir 'godot') -Filter '*_console.exe' | Select-Object -First 1).FullName
+          if (-not $godot) { throw 'Godot executable missing' }
+          Invoke-WebRequest "$base/Godot_v4.7.1-stable_export_templates.tpz" -OutFile (Join-Path $dir 'templates.zip')
+          Expand-Archive (Join-Path $dir 'templates.zip') (Join-Path $dir 'templates')
+          $templateDest = Join-Path $env:APPDATA 'Godot\export_templates\4.7.1.stable'
+          New-Item -ItemType Directory -Force $templateDest | Out-Null
+          Copy-Item ((Join-Path $dir 'templates\templates') + '\*') $templateDest -Recurse -Force
+          $preset = (Resolve-Path 'export_presets.cfg').Path
+          $presets = [IO.File]::ReadAllText($preset)
+          $marker = 'custom_features=""'
+          $index = $presets.IndexOf($marker, [StringComparison]::Ordinal)
+          if ($index -lt 0 -or $presets.Substring(0,$index) -notmatch 'platform="Windows Desktop"' -or
+              $presets.Substring(0,$presets.IndexOf('[preset.1]')) -notmatch 'binary_format/embed_pck=true') {
+            throw 'Windows preset anchor missing'
+          }
+          $patched = $presets.Substring(0,$index) + 'custom_features="trenvoq_component_candidate"' + $presets.Substring($index+$marker.Length)
+          [IO.File]::WriteAllText($preset,$patched,[Text.UTF8Encoding]::new($false))
+          & $godot --headless --editor --path . --quit
+          if ($LASTEXITCODE -ne 0) { throw 'Target source import failed' }
+          $target = Join-Path $dir 'AuroraFox-next.exe'
+          & $godot --headless --path . --export-release 'Windows Desktop' $target
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $target -PathType Leaf)) { throw 'Windows EXE export failed' }
+          "TRENVOQ_UNSIGNED_TARGET=$target" >> $env:GITHUB_ENV
+      - name: Install against the exact 04 baseline and package EXE-only changes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\tests\windows_bounded_process.ps1
+          $install = Join-Path $env:RUNNER_TEMP 'Trenvoq Golden 04 base'
+          $log = Join-Path $env:RUNNER_TEMP 'trenvoq-golden-install.log'
+          $q = [char]34
+          $code = Invoke-AuroraBoundedProcess -FilePath $env:TRENVOQ_SETUP_EXACT -ArgumentList @('/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/MERGETASKS=!desktopicon',('/DIR='+$q+$install+$q),('/LOG='+$q+$log+$q)) -Phase 'unsigned-delta-golden-install' -TimeoutSeconds 1200
+          if ($code -notin @(0,3010)) { throw "Golden setup failed: $code" }
+          $scratch = Join-Path $env:RUNNER_TEMP 'trenvoq-unsigned-inputs'
+          $out = Join-Path $env:RUNNER_TEMP 'trenvoq-unsigned-output'
+          python build/windows_pilot_unsigned_package.py $install $env:TRENVOQ_UNSIGNED_TARGET $scratch $out $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Unsigned package validation failed' }
+      - name: Store unsigned artifacts for verification, never publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENVOQ-1.5.0.5-Windows-unsigned-component-candidate
+          path: |
+            ${{ runner.temp }}/trenvoq-unsigned-output/TRENVOQ-AI-Windows-components.zip.chunk-*
+            ${{ runner.temp }}/trenvoq-unsigned-output/update.unsigned.json
+            ${{ runner.temp }}/trenvoq-unsigned-output/build-evidence.json
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 7
