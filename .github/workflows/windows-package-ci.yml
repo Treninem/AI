@@ -87,6 +87,16 @@ jobs:
         shell: pwsh
         run: .\tests\windows_update_restart_native_smoke.ps1
 
+      - name: Verify installed and staged component inventory
+        shell: pwsh
+        run: .\tests\windows_component_inventory_smoke.ps1
+
+      - name: Verify component artifact and two-update contract
+        run: |
+          python -m unittest discover -s tests -p test_windows_component_artifact.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_windows_two_update_acceptance.py
+
   package-windows:
     # While owner is iterating on this draft, run the fast process contract only.
     # A ready PR, main push or explicit dispatch still builds the installer.
