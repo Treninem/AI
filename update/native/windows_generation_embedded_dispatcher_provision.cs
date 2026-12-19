@@ -70,9 +70,13 @@ namespace Trenvoq.Update.Native {
                                     RequireExactEntries(dirPin.Path,Inventory.DispatcherLeaf);
                                     RequireExactEntries(Inspect(scratch,true).Path);
                                     CheckExternalPhase(target.ManifestSha256);
-                                    if(!home.Same(Inspect(workspace,true)) || !peerPin.Same(Inspect(peer,true)) ||
-                                            !source.Same(Inspect(read,false)) || !source.Same(Inspect(installedImage,false)))
-                                        throw new IOException("Embedded dispatcher lost protected ancestry");
+                                    var homeNow=Inspect(workspace,true);
+                                    var peerNow=Inspect(peer,true);
+                                    bool homeStable=SameDispatcherDirectory(home,homeNow);
+                                    bool peerStable=SameDispatcherDirectory(peerPin,peerNow);
+                                    bool bridgeStable=source.Same(Inspect(read,false)) && source.Same(Inspect(installedImage,false));
+                                    if(!homeStable || !peerStable || !bridgeStable)
+                                        throw new IOException($"Embedded dispatcher lost protected ancestry: workspace={homeStable}, peer={peerStable}, bridge={bridgeStable}");
                                 } finally { published.Dispose(); }
                             }
                         }
@@ -154,15 +158,33 @@ namespace Trenvoq.Update.Native {
                     throw new IOException("Dispatcher provision refuses preexisting or torn workspace");
                 }
 
+                // Only use for handles already admitted by Inspect(..., true).
+                // NTFS object identity is canonical path + volume + file index;
+                // adding a child may change directory metadata length. Regular
+                // artifact pins continue to bind exact length and signed SHA.
+                private static bool SameDispatcherDirectory(FileIdentity before,FileIdentity after) =>
+                    before.Path==after.Path && before.Volume==after.Volume &&
+                    before.IdHigh==after.IdHigh && before.IdLow==after.IdLow;
+
                 private static SafeFileHandle CreateDispatcherDirectory(SafeFileHandle home,FileIdentity anchor,string name) {
                     if(name!=DispatcherFolder && name!=DispatcherScratch) throw new IOException("Unknown dispatcher directory");
                     var dir=OpenPreparationChild(home,name,true,true,out int status);
                     if(dir==null) throw new Win32Exception((int)SiblingNtToDos(status),"Create-only dispatcher directory refused");
                     try {
                         var pin=Inspect(dir,true);
-                        if(pin.Path!=anchor.Path+"\\"+name || pin.Volume!=anchor.Volume ||
-                                !anchor.Same(Inspect(home,true)))
-                            throw new IOException("Fresh dispatcher directory is not an anchored child");
+                        var parentNow=Inspect(home,true);
+                        string wanted=anchor.Path+"\\"+name;
+                        bool childPath=pin.Path==wanted;
+                        bool childVolume=pin.Volume==anchor.Volume;
+                        if(!childPath || !childVolume || !SameDispatcherDirectory(anchor,parentNow)) {
+                            bool childCaseOnly=!childPath && pin.Path.Equals(wanted,StringComparison.OrdinalIgnoreCase);
+                            bool childLeaf=Path.GetFileName(pin.Path)==name;
+                            bool childParent=Path.GetDirectoryName(pin.Path)==anchor.Path;
+                            bool parentPath=anchor.Path==parentNow.Path, parentVolume=anchor.Volume==parentNow.Volume;
+                            bool parentId=anchor.IdHigh==parentNow.IdHigh && anchor.IdLow==parentNow.IdLow;
+                            bool parentSizeStable=anchor.Length==parentNow.Length;
+                            throw new IOException($"Fresh dispatcher directory is not an anchored child: slot={name}, child_path={childPath}, child_case_only={childCaseOnly}, child_leaf={childLeaf}, child_parent={childParent}, child_volume={childVolume}, parent_path={parentPath}, parent_volume={parentVolume}, parent_id={parentId}, parent_size_stable={parentSizeStable}");
+                        }
                         WindowsManagedCacheStorage.RequirePrivateStageParent(dir);
                         return dir;
                     } catch { dir.Dispose(); throw; }
@@ -204,8 +226,10 @@ namespace Trenvoq.Update.Native {
                     // A swapped or subsequently altered file is independently refused.
                     var sealedRead=OpenReadOnlyDispatcherChild(dir,Inventory.DispatcherLeaf);
                     try {
-                        if(!sealedPin.Same(Inspect(sealedRead,false)) || !directory.Same(Inspect(dir,true)))
-                            throw new IOException("Final dispatcher file is not the exact sealed NTFS object");
+                        bool fileStable=sealedPin.Same(Inspect(sealedRead,false));
+                        bool dirStable=SameDispatcherDirectory(directory,Inspect(dir,true));
+                        if(!fileStable || !dirStable)
+                            throw new IOException($"Final dispatcher file is not the exact sealed NTFS object: file={fileStable}, directory={dirStable}");
                         WindowsManagedCacheStorage.RequirePrivatePreparationLease(sealedRead);
                         RequireContent(sealedRead,sealedPin,helper);
                         return sealedRead;

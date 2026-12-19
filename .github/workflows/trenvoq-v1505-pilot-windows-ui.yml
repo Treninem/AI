@@ -176,7 +176,13 @@ jobs:
                 $env:TRENVOQ_PILOT_NEW = if ($case.Seed -eq 'new') { '1' } else { '0' }
               }
               $p = Start-Process -FilePath $env:TRENVOQ_PILOT_GODOT -WorkingDirectory $env:GITHUB_WORKSPACE -ArgumentList @('--path', '.', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--script', "res://tests/$($case.Script).gd") -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-              if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Timed out: $name" }
+              if (-not $p.WaitForExit(90000)) {
+                if (-not $p.HasExited) { $p.Kill() }
+                [void]$p.WaitForExit(5000)
+                $p.Dispose()
+                Get-Content -LiteralPath $stdout,$stderr -Tail 80 -ErrorAction Continue
+                throw "Timed out: $name"
+              }
               $exit = $p.ExitCode
               $p.Dispose()
             } finally {

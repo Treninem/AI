@@ -36,6 +36,8 @@ try {
     $paths.Add((Join-Path $PSScriptRoot 'fixtures/windows_generation_embedded_dispatcher_provision_fixture.cs'))
     Add-Type -Path ($paths.ToArray())
     [TrenvoqExternalDispatcherFixture]::CheckBundle($key)
+    [TrenvoqExternalDispatcherFixture]::CheckEmbeddedDirectoryAnchor()
+    Write-Output 'TRENVOQ_EMBEDDED_DISPATCHER_DIR_PIN_OK directory_length_mutable=true exact_path=true volume=true both_file_id_halves=true regular_file_size_strict=true'
     [TrenvoqExternalDispatcherFixture]::CheckEmbeddedResource()
     Write-Output 'TRENVOQ_EMBEDDED_DISPATCHER_PE_RESOURCE_OK bounded=true exact_lang=true foreign_digest_denied=true torn_table_denied=true'
     Write-Output 'TRENVOQ_EXTERNAL_DISPATCHER_BUNDLE_OK bound_bridge=true exact_target_raw=true tamper_denied=true isolated_trust=true'

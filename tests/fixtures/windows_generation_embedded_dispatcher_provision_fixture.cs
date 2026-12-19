@@ -12,6 +12,8 @@ using Layout=Trenvoq.Update.Native.WindowsGenerationStagedAdmission.SiblingPrepa
 public static partial class TrenvoqExternalDispatcherFixture {
     // Portable test of the actual bounded numeric PE resource lookup core;
     // not Windows extraction/rename evidence.
+    public static void CheckEmbeddedDirectoryAnchor() => Layout.CheckEmbeddedDirectoryAnchorFixture();
+
     public static void CheckEmbeddedResource() {
         const int Rva=4096;
         byte[] table=new byte[96];
@@ -113,4 +115,27 @@ public static partial class TrenvoqExternalDispatcherFixture {
     static extern bool UpdateResourceW(IntPtr handle,IntPtr type,IntPtr name,ushort language,byte[] data,uint size);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
     static extern bool EndUpdateResourceW(IntPtr handle,bool discard);
+}
+
+
+// Test-only partial: proves directory identity and content pins stay distinct.
+namespace Trenvoq.Update.Native {
+    internal sealed partial class WindowsGenerationStagedAdmission {
+        internal sealed partial class SiblingPreparation {
+            internal sealed partial class PreparedLayout {
+                internal static void CheckEmbeddedDirectoryAnchorFixture() {
+                    string path=@"\\?\Volume{fixture}\Owned";
+                    var exact=new FileIdentity(path,0,9,888,777);
+                    var addedChild=new FileIdentity(path,4096,9,888,777);
+                    if(!SameDispatcherDirectory(exact,addedChild) || exact.Same(addedChild) ||
+                            SameDispatcherDirectory(exact,new FileIdentity(path+"-alias",0,9,888,777)) ||
+                            SameDispatcherDirectory(exact,new FileIdentity(path.ToLowerInvariant(),0,9,888,777)) ||
+                            SameDispatcherDirectory(exact,new FileIdentity(path,0,10,888,777)) ||
+                            SameDispatcherDirectory(exact,new FileIdentity(path,0,9,889,777)) ||
+                            SameDispatcherDirectory(exact,new FileIdentity(path,0,9,888,778)))
+                        throw new IOException("Directory metadata changes must not alter, or weaken, object binding");
+                }
+            }
+        }
+    }
 }
