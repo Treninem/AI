@@ -607,29 +607,30 @@ public static class TrenvoqSignedAdmissionFixture {
                 }
                 if(!fetch.Close(true)) throw new IOException("Sibling cache did not seal");
             }
-            layout.MaterializeSealed(digest);
-            for(int i=0;i<3;i++)
-                if(Sha(File.ReadAllBytes(Path.Combine(stage,Paths[i])))!=Sha(target[i]))
-                    throw new IOException("Incorrect exact sibling stage file");
-            Reject(delegate { layout.MaterializeSealed(digest); },"Sibling stage was already used");
             if(trial) {
-                Reject(delegate { layout.RunSiblingOwnedInert(bridge,bridgeSig,latest,bridgeSig,Checked,1000); },
+                Reject(delegate { layout.MaterializeAndRunSiblingOwnedInert(bridge,bridgeSig,latest,bridgeSig,1000); },
                     "Invalid release signature");
+                if(Directory.GetFileSystemEntries(stage).Length!=0)
+                    throw new IOException("Joined operation wrote before rejecting invalid signature");
                 if(expectBoot) {
-                    var proof=layout.RunSiblingOwnedInert(bridge,bridgeSig,latest,sig,Checked,20000);
+                    var proof=layout.MaterializeAndRunSiblingOwnedInert(bridge,bridgeSig,latest,sig,20000);
                     if(proof.ProcessId==0 || proof.CreationFileTime<=0 || proof.ManifestSha256!=digest ||
                             proof.ReleaseVersion!=Checked ||
                             !proof.CanonicalImage.EndsWith("\\AuroraFox.exe",StringComparison.Ordinal))
                         throw new IOException("Wrong owned sibling inert identity");
                 } else {
                     bool denied=false;
-                    try { layout.RunSiblingOwnedInert(bridge,bridgeSig,latest,sig,Checked,3000); }
+                    try { layout.MaterializeAndRunSiblingOwnedInert(bridge,bridgeSig,latest,sig,3000); }
                     catch(TimeoutException) { denied=true; }
                     if(!denied) throw new IOException("Silent sibling executable was unexpectedly ready");
                 }
-                Reject(delegate { layout.RunSiblingOwnedInert(bridge,bridgeSig,latest,sig,Checked,20000); },
-                    "No unused verified sibling stage for a bounded inert trial");
-            }
+                Reject(delegate { layout.MaterializeAndRunSiblingOwnedInert(bridge,bridgeSig,latest,sig,20000); },
+                    "Joined sibling stage was already consumed");
+            } else { layout.MaterializeSealed(digest); }
+            for(int i=0;i<3;i++)
+                if(Sha(File.ReadAllBytes(Path.Combine(stage,Paths[i])))!=Sha(target[i]))
+                    throw new IOException("Incorrect exact sibling stage file");
+            Reject(delegate { layout.MaterializeSealed(digest); },"Sibling stage was already used");
 
             if(File.Exists(Path.Combine(sibling,"active")) || File.Exists(Path.Combine(sibling,".tq-generations","pending.v2")) ||
                 Directory.Exists(Path.Combine(root,".tq-generations")) || File.Exists(Path.Combine(root,"owner.lease")) ||

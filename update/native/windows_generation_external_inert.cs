@@ -10,6 +10,49 @@ namespace Trenvoq.Update.Native {
             internal sealed partial class PreparedLayout {
                 bool inertTrialClaimed;
 
+                // Joined native boundary for one already-sealed transfer. No
+                // dispatcher verdict, environment flag, or caller path can
+                // substitute for its signed/held authority; success is INERT
+                // only and deliberately cannot admit Main or change pointers.
+                internal InertCompletion MaterializeAndRunSiblingOwnedInert(byte[] predecessorBytes,byte[] predecessorSignature,
+                        byte[] latestBytes,byte[] latestSignature,int timeoutMs) {
+                    if(timeoutMs<1000 || timeoutMs>20000)
+                        throw new IOException("Joined sibling trial timeout must be bounded");
+                    var old=FreezeJointEnvelope(predecessorBytes,2,8*1024*1024);
+                    var oldSignature=FreezeJointEnvelope(predecessorSignature,512,512);
+                    var latest=FreezeJointEnvelope(latestBytes,2,8*1024*1024);
+                    var signature=FreezeJointEnvelope(latestSignature,512,512);
+                    lock(phaseGate) {
+                        if(materializeAttempted || inertTrialClaimed)
+                            throw new IOException("Joined sibling stage was already consumed");
+                        var selected=AuthenticateSiblingInertPlan(old,oldSignature,latest,signature,Catalog.Target.Version,out _);
+                        CheckExternalPhase(selected.ManifestSha256);
+                        // These reentrant phase-gated calls independently check
+                        // cache, source and stage. The child timeout is not a
+                        // timeout for the preceding local file materialization.
+                        MaterializeSealed(selected.ManifestSha256);
+                        return RunSiblingOwnedInert(old,oldSignature,latest,signature,selected.Version,timeoutMs);
+                    }
+                }
+
+                private static byte[] FreezeJointEnvelope(byte[] bytes,int min,int max) {
+                    if(bytes==null || bytes.Length<min || bytes.Length>max)
+                        throw new IOException("Joined sibling signature envelope outside bounds");
+                    return (byte[])bytes.Clone();
+                }
+
+                private Inventory.Target AuthenticateSiblingInertPlan(byte[] predecessorBytes,byte[] predecessorSignature,
+                        byte[] latestBytes,byte[] latestSignature,Version checkedLatest,out Inventory.Row prior) {
+                    prior=Inventory.ReadSignedBridge05(predecessorBytes,predecessorSignature);
+                    var target=Inventory.ReadSignedManagedTransferCatalog(latestBytes,latestSignature,checkedLatest).Target;
+                    if(prior.Path!=predecessor.Path || prior.Length!=predecessor.Length || prior.Sha256!=predecessor.Sha256 ||
+                            target.ManifestSha256!=Catalog.Target.ManifestSha256 || target.Commit!=Catalog.Target.Commit ||
+                            target.Version!=Catalog.Target.Version)
+                        throw new IOException("Independently signed sibling inert plan disagrees with prepared layout");
+                    return target;
+                }
+
+
                 // Only an already materialized typed sibling slot may run
                 // a genuine owned inert trial. This returns neither the old
                 // admission object nor anything that can admit Main.
@@ -18,13 +61,8 @@ namespace Trenvoq.Update.Native {
                     lock(phaseGate) {
                         if(timeoutMs<1000 || timeoutMs>20000 || inertTrialClaimed || materializedBinding==null)
                             throw new IOException("No unused verified sibling stage for a bounded inert trial");
-                        var prior=Inventory.ReadSignedBridge05(predecessorBytes,predecessorSignature);
-                        var authenticated=Inventory.ReadSignedManagedTransferCatalog(latestBytes,latestSignature,checkedLatest);
-                        var target=authenticated.Target;
-                        if(prior.Path!=predecessor.Path || prior.Length!=predecessor.Length || prior.Sha256!=predecessor.Sha256 ||
-                                target.ManifestSha256!=Catalog.Target.ManifestSha256 || target.Commit!=Catalog.Target.Commit ||
-                                target.Version!=Catalog.Target.Version)
-                            throw new IOException("Independently signed sibling inert plan disagrees with prepared layout");
+                        var target=AuthenticateSiblingInertPlan(predecessorBytes,predecessorSignature,
+                            latestBytes,latestSignature,checkedLatest,out var prior);
                         CheckExternalPhase(target.ManifestSha256);
 
                         var pinsNow=new List<SafeFileHandle>();

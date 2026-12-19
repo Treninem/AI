@@ -153,6 +153,7 @@ namespace Trenvoq.Update.Native {
         [TrenvoqSignedAdmissionFixture]::CheckExternalStagePipeline((Join-Path $dir 'sibling-external-pipeline'),$images['1.5.0.5'],$images['1.5.0.9'],$externalInertPeer,$key,$true,$false)
         Write-Output 'TRENVOQ_WINDOWS_SIGNED_EXTERNAL_INERT_SILENT_DENIED signed=true actual_child=true no_activation=true'
         Write-Output 'TRENVOQ_WINDOWS_SIGNED_EXTERNAL_STAGE_PIPELINE_OK cache=true exact_slot=true previous_unchanged=true model_profile_unchanged=true active=false'
+        Write-Output 'TRENVOQ_WINDOWS_JOINED_SIBLING_INERT_SILENT_OK sealed_cache=true exact_stage=true bad_signature_no_write=true no_ready=true replay_denied=true active=false'
         [TrenvoqSignedAdmissionFixture]::CheckNtfs($install,$images['1.5.0.5'],$images['1.5.0.9'],$key)
         [TrenvoqSignedAdmissionFixture]::CheckPendingRecovery((Join-Path $dir 'journal-fixture'),$images['1.5.0.5'],$images['1.5.0.9'],$key)
         Write-Output 'TRENVOQ_WINDOWS_DURABLE_PENDING_OK owned=true reopened_signed_stage=true orphan_ignored=true corrupt_hold=true stale_active_unchanged=true no_pointer_authority=true'
@@ -163,6 +164,7 @@ namespace Trenvoq.Update.Native {
             $product = Join-Path $dir 'production-secondary.exe'
             Export-ActualInert ((Resolve-Path $GodotConsole).Path) $product
             [TrenvoqSignedAdmissionFixture]::CheckExternalStagePipeline((Join-Path $dir 'sibling-actual-boot'),$images['1.5.0.5'],$product,$externalInertPeer,$key,$true,$true)
+            Write-Output 'TRENVOQ_WINDOWS_JOINED_SIBLING_INERT_BOOT_OK sealed_cache=true actual_inert_boot=true replay_denied=true active=false'
             Write-Output 'TRENVOQ_WINDOWS_SIGNED_EXTERNAL_INERT_OK actual_boot=true native_pid=true natural_hold=true replay_denied=true no_activation=true'
             [TrenvoqSignedAdmissionFixture]::CheckInertRun((Join-Path $dir 'actual-fixture'),$images['1.5.0.5'],$product,$key,$true)
             Write-Output 'TRENVOQ_WINDOWS_SIGNED_OWNED_INERT_RUN_OK actual_boot=true native_pid=true signed_fixture=true natural_hold=true replay_denied=true pointer_unchanged=true'
