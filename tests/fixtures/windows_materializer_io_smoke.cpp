@@ -192,33 +192,46 @@ static bool materialize(HANDLE peer,const std::wstring &path,PSECURITY_DESCRIPTO
 	return true;
 }
 
+static int refuse_setup(unsigned stage,const char *reason,DWORD code=0) {
+	std::fprintf(stderr,"TRENVOQ_NATIVE_MATERIALIZER_SETUP_REFUSED step=%u reason=%s win32=%lu\n",
+			stage,reason,static_cast<unsigned long>(code));
+	return 2;
+}
+
 int wmain() {
 	wchar_t ci[12]{}, raw[1024]{};
 	const DWORD n=GetEnvironmentVariableW(L"RUNNER_TEMP",raw,1024);
-	if (GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,12)!=4 || std::wstring_view(ci)!=L"true" ||
-			n<4 || n>=1024 || raw[1]!=L':' || raw[2]!=L'\\') return 2;
+	if (GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,12)!=4 || std::wstring_view(ci)!=L"true") return refuse_setup(101,"actions_guard");
+	if (n<4 || n>=1024 || raw[1]!=L':' || raw[2]!=L'\\') return refuse_setup(102,"runner_temp_invalid");
 	const std::wstring base(raw,n);
-	if (base.find(L'/')!=std::wstring::npos || GetDriveTypeW(base.substr(0,3).c_str())!=DRIVE_FIXED) return 2;
+	if (base.find(L'/')!=std::wstring::npos || GetDriveTypeW(base.substr(0,3).c_str())!=DRIVE_FIXED) return refuse_setup(103,"runner_temp_not_fixed_drive");
 	const std::wstring root=L"\\\\?\\"+base;
 	Pin temp;
 	temp.h=CreateFileW(root.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
 			nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+	if (temp.h==INVALID_HANDLE_VALUE) return refuse_setup(104,"open_runner_temp",GetLastError());
 	BY_HANDLE_FILE_INFORMATION temp_id{};
+	if (!GetFileInformationByHandle(temp.h,&temp_id)) return refuse_setup(105,"runner_temp_identity",GetLastError());
+	if ((temp_id.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)!=0 ||
+			(temp_id.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)==0 || GetFileType(temp.h)!=FILE_TYPE_DISK) return refuse_setup(106,"runner_temp_reparse_or_non_directory");
+	std::array<wchar_t,1600> resolved{};
+	const DWORD canonical=GetFinalPathNameByHandleW(temp.h,resolved.data(),DWORD(resolved.size()),FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
+	if (!canonical || canonical>=resolved.size()) return refuse_setup(107,"runner_temp_canonical_query",GetLastError());
+	if (std::wstring_view(resolved.data(),canonical)!=root) return refuse_setup(108,"runner_temp_ordinal_spelling");
 	wchar_t fs[16]{};
-	if (!read_identity(temp.h,root,true,temp_id) ||
-			!GetVolumeInformationByHandleW(temp.h,nullptr,0,nullptr,nullptr,nullptr,fs,16) ||
-			std::wstring_view(fs)!=L"NTFS") return 2;
+	if (!GetVolumeInformationByHandleW(temp.h,nullptr,0,nullptr,nullptr,nullptr,fs,16)) return refuse_setup(109,"runner_temp_filesystem_query",GetLastError());
+	if (std::wstring_view(fs)!=L"NTFS") return refuse_setup(110,"runner_temp_not_ntfs");
 	FILETIME birth{}, exit{}, kernel{}, user{};
-	if (!GetProcessTimes(GetCurrentProcess(),&birth,&exit,&kernel,&user)) return 2;
+	if (!GetProcessTimes(GetCurrentProcess(),&birth,&exit,&kernel,&user)) return refuse_setup(111,"process_creation_clock",GetLastError());
 	wchar_t suffix[33]{};
 	if (std::swprintf(suffix,33,L"%08lx%08lx%08lx%08lx",
 			static_cast<unsigned long>(GetCurrentProcessId()),static_cast<unsigned long>(birth.dwHighDateTime),
-			static_cast<unsigned long>(birth.dwLowDateTime),static_cast<unsigned long>(GetTickCount()))!=32) return 2;
+			static_cast<unsigned long>(birth.dwLowDateTime),static_cast<unsigned long>(GetTickCount()))!=32) return refuse_setup(112,"owned_suffix_format");
 	const std::wstring peer_path=root+L"\\tq-native-material-io-"+suffix;
 	const auto sd=std::unique_ptr<void,decltype(&LocalFree)>(fixture_descriptor(),LocalFree);
-	if (!sd) return 2;
+	if (!sd) return refuse_setup(113,"private_security_descriptor",GetLastError());
 	SECURITY_ATTRIBUTES attrs{sizeof(SECURITY_ATTRIBUTES),sd.get(),FALSE};
-	if (!CreateDirectoryW(peer_path.c_str(),&attrs)) return 2; // create-only, no fallback.
+	if (!CreateDirectoryW(peer_path.c_str(),&attrs)) return refuse_setup(114,"create_only_fixture_peer",GetLastError());
 	bool result=false;
 	Diagnostic diag;
 	{
