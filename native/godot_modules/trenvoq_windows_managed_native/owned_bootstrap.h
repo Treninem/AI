@@ -20,6 +20,9 @@ public:
 	static std::unique_ptr<ParentPins> open_read_only(
 			const PackedByteArray &p_bundle, const PackedByteArray &p_bundle_signature,
 			const PackedByteArray &p_target, const PackedByteArray &p_target_signature);
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+	bool materialize_then_discard_for_fixture();
+#endif
 };
 
 } // namespace trenvoq_owned_bootstrap

@@ -1,6 +1,7 @@
 #include "managed_inventory.h"
 #include "owned_bootstrap.h"
 #include "detached_dispatcher_descriptor.h"
+#include "bootstrap_leaf_policy.h"
 #include "release_trust.h"
 
 #ifdef WINDOWS_ENABLED
@@ -15,6 +16,12 @@
 #include <aclapi.h>
 #include <shlobj.h>
 #include <new>
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+#include "core/crypto/crypto.h"
+#include <sddl.h>
+#include <cstddef>
+#include <atomic>
+#endif
 #include <cstring>
 
 #include <array>
@@ -240,11 +247,18 @@ struct ParentPins::Impl {
 	BY_HANDLE_FILE_INFORMATION image_id{}, peer_id{};
 	DWORD pid = 0;
 	FILETIME creation{};
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+	std::wstring peer_path;
+	String helper_digest;
+	const uint8_t *helper = nullptr;
+	DWORD helper_size = 0;
+	std::atomic_bool materialize_used{false};
+#endif
 };
 
 namespace {
-bool hold_directory(Pin &out, const std::wstring &name, DWORD serial) {
-	out.h = CreateFileW(name.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ,
+bool hold_directory(Pin &out, const std::wstring &name, DWORD serial, DWORD share=FILE_SHARE_READ) {
+	out.h = CreateFileW(name.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL, share,
 			nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
 	BY_HANDLE_FILE_INFORMATION info{};
 	return identify(out, name, true, info) && info.dwVolumeSerialNumber == serial && ordinary_case(out);
@@ -380,7 +394,12 @@ std::unique_ptr<ParentPins> ParentPins::open_read_only(
 	}
 	const std::wstring peer=L"\\\\?\\"+fixed+L"\\TRENVOQ.ManagedUpdate";
 	const std::wstring executable=root+L"\\AuroraFox.exe";
-	if (!hold_directory(out->peer,peer,serial) || !identify(out->peer,peer,true,out->peer_id) ||
+	#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+	const DWORD peer_share=FILE_SHARE_READ | FILE_SHARE_WRITE;
+#else
+	const DWORD peer_share=FILE_SHARE_READ;
+#endif
+	if (!hold_directory(out->peer,peer,serial,peer_share) || !identify(out->peer,peer,true,out->peer_id) ||
 			!private_owner_acl(out->peer) || pin(out->image,executable,false)!=ERROR_SUCCESS ||
 			!identify(out->image,executable,false,out->image_id) || out->image_id.dwVolumeSerialNumber!=serial ||
 			!only_default_stream(out->image) || length(out->image_id)==0 || length(out->image_id) > 256ull*1024*1024 ||
@@ -402,11 +421,182 @@ std::unique_ptr<ParentPins> ParentPins::open_read_only(
 	const HGLOBAL loaded=LoadResource(mapped,res);
 	const auto *helper=loaded?static_cast<const uint8_t *>(LockResource(loaded)):nullptr;
 	if (!matches_hex(bytes_sha256(helper,bound.helper_size),bound.helper_sha256)) return {};
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+	out->peer_path=peer;
+	out->helper_digest=String::utf8(bound.helper_sha256.data(),bound.helper_sha256.size());
+	out->helper=helper;
+	out->helper_size=bound.helper_size;
+#endif
 	FILETIME exit{}, kernel{}, user{};
 	out->pid=GetCurrentProcessId();
 	if (!out->pid || !GetProcessTimes(GetCurrentProcess(),&out->creation,&exit,&kernel,&user)) return {};
 	return std::unique_ptr<ParentPins>(new(std::nothrow) ParentPins(std::move(out)));
 }
+
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+namespace {
+using NtCreate = NTSTATUS (NTAPI *)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
+		PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+using NtSet = NTSTATUS (NTAPI *)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
+
+struct LaunchlessFixtureCleanup {
+	Pin directory;
+	Pin image;
+	static bool discard(Pin &p) {
+		if (p.h==INVALID_HANDLE_VALUE) return true;
+		FILE_DISPOSITION_INFO flag{};
+		flag.DeleteFile=TRUE;
+		const bool ok=SetFileInformationByHandle(p.h,FileDispositionInfo,&flag,sizeof(flag))!=0;
+		CloseHandle(p.h);
+		p.h=INVALID_HANDLE_VALUE;
+		return ok;
+	}
+	bool clean() {
+		const bool image_ok=discard(image);
+		const bool directory_ok=discard(directory);
+		return image_ok && directory_ok;
+	}
+	~LaunchlessFixtureCleanup() { clean(); }
+};
+
+// Read/write rights are separate. Names have no slashes and are native-
+// generated; an existing name is never opened with create or truncated.
+bool relative_materialization_open(NtCreate create, Pin &out, HANDLE parent, std::wstring_view leaf,
+		bool directory, bool creating, PSECURITY_DESCRIPTOR security) {
+	if (!create || !allowed_materialization_leaf(leaf,directory,creating) || (creating && !security)) return false;
+	UNICODE_STRING name{};
+	name.Buffer=const_cast<PWSTR>(leaf.data());
+	name.Length=USHORT(leaf.size()*sizeof(wchar_t));
+	name.MaximumLength=name.Length;
+	OBJECT_ATTRIBUTES attrs{};
+	attrs.Length=sizeof(attrs);
+	attrs.RootDirectory=parent;
+	attrs.ObjectName=&name;
+	attrs.Attributes=0x40; // OBJ_CASE_INSENSITIVE. Canonical verification below remains ordinal.
+	attrs.SecurityDescriptor=security;
+	IO_STATUS_BLOCK io{};
+	HANDLE file=INVALID_HANDLE_VALUE;
+	const ACCESS_MASK access=directory?
+			(FILE_ADD_FILE | FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL | DELETE | SYNCHRONIZE):
+			(creating?(GENERIC_READ | GENERIC_WRITE | DELETE | READ_CONTROL | SYNCHRONIZE):(GENERIC_READ | READ_CONTROL | SYNCHRONIZE));
+	const ULONG share=creating?FILE_SHARE_READ:(FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE);
+	const ULONG options=0x00200020u|(directory?1u:0x40u); // OPEN_REPARSE_POINT | SYNCHRONOUS_IO_NONALERT
+	const NTSTATUS result=create(&file,access,&attrs,&io,nullptr,FILE_ATTRIBUTE_NORMAL,share,
+			creating?2u:1u,options,nullptr,0); // FILE_CREATE / FILE_OPEN
+	if (result!=0 || file==INVALID_HANDLE_VALUE || !file) {
+		if (file && file!=INVALID_HANDLE_VALUE) CloseHandle(file);
+		return false;
+	}
+	if (io.Information!=(creating?2u:1u)) { // FILE_CREATED / FILE_OPENED
+		CloseHandle(file);
+		return false;
+	}
+	out.h=file;
+	return true;
+}
+
+bool reveal_fixture_name(NtSet set, HANDLE file, HANDLE directory) {
+	if (!set || !allowed_materialization_leaf(helper_leaf,false,false)) return false;
+	struct Rename {
+		BOOLEAN replace;
+		HANDLE root;
+		ULONG length;
+		WCHAR name[64];
+	} args{};
+	args.root=directory;
+	args.length=ULONG(helper_leaf.size()*sizeof(wchar_t));
+	std::memcpy(args.name,helper_leaf.data(),args.length);
+	IO_STATUS_BLOCK status{};
+	return set(file,&status,&args,ULONG(offsetof(Rename,name)+args.length),
+			static_cast<FILE_INFORMATION_CLASS>(10))==0; // FileRenameInformation, ReplaceIfExists=FALSE.
+}
+
+PSECURITY_DESCRIPTOR fixture_descriptor() {
+	HANDLE token=nullptr;
+	if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token) || !token) return nullptr;
+	Pin token_pin;
+	token_pin.h=token;
+	alignas(TOKEN_USER) unsigned char storage[4096]{};
+	DWORD count=0;
+	if (!GetTokenInformation(token,TokenUser,storage,sizeof(storage),&count)) return nullptr;
+	const auto *user=reinterpret_cast<const TOKEN_USER *>(storage);
+	LPWSTR sid=nullptr;
+	if (!ConvertSidToStringSidW(user->User.Sid,&sid)) return nullptr;
+	const auto guard=std::unique_ptr<wchar_t,decltype(&LocalFree)>(sid,LocalFree);
+	std::wstring sddl=L"O:";
+	sddl+=sid;
+	sddl+=L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;";
+	sddl+=sid;
+	sddl+=L")";
+	PSECURITY_DESCRIPTOR out=nullptr;
+	return ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&out,nullptr)?out:nullptr;
+}
+} // namespace
+
+bool ParentPins::materialize_then_discard_for_fixture() {
+	if (!held || !held->helper || held->helper_size==0 ||
+			held->helper_size>32u*1024*1024 || held->pid!=GetCurrentProcessId()) return false;
+	if (held->materialize_used.exchange(true)) return false; // no retry with the same evidence.
+	if (bytes_sha256(held->helper,held->helper_size)!=held->helper_digest) return false;
+	const HMODULE native=GetModuleHandleW(L"ntdll.dll");
+	if (!native) return false;
+	const auto create=reinterpret_cast<NtCreate>(GetProcAddress(native,"NtCreateFile"));
+	const auto set=reinterpret_cast<NtSet>(GetProcAddress(native,"NtSetInformationFile"));
+	if (!create || !set) return false;
+	const auto sd=std::unique_ptr<void,decltype(&LocalFree)>(fixture_descriptor(),LocalFree);
+	if (!sd) return false;
+
+	// ReOpenFile selects only the already retained peer object. Do not
+	// acquire a different parent by reopening a string with write rights.
+	Pin writer;
+	writer.h=ReOpenFile(held->peer.h,FILE_ADD_SUBDIRECTORY|FILE_TRAVERSE|READ_CONTROL|FILE_READ_ATTRIBUTES|SYNCHRONIZE,
+			FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT);
+	BY_HANDLE_FILE_INFORMATION observed{};
+	if (!identify(writer,held->peer_path,true,observed) || !same_file(held->peer_id,observed) ||
+			!ordinary_case(writer) || !private_owner_acl(writer)) return false;
+	Ref<Crypto> crypto=Crypto::create();
+	if (crypto.is_null()) return false;
+	const auto nonce=crypto->generate_random_bytes(16);
+	if (nonce.size()!=16) return false;
+	const auto hex=String::hex_encode_buffer(nonce.ptr(),nonce.size());
+	const auto ascii=hex.ascii();
+	const std::wstring leaf=std::wstring(fixture_prefix)+std::wstring(ascii.get_data(),ascii.get_data()+ascii.length());
+	const std::wstring dir=held->peer_path+L"\\"+leaf;
+	LaunchlessFixtureCleanup scratch;
+	BY_HANDLE_FILE_INFORMATION dir_pin{}, image_pin{}, revealed{};
+	if (!relative_materialization_open(create,scratch.directory,writer.h,leaf,true,true,sd.get()) ||
+			!identify(scratch.directory,dir,true,dir_pin) || dir_pin.dwVolumeSerialNumber!=held->peer_id.dwVolumeSerialNumber ||
+			!ordinary_case(scratch.directory) || !private_owner_acl(scratch.directory)) return false;
+
+	const std::wstring partial=dir+L"\\"+std::wstring(incoming_leaf);
+	if (!relative_materialization_open(create,scratch.image,scratch.directory.h,incoming_leaf,false,true,sd.get()) ||
+			!identify(scratch.image,partial,false,image_pin) || image_pin.dwVolumeSerialNumber!=dir_pin.dwVolumeSerialNumber ||
+			!private_owner_acl(scratch.image) || !only_default_stream(scratch.image)) return false;
+	for (DWORD offset=0;offset<held->helper_size;) {
+		const DWORD need=held->helper_size-offset<65536?held->helper_size-offset:65536;
+		DWORD written=0;
+		if (!WriteFile(scratch.image.h,held->helper+offset,need,&written,nullptr) || written!=need) return false;
+		offset+=written;
+	}
+	if (!FlushFileBuffers(scratch.image.h) || !reveal_fixture_name(set,scratch.image.h,scratch.directory.h) ||
+			!FlushFileBuffers(scratch.image.h)) return false;
+	const std::wstring exact=dir+L"\\"+std::wstring(helper_leaf);
+	{
+		Pin staged;
+		if (!relative_materialization_open(create,staged,scratch.directory.h,helper_leaf,false,false,nullptr) ||
+				!identify(staged,exact,false,revealed) || !same_file(image_pin,revealed) ||
+				length(revealed)!=held->helper_size || !only_default_stream(staged) ||
+				!private_owner_acl(staged) || digest(staged,held->helper_size)!=held->helper_digest) return false;
+	}
+	BY_HANDLE_FILE_INFORMATION peer_after{};
+	if (!identify(writer,held->peer_path,true,peer_after) || !same_file(held->peer_id,peer_after) ||
+			!private_owner_acl(writer)) return false;
+	// The runner exercises a genuine materializer without a launch path or
+	// leaving a candidate behind. Failure cleanup can delete only the two
+	// handles actually created; no recursive walk and no path-based removal.
+	return scratch.clean();
+}
+#endif
 } // namespace trenvoq_owned_bootstrap
 
 #else
@@ -417,5 +607,8 @@ ParentPins::ParentPins(std::unique_ptr<Impl> p_pins) : held(std::move(p_pins)) {
 ParentPins::~ParentPins() = default;
 std::unique_ptr<ParentPins> ParentPins::open_read_only(
 		const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,const PackedByteArray &) { return {}; }
+#ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
+bool ParentPins::materialize_then_discard_for_fixture() { return false; }
+#endif
 }
 #endif

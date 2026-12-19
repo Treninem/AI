@@ -1,0 +1,16 @@
+# Windows helper fixture materializer (no launch)
+
+This optional Windows-native implementation is compiled only when a disposable native fixture explicitly defines TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED. It is not exported to ClassDB, not reachable from an app flag/path/environment variable, does not alter managed readiness, and is not a production launcher.
+
+ParentPins::materialize_then_discard_for_fixture is one-shot. It cannot be used unless open_read_only already authenticated detached release bytes and validated the current mapped helper and exact named bridge EXE with a pre-existing, same-volume protected Known Folder peer. No input pathname is accepted. The method rehashes the still-mapped helper bytes before writing. Production release-derived latest and old predecessor authorization still do not exist at this boundary, so this code is not an allowed way to provision a shipping helper.
+
+In a valid test fixture, the exact held parent is reopened by its native object handle (not a path), checked by canonical path/volume/file ID, and protected ACL is checked again. A random bounded harmless fixed-name directory is created relative to the parent using NT FILE_CREATE, with a protected own-SID/SYSTEM ACL. Exactly one create-only .incoming file receives bounded 64 KiB writes. It is flushed and revealed under the fixed approved leaf using root-relative no-replace rename. The same bytes must reopen as the same native identity at the fixed name and pass signed digest, byte length, no ADS and protected ACL checks. The read-only reopen is while the writer holds reads-only sharing. No subprocess, service, network or runtime activation is possible here. On either result, cleanup uses disposition on the exact file and directory handles; it never recurses, follows paths, or deletes existing objects. A disposable runner must report/reject a cleanup failure; this fixture claims no crash durability.
+
+## Test plan and limits
+
+- Portable policy:
+  g++ -std=c++17 -Wall -Wextra -Werror -pedantic -I native/godot_modules/trenvoq_windows_managed_native tests/fixtures/bootstrap_leaf_policy_smoke.cpp -o materializer-policy-test
+  ./materializer-policy-test
+- Windows: retain the existing pinned official Godot 4.7.1 SCons build and template proof. In a separate scratch build source, append this define to the module env in SCsub and add a native fixture-only caller; no shipping preset may carry it. Use the existing test-only PE resource and v1 same-PID harness with a disposable user and independently test-signed detached manifests. Ensure the fixture explicitly provisions its own protected Known Folder peer; the tested code cannot create that authority. Call this method on an actually opened ParentPins, require success and no child process or surviving first temporary path. Compare protected fixture directories before/after. Negative cases: bad or absent signed descriptor, wrong hash/language/case or path, weak/cross-volume peer, create collision, known interrupted write, rename target collision, file identity mismatch and cleanup refusal. Never weaken the production trust anchor or launch fixture binaries on a user PC.
+
+The full Windows compile and kernel NTFS integration are pending; portable policy tests validate bounded exact leaf handling only.
