@@ -159,6 +159,52 @@ static bool open_peer_writer(NtCreate create,const Pin &root,const Pin &held,
 	return ordinary_case(writer) && private_owner_acl(writer) && private_owner_acl(held);
 }
 
+// The file's own held parent is the destination. The fixed basename can
+// never name another directory, stream, or drive; do not request replacement.
+static bool rename_in_held_source_directory(NtSet set,HANDLE file,Diagnostic &d) {
+	if (!set || file==INVALID_HANDLE_VALUE || !allowed_materialization_leaf(helper_leaf,false,false) ||
+			helper_leaf.empty() || helper_leaf.size()>=64 ||
+			helper_leaf.find_first_of(L"/\\:")!=std::wstring_view::npos ||
+			helper_leaf.find(wchar_t{})!=std::wstring_view::npos) return false;
+	struct Rename {
+		BOOLEAN replace;
+		HANDLE root;
+		ULONG length;
+		WCHAR name[64];
+	} args{};
+	args.length=ULONG(helper_leaf.size()*sizeof(wchar_t));
+	std::memcpy(args.name,helper_leaf.data(),args.length);
+	IO_STATUS_BLOCK io{};
+	const NTSTATUS result=set(file,&io,&args,ULONG(offsetof(Rename,name)+args.length),
+			static_cast<FILE_INFORMATION_CLASS>(10));
+	d.native=static_cast<ULONG>(result);
+	d.information=io.Information;
+	return result==0;
+}
+
+// Test-only preexisting target created under the same retained directory.
+// Hold it with full sharing so it cannot impersonate the sharing regression.
+static bool create_collision_fixture(NtCreate create,HANDLE dir,PSECURITY_DESCRIPTOR sd,
+		HANDLE &out,Diagnostic &d) {
+	UNICODE_STRING leaf{};
+	leaf.Buffer=const_cast<PWSTR>(helper_leaf.data());
+	leaf.MaximumLength=leaf.Length=USHORT(helper_leaf.size()*sizeof(wchar_t));
+	OBJECT_ATTRIBUTES attrs{};
+	attrs.Length=sizeof(attrs);
+	attrs.RootDirectory=dir;
+	attrs.ObjectName=&leaf;
+	attrs.SecurityDescriptor=sd;
+	IO_STATUS_BLOCK io{};
+	HANDLE file=INVALID_HANDLE_VALUE;
+	const NTSTATUS result=create(&file,GENERIC_READ|READ_CONTROL|kDeleteAccess|SYNCHRONIZE,&attrs,&io,
+			nullptr,FILE_ATTRIBUTE_NORMAL,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+			2u,0x00200060u,nullptr,0);
+	d.native=static_cast<ULONG>(result);
+	d.information=io.Information;
+	if (file && file!=INVALID_HANDLE_VALUE) out=file;
+	return result==0 && out!=INVALID_HANDLE_VALUE && io.Information==2u;
+}
+
 static bool materialize(const Pin &root,const Pin &peer,const BY_HANDLE_FILE_INFORMATION &root_id,
 		const BY_HANDLE_FILE_INFORMATION &peer_id,const std::wstring &root_path,const std::wstring &peer_name,
 		PSECURITY_DESCRIPTOR sd,
@@ -219,7 +265,25 @@ static bool materialize(const Pin &root,const Pin &peer,const BY_HANDLE_FILE_INF
 	d.at(Step::flush_before_rename);
 	if (!flush_exact(scratch.image.h,d)) return false;
 	d.at(Step::rename);
-	if (!reveal_rename(set,scratch.image.h,scratch.directory.h,d)) return false;
+	{
+		// Destruction order/explicit disposition ensures the create-only target
+		// is removed before the held scratch directory even on refusal.
+		ProtectedLocalScratch conflict(d);
+		if (!create_collision_fixture(create,scratch.directory.h,sd,conflict.image.h,d)) return false;
+		const std::wstring target=folder+L"\\"+std::wstring(helper_leaf);
+		BY_HANDLE_FILE_INFORMATION before{}, after{}, incoming{};
+		if (!read_identity(conflict.image.h,target,false,before) ||
+				!private_owner_acl(conflict.image) || same_id(before,file_pin) ||
+				rename_in_held_source_directory(set,scratch.image.h,d) ||
+				d.native!=0xC0000035u ||
+				!read_identity(conflict.image.h,target,false,after) || !same_id(before,after) ||
+				before.nFileSizeHigh || before.nFileSizeLow || after.nFileSizeHigh || after.nFileSizeLow ||
+				!read_identity(scratch.image.h,folder+L"\\.incoming",false,incoming) || !same_id(incoming,file_pin) ||
+				!conflict.discard()) return false;
+		std::puts("TRENVOQ_WINDOWS_SAME_DIRECTORY_NO_OVERWRITE_OK collision_refused=true exact_ids_retained=true");
+	}
+	d.at(Step::rename);
+	if (!rename_in_held_source_directory(set,scratch.image.h,d)) return false;
 	d.at(Step::flush_after_rename);
 	if (!flush_exact(scratch.image.h,d)) return false;
 	{
