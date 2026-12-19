@@ -94,7 +94,13 @@ try {
     $hOut=Join-Path $here 'helper.stdout.txt'
     $hErr=Join-Path $here 'helper.stderr.txt'
     $nativeArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',($quote+$helperPath+$quote),'-InstallRoot',($quote+$install+$quote),'-ParentPid',[string]$old.Id,'-JobNonce',$nonce)
-    $helper=Start-Process -FilePath $native -ArgumentList $nativeArgs -PassThru -RedirectStandardOutput $hOut -RedirectStandardError $hErr
+    # A Windows PowerShell 5.1 child must not import PowerShell 7 modules
+    # from its parent CI host. Keep all ACL checks and use the native modules.
+    $parentModulePath=$env:PSModulePath
+    try {
+        $env:PSModulePath=Join-Path (Split-Path -Parent $native) 'Modules'
+        $helper=Start-Process -FilePath $native -ArgumentList $nativeArgs -PassThru -RedirectStandardOutput $hOut -RedirectStandardError $hErr
+    } finally { $env:PSModulePath=$parentModulePath }
     $null=$helper.Handle
     $ready=Join-Path $job 'ready-to-quit.json'
     $timer=[Diagnostics.Stopwatch]::StartNew()
