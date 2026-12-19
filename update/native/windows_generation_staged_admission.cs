@@ -20,6 +20,7 @@ namespace Trenvoq.Update.Native {
         private readonly SafeFileHandle[] heldFiles;
         private readonly string generation;
         private readonly Inventory.Target target;
+        private readonly bool externalInertOnly;
         private readonly FileIdentity[] heldIdentities;
         private bool disposed, allocated;
         private WindowsGenerationTrialContainment ownedTrial;
@@ -31,9 +32,9 @@ namespace Trenvoq.Update.Native {
         internal string SignedTargetCommit { get { return target.Commit; } }
 
         private WindowsGenerationStagedAdmission(List<SafeFileHandle> owned,SafeFileHandle lease,SafeFileHandle stage,
-                SafeFileHandle[] files,FileIdentity[] identities,string path,Inventory.Target selected) {
+                SafeFileHandle[] files,FileIdentity[] identities,string path,Inventory.Target selected,bool externalOnly=false) {
             pins = owned; heldLease = lease; heldDirectory = stage; heldFiles = files;
-            heldIdentities = identities; generation = path; target = selected;
+            heldIdentities = identities; generation = path; target = selected; externalInertOnly=externalOnly;
         }
 
         // The native installer must already own the protected installation

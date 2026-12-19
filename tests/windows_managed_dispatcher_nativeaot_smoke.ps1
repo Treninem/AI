@@ -139,6 +139,8 @@ exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
         if ($IsWindows) {
             & $hostPath -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'windows_managed_dispatcher_owner_smoke.ps1') -NativeDispatcherExe $productionPath
             Require ($LASTEXITCODE -eq 0) 'Owned diagnostic NativeAOT launch fixture failed'
+            & $hostPath -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'windows_generation_external_dispatcher_smoke.ps1') -NativeDispatcherExe $productionPath
+            Require ($LASTEXITCODE -eq 0) 'External preparation NativeAOT diagnostic launch fixture failed'
         }
         Write-Output 'TRENVOQ_NATIVEAOT_DISPATCHER_EXE_ONLY_OK direct_image=true foreign_denied=true bounded=true activation=false'
     } else {

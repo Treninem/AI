@@ -29,7 +29,7 @@ namespace Trenvoq.Update.Native {
         internal PendingRecovery RecoverInertPending() {
             lock (sync) {
                 try {
-                    if (disposed || ActiveExists()) return PendingRecovery.Hold;
+                    if (disposed || externalInertOnly || ActiveExists()) return PendingRecovery.Hold;
                     RequireExclusive(Inspect(heldLease,false).Path);
                     var current = ReadPending();
                     return current == null ? PendingRecovery.NoPending : PendingRecovery.NeedsFreshInertRun;
@@ -73,6 +73,7 @@ namespace Trenvoq.Update.Native {
         }
 
         private PendingRecord StartPending() {
+            if(externalInertOnly) throw new IOException("External inert proof cannot request the legacy journal");
             if (ActiveExists()) throw new IOException("First-bridge pending journal cannot run with an active pointer");
             RequireExclusive(Inspect(heldLease,false).Path);
             var prior = ReadPending(); // validate identity/signatures via this admitted capability first

@@ -89,7 +89,7 @@ namespace Trenvoq.Update.Native {
 
                 private static SafeFileHandle BoundChild(List<SafeFileHandle> all,SafeFileHandle parent,FileIdentity anchor,
                         string name,bool directory,bool fresh) {
-                    if(directory?(name!=".tq-generations" && name!="managed-cache" && name!="api" && name!="computer" && !ValidName(name)):name!="owner.lease")
+                    if(directory?(name!=".tq-generations" && name!="managed-cache" && name!="api" && name!="computer" && !ValidName(name) && !ValidExternalScratchName(name)):name!="owner.lease")
                         throw new IOException("Unexpected sibling preparation child name");
                     int status;
                     SafeFileHandle handle=null;
@@ -115,6 +115,11 @@ namespace Trenvoq.Update.Native {
                         RequireExclusive(id.Path);
                     }
                     return handle;
+                }
+
+                private static bool ValidExternalScratchName(string name) {
+                    const string suffix="-inert-profile";
+                    return name.EndsWith(suffix,StringComparison.Ordinal) && ValidName(name.Substring(0,name.Length-suffix.Length));
                 }
 
                 public void Dispose() { lock(phaseGate) { Close(pins); } }

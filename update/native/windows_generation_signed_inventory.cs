@@ -83,6 +83,31 @@ namespace Trenvoq.Update.Native {
             }
         }
 
+        // A v1 diagnostic bundle is not interchangeable with this external
+        // capability: the latter is bound to the exact signed target bytes.
+        internal static Row ReadSignedExternalDispatcherBundle(byte[] raw, byte[] signature, Row signedBridge, Target signedTarget) {
+            if (signedBridge == null || signedTarget == null || raw == null || raw.Length > 16384)
+                throw Reject("Missing bounded external dispatcher bundle");
+            using (var doc = Authenticate(raw, signature, out _)) {
+                var j = doc.RootElement;
+                Keys(j, "schema", "channel", "bridge_version", "bridge_sha256", "target_version", "target_manifest_sha256", "helper");
+                if (Text(j,"schema") != "trenvoq.windows.dispatcher.bundle.v2" ||
+                        Text(j,"channel") != "stable" || Text(j,"bridge_version") != "1.5.0.5" ||
+                        Text(j,"bridge_sha256") != signedBridge.Sha256 || signedBridge.Path != App ||
+                        Text(j,"target_version") != signedTarget.Version.ToString() ||
+                        Text(j,"target_manifest_sha256") != signedTarget.ManifestSha256)
+                    throw Reject("External dispatcher bundle is not bound to the exact bridge and signed target bytes");
+                var helper = j.GetProperty("helper");
+                Keys(helper, "path", "size", "sha256");
+                if (Text(helper,"path") != DispatcherLeaf ||
+                        !helper.GetProperty("size").TryGetInt64(out long size) || size <= 0 || size > 32L * 1024 * 1024)
+                    throw Reject("Unexpected external dispatcher bundle image");
+                string digest = Text(helper,"sha256");
+                if (!LowerHex(digest,64)) throw Reject("Invalid external dispatcher bundle digest");
+                return new Row(DispatcherLeaf,size,digest);
+            }
+        }
+
         internal static Target ReadSignedManagedTarget(byte[] raw, byte[] signature, Version checkedLatest) {
             using (var doc = Authenticate(raw, signature, out var digest))
                 return ReadManagedTarget(doc.RootElement, digest, checkedLatest);

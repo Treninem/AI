@@ -10,6 +10,7 @@ namespace Trenvoq.Update.Native {
             internal sealed partial class PreparedLayout {
                 readonly object phaseGate=new object();
                 bool materializeAttempted;
+                FileIdentity[] materializedBinding;
 
                 private void CheckExternalPhase(string expectedManifest) {
                     if(expectedManifest!=Catalog.Target.ManifestSha256 || exclusiveLease.IsClosed || slot.IsClosed ||
@@ -114,6 +115,7 @@ namespace Trenvoq.Update.Native {
                                 }
                                 VerifyEntrySet(dir.Path);
                                 CheckExternalPhase(expectedManifest);
+                                materializedBinding=(FileIdentity[])identity.Clone();
                                 // No return of staged admission, no journal
                                 // checkpoint, no startup permit or pointer.
                             }

@@ -194,12 +194,17 @@ public static class TrenvoqSignedAdmissionFixture {
         var catalogs=new Dictionary<string,object>(StringComparer.Ordinal);
         for(int i=0;i<3;i++) {
             var sha=Sha(data[i]);
-            var leaf="tq-v2-"+sha+".part-000";
             rows.Add(Row(Paths[i],data[i]));
-            catalogs[sha]=new {release_ref=Tag,parts=new [] {new {
-                name=leaf,url="https://github.com/Treninem/AI/releases/download/"+Tag+"/"+leaf,
-                size=data[i].Length,sha256=sha
-            }}};
+            var chunks=new List<object>();
+            for(int offset=0,index=0;offset<data[i].Length;index++) {
+                int count=Math.Min(16*1024*1024,data[i].Length-offset);
+                string partHash=Convert.ToHexString(SHA256.HashData(data[i].AsSpan(offset,count))).ToLowerInvariant();
+                var leaf="tq-v2-"+sha+".part-"+index.ToString("D3",System.Globalization.CultureInfo.InvariantCulture);
+                chunks.Add(new {name=leaf,url="https://github.com/Treninem/AI/releases/download/"+Tag+"/"+leaf,
+                    size=count,sha256=partHash});
+                offset+=count;
+            }
+            catalogs[sha]=new {release_ref=Tag,parts=chunks};
         }
         return JsonSerializer.SerializeToUtf8Bytes(new {
             schema_version=2,version="1.5.0.9",channel="stable",windows_managed=new {
@@ -551,7 +556,7 @@ public static class TrenvoqSignedAdmissionFixture {
             throw new IOException("Preparation mutated previous app or profile");
     }
 
-    public static void CheckExternalStagePipeline(string root,string first,string next,string privatePeer,RSA key) {
+    public static void CheckExternalStagePipeline(string root,string first,string next,string privatePeer,RSA key,bool trial=false,bool expectBoot=false) {
         Directory.CreateDirectory(Path.Combine(root,"api"));
         Directory.CreateDirectory(Path.Combine(root,"computer"));
         Directory.CreateDirectory(Path.Combine(root,"core_runtime","engine"));
@@ -589,13 +594,16 @@ public static class TrenvoqSignedAdmissionFixture {
                 for(int i=0;i<received.NeededCount;i++) {
                     var requested=received.NeededAt(i);
                     var bytes=requested.Sha256==Sha(target[0])?target[0]:target[2];
-                    long offset=fetch.Offset(requested.Sha256,0);
-                    while(offset<bytes.Length) {
-                        var count=(int)Math.Min(65536,bytes.Length-offset);
-                        var block=new byte[count]; Array.Copy(bytes,offset,block,0,count);
-                        fetch.Append(requested.Sha256,0,offset,block); offset+=count;
+                    for(int chunk=0;chunk<requested.Count;chunk++) {
+                        var part=requested.At(chunk);
+                        long offset=fetch.Offset(requested.Sha256,chunk);
+                        while(offset<part.Length) {
+                            var count=(int)Math.Min(65536,part.Length-offset);
+                            var block=new byte[count]; Array.Copy(bytes,part.Offset+offset,block,0,count);
+                            fetch.Append(requested.Sha256,chunk,offset,block); offset+=count;
+                        }
+                        fetch.Finish(requested.Sha256,chunk);
                     }
-                    fetch.Finish(requested.Sha256,0);
                 }
                 if(!fetch.Close(true)) throw new IOException("Sibling cache did not seal");
             }
@@ -604,6 +612,25 @@ public static class TrenvoqSignedAdmissionFixture {
                 if(Sha(File.ReadAllBytes(Path.Combine(stage,Paths[i])))!=Sha(target[i]))
                     throw new IOException("Incorrect exact sibling stage file");
             Reject(delegate { layout.MaterializeSealed(digest); },"Sibling stage was already used");
+            if(trial) {
+                Reject(delegate { layout.RunSiblingOwnedInert(bridge,bridgeSig,latest,bridgeSig,Checked,1000); },
+                    "Invalid release signature");
+                if(expectBoot) {
+                    var proof=layout.RunSiblingOwnedInert(bridge,bridgeSig,latest,sig,Checked,20000);
+                    if(proof.ProcessId==0 || proof.CreationFileTime<=0 || proof.ManifestSha256!=digest ||
+                            proof.ReleaseVersion!=Checked ||
+                            !proof.CanonicalImage.EndsWith("\\AuroraFox.exe",StringComparison.Ordinal))
+                        throw new IOException("Wrong owned sibling inert identity");
+                } else {
+                    bool denied=false;
+                    try { layout.RunSiblingOwnedInert(bridge,bridgeSig,latest,sig,Checked,3000); }
+                    catch(TimeoutException) { denied=true; }
+                    if(!denied) throw new IOException("Silent sibling executable was unexpectedly ready");
+                }
+                Reject(delegate { layout.RunSiblingOwnedInert(bridge,bridgeSig,latest,sig,Checked,20000); },
+                    "No unused verified sibling stage for a bounded inert trial");
+            }
+
             if(File.Exists(Path.Combine(sibling,"active")) || File.Exists(Path.Combine(sibling,".tq-generations","pending.v2")) ||
                 Directory.Exists(Path.Combine(root,".tq-generations")) || File.Exists(Path.Combine(root,"owner.lease")) ||
                 File.Exists(Path.Combine(root,"active")) || File.Exists(Path.Combine(root,Paths[1])) ||
