@@ -112,6 +112,44 @@ try {
     Assert ((Get-Item -LiteralPath (Join-Path $content 'p-006.partial')).Length -eq 4) 'Overlong source exceeded bounded writer length'
     Write-Output 'TRENVOQ_WINDOWS_MANAGED_STREAM_PROOF_OK handle=true resume=true other_writer_fenced=true rename_fence=true no_overwrite=true bad_digest=true bounds=true'
 
+    $heldPartial=Join-Path $content 'p-010.partial'
+    $heldFinal=Join-Path $content 'p-010.ok'
+    $part=$lease.OpenIncrementalPart($digest,10,4,$streamHash)
+    try {
+        Assert ($part.Offset() -eq 0) 'Fresh incremental part was not empty'
+        ExpectRefusal { $lease.OpenIncrementalPart($digest,11,4,$streamHash) } 'parallel part on one lease'
+        $part.Append(0,[byte[]]@(1,2))
+        ExpectRefusal { $part.Append(0,[byte[]]@(3)) } 'stale incremental offset'
+        ExpectRefusal { $part.Finish() } 'truncated incremental finish'
+        ExpectSharingFence { $other=[IO.File]::Open($heldPartial,'Open','ReadWrite','ReadWrite,Delete'); $other.Dispose() } 'writer between API calls'
+        ExpectSharingFence { [IO.File]::Move($heldPartial,$attemptedMove) } 'rename between API calls'
+    } finally { $part.Dispose() }
+    $lease.Dispose()
+    $lease=Open-Cache $anchor $pins
+    $part=$lease.OpenIncrementalPart($digest,10,4,$streamHash)
+    try {
+        Assert ($part.Offset() -eq 2) 'Incremental part did not resume after writer close'
+        ExpectRefusal { $part.Append(2,[byte[]]@(3,4,5)) } 'incremental part overrun'
+        $part.Append(2,[byte[]]@(3,4))
+        $part.Finish()
+        ExpectRefusal { $part.Append(4,[byte[]]@(5)) } 'append after seal'
+    } finally { $part.Dispose() }
+    $part=$lease.OpenIncrementalPart($digest,10,4,$streamHash)
+    try {
+        Assert ($part.Offset() -eq 4) 'Sealed part did not report complete verified size'
+        $part.Finish()
+    } finally { $part.Dispose() }
+    ExpectRefusal { $lease.OpenIncrementalPart($digest,10,4,('0'*64)) } 'different digest on sealed cache'
+    Assert (-not [IO.File]::Exists($heldPartial) -and -not [IO.File]::Exists($attemptedMove) -and
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($heldFinal)) -ceq 'AQIDBA==') 'Incremental seal changed fixture bytes'
+    $part=$lease.OpenIncrementalPart($digest,11,4,('0'*64))
+    try {
+        $part.Append(0,$streamBytes)
+        ExpectRefusal { $part.Finish() } 'incorrect incremental content hash'
+    } finally { $part.Dispose() }
+    Assert (-not [IO.File]::Exists((Join-Path $content 'p-011.ok'))) 'Bad incremental content promoted'
+    Write-Output 'TRENVOQ_WINDOWS_MANAGED_INCREMENTAL_PART_OK resume=true held_between_calls=true seal=true corrupt_refused=true'
+
     $nativePS=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     & $nativePS -NoProfile -NonInteractive -File $PSCommandPath -ContenderAnchor $anchor
     Assert ($LASTEXITCODE -eq 32) 'A second native process did not encounter the writer lock'

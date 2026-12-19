@@ -59,53 +59,149 @@ namespace Trenvoq.Update.Native {
         }
 
         internal static Target ReadSignedManagedTarget(byte[] raw, byte[] signature, Version checkedLatest) {
-            using (var doc = Authenticate(raw, signature, out var digest)) {
-                var root = doc.RootElement;
-                var managed = root.GetProperty("windows_managed");
-                Keys(managed, "schema", "target_version", "target_commit", "min_compatible_version", "layout", "managed_files", "blobs");
-                var target = PeVersion(Text(root, "version"));
-                var minimum = PeVersion(Text(managed, "min_compatible_version"));
-                if (root.GetProperty("schema_version").GetInt32() != 2 || Text(root, "channel") != "stable" ||
-                        Text(managed, "schema") != "trenvoq.windows.managed.v2" ||
-                        Text(managed, "layout") != "trenvoq.windows.managed-core.v1" ||
-                        Text(managed, "target_version") != target.ToString() || target != checkedLatest ||
-                        minimum != new Version(1,5,0,5) || target <= minimum)
-                    throw Reject("Not the selected compatible stable managed release");
-                var commit = Text(managed, "target_commit");
-                if (!LowerHex(commit,40)) throw Reject("Malformed signed commit identity");
-                var rawFiles = managed.GetProperty("managed_files");
-                if (rawFiles.ValueKind != JsonValueKind.Array || rawFiles.GetArrayLength() != 3)
-                    throw Reject("Managed stage inventory must be complete");
-                var files = new Dictionary<string,Row>(StringComparer.Ordinal);
-                long total = 0;
-                foreach (var value in rawFiles.EnumerateArray()) {
-                    var path = Text(value,"path");
-                    var row = ReadRow(value,path);
-                    if (files.ContainsKey(path)) throw Reject("Repeated managed stage inventory path");
-                    files.Add(path,row);
-                    total += row.Length;
-                }
-                if (total > TotalLimit) throw Reject("Managed stage exceeds total limit");
-                var ordered = new [] {files[App],files[Api],files[Computer]};
+            using (var doc = Authenticate(raw, signature, out var digest))
+                return ReadManagedTarget(doc.RootElement, digest, checkedLatest);
+        }
 
-                // The native consumer does not use network locators. It binds
-                // transport catalog membership only; stage bytes below are read
-                // from pinned files, never from paths or URLs in the envelope.
-                var blobs = managed.GetProperty("blobs");
-                if (blobs.ValueKind != JsonValueKind.Object) throw Reject("Missing managed blob catalog");
-                var distinct = new Dictionary<string,long>(StringComparer.Ordinal);
-                foreach (var item in ordered) {
-                    if (distinct.TryGetValue(item.Sha256,out var previous) && previous != item.Length)
-                        throw Reject("Inconsistent managed blob length");
-                    distinct[item.Sha256] = item.Length;
+        private static Target ReadManagedTarget(JsonElement root,string digest,Version checkedLatest) {
+            var managed = root.GetProperty("windows_managed");
+            Keys(managed, "schema", "target_version", "target_commit", "min_compatible_version", "layout", "managed_files", "blobs");
+            var target = PeVersion(Text(root, "version"));
+            var minimum = PeVersion(Text(managed, "min_compatible_version"));
+            if (root.GetProperty("schema_version").GetInt32() != 2 || Text(root, "channel") != "stable" ||
+                    Text(managed, "schema") != "trenvoq.windows.managed.v2" ||
+                    Text(managed, "layout") != "trenvoq.windows.managed-core.v1" ||
+                    Text(managed, "target_version") != target.ToString() || target != checkedLatest ||
+                    minimum != new Version(1,5,0,5) || target <= minimum)
+                throw Reject("Not the selected compatible stable managed release");
+            var commit = Text(managed, "target_commit");
+            if (!LowerHex(commit,40)) throw Reject("Malformed signed commit identity");
+            var rawFiles = managed.GetProperty("managed_files");
+            if (rawFiles.ValueKind != JsonValueKind.Array || rawFiles.GetArrayLength() != 3)
+                throw Reject("Managed stage inventory must be complete");
+            var files = new Dictionary<string,Row>(StringComparer.Ordinal);
+            long total = 0;
+            foreach (var value in rawFiles.EnumerateArray()) {
+                var path = Text(value,"path");
+                var row = ReadRow(value,path);
+                if (files.ContainsKey(path)) throw Reject("Repeated managed stage inventory path");
+                files.Add(path,row);
+                total += row.Length;
+            }
+            if (total > TotalLimit) throw Reject("Managed stage exceeds total limit");
+            var ordered = new [] {files[App],files[Api],files[Computer]};
+
+            // The native consumer does not use network locators. It binds
+            // transport catalog membership only; stage bytes below are read
+            // from pinned files, never from paths or URLs in the envelope.
+            var blobs = managed.GetProperty("blobs");
+            if (blobs.ValueKind != JsonValueKind.Object) throw Reject("Missing managed blob catalog");
+            var distinct = new Dictionary<string,long>(StringComparer.Ordinal);
+            foreach (var item in ordered) {
+                if (distinct.TryGetValue(item.Sha256,out var previous) && previous != item.Length)
+                    throw Reject("Inconsistent managed blob length");
+                distinct[item.Sha256] = item.Length;
+            }
+            int count = 0;
+            foreach (var blob in blobs.EnumerateObject()) {
+                if (!distinct.ContainsKey(blob.Name)) throw Reject("Unexpected managed blob");
+                count++;
+            }
+            if (count != distinct.Count) throw Reject("Missing managed blob");
+            return new Target(target,digest,commit,ordered);
+        }
+
+        private const int TransferChunk = 16 * 1024 * 1024;
+        private const string TransferRoot = "https://github.com/Treninem/AI/releases/download/";
+
+        // Interprets authenticated metadata only. No path, URL or install
+        // capability is exposed by this type; a native selector is separate.
+        internal sealed class TransferCatalog {
+            internal readonly Target Target;
+            private readonly Dictionary<string,Blob> byDigest;
+            internal TransferCatalog(Target target,Dictionary<string,Blob> files) {
+                Target=target;
+                byDigest=new Dictionary<string,Blob>(files,StringComparer.Ordinal);
+            }
+            internal int Count { get { return byDigest.Count; } }
+            internal bool TryGet(string sha,out Blob blob) { return byDigest.TryGetValue(sha,out blob); }
+        }
+
+        internal sealed class Blob {
+            internal readonly string Sha256;
+            internal readonly long Length;
+            internal readonly Version Release;
+            private readonly TransferPart[] parts;
+            internal Blob(string sha,long length,Version release,TransferPart[] source) {
+                Sha256=sha; Length=length; Release=release; parts=(TransferPart[])source.Clone();
+            }
+            internal int Count { get { return parts.Length; } }
+            internal TransferPart At(int index) { return parts[index]; }
+        }
+
+        internal sealed class TransferPart {
+            internal readonly int Index, Length;
+            internal readonly long Offset;
+            internal readonly string Sha256;
+            internal TransferPart(int index,long offset,int length,string sha) {
+                Index=index; Offset=offset; Length=length; Sha256=sha;
+            }
+        }
+
+        internal static TransferCatalog ReadSignedManagedTransferCatalog(byte[] raw,byte[] signature,Version checkedLatest) {
+            // Authenticate once, then derive both inventories from the same
+            // immutable snapshot and raw digest. No alternate trust port.
+            using (var doc=Authenticate(raw,signature,out var digest)) {
+                var root=doc.RootElement;
+                var target=ReadManagedTarget(root,digest,checkedLatest);
+                var catalog=root.GetProperty("windows_managed").GetProperty("blobs");
+                var byDigest=new Dictionary<string,Blob>(StringComparer.Ordinal);
+                var perChunkLength=new Dictionary<string,int>(StringComparer.Ordinal);
+                long total=0;
+                for(int f=0;f<3;f++) {
+                    var whole=target.At(f);
+                    perChunkLength[whole.Sha256]=checked((int)whole.Length);
                 }
-                int count = 0;
-                foreach (var blob in blobs.EnumerateObject()) {
-                    if (!distinct.ContainsKey(blob.Name)) throw Reject("Unexpected managed blob");
-                    count++;
+                for(int f=0;f<3;f++) {
+                    var item=target.At(f);
+                    if(byDigest.ContainsKey(item.Sha256)) continue; // same digest and length already checked
+                    var metadata=catalog.GetProperty(item.Sha256);
+                    Keys(metadata,"release_ref","parts");
+                    var tag=Text(metadata,"release_ref");
+                    if(!tag.StartsWith("v",StringComparison.Ordinal))
+                        throw Reject("Invalid managed historical release");
+                    var origin=PeVersion(tag.Substring(1));
+                    if(origin>target.Version) throw Reject("Managed historical release follows target");
+                    var input=metadata.GetProperty("parts");
+                    int count=(int)((item.Length+TransferChunk-1)/TransferChunk);
+                    if(count<1 || count>16 || input.ValueKind!=JsonValueKind.Array || input.GetArrayLength()!=count)
+                        throw Reject("Invalid managed part count");
+                    var parts=new TransferPart[count];
+                    long offset=0;
+                    for(int i=0;i<count;i++) {
+                        var part=input[i];
+                        Keys(part,"name","url","size","sha256");
+                        var name="tq-v2-"+item.Sha256+".part-"+i.ToString("000",System.Globalization.CultureInfo.InvariantCulture);
+                        if(Text(part,"name")!=name || Text(part,"url")!=TransferRoot+tag+"/"+name)
+                            throw Reject("Noncanonical managed part asset identity");
+                        int want=(int)Math.Min(TransferChunk,item.Length-offset);
+                        if(!part.GetProperty("size").TryGetInt32(out var length) || length!=want)
+                            throw Reject("Invalid managed part size");
+                        var sha=Text(part,"sha256");
+                        if(!LowerHex(sha,64) || (count==1 && sha!=item.Sha256))
+                            throw Reject("Invalid managed part digest");
+                        if(perChunkLength.TryGetValue(sha,out var prior) && prior!=length)
+                            throw Reject("Inconsistent managed part digest length");
+                        perChunkLength[sha]=length;
+                        parts[i]=new TransferPart(i,offset,length,sha);
+                        offset+=length;
+                    }
+                    if(offset!=item.Length) throw Reject("Managed part length sum mismatch");
+                    total+=offset;
+                    if(total>TotalLimit) throw Reject("Managed transfer exceeds total limit");
+                    byDigest.Add(item.Sha256,new Blob(item.Sha256,item.Length,origin,parts));
                 }
-                if (count != distinct.Count) throw Reject("Missing managed blob");
-                return new Target(target,digest,commit,ordered);
+                return new TransferCatalog(target,byDigest);
             }
         }
 

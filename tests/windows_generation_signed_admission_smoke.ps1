@@ -62,7 +62,10 @@ namespace Trenvoq.Update.Native {
     public static class VerifyForeignKeyFixture {
         public static void Deny(byte[] payload,byte[] signature) {
             try { WindowsGenerationSignedInventory.ReadSignedManagedTarget(payload,signature,new Version(1,5,0,9)); }
-            catch (IOException e) { if (e.Message == "Invalid release signature") return; throw; }
+            catch (IOException e) { if (e.Message != "Invalid release signature") throw;
+                try { WindowsGenerationSignedInventory.ReadSignedManagedTransferCatalog(payload,signature,new Version(1,5,0,9)); }
+                catch (IOException transfer) { if (transfer.Message == "Invalid release signature") return; throw; }
+            }
             throw new IOException("Production code trusted a foreign fixture key");
         }
     }
@@ -91,6 +94,8 @@ namespace Trenvoq.Update.Native {
     $paths.Add((Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'))
     Add-Type -Path ($paths.ToArray())
     [TrenvoqSignedAdmissionFixture]::CheckEnvelope($key)
+    [TrenvoqSignedAdmissionFixture]::CheckTransferCatalog($key)
+    Write-Output 'TRENVOQ_WINDOWS_SIGNED_TRANSFER_CATALOG_OK reused_history=true whole_and_part_bounds=true malicious_metadata_refused=true'
 
     if ($Native) {
         $ntfs = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($dir)))

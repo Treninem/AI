@@ -230,6 +230,112 @@ public sealed class TrenvoqManagedCacheProof : IDisposable {
         }
     }
 
+    // Held, resumable byte sink. This is a storage primitive only: exact
+    // descriptors must come from a trusted signed native selector, not JSON
+    // received from Godot. This class has no stage/install authority.
+    IncrementalPart activePart;
+    public IncrementalPart OpenIncrementalPart(string digest,int index,long expected,string expectedSha) {
+        Check(writer!=null && !writer.IsClosed && !heldAnchor.IsClosed && activePart==null &&
+            Hash.IsMatch(digest??"") && Hash.IsMatch(expectedSha??"") && index>=0&&index<16 &&
+            expected>0&&expected<=PartLimit,"incremental part bounds or lease failure");
+        var d=Path.Combine(root,digest);
+        var stem="p-"+index.ToString("000",System.Globalization.CultureInfo.InvariantCulture);
+        var directory=OpenHeld(d,true,ReadShare|WriteShare,Open,0x22);
+        SafeFileHandle file=null;
+        try {
+            var final=Path.Combine(d,stem+".ok");
+            var partial=Path.Combine(d,stem+".partial");
+            bool promoted=true;
+            try { file=OpenHeld(final,false,0,Open); }
+            catch(Win32Exception e) {
+                if(e.NativeErrorCode!=2) throw;
+                promoted=false;
+                file=OpenOrCreatePrivate(partial,true,0x10000);
+            }
+            var part=new IncrementalPart(this,directory,file,partial,final,expected,expectedSha,promoted);
+            activePart=part;
+            return part;
+        } catch {
+            if(file!=null) file.Dispose();
+            directory.Dispose();
+            throw;
+        }
+    }
+
+    public sealed class IncrementalPart : IDisposable {
+        readonly TrenvoqManagedCacheProof cache;
+        readonly SafeFileHandle directory,file;
+        readonly string partial,final,sha;
+        readonly long expected;
+        readonly Info initial;
+        FileStream stream;
+        bool promoted;
+        internal IncrementalPart(TrenvoqManagedCacheProof owner,SafeFileHandle parent,SafeFileHandle leaf,
+                string pendingPath,string finalPath,long partBytes,string expectedSha,bool alreadyPromoted) {
+            cache=owner; directory=parent; file=leaf; partial=pendingPath; final=finalPath;
+            expected=partBytes; sha=expectedSha; promoted=alreadyPromoted;
+            initial=ReadInfo(file);
+            var fs=new FileStream(file,FileAccess.ReadWrite,4096,false);
+            try {
+                Check(fs.Length<=expected,"incremental partial exceeds trusted size");
+                if(promoted) VerifyHeld(fs,final);
+                stream=fs;
+            } catch { fs.Dispose(); throw; }
+        }
+
+        void RequireLease() {
+            Check(stream!=null && cache.activePart==this && cache.writer!=null&&
+                !cache.writer.IsClosed&&!cache.heldAnchor.IsClosed,"incremental cache lease is closed");
+        }
+
+        void VerifyHeld(FileStream data,string path) {
+            Check(data.Length==expected,"incremental part length did not match");
+            data.Flush(true);
+            data.Position=0;
+            using(var h=SHA256.Create()) {
+                string got=BitConverter.ToString(h.ComputeHash(data)).Replace("-","").ToLowerInvariant();
+                Check(String.Equals(got,sha,StringComparison.Ordinal),"incremental part hash did not match");
+            }
+            Info now=ReadInfo(file);
+            Check(now.Volume==initial.Volume && now.I0==initial.I0 && now.I1==initial.I1 &&
+                (((long)now.High<<32)|now.Low)==expected && now.Links==1 && (now.Attr&(Dir|Reparse))==0 &&
+                String.Equals(FullName(file),path,StringComparison.Ordinal),"incremental held part changed identity");
+            RequireNoAds(file);
+        }
+
+        public long Offset() { RequireLease(); return stream.Length; }
+
+        public void Append(long offset,byte[] block) {
+            RequireLease();
+            Check(!promoted && block!=null && block.Length>0&&block.Length<=65536 &&
+                offset>=0 && offset==stream.Length && offset<=expected-block.Length,
+                "incremental append outside trusted offset/length");
+            stream.Position=offset;
+            stream.Write(block,0,block.Length);
+            stream.Flush(true);
+            Check(stream.Length==offset+block.Length,"incremental write length changed");
+        }
+
+        public void Finish() {
+            RequireLease();
+            VerifyHeld(stream,promoted?final:partial);
+            if(promoted) return;
+            PromoteHeldNoOverwrite(file,directory,Path.GetFileName(final));
+            Check(String.Equals(FullName(file),final,StringComparison.Ordinal),"incremental promotion name did not match");
+            promoted=true;
+        }
+
+        public void Dispose() {
+            if(stream==null) return;
+            try { stream.Dispose(); }
+            finally {
+                stream=null;
+                directory.Dispose();
+                if(cache.activePart==this) cache.activePart=null;
+            }
+        }
+    }
+
     static void PromoteHeldNoOverwrite(SafeFileHandle file,SafeFileHandle directory,string leaf) {
         // FILE_RENAME_INFO uses a relative literal in a held destination directory.
         // Boolean ReplaceIfExists=FALSE and no preceding path-based delete.
@@ -253,6 +359,7 @@ public sealed class TrenvoqManagedCacheProof : IDisposable {
     }
 
     public void Dispose() {
+        if(activePart!=null) activePart.Dispose();
         if(writer!=null) {writer.Dispose();writer=null;}
         pinnedRoot.Dispose();
     }

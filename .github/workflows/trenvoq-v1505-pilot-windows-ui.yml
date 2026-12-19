@@ -194,7 +194,8 @@ jobs:
           $code = $LASTEXITCODE
           $log | Write-Output
           if ($code -ne 0 -or -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_CACHE_PROOF_OK' -SimpleMatch) -or
-              -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_STREAM_PROOF_OK' -SimpleMatch)) {
+              -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_STREAM_PROOF_OK' -SimpleMatch) -or
+              -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_INCREMENTAL_PART_OK' -SimpleMatch)) {
             throw 'Windows held-cache fixture did not pass'
           }
       - name: Save synthetic UI logs
@@ -267,6 +268,10 @@ jobs:
             & $pwsh -NoLogo -NoProfile -NonInteractive -File './tests/windows_generation_godot_transaction_native_smoke.ps1' -GodotConsole $godot
             if ($LASTEXITCODE -ne 0) { throw 'Native transaction with inert Godot readiness failed' }
           } finally { Pop-Location }
+      - name: Verify EXE-only embedding and the same-process 05 receipt
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./tests/windows_generation_embedded_dispatcher_spike.ps1 -GodotConsole $env:TRENVOQ_GENERATION_GODOT
       - name: Verify the sidebar button and resumed HTTP in a disposable Windows export
         shell: pwsh
         run: |

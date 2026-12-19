@@ -73,6 +73,68 @@ public static class TrenvoqSignedAdmissionFixture {
             "Invalid release signature");
     }
 
+    public static void CheckTransferCatalog(RSA fixtureKey) {
+        const int Chunk=16*1024*1024;
+        const string NewRef="v1.5.0.9", OldRef="v1.5.0.6";
+        const string Root="https://github.com/Treninem/AI/releases/download/";
+        // Symbolic digests intentionally test signed shape, not bytes or network.
+        var app=new string('a',64);
+        var shared=new string('b',64);
+        var first=new string('c',64);
+        var last=new string('d',64);
+        Func<string,int,string> name=(digest,index)=>"tq-v2-"+digest+".part-"+index.ToString("000",System.Globalization.CultureInfo.InvariantCulture);
+        Func<string,int,string,int,string,object> part=(whole,index,tag,n,sha)=>new {
+            name=name(whole,index), url=Root+tag+"/"+name(whole,index), size=n, sha256=sha
+        };
+        Func<object[],object[],string,byte[]> signedShape=(appParts,sharedParts,origin)=>JsonSerializer.SerializeToUtf8Bytes(new {
+            schema_version=2,version="1.5.0.9",channel="stable",windows_managed=new {
+                schema="trenvoq.windows.managed.v2",layout="trenvoq.windows.managed-core.v1",target_version="1.5.0.9",
+                min_compatible_version="1.5.0.5",target_commit=new string('a',40),
+                managed_files=new object[] {new {path=Paths[0],size=Chunk+1,sha256=app},
+                    new {path=Paths[1],size=7,sha256=shared},new {path=Paths[2],size=7,sha256=shared}},
+                blobs=new Dictionary<string,object> {
+                    {app,new {release_ref=NewRef,parts=appParts}},
+                    {shared,new {release_ref=origin,parts=sharedParts}}
+                }
+            }
+        });
+        var p0=part(app,0,NewRef,Chunk,first);
+        var p1=part(app,1,NewRef,1,last);
+        var history=part(shared,0,OldRef,7,shared);
+        var ok=signedShape(new [] {p0,p1},new [] {history},OldRef);
+        var signature=Sign(fixtureKey,ok);
+        var cat=WindowsGenerationSignedInventory.ReadSignedManagedTransferCatalog(ok,signature,Checked);
+        if(cat.Target.ManifestSha256!=Sha(ok) || cat.Count!=2 ||
+                !cat.TryGet(app,out var a) || a.Count!=2 || a.Length!=Chunk+1 ||
+                a.At(0).Index!=0 || a.At(0).Offset!=0 || a.At(0).Length!=Chunk || a.At(0).Sha256!=first ||
+                a.At(1).Index!=1 || a.At(1).Offset!=Chunk || a.At(1).Length!=1 || a.At(1).Sha256!=last ||
+                !cat.TryGet(shared,out var h) || h.Release!=new Version(1,5,0,6) ||
+                h.Count!=1 || h.At(0).Sha256!=shared || h.At(0).Length!=7)
+            throw new IOException("Wrong signed transfer catalog");
+        Action<byte[],string> rejects=(body,why)=>Reject(delegate {
+            WindowsGenerationSignedInventory.ReadSignedManagedTransferCatalog(body,Sign(fixtureKey,body),Checked);
+        },why);
+        rejects(signedShape(new [] {p1,p0},new [] {history},OldRef),"Noncanonical managed part asset identity");
+        rejects(signedShape(new [] {p0,p0},new [] {history},OldRef),"Noncanonical managed part asset identity");
+        rejects(signedShape(new [] {p0},new [] {history},OldRef),"Invalid managed part count");
+        rejects(signedShape(new [] {p0,part(app,1,NewRef,2,last)},new [] {history},OldRef),"Invalid managed part size");
+        rejects(signedShape(new [] {p0,part(app,1,NewRef,1,first)},new [] {history},OldRef),"Inconsistent managed part digest length");
+        rejects(signedShape(new [] {p0,part(app,1,NewRef,1,shared)},new [] {history},OldRef),"Inconsistent managed part digest length");
+        rejects(signedShape(new [] {p0,p1},new [] {part(shared,0,OldRef,7,last)},OldRef),"Invalid managed part digest");
+        rejects(signedShape(new [] {p0,p1},new [] {part(shared,0,"v1.5.0.10",7,shared)},"v1.5.0.10"),"Managed historical release follows target");
+        var traversal=Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(ok).Replace(Root+OldRef+"/",Root+OldRef+"/../"));
+        rejects(traversal,"Noncanonical managed part asset identity");
+        var outside=Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(ok).Replace(Root,"https://github.com/Other/AI/releases/download/"));
+        rejects(outside,"Noncanonical managed part asset identity");
+        var duplicate=Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(ok)
+            .Replace("\"release_ref\":\""+OldRef+"\"", "\"release_ref\":\""+OldRef+"\",\"Release_Ref\":\""+OldRef+"\""));
+        rejects(duplicate,"Duplicate or case-conflicting signed key");
+        Reject(delegate { WindowsGenerationSignedInventory.ReadSignedManagedTransferCatalog(traversal,signature,Checked); },
+            "Invalid release signature");
+        Reject(delegate { WindowsGenerationSignedInventory.ReadSignedManagedTransferCatalog(ok,signature,new Version(1,5,0,10)); },
+            "Not the selected compatible stable managed release");
+    }
+
     public static void CheckNtfs(string root,string first,string next,RSA fixtureKey) {
         var stage = Path.Combine(root,".tq-generations",Slot);
         Directory.CreateDirectory(Path.Combine(stage,"api"));
