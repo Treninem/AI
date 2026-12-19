@@ -19,11 +19,11 @@ public static partial class TrenvoqSignedAdmissionFixture {
     private static Action<string,bool> disposableMainFirewall;
     private static int disposableMainMode;
     public static void CheckDisposableMainTrial(string root,string first,string next,string privatePeer,RSA fixtureKey,
-            RSA mainKey,Action<string,bool> firewall,int mode) {
+            RSA mainKey,Action<string,bool> firewall,int mode,OpenFixtureSidebarBlob openSidebarBlob=null,PrepareFixtureSidebarFeed openFeed=null) {
         if(disposableMainKey!=null || mainKey==null || mainKey.KeySize!=4096 || firewall==null || mode<0 || mode>3)
             throw new IOException("Missing unique disposable Main fixture authority");
         disposableMainKey=mainKey; disposableMainFirewall=firewall; disposableMainMode=mode;
-        try { CheckExternalStagePipeline(root,first,next,privatePeer,fixtureKey,true,true); }
+        try { CheckExternalStagePipeline(root,first,next,privatePeer,fixtureKey,true,true,openSidebarBlob,openFeed); }
         finally { disposableMainKey=null; disposableMainFirewall=null; disposableMainMode=0; }
     }
 

@@ -3,6 +3,7 @@ const Bridge = preload("res://tests/fixtures/windows_managed_bridge/bridge.gd")
 const RangePort = preload("res://tests/fixtures/windows_managed_bridge/loopback_range_port.gd")
 const Layout = preload("res://scripts/trenvoq_desktop_layout.gd")
 const V = preload("res://update/windows_managed_latest_plan.gd")
+const JOINED_KEY_B64 := "@TQ_JOINED_PUBKEY@"
 const SIZE := 262144
 const CUT := 98304
 var key: CryptoKey
@@ -21,6 +22,81 @@ var adapter: Node
 var button: Button
 var reads := 0
 var stages := 0
+var pointer_releases := 0
+
+func _uses_native_pointer() -> bool:
+	return OS.get_name() == "Windows" and not OS.has_feature("editor") and OS.has_feature("trenvoq_managed_native_pointer_fixture")
+
+func _joined() -> bool:
+	return _uses_native_pointer() and OS.has_feature("trenvoq_managed_joined_fixture")
+
+func _joined_small_file(leaf: String, ceiling: int) -> PackedByteArray:
+	var file := FileAccess.open(wire.path_join(leaf), FileAccess.READ)
+	if file == null or file.get_length() < 1 or file.get_length() > ceiling:
+		return PackedByteArray()
+	var size := file.get_length()
+	var bytes := file.get_buffer(size)
+	return bytes if bytes.size() == size else PackedByteArray()
+
+func _joined_reply() -> Dictionary:
+	return {"version": "1.5.0.9", "raw": _joined_small_file("latest.json", 32768),
+		"signature": _joined_small_file("latest.sig", 512)}
+
+func _joined_proof() -> Variant:
+	return JSON.parse_string(_joined_small_file("proof.json", 4096).get_string_from_utf8())
+
+func _joined_part(part: Dictionary, destination: String) -> Dictionary:
+	var name := str(part.get("name", ""))
+	var expected := int(part.get("size", 0))
+	var accepted := RegEx.create_from_string("^tq-v2-[0-9a-f]{64}[.]part-[0-9]{3}$")
+	if not _joined() or not _cache_guard(destination) or accepted.search(name) == null or expected < 1 or expected > 16777216:
+		return {"ok": false}
+	var src := FileAccess.open(wire.path_join(name), FileAccess.READ)
+	if src == null or src.get_length() != expected:
+		return {"ok": false}
+	var dst := FileAccess.open(destination, FileAccess.WRITE)
+	if dst == null:
+		return {"ok": false}
+	while src.get_position() < expected:
+		var len := mini(65536, expected - src.get_position())
+		var chunk := src.get_buffer(len)
+		if chunk.size() != len or not dst.store_buffer(chunk):
+			return {"ok": false}
+	dst.close()
+	return {"ok": true}
+
+func _joined_stage(v: String, raw: PackedByteArray, sig: PackedByteArray, plan: Dictionary, paths: Dictionary) -> bool:
+	if not _joined() or stages != 0 or pointer_releases != 1 or v != "1.5.0.9" or not _verify(raw, sig) or plan.get("latest") != v or paths.size() != 2:
+		return false
+	var hex := RegEx.create_from_string("^[0-9a-f]{64}$")
+	for sha in paths:
+		if hex.search(str(sha)) == null or not _cache_guard(paths[sha]) or FileAccess.get_sha256(paths[sha]) != sha:
+			return false
+		var sealed := wire.path_join("sealed-" + str(sha))
+		if FileAccess.file_exists(sealed) or DirAccess.copy_absolute(paths[sha], sealed) != OK:
+			return false
+	stages += 1
+	return true
+
+func _record_pointer(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		pointer_releases += 1
+
+func _click_fixture(phase: int) -> bool:
+	if not _uses_native_pointer():
+		button.pressed.emit()
+		if phase == 1:
+			button.pressed.emit()
+		return true
+	if not button.visible or button.disabled or pointer_releases != phase - 1:
+		return false
+	if not _save(wire.path_join("pointer-" + str(phase)), PackedByteArray([phase])):
+		return false
+	var until := Time.get_ticks_msec() + 10000
+	while pointer_releases < phase and Time.get_ticks_msec() < until:
+		await get_tree().process_frame
+	return pointer_releases == phase and (adapter.is_sidebar_update_busy() or (_joined() and stages == 1))
+
 
 class MiniMain extends Control:
 	func _set_status(_message: String, _temporary := false, _warning := false) -> void:
@@ -146,6 +222,9 @@ func run() -> void:
 	if not RangePort.permitted() or not Bridge.fixture_build() or not scratch.is_absolute_path() or scratch.get_file() != "trenvoq-managed-bridge-test-profile" or wire != bench.path_join("wire") or not profile.to_lower().begins_with(scratch.to_lower() + "/") or (is_win and not bench.to_lower().begins_with(runner.to_lower() + "/")):
 		_stop("not an isolated fixture export/profile")
 		return
+	if _joined():
+		await _run_joined()
+		return
 	port = int(FileAccess.get_file_as_string(wire.path_join("port.txt")).strip_edges())
 	if port < 1 or port > 65535:
 		_stop("invalid isolated port")
@@ -175,14 +254,20 @@ func run() -> void:
 	add_child(main)
 	button = Layout._make_update_button(main, adapter, "DesktopSidebarUpdateButton", Vector2(36, 36))
 	main.add_child(button)
+	if _uses_native_pointer():
+		if DisplayServer.get_name() == "headless":
+			_stop("native pointer requires a visible fixture window")
+			return
+		button.position = Vector2(24, 24)
+		button.size = Vector2(80, 80)
+		button.gui_input.connect(_record_pointer)
+		get_window().grab_focus()
 	await get_tree().process_frame
 	var discovered: Dictionary = await adapter.discover()
 	if not discovered.get("ok", false) or not button.visible or reads != 1 or _records().size() != 1:
 		_stop("initial 06 discovery did not show a badge without transfer")
 		return
-	button.pressed.emit()
-	button.pressed.emit()
-	if not await _wait_idle() or stages != 0 or not button.visible or reads != 2:
+	if not await _click_fixture(1) or not await _wait_idle() or stages != 0 or not button.visible or reads != 2:
 		_stop("first loopback drop was not isolated to one click")
 		return
 	var partial := ProjectSettings.globalize_path("user://updates/managed-v2").path_join(exe_hash).path_join("p-000.partial")
@@ -193,8 +278,7 @@ func run() -> void:
 	if length != CUT:
 		_stop("HTTP drop did not retain the exact prefix")
 		return
-	button.pressed.emit()
-	if not await _wait_idle() or stages != 1 or button.visible or reads != 3:
+	if not await _click_fixture(2) or not await _wait_idle() or stages != 1 or button.visible or reads != 3:
 		_stop("real sidebar retry failed to stage once")
 		return
 	await get_tree().create_timer(0.1).timeout
@@ -213,5 +297,44 @@ func run() -> void:
 	if exe_requests.size() != 2 or historical != 1 or exe_requests[0].get("range") != "" or exe_requests[0].get("written") != CUT or exe_requests[1].get("range") != "bytes=%d-" % CUT or exe_requests[1].get("written") != SIZE - CUT:
 		_stop("loopback Range/request accounting differs")
 		return
+	if _uses_native_pointer():
+		if pointer_releases != 2:
+			_stop("missing real sidebar pointer release")
+			return
+		print("TRENVOQ_WINDOWS_SIDEBAR_POINTER_OK native_input=2 transport=loopback payload=synthetic active=false")
 	print("WINDOWS_MANAGED_LOOPBACK_BUTTON_OK selected=2 metadata=3 range=%d stage=1 transport=loopback activated=false" % CUT)
+	get_tree().quit(0)
+
+
+func _run_joined() -> void:
+	cache_root = ProjectSettings.globalize_path("user://updates")
+	key = CryptoKey.new()
+	if key.load_from_string(Marshalls.base64_to_utf8(JOINED_KEY_B64), true) != OK:
+		_stop("compiled joined host public key rejected")
+		return
+	adapter = Bridge.new()
+	adapter.authoritative_reply = _joined_reply
+	adapter.verify_fixture = _verify
+	adapter.read_fixture_proof = _joined_proof
+	adapter.fake_part_transfer = _joined_part
+	adapter.fixture_storage_guard = _cache_guard
+	adapter.fixture_stage = _joined_stage
+	add_child(adapter)
+	var main := MiniMain.new()
+	add_child(main)
+	button = Layout._make_update_button(main, adapter, "DesktopSidebarUpdateButton", Vector2(36, 36))
+	main.add_child(button)
+	button.position = Vector2(24, 24)
+	button.size = Vector2(80, 80)
+	button.gui_input.connect(_record_pointer)
+	get_window().grab_focus()
+	await get_tree().process_frame
+	var discovered: Dictionary = await adapter.discover()
+	if not discovered.get("ok", false) or not button.visible or stages != 0:
+		_stop("parent-owned joined offer not discovered")
+		return
+	if not await _click_fixture(1) or not await _wait_idle() or stages != 1 or button.visible:
+		_stop("parent-owned joined click did not seal exact cache")
+		return
+	print("TRENVOQ_WINDOWS_JOINED_SIDEBAR_CACHE_OK native_input=1 signed_parent_feed=true staged_native=false transport=local_fixture")
 	get_tree().quit(0)

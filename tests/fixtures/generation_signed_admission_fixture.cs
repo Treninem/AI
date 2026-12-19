@@ -584,7 +584,68 @@ public static class TrenvoqSignedAdmissionFixture {
             throw new IOException("Preparation mutated previous app or profile");
     }
 
-    public static void CheckExternalStagePipeline(string root,string first,string next,string privatePeer,RSA key,bool trial=false,bool expectBoot=false) {
+    // A future disposable sidebar host can pass a digest-addressed byte stream, not
+    // a path and not a readiness claim. The native cache remains the verifier.
+    public delegate OpenFixtureSidebarBlob PrepareFixtureSidebarFeed(
+        byte[] raw, byte[] signature, string publicKey, byte[] proof, Dictionary<string,byte[]> parts);
+
+    private static OpenFixtureSidebarBlob PrepareParentSidebar(
+            PrepareFixtureSidebarFeed launch,RSA key,byte[] before,byte[][] target,byte[] raw,byte[] signature) {
+        if(target[0].Length>128*1024*1024) throw new IOException("Joined sidebar PE exceeds fixture bound");
+        var parts=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        foreach(var bytes in new[]{target[0],target[2]}) {
+            var sha=Sha(bytes);
+            for(int offset=0,i=0;offset<bytes.Length;i++) {
+                int count=Math.Min(16*1024*1024,bytes.Length-offset);
+                var part=new byte[count]; Array.Copy(bytes,offset,part,0,count);
+                parts.Add("tq-v2-"+sha+".part-"+i.ToString("D3",System.Globalization.CultureInfo.InvariantCulture),part);
+                offset+=count;
+            }
+        }
+        var proof=JsonSerializer.SerializeToUtf8Bytes(new {
+            version="1.5.0.5",layout="trenvoq.windows.managed-core.v1",component_capable=true,reparse_free=true,
+            files=new object[]{
+                new{path=Paths[0],state="present",sha256=Sha(before),size=before.Length},
+                new{path=Paths[1],state="missing"},
+                new{path=Paths[2],state="present",sha256=Sha(target[1]),size=target[1].Length}
+            }
+        });
+        return launch((byte[])raw.Clone(),(byte[])signature.Clone(),key.ExportSubjectPublicKeyInfoPem(),proof,parts)
+               ?? throw new IOException("Joined sidebar did not return sealed input");
+    }
+
+    public delegate Stream OpenFixtureSidebarBlob(string digest, long signedLength);
+
+    private static void CopyFixtureSidebarBlock(Stream source, byte[] block, int count) {
+        int consumed=0;
+        while(consumed<count) {
+            var read=source.Read(block,consumed,count-consumed);
+            if(read<=0 || read>count-consumed) throw new IOException("Incomplete fixture sidebar blob");
+            consumed+=read;
+        }
+    }
+
+    private static void RequireFixtureSidebarEnd(Stream source) {
+        if(source.ReadByte()!=-1) throw new IOException("Oversized fixture sidebar blob");
+    }
+
+    public static void CheckSidebarIngressContract() {
+        var block=new byte[3];
+        using(var input=new MemoryStream(new byte[]{1,2,3},false)) {
+            CopyFixtureSidebarBlock(input,block,3);
+            RequireFixtureSidebarEnd(input);
+        }
+        if(block[0]!=1 || block[1]!=2 || block[2]!=3) throw new IOException("Wrong fixture sidebar bytes");
+        using(var input=new MemoryStream(new byte[]{1,2},false))
+            Reject(delegate { CopyFixtureSidebarBlock(input,block,3); },"Incomplete fixture sidebar blob");
+        using(var input=new MemoryStream(new byte[]{1,2,3,4},false)) {
+            CopyFixtureSidebarBlock(input,block,3);
+            Reject(delegate { RequireFixtureSidebarEnd(input); },"Oversized fixture sidebar blob");
+        }
+    }
+
+    public static void CheckExternalStagePipeline(string root,string first,string next,string privatePeer,RSA key,bool trial=false,bool expectBoot=false,
+            OpenFixtureSidebarBlob openSidebarBlob=null,PrepareFixtureSidebarFeed openFeed=null) {
         Directory.CreateDirectory(Path.Combine(root,"api"));
         Directory.CreateDirectory(Path.Combine(root,"computer"));
         Directory.CreateDirectory(Path.Combine(root,"core_runtime","engine"));
@@ -618,19 +679,43 @@ public static class TrenvoqSignedAdmissionFixture {
             if(received.NeededCount!=2 || Selected(received,Sha(target[1])) ||
                     !Selected(received,Sha(target[0])) || !Selected(received,Sha(target[2])))
                 throw new IOException("Sibling selector did not reuse local managed bytes");
+            if(openFeed!=null) {
+                if(openSidebarBlob!=null || !trial || !expectBoot) throw new IOException("Ambiguous joined fixture ingress");
+                openSidebarBlob=PrepareParentSidebar(openFeed,key,before,target,latest,sig);
+            }
             using(var fetch=WindowsGenerationStagedAdmission.ManagedCacheSession.BeginSibling(layout,digest)) {
                 for(int i=0;i<received.NeededCount;i++) {
                     var requested=received.NeededAt(i);
-                    var bytes=requested.Sha256==Sha(target[0])?target[0]:target[2];
-                    for(int chunk=0;chunk<requested.Count;chunk++) {
-                        var part=requested.At(chunk);
-                        long offset=fetch.Offset(requested.Sha256,chunk);
-                        while(offset<part.Length) {
-                            var count=(int)Math.Min(65536,part.Length-offset);
-                            var block=new byte[count]; Array.Copy(bytes,part.Offset+offset,block,0,count);
-                            fetch.Append(requested.Sha256,chunk,offset,block); offset+=count;
+                    var expected=requested.Sha256==Sha(target[0])?target[0]:target[2];
+                    // Default mode is the existing in-memory fixture, not a click proof.
+                    using(var source=openSidebarBlob==null ? new MemoryStream(expected,false) :
+                            openSidebarBlob(requested.Sha256,expected.LongLength)) {
+                        if(source==null || !source.CanRead) throw new IOException("Missing fixture sidebar blob");
+                        long consumed=0;
+                        var block=new byte[65536];
+                        for(int chunk=0;chunk<requested.Count;chunk++) {
+                            var part=requested.At(chunk);
+                            long offset=fetch.Offset(requested.Sha256,chunk);
+                            if(part.Offset!=consumed || offset<0 || offset>part.Length)
+                                throw new IOException("Unexpected fixture sidebar part geometry");
+                            long within=0;
+                            while(within<part.Length) {
+                                // Already persisted bytes are consumed but not accepted again:
+                                // native Finish validates the complete cached part and Close its SHA.
+                                bool resumePrefix=within<offset;
+                                var count=(int)Math.Min(block.Length,(resumePrefix?offset:part.Length)-within);
+                                CopyFixtureSidebarBlock(source,block,count);
+                                if(!resumePrefix) {
+                                    var exact=count==block.Length?block:new byte[count];
+                                    if(!ReferenceEquals(exact,block)) Array.Copy(block,exact,count);
+                                    fetch.Append(requested.Sha256,chunk,within,exact);
+                                }
+                                within+=count; consumed+=count;
+                            }
+                            fetch.Finish(requested.Sha256,chunk);
                         }
-                        fetch.Finish(requested.Sha256,chunk);
+                        if(consumed!=expected.LongLength) throw new IOException("Incomplete fixture sidebar part coverage");
+                        RequireFixtureSidebarEnd(source);
                     }
                 }
                 if(!fetch.Close(true)) throw new IOException("Sibling cache did not seal");

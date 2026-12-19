@@ -1,6 +1,6 @@
 # Test only. The production anchor is immutable. A positive signed fixture uses
 # a separately compiled scratch assembly and entropy-generated ephemeral key.
-param([switch] $Native,[switch] $ActualInert,[string] $GodotConsole,[switch] $DisposableMain,[switch] $CompileDisposableMainFixtureOnly)
+param([switch] $Native,[switch] $ActualInert,[string] $GodotConsole,[switch] $DisposableMain,[switch] $CompileDisposableMainFixtureOnly,[switch] $JoinSidebarPointer)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Native -and ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
@@ -13,6 +13,7 @@ if ($ActualInert -and (-not $Native -or -not $GodotConsole)) {
 if ($DisposableMain -and (!$Native -or !$ActualInert -or $CompileDisposableMainFixtureOnly)) {
     throw 'Disposable Main needs -Native -ActualInert -GodotConsole <pinned Windows console>'
 }
+if ($JoinSidebarPointer -and -not $DisposableMain) { throw 'Joined sidebar pointer needs the opt-in disposable Main trial' }
 $wantFixtureAssembly=$DisposableMain -or $CompileDisposableMainFixtureOnly
 function Invoke-FixtureGodot([string] $Engine,[string] $Phase,[string[]] $Arguments) {
     $psi = [Diagnostics.ProcessStartInfo]::new()
@@ -174,6 +175,8 @@ namespace Trenvoq.Update.Native {
     Add-Type -Path ($paths.ToArray())
     if ($CompileDisposableMainFixtureOnly) {
         [TrenvoqSignedAdmissionFixture]::CheckDisposableMainPointerComparison()
+        [TrenvoqSignedAdmissionFixture]::CheckSidebarIngressContract()
+        Write-Output 'TRENVOQ_FIXTURE_SIDEBAR_INGRESS_BYTES_OK exact_length=true no_authority=true native_stage=false'
         Write-Output 'TRENVOQ_MAIN_POINTER_COMPARE_CONTRACT_OK previous_bytes_and_native_id=true kernel_transition=false'
         Write-Output 'TRENVOQ_DISPOSABLE_MAIN_PARENT_FIXTURE_COMPILE_OK production_gate=false windows_roundtrip=false'
         return
@@ -330,11 +333,50 @@ namespace Trenvoq.Update.Native {
                         $firewallRules.Remove($image)
                     }
                 }.GetNewClosure())
-                foreach($mode in @(1,2,3,0)) {
-                    [TrenvoqSignedAdmissionFixture]::CheckDisposableMainTrial((Join-Path $dir "main-fixture-$mode"),$images['1.5.0.5'],$product,$externalInertPeer,$key,$mainKey,$guard,$mode)
+                $feed=$null
+                if ($JoinSidebarPointer) {
+                    $joinedBench=Join-Path $env:RUNNER_TEMP ('tq-joined-'+[Guid]::NewGuid().ToString('N'))
+                    [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($joinedBench)
+                    $joinedWire=Join-Path $joinedBench 'wire'
+                    [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($joinedWire)
+                    $sidebarRunner=Join-Path $PSScriptRoot 'windows_managed_loopback_native_smoke.ps1'
+                    $feed=[TrenvoqSignedAdmissionFixture+PrepareFixtureSidebarFeed]({
+                        param([byte[]]$raw,[byte[]]$sig,[string]$keyPem,[byte[]]$proof,$parts)
+                        [IO.File]::WriteAllBytes((Join-Path $joinedWire 'latest.json'),$raw)
+                        [IO.File]::WriteAllBytes((Join-Path $joinedWire 'latest.sig'),$sig)
+                        [IO.File]::WriteAllText((Join-Path $joinedWire 'public.pem'),$keyPem)
+                        [IO.File]::WriteAllBytes((Join-Path $joinedWire 'proof.json'),$proof)
+                        foreach ($part in $parts.GetEnumerator()) {
+                            if ($part.Key -cnotmatch '^tq-v2-[0-9a-f]{64}[.]part-[0-9]{3}$') { throw 'Unexpected parent part leaf' }
+                            [IO.File]::WriteAllBytes((Join-Path $joinedWire $part.Key),$part.Value)
+                        }
+                        # Child stdout and stage marker are diagnostics only. Native ingest below
+                        # independently verifies every sealed byte under the same retained lease.
+                        & $sidebarRunner -Godot $engine -NativePointer -JoinedFixtureBench $joinedBench | Out-Host
+                        return [TrenvoqSignedAdmissionFixture+OpenFixtureSidebarBlob]({
+                            param([string]$digest,[long]$length)
+                            if ($digest -cnotmatch '^[0-9a-f]{64}$' -or $length -lt 1 -or $length -gt 134217728) {
+                                throw 'Unexpected native selected blob'
+                            }
+                            $path=Join-Path $joinedWire ('sealed-'+$digest)
+                            if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                                throw 'Fixture ingress refused a reparse point'
+                            }
+                            $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+                            if ($stream.Length -ne $length) { $stream.Dispose(); throw 'Wrong joined cache length' }
+                            return $stream
+                        }.GetNewClosure())
+                    }.GetNewClosure())
+                }
+                foreach($mode in $(if ($JoinSidebarPointer) { @(0) } else { @(1,2,3,0) })) {
+                    [TrenvoqSignedAdmissionFixture]::CheckDisposableMainTrial((Join-Path $dir "main-fixture-$mode"),$images['1.5.0.5'],$product,$externalInertPeer,$key,$mainKey,$guard,$mode,$null,$feed)
                     Write-Output "TRENVOQ_DISPOSABLE_MAIN_CASE_OK mode=$mode shared_private_peer=true"
                 }
+                if ($JoinSidebarPointer) {
+                    Write-Output 'TRENVOQ_WINDOWS_CLICK_JOINED_MAIN_POINTER_OK real_click=true parent_signed=true native_seal=true private_fixture_only=true'
+                } else {
                 Write-Output 'TRENVOQ_DISPOSABLE_OWNED_MAIN_TRIAL_OK same_image_after_inert=true native_pid_birth_file=true scope_profile_only=true wrong_and_no_proof_denied=true actual_main=true active=false'
+                }
             } finally {
                 foreach($rule in $firewallRules.Values) {
                     Remove-NetFirewallRule -Name $rule -PolicyStore PersistentStore -ErrorAction SilentlyContinue
