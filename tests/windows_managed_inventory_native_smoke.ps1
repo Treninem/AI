@@ -1,6 +1,7 @@
 [CmdletBinding()]
-param([string]$ProbePath = (Join-Path $PSScriptRoot '..\update\windows_component_inventory.ps1'))
+param([string]$ProbePath)
 $ErrorActionPreference='Stop'
+if (-not $ProbePath) { $ProbePath = Join-Path $PSScriptRoot '..\update\windows_component_inventory.ps1' }
 if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or -not $env:RUNNER_TEMP) {
     throw 'Dedicated native Windows Actions runner only.'
 }
@@ -35,7 +36,7 @@ try {
     [IO.File]::WriteAllText($api,'local API bytes; never execute this file')
     $owner=Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -WindowStyle Hidden
     $baseline=Invoke-Probe $owner.Id
-    Assert ($baseline.ok -and $baseline.files.Count -eq 3) 'Baseline managed proof missing'
+    Assert ($baseline.ok -and $baseline.files.Count -eq 3) ('Baseline managed proof missing: ' + ($baseline | ConvertTo-Json -Depth 4 -Compress))
     foreach ($name in @('AuroraFox.exe','api/install_api.ps1')) {
         $row=Row $baseline $name
         $expected=Join-Path $root $name
