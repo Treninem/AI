@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace Trenvoq.Update.Native {
-    internal sealed class WindowsGenerationTrialContainment : IDisposable {
+    internal sealed partial class WindowsGenerationTrialContainment : IDisposable {
         private const uint WaitTimeout = 0x102;
         private const uint FileReadAttributes = 0x80;
         private const uint FileShareRead = 1;
@@ -308,29 +308,39 @@ namespace Trenvoq.Update.Native {
 
         private sealed class JobAttributes : IDisposable {
             internal IntPtr List;
-            private IntPtr values;
+            private IntPtr values, handles;
             private bool initialized;
-            internal JobAttributes(SafeFileHandle owner) {
+            internal JobAttributes(SafeFileHandle owner, IntPtr[] inherited = null) {
                 try {
                     UIntPtr size = UIntPtr.Zero;
-                    if (InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size) ||
+                    int count = inherited == null ? 1 : 2;
+                    if (InitializeProcThreadAttributeList(IntPtr.Zero, count, 0, ref size) ||
                             Marshal.GetLastWin32Error() != 122 || size.ToUInt64() == 0 || size.ToUInt64() > 1024 * 1024)
                         throw new IOException("Windows did not report a valid Job List attribute size");
                     List = Marshal.AllocHGlobal((int)size.ToUInt64());
-                    if (!InitializeProcThreadAttributeList(List, 1, 0, ref size)) ThrowLast();
+                    if (!InitializeProcThreadAttributeList(List, count, 0, ref size)) ThrowLast();
                     initialized = true;
                     values = Marshal.AllocHGlobal(IntPtr.Size);
                     Marshal.WriteIntPtr(values, owner.DangerousGetHandle());
                     if (!UpdateProcThreadAttribute(List, 0, new UIntPtr(JobListAttribute), values,
                             new UIntPtr((uint)IntPtr.Size), IntPtr.Zero, IntPtr.Zero))
                         ThrowLast(); // no unsupported OS fallback
+                    if (inherited != null) {
+                        if (inherited.Length != 3) throw new IOException("Only private standard pipes may be inherited");
+                        handles = Marshal.AllocHGlobal(inherited.Length * IntPtr.Size);
+                        Marshal.Copy(inherited,0,handles,inherited.Length);
+                        if (!UpdateProcThreadAttribute(List,0,new UIntPtr(0x00020002),handles,
+                                new UIntPtr((uint)(inherited.Length*IntPtr.Size)),IntPtr.Zero,IntPtr.Zero))
+                            ThrowLast();
+                    }
                 } catch { Dispose(); throw; }
             }
             public void Dispose() {
                 if (initialized) DeleteProcThreadAttributeList(List);
                 if (values != IntPtr.Zero) Marshal.FreeHGlobal(values);
+                if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
                 if (List != IntPtr.Zero) Marshal.FreeHGlobal(List);
-                initialized = false; List = values = IntPtr.Zero;
+                initialized = false; List = values = handles = IntPtr.Zero;
             }
         }
 

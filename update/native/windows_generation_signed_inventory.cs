@@ -58,6 +58,31 @@ namespace Trenvoq.Update.Native {
             }
         }
 
+        internal const string DispatcherLeaf = "TrenvoqManagedDispatcher.exe";
+
+        // Independent, purpose-bound descriptor for a single immutable helper.
+        // No locator, command line, package key override, or activation authority.
+        internal static Row ReadSignedDispatcherBundle(byte[] raw, byte[] signature, Row signedBridge) {
+            if (signedBridge == null || raw == null || raw.Length > 16384)
+                throw Reject("Missing bounded dispatcher bundle");
+            using (var doc = Authenticate(raw, signature, out _)) {
+                var j = doc.RootElement;
+                Keys(j, "schema", "channel", "bridge_version", "bridge_sha256", "helper");
+                if (Text(j,"schema") != "trenvoq.windows.dispatcher.bundle.v1" ||
+                        Text(j,"channel") != "stable" || Text(j,"bridge_version") != "1.5.0.5" ||
+                        Text(j,"bridge_sha256") != signedBridge.Sha256 || signedBridge.Path != App)
+                    throw Reject("Dispatcher bundle is not bound to the exact bridge");
+                var helper = j.GetProperty("helper");
+                Keys(helper, "path", "size", "sha256");
+                if (Text(helper,"path") != DispatcherLeaf ||
+                        !helper.GetProperty("size").TryGetInt64(out long size) || size <= 0 || size > 32L * 1024 * 1024)
+                    throw Reject("Unexpected dispatcher bundle image");
+                string digest = Text(helper,"sha256");
+                if (!LowerHex(digest,64)) throw Reject("Invalid dispatcher bundle digest");
+                return new Row(DispatcherLeaf,size,digest);
+            }
+        }
+
         internal static Target ReadSignedManagedTarget(byte[] raw, byte[] signature, Version checkedLatest) {
             using (var doc = Authenticate(raw, signature, out var digest))
                 return ReadManagedTarget(doc.RootElement, digest, checkedLatest);

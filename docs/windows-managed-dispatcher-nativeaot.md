@@ -17,7 +17,7 @@ runtime requirement should be normal platform libraries, not installed .NET.
 
 This isolated project compiles the **actual**
 `windows_generation_signed_inventory.cs`. No stage logic is linked.
-On Windows x64, with a pinned official .NET SDK 10.0.100 and MSVC Windows
+On Windows x64, with a pinned official .NET SDK 10.0.405 and MSVC Windows
 build tools available, run from a disposable checkout:
 
 ```powershell

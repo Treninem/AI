@@ -108,7 +108,7 @@ exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
         $published = Join-Path $root 'aot'
         Push-Location $tempDispatcher
         try {
-            Require ((& dotnet --version) -ceq '10.0.100') 'Supply exact .NET SDK 10.0.100'
+            Require ((& dotnet --version) -ceq '10.0.405') 'Supply exact .NET SDK 10.0.405'
             & dotnet publish trenvoq_managed_dispatcher.csproj --configuration Release --runtime $rid --output $published
             Require ($LASTEXITCODE -eq 0) 'NativeAOT compile failed'
         } finally { Pop-Location }
@@ -136,6 +136,10 @@ exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
     $managed[2] = [byte]($managed[2] -bxor 1)
     Invoke-Frame $hostPath $fixtureArguments (Convert-Request 2 $managed $managedSig $validVersion) 2
     if ($NativeAot) {
+        if ($IsWindows) {
+            & $hostPath -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'windows_managed_dispatcher_owner_smoke.ps1') -NativeDispatcherExe $productionPath
+            Require ($LASTEXITCODE -eq 0) 'Owned diagnostic NativeAOT launch fixture failed'
+        }
         Write-Output 'TRENVOQ_NATIVEAOT_DISPATCHER_EXE_ONLY_OK direct_image=true foreign_denied=true bounded=true activation=false'
     } else {
         Write-Output 'TRENVOQ_MANAGED_DISPATCHER_PROCESS_OK nativeaot=false production_key_foreign_denied=true bounded=true activation=false'

@@ -1,3 +1,6 @@
+// The in-root topology intentionally blocks stock predecessor restart.
+// This implementation is compiled only by the disposable native smoke.
+#if TRENVOQ_INROOT_FIXTURE_ONLY
 using System;
 using System.IO;
 using System.Collections.Generic;
@@ -145,3 +148,4 @@ namespace Trenvoq.Update.Native {
         }
     }
 }
+#endif

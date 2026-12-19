@@ -44,7 +44,7 @@ function Export-ActualInert([string] $Engine,[string] $Destination) {
 }
 $root = if ($Native) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $dir = Join-Path $root ('tqsign-' + [Guid]::NewGuid().ToString('N'))
-$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs','windows_managed_cache_storage.cs','windows_managed_cache_session.cs','windows_generation_materialize_stage.cs',
+$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs','windows_managed_cache_storage.cs','windows_managed_cache_session.cs','windows_generation_materialize_stage.cs','windows_generation_sibling_preparation.cs','windows_generation_preparation_layout.cs',
     'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs','windows_generation_pending_journal.cs')
 $key = [Security.Cryptography.RSA]::Create(4096)
 try {
@@ -78,6 +78,10 @@ namespace Trenvoq.Update.Native {
     $paths = [Collections.Generic.List[string]]::new()
     foreach ($name in $nativeFiles) {
         $text = [IO.File]::ReadAllText((Join-Path (Join-Path $PSScriptRoot '../update/native') $name))
+        if ($name -eq 'windows_generation_materialize_stage.cs') {
+            # Never compile the legacy in-root staging helper into product.
+            $text = "#define TRENVOQ_INROOT_FIXTURE_ONLY" + [Environment]::NewLine + $text
+        }
         if ($name -eq 'windows_generation_signed_inventory.cs') {
             # Change only a throwaway assembly, never a production source path.
             $fixtureKey = [Convert]::ToBase64String($key.ExportSubjectPublicKeyInfo())
@@ -136,6 +140,14 @@ namespace Trenvoq.Update.Native {
         [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory((Join-Path $materialCache 'managed-cache'))
         [TrenvoqSignedAdmissionFixture]::CheckMaterializeStage($materialRoot,$images['1.5.0.5'],$images['1.5.0.9'],$materialCache,$voidStage,$materialStage,$key)
         Write-Output 'TRENVOQ_WINDOWS_GENERATION_CACHE_TO_STAGE_OK fixed_only=true pending_only=true active=false model_profile_unchanged=true'
+        $preparePeer=Join-Path $dir 'independently-private-preparation-peer'
+        $unknownPeer=Join-Path $dir 'untrusted-inherited-peer'
+        [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($preparePeer)
+        [void][IO.Directory]::CreateDirectory($unknownPeer)
+        [TrenvoqSignedAdmissionFixture]::CheckSiblingPreparation((Join-Path $dir 'sibling-legacy-root'),$images['1.5.0.5'],$preparePeer,$unknownPeer,$key)
+        Write-Output 'TRENVOQ_WINDOWS_PRIVATE_SIBLING_PREP_OK fresh=true deterministic=true alias_reparse_refused=true legacy_root_untouched=true'
+        [TrenvoqSignedAdmissionFixture]::CheckSiblingLayout((Join-Path $dir 'sibling-layout-legacy-root'),$images['1.5.0.5'],$images['1.5.0.9'],$preparePeer,$key)
+        Write-Output 'TRENVOQ_WINDOWS_SIBLING_PREPARED_LAYOUT_OK signed=true exclusive_external_lease=true fresh_stage=true legacy_untouched=true active=false'
         [TrenvoqSignedAdmissionFixture]::CheckNtfs($install,$images['1.5.0.5'],$images['1.5.0.9'],$key)
         [TrenvoqSignedAdmissionFixture]::CheckPendingRecovery((Join-Path $dir 'journal-fixture'),$images['1.5.0.5'],$images['1.5.0.9'],$key)
         Write-Output 'TRENVOQ_WINDOWS_DURABLE_PENDING_OK owned=true reopened_signed_stage=true orphan_ignored=true corrupt_hold=true stale_active_unchanged=true no_pointer_authority=true'

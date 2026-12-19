@@ -436,6 +436,121 @@ public static class TrenvoqSignedAdmissionFixture {
             throw new IOException("Stage copy altered active state, source app, model or profile");
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",EntryPoint="CreateFileW",
+        CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle OpenFixturePreparationPeer(string path,uint access,
+        uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
+
+    public static void CheckSiblingPreparation(string install,string first,string privatePeer,string unknownAclPeer,RSA key) {
+        Directory.CreateDirectory(install);
+        var exe=Path.Combine(install,Paths[0]); File.Copy(first,exe);
+        var pixels=new byte[] {1,8,2,8};
+        var privateData=Path.Combine(install,"unrelated-model.gguf");
+        File.WriteAllBytes(privateData,pixels);
+        var bridge=Bridge(File.ReadAllBytes(exe)); var signature=Sign(key,bridge);
+        string name;
+        using(var root=Identity.Open(install,true,false))
+        using(var live=Identity.Open(exe,false,true))
+        using(var protectedData=new FileStream(privateData,FileMode.Open,FileAccess.Read,FileShare.None))
+        using(var peer=OpenFixturePreparationPeer(privatePeer,0x200A4,3,IntPtr.Zero,3,0x02200000,IntPtr.Zero))
+        using(var unknown=OpenFixturePreparationPeer(unknownAclPeer,0x200A4,3,IntPtr.Zero,3,0x02200000,IntPtr.Zero)) {
+            if(peer.IsInvalid || unknown.IsInvalid) throw new IOException("Cannot open fixture preparation anchors");
+            Func<WindowsGenerationStagedAdmission.SiblingPreparation> provision=()=>
+                WindowsGenerationStagedAdmission.OpenSiblingPreparation(root.Handle,live.Handle,peer,bridge,signature);
+            using(var firstUse=provision())
+            using(var pin=firstUse.DuplicateWorkspacePin()) {
+                name=firstUse.InstallNamespace;
+                if(!firstUse.Created || pin.IsInvalid || !Directory.Exists(Path.Combine(privatePeer,name)))
+                    throw new IOException("Fresh sibling workspace was not privately created");
+            }
+            using(var reopened=provision()) {
+                if(reopened.Created || reopened.InstallNamespace!=name) throw new IOException("Sibling identity was not deterministic");
+            }
+            bool badAcl=false;
+            try {
+                using(var refused=WindowsGenerationStagedAdmission.OpenSiblingPreparation(root.Handle,live.Handle,unknown,bridge,signature)) {}
+            } catch(InvalidDataException e) { badAcl=e.Message=="cache owner or private DACL mismatch"; }
+            if(!badAcl || Directory.GetFileSystemEntries(unknownAclPeer).Length!=0)
+                throw new IOException("Unknown peer ACL admitted preparation or received writes");
+            Reject(delegate {
+                using(var refused=WindowsGenerationStagedAdmission.OpenSiblingPreparation(root.Handle,live.Handle,root.Handle,bridge,signature)) {}
+            },"Preparation peer must be disjoint and same-volume with the pinned install");
+            var workspace=Path.Combine(privatePeer,name);
+            var rename=Path.Combine(privatePeer,"fixture-sibling-rename");
+            Directory.Move(workspace,rename);
+            Directory.Move(rename,Path.Combine(privatePeer,name.ToUpperInvariant()));
+            Reject(delegate { using(var refused=provision()) {} },"Sibling workspace resolved to a noncanonical child");
+            Directory.Move(Path.Combine(privatePeer,name.ToUpperInvariant()),rename);
+            Directory.Delete(rename);
+            File.WriteAllBytes(workspace,new byte[] {1,7,9});
+            Reject(delegate { using(var refused=provision()) {} },"Reparse, multiply linked or wrong staged object type");
+            if(Sha(File.ReadAllBytes(workspace))!=Sha(new byte[]{1,7,9}))
+                throw new IOException("Malformed existing workspace was overwritten");
+            File.Delete(workspace);
+            var target=Path.Combine(privatePeer,"unrelated-reparse-target");
+            Directory.CreateDirectory(target);
+            Directory.CreateSymbolicLink(workspace,target);
+            Reject(delegate { using(var refused=provision()) {} },"Reparse, multiply linked or wrong staged object type");
+            Directory.Delete(workspace);
+            if(Directory.GetFileSystemEntries(target).Length!=0) throw new IOException("Provision wrote through a reparse point");
+        }
+        if(Directory.GetFileSystemEntries(install).Length!=2 ||
+                Sha(File.ReadAllBytes(privateData))!=Sha(pixels))
+            throw new IOException("Sibling preparation changed predecessor root or unrelated data");
+    }
+
+    public static void CheckSiblingLayout(string install,string first,string next,string privatePeer,RSA key) {
+        Directory.CreateDirectory(install);
+        var exe=Path.Combine(install,Paths[0]); File.Copy(first,exe);
+        var oldBytes=File.ReadAllBytes(exe);
+        var previous=Bridge(oldBytes); var oldSig=Sign(key,previous);
+        var target=new [] {File.ReadAllBytes(next),new byte[]{7,8},new byte[]{9,10}};
+        var raw=LatestTransfer(target); var sig=Sign(key,raw);
+        var dontTouch=Path.Combine(install,"unrelated-profile.json");
+        var sentinel=new byte[] {1,8,2,8};
+        File.WriteAllBytes(dontTouch,sentinel);
+        using(var roots=Identity.Open(install,true,false))
+        using(var live=Identity.Open(exe,false,true))
+        using(var profile=new FileStream(dontTouch,FileMode.Open,FileAccess.Read,FileShare.None))
+        using(var peer=OpenFixturePreparationPeer(privatePeer,0x200A4,3,IntPtr.Zero,3,0x02200000,IntPtr.Zero))
+        using(var prep=WindowsGenerationStagedAdmission.OpenSiblingPreparation(roots.Handle,live.Handle,peer,previous,oldSig)) {
+            var sibling=Path.Combine(privatePeer,prep.InstallNamespace);
+            var expectedLease=Path.Combine(sibling,"owner.lease");
+            bool denied=false;
+            try { using(var wrong=prep.OpenPreparationLayout(raw,oldSig,Checked)) {} }
+            catch(IOException e) { denied=e.Message=="Invalid release signature"; }
+            if(!denied || Directory.GetFileSystemEntries(sibling).Length!=0)
+                throw new IOException("Unsigned preparation allocated sibling objects");
+            string allocated;
+            using(var layout=prep.OpenPreparationLayout(raw,sig,Checked))
+            using(var owning=layout.DuplicateLeasePin())
+            using(var hold=layout.DuplicateSlotPin())
+            using(var cacheAnchor=layout.DuplicateWorkspacePin())
+            using(var testCache=new WindowsManagedCacheStorage(cacheAnchor)) {
+                allocated=layout.GenerationName;
+                var stage=Path.Combine(sibling,".tq-generations",allocated);
+                if(owning.IsInvalid || hold.IsInvalid || layout.Catalog.Target.ManifestSha256!=Sha(raw) ||
+                    !Directory.Exists(stage) || Directory.GetFileSystemEntries(stage).Length!=0 ||
+                    !File.Exists(expectedLease) || !Directory.Exists(Path.Combine(sibling,"managed-cache")))
+                    throw new IOException("Owned sibling lease, generations and cache layout incomplete");
+                bool rival=false;
+                try { using(var competing=prep.OpenPreparationLayout(raw,sig,Checked)) {} }
+                catch(System.ComponentModel.Win32Exception e) { rival=e.NativeErrorCode==32; }
+                if(!rival || Directory.GetDirectories(Path.Combine(sibling,".tq-generations")).Length!=1)
+                    throw new IOException("Sibling lease did not fence simultaneous allocation");
+            }
+            using(var later=prep.OpenPreparationLayout(raw,sig,Checked)) {
+                if(later.GenerationName==allocated) throw new IOException("A closed sibling preparation reused a stage slot");
+            }
+            if(File.Exists(Path.Combine(sibling,"active")) || File.Exists(Path.Combine(sibling,".tq-generations","pending.v2")) ||
+                Directory.GetFileSystemEntries(install).Length!=2 ||
+                Directory.Exists(Path.Combine(install,".tq-generations")) || File.Exists(Path.Combine(install,"owner.lease")))
+                throw new IOException("Preparation wrote live root or created stage/activation authority");
+        }
+        if(Sha(File.ReadAllBytes(exe))!=Sha(oldBytes) || Sha(File.ReadAllBytes(dontTouch))!=Sha(sentinel))
+            throw new IOException("Preparation mutated previous app or profile");
+    }
+
     public static void CheckInertRun(string root,string first,string next,RSA fixtureKey,bool expectActualBoot) {
         var stage = Path.Combine(root,".tq-generations",Slot);
         Directory.CreateDirectory(Path.Combine(stage,"api"));

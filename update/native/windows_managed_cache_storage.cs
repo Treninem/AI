@@ -113,6 +113,26 @@ internal sealed partial class WindowsManagedCacheStorage : IDisposable {
         } finally { LocalFree(descriptor); }
     }
 
+    // Only the native relative sibling creator consumes this descriptor.
+    internal static IntPtr AllocatePrivateWorkspaceDescriptor(bool directory) {
+        IntPtr descriptor;
+        using(var user=WindowsIdentity.GetCurrent()) {
+            var attributes=NativeAttributes(directory,user.User,out descriptor);
+            Marshal.FreeHGlobal(attributes);
+        }
+        return descriptor;
+    }
+
+    internal static void RequirePrivatePreparationLease(SafeFileHandle handle) {
+        using(var user=WindowsIdentity.GetCurrent())
+            RequirePrivateAcl(handle,false,user.User);
+        RequireNoAds(handle);
+    }
+
+    internal static void FreePrivateWorkspaceDescriptor(IntPtr descriptor) {
+        if(descriptor!=IntPtr.Zero) LocalFree(descriptor);
+    }
+
     static IntPtr NativeAttributes(bool directory,SecurityIdentifier owner,out IntPtr descriptor) {
         string inheritance=directory?"OICI":"";
         uint size;
