@@ -113,9 +113,16 @@ jobs:
       - name: Verify held generation paths and suspended fixture identity
         shell: pwsh
         run: |
-          ./tests/windows_generation_location_native_smoke.ps1
-          ./tests/windows_generation_image_native_smoke.ps1
-          ./tests/windows_generation_transaction_native_smoke.ps1
+          $pwsh = (Get-Process -Id $PID).Path
+          foreach ($script in @(
+            'windows_generation_location_native_smoke',
+            'windows_generation_image_native_smoke',
+            'windows_generation_transaction_native_smoke'
+          )) {
+            # Image and transaction tests each compile the same independent helper.
+            & $pwsh -NoLogo -NoProfile -NonInteractive -File "tests/$script.ps1"
+            if ($LASTEXITCODE -ne 0) { throw "Native fixture failed: $script" }
+          }
       - name: Verify the opt-in desktop shortcut helper on fixtures
         shell: pwsh
         run: .\tests\windows_desktop_shortcut_repair_smoke.ps1
