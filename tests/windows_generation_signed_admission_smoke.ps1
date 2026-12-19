@@ -137,6 +137,7 @@ namespace Trenvoq.Update.Native {
     }
     [TrenvoqSignedAdmissionFixture]::CheckDirectoryAnchor()
     Write-Output 'TRENVOQ_WINDOWS_DIRECTORY_ANCHOR_CONTRACT_OK mutable_length_ignored=true exact_path_volume_file_index=true file_length_still_strict=true'
+    Write-Output 'TRENVOQ_WINDOWS_CASE_ALIAS_NEGATIVE_ORACLE_OK exact_denial=true other_identity_failure_not_swallowed=true'
     [TrenvoqSignedAdmissionFixture]::CheckEnvelope($key)
     [TrenvoqSignedAdmissionFixture]::CheckTransferCatalog($key)
     Write-Output 'TRENVOQ_WINDOWS_SIGNED_TRANSFER_CATALOG_OK reused_history=true whole_and_part_bounds=true malicious_metadata_refused=true'

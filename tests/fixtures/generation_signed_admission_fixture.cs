@@ -44,7 +44,28 @@ public static class TrenvoqSignedAdmissionFixture {
         throw new IOException("Unexpected signed admission success: " + reason);
     }
 
-    public static void CheckDirectoryAnchor() => WindowsGenerationStagedAdmission.CheckDirectoryAnchorFixture();
+    private const string CaseOnlyWorkspacePolicy =
+        "Sibling workspace resolved to a noncanonical child: child_path=False, child_case_only=True, child_volume=True, parent_path=True, parent_volume=True, parent_id=True, parent_length_stable=";
+
+    private static bool IsExpectedWorkspaceCaseAlias(string detail) =>
+        detail==CaseOnlyWorkspacePolicy+"True" || detail==CaseOnlyWorkspacePolicy+"False";
+
+    private static void RejectWorkspaceCaseAlias(Action action) {
+        try { action(); }
+        catch(IOException e) { if(IsExpectedWorkspaceCaseAlias(e.Message)) return; throw; }
+        throw new IOException("Unexpected canonical workspace acceptance after a case-only rename");
+    }
+
+    public static void CheckDirectoryAnchor() {
+        WindowsGenerationStagedAdmission.CheckDirectoryAnchorFixture();
+        RejectWorkspaceCaseAlias(()=>{ throw new IOException(CaseOnlyWorkspacePolicy+"True"); });
+        if(!IsExpectedWorkspaceCaseAlias(CaseOnlyWorkspacePolicy+"False") ||
+                IsExpectedWorkspaceCaseAlias(CaseOnlyWorkspacePolicy.Replace("parent_id=True","parent_id=False")+"True") ||
+                IsExpectedWorkspaceCaseAlias(CaseOnlyWorkspacePolicy.Replace("child_volume=True","child_volume=False")+"True") ||
+                IsExpectedWorkspaceCaseAlias(CaseOnlyWorkspacePolicy.Replace("child_case_only=True","child_case_only=False")+"True") ||
+                IsExpectedWorkspaceCaseAlias("Sibling workspace resolved to a noncanonical child"))
+            throw new IOException("Case-only negative fixture must not swallow a different admission failure");
+    }
 
     public static void CheckEnvelope(RSA fixtureKey) {
         var bytes = new [] { new byte[] {1,2,3},new byte[] {4},new byte[] {5} };
@@ -486,9 +507,14 @@ public static class TrenvoqSignedAdmissionFixture {
             var rename=Path.Combine(privatePeer,"fixture-sibling-rename");
             Directory.Move(workspace,rename);
             Directory.Move(rename,Path.Combine(privatePeer,name.ToUpperInvariant()));
-            Reject(delegate { using(var refused=provision()) {} },"Sibling workspace resolved to a noncanonical child");
+            RejectWorkspaceCaseAlias(delegate { using(var refused=provision()) {} });
             Directory.Move(Path.Combine(privatePeer,name.ToUpperInvariant()),rename);
-            Directory.Delete(rename);
+            Directory.Move(rename,workspace);
+            using(var restored=provision()) {
+                if(restored.Created || restored.InstallNamespace!=name)
+                    throw new IOException("Restoring exact canonical case did not reopen the original workspace");
+            }
+            Directory.Delete(workspace);
             File.WriteAllBytes(workspace,new byte[] {1,7,9});
             Reject(delegate { using(var refused=provision()) {} },"Reparse, multiply linked or wrong staged object type");
             if(Sha(File.ReadAllBytes(workspace))!=Sha(new byte[]{1,7,9}))
