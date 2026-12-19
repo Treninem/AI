@@ -229,6 +229,8 @@ jobs:
           persist-credentials: false
       - name: Build and verify an opt-in debug-only Windows boot fixture
         shell: pwsh
+        env:
+          TRENVOQ_SINGLE_MAIN_TRIAL: ${{ github.event.head_commit.message == 'Check disposable Windows Main once' }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
@@ -277,6 +279,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Production inert Windows readiness failed' }
             & $pwsh -NoLogo -NoProfile -NonInteractive -File './tests/windows_generation_signed_admission_smoke.ps1' -Native -ActualInert -GodotConsole $godot
             if ($LASTEXITCODE -ne 0) { throw 'Signed owned Windows inert trial failed' }
+            if ($env:TRENVOQ_SINGLE_MAIN_TRIAL -eq 'true') {
+              & $pwsh -NoLogo -NoProfile -NonInteractive -File './tests/windows_generation_signed_admission_smoke.ps1' -Native -ActualInert -GodotConsole $godot -DisposableMain
+              if ($LASTEXITCODE -ne 0) { throw 'Disposable Windows Main-ready trial failed' }
+            }
             git apply --check -- tests/fixtures/windows_generation/generation-secondary-export-overlay.patch
             if ($LASTEXITCODE -ne 0) { throw 'Fixture overlay no longer applies to this exact branch head' }
             git apply -- tests/fixtures/windows_generation/generation-secondary-export-overlay.patch

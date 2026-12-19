@@ -1,6 +1,6 @@
 # Test only. The production anchor is immutable. A positive signed fixture uses
 # a separately compiled scratch assembly and entropy-generated ephemeral key.
-param([switch] $Native,[switch] $ActualInert,[string] $GodotConsole)
+param([switch] $Native,[switch] $ActualInert,[string] $GodotConsole,[switch] $DisposableMain,[switch] $CompileDisposableMainFixtureOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Native -and ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
@@ -10,7 +10,11 @@ if ($Native -and ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -o
 if ($ActualInert -and (-not $Native -or -not $GodotConsole)) {
     throw 'The real product Boot check requires -Native -ActualInert -GodotConsole <path>.'
 }
-function Export-ActualInert([string] $Engine,[string] $Destination) {
+if ($DisposableMain -and (!$Native -or !$ActualInert -or $CompileDisposableMainFixtureOnly)) {
+    throw 'Disposable Main needs -Native -ActualInert -GodotConsole <pinned Windows console>'
+}
+$wantFixtureAssembly=$DisposableMain -or $CompileDisposableMainFixtureOnly
+function Export-ActualInert([string] $Engine,[string] $Destination,[switch] $MainFixture) {
     $project = Join-Path (Get-Location) 'project.godot'
     $presets = Join-Path (Get-Location) 'export_presets.cfg'
     $originalProject = [IO.File]::ReadAllText($project)
@@ -23,7 +27,8 @@ function Export-ActualInert([string] $Engine,[string] $Destination) {
     $first = [regex]::Match($originalPresets,'(?s)\A\[preset\.0\].*?(?=\[preset\.1\])')
     if (-not $first.Success -or -not $first.Value.Contains('name="Windows Desktop"')) { throw 'No exact Windows fixture export preset' }
     $features = [regex]::new('(?m)^custom_features=""(?=\r?$)')
-    $changed = $features.Replace($first.Value,'custom_features="trenvoq_generation_secondary"',1)
+    $tags=if($MainFixture){'trenvoq_generation_secondary,trenvoq_fixture_main_trial'}else{'trenvoq_generation_secondary'}
+    $changed = $features.Replace($first.Value,('custom_features="'+$tags+'"'),1)
     if ($changed -ceq $first.Value) { throw 'Missing old fixture custom_features line' }
     $versionLines = [regex]::new('(?m)^application/(file_version|product_version|modify_resources)=.*(?:\r?\n|\z)')
     $changed = $versionLines.Replace($changed,'').TrimEnd()
@@ -75,6 +80,10 @@ namespace Trenvoq.Update.Native {
     $foreign = $key.SignData($body,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
     [Trenvoq.Update.Native.VerifyForeignKeyFixture]::Deny($body,$foreign)
 
+    function Replace-ExactFixtureText([string] $Text,[string] $From,[string] $To) {
+        if ([regex]::Matches($Text,[regex]::Escape($From)).Count -ne 1) { throw 'Fixture source anchor changed' }
+        return $Text.Replace($From,$To)
+    }
     $paths = [Collections.Generic.List[string]]::new()
     foreach ($name in $nativeFiles) {
         $text = [IO.File]::ReadAllText((Join-Path (Join-Path $PSScriptRoot '../update/native') $name))
@@ -87,16 +96,42 @@ namespace Trenvoq.Update.Native {
             $fixtureKey = [Convert]::ToBase64String($key.ExportSubjectPublicKeyInfo())
             $text = $keyLine.Replace($text,('private const string ReleaseDerBase64 = "' + $fixtureKey + '";'),1)
         }
+        if ($wantFixtureAssembly) {
+            switch ($name) {
+                'windows_generation_external_inert.cs' {
+                    $text=Replace-ExactFixtureText $text 'internal sealed class PostInertOwnership : IDisposable' 'internal sealed partial class PostInertOwnership : IDisposable'
+                }
+                'windows_generation_inert_preflight.cs' {
+                    $text=Replace-ExactFixtureText $text 'private static uint NativePeerOwner(' 'internal static uint NativePeerOwner('
+                }
+                'windows_generation_trial_containment.cs' {
+                    $text=Replace-ExactFixtureText $text 'string canonical, WindowsGenerationInertPreflight route, string isolatedEnvironment) {' 'string canonical, WindowsGenerationInertPreflight route, string isolatedEnvironment, StringBuilder fixtureCommand = null) {'
+                    $text=Replace-ExactFixtureText $text 'var command = route == null ? null : route.CommandFor(path);' 'var command = fixtureCommand ?? (route == null ? null : route.CommandFor(path));'
+                }
+            }
+        }
         $dest = Join-Path $dir $name
         [IO.File]::WriteAllText($dest,$text.Replace('Trenvoq.Update.Native','TrenvoqFixture.TrustedStage'))
         $paths.Add($dest)
     }
     $contract = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures/generation_signed_admission_fixture.cs'))
+    if ($wantFixtureAssembly) {
+        $contract=Replace-ExactFixtureText $contract 'public static class TrenvoqSignedAdmissionFixture' 'public static partial class TrenvoqSignedAdmissionFixture'
+        $contract=Replace-ExactFixtureText $contract '                        handoff.RequireStillOwned();' '                        handoff.RequireStillOwned(); RunDisposableMainIfRequested(handoff);'
+        $fixtureParent=Join-Path $dir 'fixture-main-parent.cs'
+        $fixtureParentSource=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures/windows_generation/disposable_main_parent_fixture.cs'))
+        [IO.File]::WriteAllText($fixtureParent,$fixtureParentSource.Replace('Trenvoq.Update.Native','TrenvoqFixture.TrustedStage'))
+        $paths.Add($fixtureParent)
+    }
     $contractFile = Join-Path $dir 'generation_signed_admission_fixture.cs'
     [IO.File]::WriteAllText($contractFile,$contract.Replace('Trenvoq.Update.Native','TrenvoqFixture.TrustedStage'))
     $paths.Add($contractFile)
     $paths.Add((Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'))
     Add-Type -Path ($paths.ToArray())
+    if ($CompileDisposableMainFixtureOnly) {
+        Write-Output 'TRENVOQ_DISPOSABLE_MAIN_PARENT_FIXTURE_COMPILE_OK production_gate=false windows_roundtrip=false'
+        return
+    }
     [TrenvoqSignedAdmissionFixture]::CheckEnvelope($key)
     [TrenvoqSignedAdmissionFixture]::CheckTransferCatalog($key)
     Write-Output 'TRENVOQ_WINDOWS_SIGNED_TRANSFER_CATALOG_OK reused_history=true whole_and_part_bounds=true malicious_metadata_refused=true'
@@ -160,14 +195,85 @@ namespace Trenvoq.Update.Native {
 
         [TrenvoqSignedAdmissionFixture]::CheckInertRun((Join-Path $dir 'silent-fixture'),$images['1.5.0.5'],$images['1.5.0.9'],$key,$false)
         Write-Output 'TRENVOQ_WINDOWS_SIGNED_INERT_SILENT_DENIED signed=true actual_child=true pointer_unchanged=true'
-        if ($ActualInert) {
+        if ($ActualInert -and !$DisposableMain) {
             $product = Join-Path $dir 'production-secondary.exe'
             Export-ActualInert ((Resolve-Path $GodotConsole).Path) $product
             [TrenvoqSignedAdmissionFixture]::CheckExternalStagePipeline((Join-Path $dir 'sibling-actual-boot'),$images['1.5.0.5'],$product,$externalInertPeer,$key,$true,$true)
             Write-Output 'TRENVOQ_WINDOWS_JOINED_SIBLING_INERT_BOOT_OK sealed_cache=true actual_inert_boot=true replay_denied=true active=false'
+            Write-Output 'TRENVOQ_WINDOWS_POST_INERT_OWNERSHIP_OK exact_joined_observation=true retained_lease_and_artifacts=true replay_denied=true main=false active=false'
             Write-Output 'TRENVOQ_WINDOWS_SIGNED_EXTERNAL_INERT_OK actual_boot=true native_pid=true natural_hold=true replay_denied=true no_activation=true'
             [TrenvoqSignedAdmissionFixture]::CheckInertRun((Join-Path $dir 'actual-fixture'),$images['1.5.0.5'],$product,$key,$true)
             Write-Output 'TRENVOQ_WINDOWS_SIGNED_OWNED_INERT_RUN_OK actual_boot=true native_pid=true signed_fixture=true natural_hold=true replay_denied=true pointer_unchanged=true'
+        }
+
+        if ($DisposableMain) {
+            $mainKey=[Security.Cryptography.RSA]::Create(4096)
+            $firewallRules=@{}
+            try {
+                # Write only a private archive of exact checkout sources.
+                $sourceRoot=(& git rev-parse --show-toplevel).Trim()
+                if ($LASTEXITCODE -ne 0) { throw 'Cannot locate exact product source checkout' }
+                $archive=Join-Path $dir 'main-fixture-project.zip'
+                & git -C $sourceRoot archive --format=zip "--output=$archive" HEAD
+                if ($LASTEXITCODE -ne 0) { throw 'Cannot archive exact product source' }
+                $projectScratch=Join-Path $dir 'main-fixture-project'
+                [IO.Compression.ZipFile]::ExtractToDirectory($archive,$projectScratch)
+                $pins=@{
+                    'startup/windows_generation_boot.gd'='5465f5c4945a41f024b57e8b4abf790eb191531a74f159843fdf7622f372c924'
+                    'startup/windows_generation_startup_admission.gd'='6483a61f652a21ba253c0e81d24ecef40be23130c5d1d349b62d01196df22654'
+                }
+                foreach ($relative in $pins.Keys) {
+                    if ((Get-FileHash -LiteralPath (Join-Path $projectScratch $relative) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pins[$relative]) {
+                        throw 'Exact disposable startup overlay base hash mismatch'
+                    }
+                }
+                $fixtures=Join-Path $PSScriptRoot 'fixtures/windows_generation'
+                & git -C $projectScratch apply --unidiff-zero (Join-Path $fixtures 'disposable-main-overlay.patch')
+                if ($LASTEXITCODE -ne 0) { throw 'Disposable Main overlay did not apply' }
+                $testFolder=Join-Path $projectScratch 'test_only'
+                [void][IO.Directory]::CreateDirectory($testFolder)
+                $gate=[IO.File]::ReadAllText((Join-Path $fixtures 'fixture_main_admission.gd.txt'))
+                $gate=Replace-ExactFixtureText $gate '@TRENVOQ_FIXTURE_PUBLIC_KEY@' $mainKey.ExportSubjectPublicKeyInfoPem()
+                [IO.File]::WriteAllText((Join-Path $testFolder 'fixture_main_admission.gd'),$gate)
+                $product=Join-Path $dir 'disposable-main-version-1.5.0.9.exe'
+                $engine=(Resolve-Path -LiteralPath $GodotConsole).Path
+                Push-Location $projectScratch
+                try { Export-ActualInert $engine $product -MainFixture } finally { Pop-Location }
+
+                $guard=[Action[string,bool]]({
+                    param([string] $image,[bool] $install)
+                    if ($install) {
+                        $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore)
+                        if ($profiles.Count -ne 3 -or @($profiles | Where-Object { [string]$_.Enabled -cne 'True' }).Count -ne 0) {
+                            throw 'Disposable Main requires active firewall profiles'
+                        }
+                        $name='TQ-Disposable-Main-'+[Guid]::NewGuid().ToString('N')
+                        $firewallRules[$image]=$name
+                        $deny=@('0.0.0.0/2','64.0.0.0/3','96.0.0.0/4','112.0.0.0/5','120.0.0.0/6','124.0.0.0/7','126.0.0.0/8','128.0.0.0/1','::/0')
+                        $null=New-NetFirewallRule -Name $name -DisplayName $name -PolicyStore PersistentStore -Direction Outbound -Action Block -Profile Any -Enabled True -Program $image -RemoteAddress $deny
+                        $active=Get-NetFirewallRule -Name $name -PolicyStore ActiveStore
+                        $filter=Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $active
+                        $addresses=Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $active
+                        if ($active.Action -ne 'Block' -or $active.Direction -ne 'Outbound' -or [string]$active.Enabled -cne 'True' -or
+                            $filter.Program -ine $image -or
+                            @(Compare-Object @($addresses.RemoteAddress | Sort-Object) @($deny | Sort-Object)).Count -ne 0) {
+                            throw 'Disposable Main outbound isolation did not bind'
+                        }
+                    } elseif($firewallRules.ContainsKey($image)) {
+                        Remove-NetFirewallRule -Name $firewallRules[$image] -PolicyStore PersistentStore -ErrorAction SilentlyContinue
+                        $firewallRules.Remove($image)
+                    }
+                }.GetNewClosure())
+                foreach($mode in @(1,2,0)) {
+                    [TrenvoqSignedAdmissionFixture]::CheckDisposableMainTrial((Join-Path $dir "main-fixture-$mode"),$images['1.5.0.5'],$product,$externalInertPeer,$key,$mainKey,$guard,$mode)
+                }
+                Write-Output 'TRENVOQ_DISPOSABLE_OWNED_MAIN_TRIAL_OK same_image_after_inert=true native_pid_birth_file=true scope_profile_only=true wrong_and_no_proof_denied=true actual_main=true active=false'
+            } finally {
+                foreach($rule in $firewallRules.Values) {
+                    Remove-NetFirewallRule -Name $rule -PolicyStore PersistentStore -ErrorAction SilentlyContinue
+                }
+                $mainKey.Dispose()
+            }
         }
     }
     Write-Output ("TRENVOQ_WINDOWS_SIGNED_ADMISSION_SMOKE_OK platform_rsa=true production_foreign_key_denied=true fixture_key_isolated=true native=" + ([bool]$Native).ToString().ToLowerInvariant())

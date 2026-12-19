@@ -1,0 +1,116 @@
+extends RefCounted
+## Never ship this scratch fixture. Pinning the per-run public key is part of
+## building the isolated export, not a configurable runtime grant.
+const FEATURE := "trenvoq_fixture_main_trial"
+const TEST_PUBLIC_PEM := """@TRENVOQ_FIXTURE_PUBLIC_KEY@"""
+const LIMIT := 900
+const MAIN := "res://main.tscn"
+static var _attempted := false
+static var _granted := false
+static var _reported := false
+static var _socket: StreamPeerTCP
+static var _grant_claim := ""
+
+static func is_fixture() -> bool:
+	return OS.get_name() == "Windows" and OS.has_feature("windows") and not OS.has_feature("editor") and \
+		OS.has_feature(FEATURE) and OS.has_feature("trenvoq_generation_secondary")
+
+static func has_fixture_route() -> bool:
+	return _port() != 0
+
+static func has_verified_grant() -> bool:
+	return is_fixture() and _granted
+
+static func verify_fixture_grant(expected: String, signature: PackedByteArray, public_pem: String) -> bool:
+	if expected.length() > 400 or not expected.begins_with("TQFM_GRANT_V1|") or signature.size() != 512:
+		return false
+	var key := CryptoKey.new()
+	if key.load_from_string(public_pem, true) != OK or not key.is_public_only():
+		return false
+	return Crypto.new().verify(HashingContext.HASH_SHA256, expected.sha256_buffer(), signature, key)
+
+static func _port() -> int:
+	var args := OS.get_cmdline_user_args()
+	var at := args.find("--trenvoq-fixture-main-port")
+	if at < 0 or at + 1 >= args.size() or args.count("--trenvoq-fixture-main-port") != 1:
+		return 0
+	var text := args[at + 1]
+	if text.length() > 5 or not text.is_valid_int():
+		return 0
+	var port := text.to_int()
+	return port if port >= 1024 and port <= 65535 and str(port) == text else 0
+
+static func authorize(tree: SceneTree) -> bool:
+	if not is_fixture() or _attempted or TEST_PUBLIC_PEM.begins_with("@"):
+		return false
+	_attempted = true
+	var port := _port()
+	if port == 0:
+		return false
+	var image := OS.get_executable_path().replace("\\", "/")
+	var profile := ProjectSettings.globalize_path("user://").replace("\\", "/").trim_suffix("/") + "/"
+	if image.get_file() != "AuroraFox.exe" or not image.contains("/.tq-generations/"):
+		return false
+	if not profile.is_absolute_path() or not profile.contains("/tq-main-scratch-"):
+		return false
+	var size := FileAccess.get_size(image)
+	if size <= 0 or size > 256 * 1024 * 1024:
+		return false
+	var image_digest := FileAccess.get_sha256(image)
+	var challenge := Crypto.new().generate_random_bytes(32).hex_encode()
+	var ver := str(ProjectSettings.get_setting("application/config/version", ""))
+	if image_digest.length() != 64 or challenge.length() != 64 or ver.is_empty() or ver.contains("|"):
+		return false
+	var report := "%d|%s|%s|%s|%s" % [OS.get_process_id(), ver, image_digest, profile.sha256_text(), challenge]
+	var claim := "TQFM_GRANT_V1|" + report
+	var conn := StreamPeerTCP.new()
+	if conn.connect_to_host("127.0.0.1", port) != OK:
+		return false
+	var until := Time.get_ticks_msec() + 5000
+	while conn.get_status() == StreamPeerTCP.STATUS_CONNECTING and Time.get_ticks_msec() < until:
+		if conn.poll() != OK:
+			return false
+		await tree.process_frame
+	if Time.get_ticks_msec() >= until or conn.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		conn.disconnect_from_host()
+		return false
+	if conn.put_data(("TQFM_CHALLENGE_V1|" + report + "\n").to_utf8_buffer()) != OK:
+		conn.disconnect_from_host()
+		return false
+	var bytes := PackedByteArray()
+	while Time.get_ticks_msec() < until:
+		if conn.poll() != OK or conn.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+			break
+		var amount := conn.get_available_bytes()
+		if amount > 0:
+			if bytes.size() + amount > LIMIT:
+				break
+			var chunk := conn.get_partial_data(amount)
+			if chunk[0] != OK:
+				break
+			bytes.append_array(chunk[1])
+			var text := bytes.get_string_from_ascii()
+			if text.ends_with("\n") and text.count("\n") == 1 and text.begins_with("TQFM_SIGNED_V1|"):
+				var sig := Marshalls.base64_to_raw(text.trim_prefix("TQFM_SIGNED_V1|").trim_suffix("\n"))
+				if verify_fixture_grant(claim, sig, TEST_PUBLIC_PEM):
+					_granted = true
+					_socket = conn
+					_grant_claim = claim
+					return true
+				break
+		await tree.process_frame
+	conn.disconnect_from_host()
+	return false
+
+static func report_actual_main(current: Node) -> bool:
+	if not has_verified_grant() or _reported or current == null or not current.is_node_ready() or \
+			current.scene_file_path != MAIN or current.get_tree().current_scene != current:
+		return false
+	_reported = true
+	if _socket == null or _socket.poll() != OK or _socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		return false
+	var line := "TQFM_MAIN_READY_V1|%d|%s\n" % [OS.get_process_id(), _grant_claim.sha256_text()]
+	if _socket.put_data(line.to_utf8_buffer()) != OK:
+		return false
+	print("TRENVOQ_DISPOSABLE_MAIN_READY pid=%d fixture=true" % OS.get_process_id())
+	return true

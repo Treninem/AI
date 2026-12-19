@@ -9,6 +9,98 @@ namespace Trenvoq.Update.Native {
         internal sealed partial class SiblingPreparation {
             internal sealed partial class PreparedLayout {
                 bool inertTrialClaimed;
+                InertCompletion joinedObservation;
+                bool handoffClaimed;
+
+                // Only the exact retained observation from this layout's
+                // joined operation is eligible, never an externally fabricated
+                // receipt or a restorable value read from disk.
+                internal PostInertOwnership TakePostInertOwnership(InertCompletion exact) =>
+                    PostInertOwnership.Take(this,exact);
+
+                internal sealed class PostInertOwnership : IDisposable {
+                    private readonly PreparedLayout owner;
+                    private readonly InertCompletion observation;
+                    private readonly List<SafeFileHandle> pins;
+                    private readonly SafeFileHandle workspace, lease, stage, source;
+                    private readonly SafeFileHandle[] images;
+                    private bool disposed;
+
+                    private PostInertOwnership(PreparedLayout layout,InertCompletion exact,List<SafeFileHandle> retained,
+                            SafeFileHandle root,SafeFileHandle writer,SafeFileHandle directory,SafeFileHandle original,
+                            SafeFileHandle[] managed) {
+                        owner=layout; observation=exact; pins=retained;
+                        workspace=root; lease=writer; stage=directory; source=original; images=managed;
+                    }
+
+                    internal static PostInertOwnership Take(PreparedLayout owner,InertCompletion exact) {
+                        lock(owner.phaseGate) {
+                            if(exact==null || !ReferenceEquals(exact,owner.joinedObservation) || owner.handoffClaimed)
+                                throw new IOException("No unused exact joined inert observation");
+                            owner.CheckExternalPhase(exact.ManifestSha256);
+                            var owned=new List<SafeFileHandle>();
+                            try {
+                                var workspace=Retain(owned,owner.workspace);
+                                var lease=Retain(owned,owner.exclusiveLease);
+                                var stage=Retain(owned,owner.slot);
+                                var source=Retain(owned,owner.installedImage);
+                                var home=Inspect(stage,true);
+                                KeepAt(owned,home.Path+"\\api",true);
+                                KeepAt(owned,home.Path+"\\computer",true);
+                                var images=new SafeFileHandle[3];
+                                for(int i=0;i<images.Length;i++)
+                                    images[i]=KeepAt(owned,PathFor(home.Path,owner.Catalog.Target.At(i).Path),false);
+                                var result=new PostInertOwnership(owner,exact,owned,workspace,lease,stage,source,images);
+                                result.RequireStillOwned();
+                                owner.handoffClaimed=true;
+                                owned=null;
+                                return result;
+                            } finally { if(owned!=null) Close(owned); }
+                        }
+                    }
+
+                    // Read-only ownership fence for a future transaction. This
+                    // evidence is not Main health and cannot mutate a pointer.
+                    internal void RequireStillOwned() {
+                        lock(owner.phaseGate) {
+                            if(disposed) throw new IOException("Post-inert ownership is closed");
+                            owner.CheckExternalPhase(observation.ManifestSha256);
+                            var stageId=Inspect(stage,true);
+                            var sourceId=Inspect(source,false);
+                            if(Inspect(workspace,true).Path!=Inspect(owner.workspace,true).Path ||
+                                    Inspect(lease,false).Path!=Inspect(owner.exclusiveLease,false).Path ||
+                                    stageId.Path!=Inspect(owner.slot,true).Path ||
+                                    !sourceId.Same(Inspect(owner.installedImage,false)) ||
+                                    observation.ProcessId==0 || observation.CreationFileTime<=0 ||
+                                    observation.ReleaseVersion!=owner.Catalog.Target.Version)
+                                throw new IOException("Joined inert ownership roots changed");
+                            RequireOnlyUnnamedSourceStream(source);
+                            RequireContent(source,sourceId,owner.predecessor);
+                            WindowsManagedCacheStorage.RequirePrivateStageParent(stage);
+                            VerifyEntrySet(stageId.Path);
+                            for(int i=0;i<images.Length;i++) {
+                                var seen=Inspect(images[i],false);
+                                if(!owner.materializedBinding[i].Same(seen) || seen.Volume!=stageId.Volume ||
+                                        (i==0 && seen.Path!=observation.CanonicalImage))
+                                    throw new IOException("Joined inert ownership lost exact staged object");
+                                RequireOnlyUnnamedSourceStream(images[i]);
+                                RequireContent(images[i],seen,owner.Catalog.Target.At(i));
+                            }
+                            RequirePeVersion(DosPath(images[0]),observation.ReleaseVersion);
+                            VerifyEntrySet(stageId.Path);
+                            owner.CheckExternalPhase(observation.ManifestSha256);
+                        }
+                    }
+
+                    public void Dispose() {
+                        lock(owner.phaseGate) {
+                            if(disposed) return;
+                            disposed=true;
+                            Close(pins);
+                        }
+                    }
+                }
+
 
                 // Joined native boundary for one already-sealed transfer. No
                 // dispatcher verdict, environment flag, or caller path can
@@ -31,7 +123,8 @@ namespace Trenvoq.Update.Native {
                         // cache, source and stage. The child timeout is not a
                         // timeout for the preceding local file materialization.
                         MaterializeSealed(selected.ManifestSha256);
-                        return RunSiblingOwnedInert(old,oldSignature,latest,signature,selected.Version,timeoutMs);
+                        joinedObservation=RunSiblingOwnedInert(old,oldSignature,latest,signature,selected.Version,timeoutMs);
+                        return joinedObservation;
                     }
                 }
 

@@ -1,0 +1,33 @@
+extends SceneTree
+const Gate = preload("res://test_only/fixture_main_admission.gd")
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	var crypto := Crypto.new()
+	var key := crypto.generate_rsa(4096)
+	var foreign := crypto.generate_rsa(4096)
+	if key == null or foreign == null:
+		quit(1)
+		return
+	var public_only := key.save_to_string(true)
+	var claim := "TQFM_GRANT_V1|314|1.5.0.9|" + "a".repeat(64) + "|" + "b".repeat(64) + "|" + "c".repeat(64)
+	var signature := crypto.sign(HashingContext.HASH_SHA256, claim.sha256_buffer(), key)
+	var another_pid := claim.replace("|314|", "|315|")
+	var another_image := claim.replace("|" + "a".repeat(64) + "|", "|" + "d".repeat(64) + "|")
+	var another_profile := claim.replace("|" + "b".repeat(64) + "|", "|" + "d".repeat(64) + "|")
+	var another_nonce := claim.substr(0, claim.length() - 1) + "f"
+	if not Gate.verify_fixture_grant(claim, signature, public_only) or \
+			Gate.verify_fixture_grant(claim, PackedByteArray(), public_only) or \
+			Gate.verify_fixture_grant(claim, signature, foreign.save_to_string(true)) or \
+			Gate.verify_fixture_grant(another_pid, signature, public_only) or \
+			Gate.verify_fixture_grant(another_image, signature, public_only) or \
+			Gate.verify_fixture_grant(another_profile, signature, public_only) or \
+			Gate.verify_fixture_grant(another_nonce, signature, public_only) or \
+			Gate.has_verified_grant() or Gate.report_actual_main(null) or await Gate.authorize(self):
+		push_error("Fixture grant did not fail closed")
+		quit(1)
+		return
+	print("TRENVOQ_DISPOSABLE_MAIN_GRANT_VERIFIER_OK unsigned_denied=true wrong_pid_image_profile_denied=true replay_challenge_denied=true portable_main=false")
+	quit(0)

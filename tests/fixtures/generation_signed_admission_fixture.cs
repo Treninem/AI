@@ -612,12 +612,24 @@ public static class TrenvoqSignedAdmissionFixture {
                     "Invalid release signature");
                 if(Directory.GetFileSystemEntries(stage).Length!=0)
                     throw new IOException("Joined operation wrote before rejecting invalid signature");
+                Reject(delegate { using(var missing=layout.TakePostInertOwnership(null)) {} },"No unused exact joined inert observation");
                 if(expectBoot) {
                     var proof=layout.MaterializeAndRunSiblingOwnedInert(bridge,bridgeSig,latest,sig,20000);
                     if(proof.ProcessId==0 || proof.CreationFileTime<=0 || proof.ManifestSha256!=digest ||
                             proof.ReleaseVersion!=Checked ||
                             !proof.CanonicalImage.EndsWith("\\AuroraFox.exe",StringComparison.Ordinal))
                         throw new IOException("Wrong owned sibling inert identity");
+                    var handoff=layout.TakePostInertOwnership(proof);
+                    using(handoff) {
+                        handoff.RequireStillOwned();
+                        bool writeFenced=false;
+                        try { using(var outsideWriter=new FileStream(Path.Combine(stage,Paths[0]),FileMode.Open,FileAccess.Write,FileShare.Read)) {} }
+                        catch(IOException e) { writeFenced=(e.HResult & 0xffff)==32; }
+                        if(!writeFenced) throw new IOException("Retained native handoff did not fence an external stage writer");
+                        Reject(delegate { using(var replay=layout.TakePostInertOwnership(proof)) {} },
+                            "No unused exact joined inert observation");
+                    }
+                    Reject(delegate { handoff.RequireStillOwned(); },"Post-inert ownership is closed");
                 } else {
                     bool denied=false;
                     try { layout.MaterializeAndRunSiblingOwnedInert(bridge,bridgeSig,latest,sig,3000); }

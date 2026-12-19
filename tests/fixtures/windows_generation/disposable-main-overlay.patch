@@ -1,0 +1,32 @@
+diff --git a/startup/windows_generation_boot.gd b/startup/windows_generation_boot.gd
+index 335773a..3898572 100644
+--- a/startup/windows_generation_boot.gd
++++ b/startup/windows_generation_boot.gd
+@@ -5,0 +6 @@ const MainScene := "res://main.tscn"
++const Fixture = preload("res://test_only/fixture_main_admission.gd")
+@@ -11,0 +13,14 @@ func _start() -> void:
++	if Fixture.is_fixture() and Fixture.has_fixture_route():
++		if not await Fixture.authorize(tree):
++			push_warning("TRENVOQ_DISPOSABLE_MAIN_DENIED")
++			tree.quit(Entry.HOLD_EXIT)
++			return
++		if tree.change_scene_to_file(MainScene) != OK:
++			tree.quit(1)
++			return
++		await tree.scene_changed
++		await tree.process_frame
++		if not Fixture.report_actual_main(tree.current_scene):
++			tree.quit(1)
++		return
++
+diff --git a/startup/windows_generation_startup_admission.gd b/startup/windows_generation_startup_admission.gd
+index 673ca4a..27d58a4 100644
+--- a/startup/windows_generation_startup_admission.gd
++++ b/startup/windows_generation_startup_admission.gd
+@@ -7,0 +8 @@ enum Admission { UNDECIDED, LEGACY_ROOT, HOLD }
++const Fixture = preload("res://test_only/fixture_main_admission.gd")
+@@ -14,0 +16,4 @@ static func allows_product_services() -> bool:
++	# Overlay used only for the separately guarded disposable export.
++	if Fixture.is_fixture():
++		return Fixture.has_verified_grant()
++
