@@ -120,7 +120,48 @@ struct ProtectedLocalScratch {
 	~ProtectedLocalScratch() { discard(); }
 };
 
-static bool materialize(HANDLE peer,const std::wstring &path,PSECURITY_DESCRIPTOR sd,
+// FILE_OPEN against the held root: this cannot create or follow a reparse point.
+static bool open_peer_writer(NtCreate create,const Pin &root,const Pin &held,
+		const BY_HANDLE_FILE_INFORMATION &root_id,const BY_HANDLE_FILE_INFORMATION &held_id,
+		const std::wstring &root_path,const std::wstring &name,Pin &writer,Diagnostic &d) {
+	d.at(Step::parent_reopen);
+	constexpr std::wstring_view prefix=L"tq-native-material-io-";
+	if (!create || root.h==INVALID_HANDLE_VALUE || held.h==INVALID_HANDLE_VALUE ||
+			name.size()!=prefix.size()+32 || std::wstring_view(name).substr(0,prefix.size())!=prefix) return false;
+	for (wchar_t c : std::wstring_view(name).substr(prefix.size()))
+		if (!((c>=L'0' && c<=L'9') || (c>=L'a' && c<=L'f'))) return false;
+	UNICODE_STRING relative{};
+	relative.Buffer=const_cast<PWSTR>(name.data());
+	relative.Length=USHORT(name.size()*sizeof(wchar_t));
+	relative.MaximumLength=relative.Length;
+	OBJECT_ATTRIBUTES attrs{};
+	attrs.Length=sizeof(attrs);
+	attrs.RootDirectory=root.h;
+	attrs.ObjectName=&relative;
+	IO_STATUS_BLOCK io{};
+	HANDLE opened=INVALID_HANDLE_VALUE;
+	const NTSTATUS status=create(&opened,
+			FILE_ADD_SUBDIRECTORY|FILE_TRAVERSE|READ_CONTROL|FILE_READ_ATTRIBUTES|SYNCHRONIZE,
+			&attrs,&io,nullptr,FILE_ATTRIBUTE_NORMAL,FILE_SHARE_READ|FILE_SHARE_WRITE,
+			1u,0x00200021u,nullptr,0);
+	d.native=static_cast<ULONG>(status);
+	d.information=io.Information;
+	if (opened && opened!=INVALID_HANDLE_VALUE) writer.h=opened;
+	if (status!=0 || writer.h==INVALID_HANDLE_VALUE || io.Information!=1u) return false;
+	d.at(Step::parent_identity);
+	BY_HANDLE_FILE_INFORMATION pinned_root{}, pinned_peer{}, opened_peer{};
+	const std::wstring path=root_path+L"\\"+name;
+	if (!read_identity(root.h,root_path,true,pinned_root) || !same_id(pinned_root,root_id) ||
+			!read_identity(held.h,path,true,pinned_peer) || !same_id(pinned_peer,held_id) ||
+			!read_identity(writer.h,path,true,opened_peer) || !same_id(pinned_peer,opened_peer) ||
+			pinned_root.dwVolumeSerialNumber!=opened_peer.dwVolumeSerialNumber) return false;
+	d.at(Step::parent_case_acl);
+	return ordinary_case(writer) && private_owner_acl(writer) && private_owner_acl(held);
+}
+
+static bool materialize(const Pin &root,const Pin &peer,const BY_HANDLE_FILE_INFORMATION &root_id,
+		const BY_HANDLE_FILE_INFORMATION &peer_id,const std::wstring &root_path,const std::wstring &peer_name,
+		PSECURITY_DESCRIPTOR sd,
 		const std::wstring &leaf,Diagnostic &d) {
 	d.at(Step::own_api);
 	const auto ntdll=GetModuleHandleW(L"ntdll.dll");
@@ -128,16 +169,27 @@ static bool materialize(HANDLE peer,const std::wstring &path,PSECURITY_DESCRIPTO
 	const auto create=reinterpret_cast<NtCreate>(GetProcAddress(ntdll,"NtCreateFile"));
 	const auto set=reinterpret_cast<NtSet>(GetProcAddress(ntdll,"NtSetInformationFile"));
 	if (!create || !set) { d.win32=GetLastError(); return false; }
-	d.at(Step::parent_reopen);
+	{
+		// Different expected file identity must fail before any create call.
+		Pin rejected;
+		Diagnostic negative;
+		if (open_peer_writer(create,root,peer,root_id,root_id,root_path,peer_name,rejected,negative) ||
+				negative.step!=Step::parent_identity) { d=negative; return false; }
+	}
+	{
+		// The relative open cannot create a missing name.
+		Pin absent;
+		Diagnostic negative;
+		std::wstring missing=peer_name;
+		missing.back()=missing.back()==L'0'?L'1':L'0';
+		if (open_peer_writer(create,root,peer,root_id,peer_id,root_path,missing,absent,negative) ||
+				negative.step!=Step::parent_reopen ||
+				negative.native!=0xC0000034u || absent.h!=INVALID_HANDLE_VALUE) { d=negative; return false; }
+	}
 	Pin writer;
-	writer.h=reopen_exact_peer(peer,d);
-	if (writer.h==INVALID_HANDLE_VALUE) return false;
-	d.at(Step::parent_identity);
-	BY_HANDLE_FILE_INFORMATION peer_id{}, writer_id{};
-	if (!read_identity(peer,path,true,peer_id) || !read_identity(writer.h,path,true,writer_id) ||
-			!same_id(peer_id,writer_id)) return false;
-	d.at(Step::parent_case_acl);
-	if (!ordinary_case(writer) || !private_owner_acl(writer)) return false;
+	if (!open_peer_writer(create,root,peer,root_id,peer_id,root_path,peer_name,writer,d)) return false;
+	std::puts("TRENVOQ_WINDOWS_RELATIVE_PEER_OPEN_OK wrong_id_refused=true missing_not_created=true");
+	const std::wstring path=root_path+L"\\"+peer_name;
 
 	const std::wstring folder=path+L"\\"+leaf;
 	ProtectedLocalScratch scratch(d);
@@ -208,7 +260,7 @@ int wmain() {
 	if (base.find(L'/')!=std::wstring::npos || GetDriveTypeW(base.substr(0,3).c_str())!=DRIVE_FIXED) return refuse_setup(103,"runner_temp_not_fixed_drive");
 	const std::wstring root=L"\\\\?\\"+base;
 	Pin temp;
-	temp.h=CreateFileW(root.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
+	temp.h=CreateFileW(root.c_str(),FILE_READ_ATTRIBUTES|FILE_TRAVERSE,FILE_SHARE_READ|FILE_SHARE_WRITE,
 			nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
 	if (temp.h==INVALID_HANDLE_VALUE) return refuse_setup(104,"open_runner_temp",GetLastError());
 	BY_HANDLE_FILE_INFORMATION temp_id{};
@@ -230,7 +282,8 @@ int wmain() {
 	if (!fixture_directory_leaf(std::wstring(fixture_prefix)+suffix))
 		return refuse_setup(112,"owned_suffix_format");
 
-	const std::wstring peer_path=root+L"\\tq-native-material-io-"+suffix;
+	const std::wstring peer_name=std::wstring(L"tq-native-material-io-")+suffix;
+	const std::wstring peer_path=root+L"\\"+peer_name;
 	const auto sd=std::unique_ptr<void,decltype(&LocalFree)>(fixture_descriptor(),LocalFree);
 	if (!sd) return refuse_setup(113,"private_security_descriptor",GetLastError());
 	SECURITY_ATTRIBUTES attrs{sizeof(SECURITY_ATTRIBUTES),sd.get(),FALSE};
@@ -242,7 +295,11 @@ int wmain() {
 		peer.h=CreateFileW(peer_path.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL,FILE_SHARE_READ|FILE_SHARE_WRITE,
 				nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
 		const std::wstring leaf=std::wstring(fixture_prefix)+suffix;
-		result=materialize(peer.h,peer_path,sd.get(),leaf,diag);
+		BY_HANDLE_FILE_INFORMATION peer_id{};
+		diag.at(Step::parent_identity);
+		if (peer.h==INVALID_HANDLE_VALUE) diag.win32=GetLastError();
+		else if (read_identity(peer.h,peer_path,true,peer_id) && ordinary_case(peer) && private_owner_acl(peer))
+			result=materialize(temp,peer,temp_id,peer_id,root,peer_name,sd.get(),leaf,diag);
 	}
 	const bool deleted=RemoveDirectoryW(peer_path.c_str())!=0; // never recursive / never pre-existing
 	diag.print();
