@@ -1,0 +1,110 @@
+extends Control
+
+# This stand-in implements only the visual composer's contract.
+const Layout = preload("res://scripts/trenvoq_desktop_layout.gd")
+signal composer_request_state
+var pending_attachments: Array = []
+var requested_stop := false
+var stopping := false
+var sent := 0
+
+func composer_stop_pending() -> bool:
+	return stopping
+
+func can_cancel_composer_request() -> bool:
+	return requested_stop
+
+func cancel_composer_request() -> void:
+	stopping = true
+	composer_request_state.emit()
+
+func make(control: Control, stable_name: String, parent: Control) -> Control:
+	control.name = stable_name
+	parent.add_child(control)
+	return control
+
+func require(condition: bool, message: String) -> bool:
+	if not condition:
+		push_error(message)
+		get_tree().quit(1)
+	return condition
+
+func _ready() -> void:
+	if not require(get_tree().root.get_child_count() == 1, "Diagnostic project loaded an unexpected root/autoload"):
+		return
+	get_window().size = Vector2i(1100, 640)
+	theme = Layout.THEME
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var body := make(HBoxContainer.new(), "Body", self) as HBoxContainer
+	body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var sidebar := make(VBoxContainer.new(), "Sidebar", body) as VBoxContainer
+	sidebar.custom_minimum_size.x = 205
+	var new_chat := make(Button.new(), "NewChatButton", sidebar) as Button
+	new_chat.text = "Новый чат"
+	Layout.style_compact_label(new_chat)
+	new_chat.icon = Layout.KIT_PLUS
+	new_chat.add_theme_constant_override(&"icon_max_width", 25)
+	var search_row := make(HBoxContainer.new(), "SearchRow", sidebar)
+	var glyph := make(TextureRect.new(), "Glyph", search_row) as TextureRect
+	glyph.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	glyph.texture = Layout.SIDEBAR_SEARCH_ICON
+	var search := make(LineEdit.new(), "ChatSearch", search_row) as LineEdit
+	search.placeholder_text = "Поиск по чатам"
+	Layout._fit_sidebar_search(search)
+
+	var chat := make(VBoxContainer.new(), "Chat", body) as VBoxContainer
+	chat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var spacer := make(Control.new(), "Spacer", chat)
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var margin := make(MarginContainer.new(), "ComposerMargin", chat)
+	var panel := make(PanelContainer.new(), "ComposerPanel", margin)
+	var inset := make(MarginContainer.new(), "Inset", panel)
+	var row := make(HBoxContainer.new(), "InputRow", inset)
+	make(Button.new(), "AttachButton", row)
+	var entry := make(TextEdit.new(), "MessageInput", row) as TextEdit
+	entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var send := make(Button.new(), "SendButton", row) as Button
+	send.pressed.connect(func(): sent += 1)
+	make(Control.new(), "VoiceDock", row)
+	Layout._fit_composer(self)
+	Layout.fit_composer_margins(self, get_viewport_rect().size)
+
+	var voice := find_child("DesktopLiveVoiceButton", true, false) as Button
+	var stop := find_child("DesktopComposerStop", true, false) as Button
+	var field := find_child("TrenvoqComposerField", true, false) as PanelContainer
+	if not require(voice != null and stop != null and field != null and voice.visible and not send.visible, "Missing shared production controls or wrong initial composer action"):
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var bounds := get_viewport_rect()
+	for control in [new_chat, search, entry, voice, field]:
+		if not require(control.is_visible_in_tree() and control.get_global_rect().has_area() and bounds.encloses(control.get_global_rect()), "Not visible or clipped: " + str(control.name)):
+			return
+	var display := DisplayServer.get_name()
+	if display != "headless":
+		await RenderingServer.frame_post_draw
+		var image := get_viewport().get_texture().get_image()
+		if not require(image != null and not image.is_empty(), "No pixels from renderer"):
+			return
+		for control: Control in [new_chat, field]:
+			# Test actual rendered pixels in both representative control regions.
+			var region := Rect2i(control.get_global_rect())
+			var colors := {}
+			for y in range(region.position.y, region.end.y, 3):
+				for x in range(region.position.x, region.end.x, 3):
+					colors[image.get_pixel(x, y).to_html(false)] = true
+			if not require(colors.size() > 5, "Renderer did not paint control: " + str(control.name)):
+				return
+	entry.text = "Тест"
+	if not require(send.visible and not voice.visible and not stop.visible, "Typing did not present Send"):
+		return
+	send.pressed.emit()
+	requested_stop = true
+	composer_request_state.emit()
+	if not require(sent == 1 and stop.visible and not send.visible and not stop.disabled, "Composer action contracts changed"):
+		return
+	stop.pressed.emit()
+	if not require(stopping and stop.disabled, "Stop waiting state was not reflected"):
+		return
+	print("TRENVOQ_DIAGNOSTIC_UI_SUBSET_OK display=%s renderer_observed=%s service_autoloads=0 activation=false" % [display, str(display != "headless").to_lower()])
+	get_tree().quit()

@@ -53,9 +53,12 @@ def main():
     parser.add_argument("--godot-source", type=Path, required=True, help="disposable exact Godot git checkout")
     parser.add_argument("--godot-editor", type=Path, required=True, help="pinned official editor, use console wrapper on Windows")
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--product-bridge-proof", action="store_true", help="reuse exact Windows template in disposable real 05 export")
     args = parser.parse_args()
     require(1 <= args.jobs <= 16, "choose 1–16 compiler jobs")
     windows = os.name == "nt"
+    require(not args.product_bridge_proof or (windows and os.environ.get("GITHUB_ACTIONS") == "true"),
+            "actual bridge proof requires disposable Windows Actions")
     require(windows or sys.platform.startswith("linux"), "Windows or Linux only")
     src = args.godot_source.resolve(strict=True)
     editor = args.godot_editor.resolve(strict=True)
@@ -144,6 +147,13 @@ application/modify_resources=false
                               rf"(?:{GODOT_PIN}|{GODOT_PIN[:9]}) singleton=true typed=true ready=false", body),
                     "no typed native registration in the direct, exact test process")
         print("TRENVOQ_STATIC_NATIVE_EXE_ONLY_OK linked=true embedded_pck=true same_pid=true no_dll=true ready=false")
+        if args.product_bridge_proof:
+            with template.open("rb") as stream:
+                template_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            run("pwsh", "-NoLogo", "-NoProfile", "-File", ROOT / "tests/windows_generation_embedded_dispatcher_spike.ps1",
+                "-GodotConsole", editor, "-StaticTemplate", template, "-StaticTemplateSha256", template_digest,
+                cwd=ROOT, timeout=600)
+
 
 
 if __name__ == "__main__":

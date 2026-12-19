@@ -198,6 +198,12 @@ jobs:
               -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_INCREMENTAL_PART_OK' -SimpleMatch)) {
             throw 'Windows held-cache fixture did not pass'
           }
+      - name: Render a service-free subset of the real desktop controls
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          python tests/windows_generation_diagnostic_ui_smoke.py --godot $env:TRENVOQ_PILOT_GODOT
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic UI subset did not render' }
       - name: Save synthetic UI logs
         if: always()
         uses: actions/upload-artifact@v4

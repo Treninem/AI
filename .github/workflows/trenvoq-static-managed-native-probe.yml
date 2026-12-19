@@ -8,6 +8,8 @@ on:
       - 'native/godot_modules/trenvoq_windows_managed_native/**'
       - 'tests/windows_generation_static_managed_native_smoke.py'
       - 'tests/fixtures/managed_static_registration_probe.gd'
+      - 'tests/windows_generation_embedded_dispatcher_spike.ps1'
+      - 'tests/fixtures/windows_generation_static_product_provider_probe.gd'
 
 permissions:
   contents: read
@@ -52,7 +54,7 @@ jobs:
           "TRENVOQ_STATIC_SOURCE=$src" >> $env:GITHUB_ENV
           "TRENVOQ_STATIC_EDITOR=$editor" >> $env:GITHUB_ENV
           "TRENVOQ_STATIC_WORK=$work" >> $env:GITHUB_ENV
-      - name: Compile static capability-denial smoke and export one EXE
+      - name: Compile static capability-denial smoke and verify real 05 same-PID receipt
         shell: pwsh
         run: |
           $venv = Join-Path $env:TRENVOQ_STATIC_WORK 'scons'
@@ -62,7 +64,10 @@ jobs:
           & $py -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --index-url https://pypi.org/simple 'SCons==4.9.1'
           if ($LASTEXITCODE -ne 0) { throw 'Pinned SCons installation failed' }
           $log = Join-Path $env:TRENVOQ_STATIC_WORK 'static.log'
-          & $py tests/windows_generation_static_managed_native_smoke.py --godot-source $env:TRENVOQ_STATIC_SOURCE --godot-editor $env:TRENVOQ_STATIC_EDITOR --jobs 4 2>&1 | Tee-Object -FilePath $log
+          & $py tests/windows_generation_static_managed_native_smoke.py --godot-source $env:TRENVOQ_STATIC_SOURCE --godot-editor $env:TRENVOQ_STATIC_EDITOR --jobs 4 --product-bridge-proof 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch 'TRENVOQ_STATIC_NATIVE_EXE_ONLY_OK linked=true embedded_pck=true same_pid=true no_dll=true ready=false' -Quiet)) {
             throw 'Static embedded-native registration is not verified'
+          }
+          if (-not (Select-String -LiteralPath $log -SimpleMatch 'TRENVOQ_STATIC_PRODUCT_BRIDGE_OK app=1.5.0.5 engine=a13da4feb receipt=same_direct_pid provider_ready=false outbound=blocked' -Quiet)) {
+            throw 'Actual product-source 05 static same-PID bridge is not verified'
           }

@@ -1,6 +1,6 @@
 # Disposable EXE/PCK packaging proof and genuine candidate-side v1 writer.
 # Never sign, publish, extract/load a dispatcher, or use an installed product.
-param([Parameter(Mandatory)][string] $GodotConsole)
+param([Parameter(Mandatory)][string] $GodotConsole,[string] $StaticTemplate,[string] $StaticTemplateSha256)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not $env:RUNNER_TEMP -or $env:GITHUB_ACTIONS -cne 'true') {
@@ -29,7 +29,10 @@ function Digest([byte[]] $Bytes) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
 }
 
+$staticMode = -not [string]::IsNullOrWhiteSpace($StaticTemplate)
+Require ($staticMode -eq (-not [string]::IsNullOrWhiteSpace($StaticTemplateSha256))) 'Supply exactly one verified static template and digest together'
 $proc = $null
+$networkRule = $null
 try {
     [void][IO.Directory]::CreateDirectory($root)
     [void][IO.Directory]::CreateDirectory($drop)
@@ -38,6 +41,24 @@ try {
     & $git -C $repo archive --format=zip "--output=$checkoutZip" HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Could not archive current revision locally' }
     [IO.Compression.ZipFile]::ExtractToDirectory($checkoutZip,$project)
+
+    $privateTemplate = $null
+    if ($staticMode) {
+        Require ($StaticTemplateSha256 -cmatch '^[0-9a-f]{64}$') 'Expected pinned digest of the same freshly built static template'
+        $original = (Resolve-Path -LiteralPath $StaticTemplate).Path
+        Require ([IO.Path]::GetFileName($original) -ceq 'godot.windows.template_debug.x86_64.exe') 'Expected direct template_debug Windows x64 PE, not a wrapper'
+        $privateTemplate = Join-Path $drop 'fixture-static-debug.exe'
+        $held = [IO.File]::Open($original,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try {
+            Require ($held.Length -gt 1024 -and $held.Length -le 400MB) 'Static Windows template outside expected bounds'
+            $heldDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($held)).ToLowerInvariant()
+            Require ($heldDigest -ceq $StaticTemplateSha256) 'Static template SHA differs from earlier native smoke image'
+            $held.Position = 0
+            $output = [IO.File]::Open($privateTemplate,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try { $held.CopyTo($output); $output.Flush($true) } finally { $output.Dispose() }
+        } finally { $held.Dispose() }
+        Require ((Get-FileHash -LiteralPath $privateTemplate -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $StaticTemplateSha256) 'Private template copy changed'
+    }
 
     $nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs',
         'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs','windows_generation_pending_journal.cs','windows_generation_transfer_selection.cs','windows_managed_cache_storage.cs','windows_managed_cache_session.cs','windows_generation_materialize_stage.cs','windows_generation_sibling_preparation.cs','windows_generation_preparation_layout.cs','windows_generation_external_stage_pipeline.cs','windows_generation_external_inert.cs')
@@ -64,7 +85,12 @@ try {
     Require ($auto.Matches($cfg).Count -eq 1) 'Expected exact project autoload section'
     # Probe is packaged into this disposable test only. It reports bytes and
     # PID but cannot alter/author the existing native readiness receipt.
-    $cfg = $auto.Replace($cfg,"[autoload]" + [Environment]::NewLine + 'EmbeddedDispatcherProbe="*res://fixture_dispatcher/probe.gd"',1)
+    $probeLines = @('[autoload]','EmbeddedDispatcherProbe="*res://fixture_dispatcher/probe.gd"')
+    if ($staticMode) {
+        [IO.File]::Copy((Join-Path $project 'tests/fixtures/windows_generation_static_product_provider_probe.gd'),(Join-Path $payloadDir 'static_provider.gd'))
+        $probeLines += 'StaticProductProviderProbe="*res://fixture_dispatcher/static_provider.gd"'
+    }
+    $cfg = $auto.Replace($cfg,($probeLines -join [Environment]::NewLine),1)
     [IO.File]::WriteAllText($config,$cfg,$utf8)
 
     $presets = Join-Path $project 'export_presets.cfg'
@@ -80,6 +106,13 @@ try {
         $join = if ($existing) { ',' } else { '' }
         'include_filter="' + $existing + $join + 'fixture_dispatcher/managed_dispatcher.bin"'
     },1)
+    if ($staticMode) {
+        $templateSlot = [regex]::new('(?m)^custom_template/debug=""(?=\r?$)')
+        Require ($templateSlot.Matches($firstEdited).Count -eq 1) 'Expected exact scratch Windows debug template slot'
+        $configuredTemplate = $privateTemplate.Replace('\','/')
+        Require ($configuredTemplate -notmatch '["\r\n]') 'Scratch template path is not representable'
+        $firstEdited = $templateSlot.Replace($firstEdited,{ param($item) 'custom_template/debug="' + $configuredTemplate + '"' },1)
+    }
     [IO.File]::WriteAllText($presets,($firstEdited + $all.Substring($first.Length)),$utf8)
 
     # Keep both the debug export and production-root launch isolated from CI
@@ -132,6 +165,18 @@ try {
     # returned here is the same exact process that must author the v1 receipt.
     $argv = @('--headless','--disable-crash-handler','--quit-after','900','--log-file',('"' + $log + '"'),
         '--','--trenvoq-component-ready','1.5.0.5',$nonce,$slot)
+    if ($staticMode) {
+        # The local app configuration also disables auto-check. This extra
+        # OS rule covers only this exact disposable executable, not CI tools.
+        $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+        Require ($profiles.Count -eq 3 -and @($profiles | Where-Object { [string]$_.Enabled -cne 'True' }).Count -eq 0) 'Candidate test requires enabled Windows firewall profiles'
+        $networkRule = 'TQ-Static-Bridge-' + [Guid]::NewGuid().ToString('N')
+        $null = New-NetFirewallRule -Name $networkRule -DisplayName $networkRule -PolicyStore PersistentStore -Direction Outbound -Action Block -Profile Any -Enabled True -Program $exe
+        $activeRule = Get-NetFirewallRule -Name $networkRule -PolicyStore ActiveStore
+        $filter = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $activeRule
+        Require ($activeRule.Enabled -eq 'True' -and $activeRule.Direction -eq 'Outbound' -and
+            $activeRule.Action -eq 'Block' -and $filter.Program -ieq $exe) 'Exact disposable candidate outbound rule was not effective'
+    }
     $proc = Start-Process -FilePath $exe -ArgumentList $argv -WorkingDirectory $install -PassThru
     Require ($proc.WaitForExit(35000)) 'Owned bridge candidate did not exit'
     Require ($proc.ExitCode -eq 0) "Bridge candidate exit code $($proc.ExitCode)"
@@ -143,6 +188,11 @@ try {
         $proof -notmatch 'SCRIPT ERROR:|Parse Error:|TRENVOQ_WINDOWS_STARTUP_HELD') 'Embedded payload or actual legacy Main/receipt proof missing'
     Require (@(Get-ChildItem -LiteralPath $install -Force).Count -eq 1) 'Packaging fixture extracted or created an installed helper'
     Write-Output $packed
+    if ($staticMode) {
+        $native = "TRENVOQ_STATIC_PRODUCT_PROVIDER_OK pid=$($proc.Id) engine=a13da4feb classdb=true scriptless=true typed=true ready=false"
+        Require ($proof.Contains($native)) 'Actual bridge image did not report the typed static capability-denial in its direct PID'
+        Write-Output $native
+    }
 
     $zipPath = Join-Path $root 'component-bridge-shape.zip'
     $archive = [IO.Compression.ZipFile]::Open($zipPath,[IO.Compression.ZipArchiveMode]::Create)
@@ -158,8 +208,12 @@ try {
         } finally { $sha.Dispose(); $input.Dispose() }
     } finally { $archive.Dispose() }
     Write-Output 'TRENVOQ_EMBEDDED_DISPATCHER_BRIDGE_SPIKE_OK exe_only=true embedded_bytes=true actual_05_v1_writer=true same_direct_pid=true stock04_apply_not_run=true helper_never_loaded=true'
+    if ($staticMode) {
+        Write-Output 'TRENVOQ_STATIC_PRODUCT_BRIDGE_OK app=1.5.0.5 engine=a13da4feb receipt=same_direct_pid provider_ready=false outbound=blocked'
+    }
 } finally {
     if ($null -ne $proc -and -not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+    if ($null -ne $networkRule) { Remove-NetFirewallRule -Name $networkRule -PolicyStore PersistentStore -ErrorAction SilentlyContinue }
     foreach ($key in $environment.Keys) { [Environment]::SetEnvironmentVariable($key,$environment[$key]) }
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root,$true) }
 }

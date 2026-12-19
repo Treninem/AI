@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 using Trenvoq.Update.Native;
 using Inventory = Trenvoq.Update.Native.WindowsGenerationSignedInventory;
 
-public static class TrenvoqExternalDispatcherFixture {
+public static partial class TrenvoqExternalDispatcherFixture {
     static readonly Version V = new Version(1,5,0,9);
     static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     static byte[] Sign(RSA key,byte[] bytes) => key.SignData(bytes,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
