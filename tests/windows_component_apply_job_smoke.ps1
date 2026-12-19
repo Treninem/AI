@@ -2,6 +2,7 @@
 param()
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Native Windows required.' }
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $sourceUpdate = Join-Path $PSScriptRoot '..\update'
 . (Join-Path $sourceUpdate 'windows_component_replace.ps1')

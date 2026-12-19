@@ -50,6 +50,14 @@ try {
     if ($staged.ok -ne $true -or $staged.phase -cne 'VerifyStaging' -or @($staged.files).Count -ne 1 -or
         $staged.files[0].sha256 -cne $spec.new_sha256) { throw 'The verified executable stage is not ready.' }
     $lease = Open-TrenvoqComponentReplaceLease -InstallRoot $install -StageRoot $staged.staged_root -VerifiedSpec $spec
+    # Refuse a stale base or unresolved older transaction while the app is
+    # still running. Begin repeats this preflight under the same lease.
+    $expectedOld = "$($spec.old_bytes):$($spec.old_sha256)"
+    if ([TrenvoqComponentReplaceIO]::Seen($lease.Live) -cne $expectedOld -or
+        (Test-Path -LiteralPath $lease.Prepared) -or (Test-Path -LiteralPath $lease.Committed) -or
+        (Test-Path -LiteralPath $lease.Restored) -or (Test-Path -LiteralPath $lease.Backup)) {
+        throw 'No exact clean component base; the application stays open.'
+    }
     Write-TrenvoqComponentRecord $ready (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;pid=$PID})
     if (-not $parent.WaitForExit(30000)) { throw 'Application did not close when ready for component activation.' }
     $didExit=$true
