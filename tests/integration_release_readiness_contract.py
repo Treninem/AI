@@ -83,7 +83,9 @@ def test_offline_core_normal_path_contract_is_still_local_only() -> None:
     agent = read("scripts/agent_core.gd")
     assert "core_runtime.chat_local_only" in standalone
     assert "chat_with_compatibility" in standalone
-    assert "await ai.chat(messages)" in agent
+    dispatch = agent.split("func _chat_for_task(", 1)[1].split("\nfunc ", 1)[0]
+    assert "if stop_check.is_valid():\n\t\treturn await ai.chat_cancellable(messages, temperature, stop_check)" in dispatch
+    assert "\n\treturn await ai.chat(messages, temperature)" in dispatch
     assert "chat_with_compatibility" not in agent
 
 

@@ -11,7 +11,7 @@ class PayloadProbe extends DesktopLocalRuntime:
 	var captured_payload: Dictionary = {}
 	func ensure_server(_model_absolute_path: String) -> Dictionary:
 		return {"ok": true}
-	func _request_progress_json(payload: Dictionary, _stall_seconds: float, _total_seconds: float, _byte_budget: int, _port: int = 8766) -> Dictionary:
+	func _request_progress_json(payload: Dictionary, _stall_seconds: float, _total_seconds: float, _byte_budget: int, _port: int = 8766, _stop_check: Callable = Callable()) -> Dictionary:
 		captured_payload = payload.duplicate(true)
 		return {"ok": true, "data": {"choices": [{"message": {"content": "{}"}}]}}
 

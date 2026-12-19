@@ -28,7 +28,13 @@ function Quote-Single([string]$Value) {
 function Wait-Receipt([string]$Path) {
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {
-        if ([IO.File]::Exists($Path) -and [IO.File]::ReadAllText($Path) -eq 'old-restarted') { return $true }
+        try {
+            if ([IO.File]::Exists($Path) -and [IO.File]::ReadAllText($Path) -ceq 'old-restarted') { return $true }
+        } catch {
+            # The old process can create the receipt before it closes its writer.
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xFFFF) -notin @(32, 33)) { throw }
+        }
         Start-Sleep -Milliseconds 100
     }
     return $false

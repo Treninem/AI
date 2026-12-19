@@ -1,0 +1,114 @@
+extends Node
+## Autoload for a disposable Windows-only exported fixture.
+## Emits the real button signals; does not inject a selected update or bypass verification.
+var offered := false
+var applying := false
+var last_error := ""
+var activated_sha := ""
+var activated_bytes := 0
+
+func _ready() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	var deadline := Time.get_ticks_msec() + 20000
+	while is_inside_tree() and (get_tree().current_scene == null or not get_tree().current_scene.is_node_ready()) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	if not OS.has_feature("trenvoq_component_ui_fixture") or not is_inside_tree() or get_tree().current_scene == null:
+		_fail("not an exported component button fixture")
+		return
+	var main := get_tree().current_scene
+	var updater := get_tree().root.get_node_or_null("AuroraUpdate")
+	if updater == null or not (updater.get("fixture_dir") is String) or str(updater.get("fixture_dir")).is_empty():
+		_fail("fixture autoload is unavailable")
+		return
+	var mode := OS.get_environment("TRENVOQ_FIXTURE_MODE")
+	if mode not in ["signed", "tampered"]:
+		_fail("fixture mode missing")
+		return
+	updater.connect("update_available", func(_info: Dictionary): offered = true)
+	updater.connect("update_error", func(message: String): last_error = message)
+	updater.connect("update_applying", func(_info: Dictionary):
+		applying = true
+		var p := str(updater.get("downloaded_path"))
+		activated_sha = FileAccess.get_sha256(p)
+		var data := FileAccess.open(p, FileAccess.READ)
+		if data != null:
+			activated_bytes = data.get_length()
+			data.close()
+		_write_record(updater, "verified_before_handoff")
+	)
+	var overlay := main.get_node_or_null("UpdateOverlay")
+	# Invalid signed input uses the manual path for immediate error feedback.
+	# The positive case never presses Check: the normal startup check finds the offer.
+	if mode == "tampered":
+		if overlay == null or not overlay.has_method("show_updates"):
+			_fail("installed update overlay missing")
+			return
+		overlay.call("show_updates")
+		var check: Button
+		for n in overlay.find_children("*", "Button", true, false):
+			if n is Button and (n as Button).text == "Проверить сейчас":
+				check = n as Button
+				break
+		if check == null or check.disabled:
+			_fail("actual manual check button missing")
+			return
+		check.pressed.emit()
+	else:
+		offered = bool(updater.call("has_sidebar_update_offer"))
+	deadline = Time.get_ticks_msec() + 150000
+	while not offered and last_error.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().create_timer(0.10).timeout
+	if mode == "tampered":
+		if offered or last_error.is_empty() or bool(updater.call("has_sidebar_update_offer")) or int(updater.get("fixture_http_gets")) != 0:
+			_fail("modified signature advanced to an offer or download")
+			return
+		_write_record(updater, "signature_rejected")
+		get_tree().quit(0)
+		return
+	if not offered or not last_error.is_empty() or not bool(updater.call("has_sidebar_update_offer")) or int(updater.get("fixture_http_gets")) != 0:
+		_fail("signed automatic check did not produce an offer before any download")
+		return
+	var info: Dictionary = updater.get("latest_info")
+	if info.get("version") != OS.get_environment("TRENVOQ_FIXTURE_TARGET") or not str(info.get("windows_component_key", "")).begins_with("win-component-v1-"):
+		_fail("unexpected component plan")
+		return
+	var popup: Variant = overlay.get("popup") if overlay != null else null
+	if popup is PopupPanel:
+		popup.hide()
+	await get_tree().process_frame
+	var button := main.find_child("DesktopSidebarUpdateButton", true, false) as Button
+	if button == null or not button.is_visible_in_tree() or button.disabled:
+		button = main.find_child("DesktopRailUpdateButton", true, false) as Button
+	if button == null or not button.is_visible_in_tree() or button.disabled:
+		_fail("actual update action in the sidebar is unavailable")
+		return
+	button.pressed.emit()
+	deadline = Time.get_ticks_msec() + 180000
+	while not applying and last_error.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().create_timer(0.10).timeout
+	if not applying or not last_error.is_empty() or activated_bytes <= 0 or activated_sha != OS.get_environment("TRENVOQ_FIXTURE_OVERLAY_SHA") or int(updater.get("fixture_http_gets")) <= 0:
+		_fail("native application request did not follow verified delta download")
+		return
+	# Successful activation must close this process through the updater itself,
+	# not this test driver. Errors after activation are still a failed fixture.
+	deadline = Time.get_ticks_msec() + 185000
+	while is_inside_tree() and last_error.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().create_timer(0.10).timeout
+	_fail("old fixture process did not hand off to the native updater")
+
+func _write_record(updater: Node, state: String) -> void:
+	var leaf := ("ui-"+OS.get_environment("TRENVOQ_FIXTURE_MODE")+".json")
+	var base := str(updater.get("fixture_dir"))
+	var file := FileAccess.open(base.path_join(leaf), FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(JSON.stringify({"state": state, "offer": offered, "applying": applying, "http_gets": updater.get("fixture_http_gets"),
+		"bytes": activated_bytes, "sha256": activated_sha, "pid": OS.get_process_id()}))
+	file.flush()
+	file.close()
+
+func _fail(reason: String) -> void:
+	push_error("WINDOWS_COMPONENT_UI_FIXTURE: " + reason + (" / " + last_error if not last_error.is_empty() else ""))
+	get_tree().quit(23)
