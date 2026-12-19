@@ -95,7 +95,24 @@ try {
     Put $register $text
     Push-Location $source
     try {
-        & $py -m SCons platform=windows arch=x86_64 target=template_debug d3d12=no "custom_modules=$moduleDir" -j4
+        $nativeBuild=@('platform=windows','arch=x86_64','target=template_debug','d3d12=no',"custom_modules=$moduleDir",'-j4')
+        # Generate the known pinned Godot headers before compiling the exact
+        # three fixture-bearing translation units, without building any renderer.
+        $headers=@('core/version_generated.gen.h','core/object/gdvirtual.gen.h',
+            'core/profiling/profiling.gen.h','core/extension/gdextension_interface.gen.h',
+            'core/extension/gdextension_interface_dump.gen.h','core/extension/ext_wrappers.gen.h',
+            'core/disabled_classes.gen.h','modules/modules_enabled.gen.h')
+        & $py -m SCons @nativeBuild @headers
+        if($LASTEXITCODE -ne 0){throw 'Pinned native generated header preflight failed'}
+        $objects=@(@('managed_inventory','register_types','release_trust') | ForEach-Object {
+            "bin/obj/external/trenvoq_windows_managed_native/$($_).windows.template_debug.x86_64.o"
+        })
+        & $py -m SCons @nativeBuild @objects
+        if($LASTEXITCODE -ne 0 -or @($objects | Where-Object { !(Test-Path -LiteralPath $_ -PathType Leaf) }).Count -ne 0){
+            throw 'Exact fixture-bearing native objects did not compile'
+        }
+        Write-Output 'TRENVOQ_WINDOWS_FIXTURE_OBJECT_PREFLIGHT_OK godot=a13da4feb windows_x64=true module_units=3 no_link=true'
+        & $py -m SCons @nativeBuild
         if($LASTEXITCODE -ne 0){throw 'Static native Windows compile failed'}
     } finally { Pop-Location }
     $template=Join-Path $source 'bin/godot.windows.template_debug.x86_64.exe'

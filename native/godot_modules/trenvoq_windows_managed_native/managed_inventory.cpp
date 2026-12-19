@@ -438,6 +438,9 @@ namespace {
 using NtCreate = NTSTATUS (NTAPI *)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
 		PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 using NtSet = NTSTATUS (NTAPI *)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
+// Winnt.h DELETE standard access right; the Godot/MinGW translation
+// unit need not expose the generic Windows DELETE macro.
+constexpr ACCESS_MASK kDeleteAccess = 0x00010000u;
 
 struct LaunchlessFixtureCleanup {
 	Pin directory;
@@ -477,8 +480,8 @@ bool relative_materialization_open(NtCreate create, Pin &out, HANDLE parent, std
 	IO_STATUS_BLOCK io{};
 	HANDLE file=INVALID_HANDLE_VALUE;
 	const ACCESS_MASK access=directory?
-			(FILE_ADD_FILE | FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL | DELETE | SYNCHRONIZE):
-			(creating?(GENERIC_READ | GENERIC_WRITE | DELETE | READ_CONTROL | SYNCHRONIZE):(GENERIC_READ | READ_CONTROL | SYNCHRONIZE));
+			(FILE_ADD_FILE | FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL | kDeleteAccess | SYNCHRONIZE):
+			(creating?(GENERIC_READ | GENERIC_WRITE | kDeleteAccess | READ_CONTROL | SYNCHRONIZE):(GENERIC_READ | READ_CONTROL | SYNCHRONIZE));
 	const ULONG share=creating?FILE_SHARE_READ:(FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE);
 	const ULONG options=0x00200020u|(directory?1u:0x40u); // OPEN_REPARSE_POINT | SYNCHRONOUS_IO_NONALERT
 	const NTSTATUS result=create(&file,access,&attrs,&io,nullptr,FILE_ATTRIBUTE_NORMAL,share,
