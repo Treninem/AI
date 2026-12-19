@@ -132,6 +132,8 @@ namespace Trenvoq.Update.Native {
     $paths.Add((Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'))
     Add-Type -Path ($paths.ToArray())
     if ($CompileDisposableMainFixtureOnly) {
+        [TrenvoqSignedAdmissionFixture]::CheckDisposableMainPointerComparison()
+        Write-Output 'TRENVOQ_MAIN_POINTER_COMPARE_CONTRACT_OK previous_bytes_and_native_id=true kernel_transition=false'
         Write-Output 'TRENVOQ_DISPOSABLE_MAIN_PARENT_FIXTURE_COMPILE_OK production_gate=false windows_roundtrip=false'
         return
     }
@@ -287,7 +289,7 @@ namespace Trenvoq.Update.Native {
                         $firewallRules.Remove($image)
                     }
                 }.GetNewClosure())
-                foreach($mode in @(1,2,0)) {
+                foreach($mode in @(1,2,3,0)) {
                     [TrenvoqSignedAdmissionFixture]::CheckDisposableMainTrial((Join-Path $dir "main-fixture-$mode"),$images['1.5.0.5'],$product,$externalInertPeer,$key,$mainKey,$guard,$mode)
                     Write-Output "TRENVOQ_DISPOSABLE_MAIN_CASE_OK mode=$mode shared_private_peer=true"
                 }
