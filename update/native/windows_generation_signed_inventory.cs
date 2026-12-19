@@ -1,0 +1,196 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+
+namespace Trenvoq.Update.Native {
+    // Internal product trust anchor, byte-for-byte SPKI from update/release_public.pub.
+    // No caller-supplied key, external key path, test fallback or custom crypto.
+    internal static class WindowsGenerationSignedInventory {
+        private const string ReleaseDerBase64 = "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAzSvge0quLizzl7Vy58VBZcpWX6VEjVXGTsHvBKTsiw/wNI9xTBEse10jxmXV+ZxLwp5fEqjVczK7aHbFnPKYm9wnmuKBlczauGyj2/se+2DDRLLcZ0Zw+FWE7RcqJjL9+Cwx5v2ZMWdrQZsmJosQenIENL7DrGDurIS7vRAgDIxrkAKp3cFXZ4R3pA7EI/LQCUeRDeTE0HsWgLYHpnDs3Adf/jL5fKi39MF+K9PMOufgn6H/7g/J222zwWSluAvqOpHAFWDHR6sDXh/utfXnUmbDmfZkudEMuo7uXDIfPsOqcbP+q8xQLXcnoevs4cESEyruSI8kRsESXQk9HRNXZbrOPn3lz1Hh7hL5jWPPDAxA+sTyr3MzNXs7S+S+dD6NVetZBtL4v1l0i8Raqu54kGfwC19R6iEaAP0sZb1AqppD12r9rkAh86xHeUbgnYS3VCiO+6dnk7d6vIhmgN78Gt0gLri/9IYPX4/MyzDd9ueE/D5hnVVRT3e3Z01wrQ/sr2M5NTAxnlCD+Q5rzSj2MNi/cB8Kzd7TrelWJKS3MFlKISk14UzNeX98BtbgIXkzBHKC57FIf92wp/85eQgMPlrxmrF5Lzd0kDOU0iwOjcrX562HmfAdMGFRrEwrGq+ZIiQnBE1zOR8HpijdwIYIDCUtHuApQ0sGRKRqbCQNo6sCAwEAAQ==";
+        private const int ManifestLimit = 8 * 1024 * 1024;
+        private const long TotalLimit = 272L * 1024 * 1024;
+        internal const string App = "AuroraFox.exe";
+        internal const string Api = "api/install_api.ps1";
+        internal const string Computer = "computer/install_computer.ps1";
+
+        internal sealed class Row {
+            internal readonly string Path, Sha256;
+            internal readonly long Length;
+            internal Row(string path, long length, string sha256) { Path = path; Length = length; Sha256 = sha256; }
+        }
+
+        internal sealed class Target {
+            internal readonly Version Version;
+            internal readonly string ManifestSha256, Commit;
+            // Keep canonical order private; only fixed index/length reads.
+            private readonly Row[] files;
+            internal Target(Version version, string digest, string commit, Row[] rows) {
+                Version = version; ManifestSha256 = digest; Commit = commit; files = (Row[])rows.Clone();
+            }
+            internal Row At(int index) { return files[index]; }
+        }
+
+        internal static Row ReadSignedBridge05(byte[] raw, byte[] signature) {
+            using (var doc = Authenticate(raw, signature, out _)) {
+                var root = doc.RootElement;
+                if (Text(root, "channel") != "stable" || Text(root, "version") != "1.5.0.5")
+                    throw Reject("Not the signed stable 05 bootstrap");
+                var wrapper = root.GetProperty("windows_components");
+                var descriptor = wrapper.GetProperty("descriptor");
+                if (Text(descriptor, "schema") != "trenvoq.windows.components.v1" ||
+                        Text(descriptor, "base_version") != "1.5.0.4" || Text(descriptor, "target_version") != "1.5.0.5")
+                    throw Reject("Not the exact signed 04-to-05 predecessor");
+                var rows = descriptor.GetProperty("files");
+                if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 16384)
+                    throw Reject("Invalid bridge inventory");
+                var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                Row exact = null;
+                foreach (var row in rows.EnumerateArray()) {
+                    var path = Text(row, "path");
+                    if (!paths.Add(path)) throw Reject("Ambiguous bridge inventory path");
+                    if (path == App) exact = ReadRow(row, App);
+                }
+                if (exact == null) throw Reject("No exact signed bridge root executable");
+                return exact;
+            }
+        }
+
+        internal static Target ReadSignedManagedTarget(byte[] raw, byte[] signature, Version checkedLatest) {
+            using (var doc = Authenticate(raw, signature, out var digest)) {
+                var root = doc.RootElement;
+                var managed = root.GetProperty("windows_managed");
+                Keys(managed, "schema", "target_version", "target_commit", "min_compatible_version", "layout", "managed_files", "blobs");
+                var target = PeVersion(Text(root, "version"));
+                var minimum = PeVersion(Text(managed, "min_compatible_version"));
+                if (root.GetProperty("schema_version").GetInt32() != 2 || Text(root, "channel") != "stable" ||
+                        Text(managed, "schema") != "trenvoq.windows.managed.v2" ||
+                        Text(managed, "layout") != "trenvoq.windows.managed-core.v1" ||
+                        Text(managed, "target_version") != target.ToString() || target != checkedLatest ||
+                        minimum != new Version(1,5,0,5) || target <= minimum)
+                    throw Reject("Not the selected compatible stable managed release");
+                var commit = Text(managed, "target_commit");
+                if (!LowerHex(commit,40)) throw Reject("Malformed signed commit identity");
+                var rawFiles = managed.GetProperty("managed_files");
+                if (rawFiles.ValueKind != JsonValueKind.Array || rawFiles.GetArrayLength() != 3)
+                    throw Reject("Managed stage inventory must be complete");
+                var files = new Dictionary<string,Row>(StringComparer.Ordinal);
+                long total = 0;
+                foreach (var value in rawFiles.EnumerateArray()) {
+                    var path = Text(value,"path");
+                    var row = ReadRow(value,path);
+                    if (files.ContainsKey(path)) throw Reject("Repeated managed stage inventory path");
+                    files.Add(path,row);
+                    total += row.Length;
+                }
+                if (total > TotalLimit) throw Reject("Managed stage exceeds total limit");
+                var ordered = new [] {files[App],files[Api],files[Computer]};
+
+                // The native consumer does not use network locators. It binds
+                // transport catalog membership only; stage bytes below are read
+                // from pinned files, never from paths or URLs in the envelope.
+                var blobs = managed.GetProperty("blobs");
+                if (blobs.ValueKind != JsonValueKind.Object) throw Reject("Missing managed blob catalog");
+                var distinct = new Dictionary<string,long>(StringComparer.Ordinal);
+                foreach (var item in ordered) {
+                    if (distinct.TryGetValue(item.Sha256,out var previous) && previous != item.Length)
+                        throw Reject("Inconsistent managed blob length");
+                    distinct[item.Sha256] = item.Length;
+                }
+                int count = 0;
+                foreach (var blob in blobs.EnumerateObject()) {
+                    if (!distinct.ContainsKey(blob.Name)) throw Reject("Unexpected managed blob");
+                    count++;
+                }
+                if (count != distinct.Count) throw Reject("Missing managed blob");
+                return new Target(target,digest,commit,ordered);
+            }
+        }
+
+        private static Row ReadRow(JsonElement row, string path) {
+            Keys(row,"path","size","sha256");
+            long limit;
+            switch (path) {
+                case App: limit = 256L * 1024 * 1024; break;
+                case Api:
+                case Computer: limit = 8L * 1024 * 1024; break;
+                default: throw Reject("Unexpected managed path");
+            }
+            if (!row.GetProperty("size").TryGetInt64(out var length) || length <= 0 || length > limit)
+                throw Reject("Invalid signed managed length");
+            var hash = Text(row,"sha256");
+            if (!LowerHex(hash,64)) throw Reject("Invalid signed managed SHA-256");
+            return new Row(path,length,hash);
+        }
+
+        private static JsonDocument Authenticate(byte[] raw, byte[] signature, out string digest) {
+            digest = "";
+            if (raw == null || raw.Length < 2 || raw.Length > ManifestLimit || signature == null || signature.Length != 512)
+                throw Reject("Signed update envelope bounds");
+            var bytes = (byte[])raw.Clone();
+            var sig = (byte[])signature.Clone();
+            var anchor = Convert.FromBase64String(ReleaseDerBase64);
+            using (var rsa = RSA.Create()) {
+                rsa.ImportSubjectPublicKeyInfo(anchor,out var read);
+                if (read != anchor.Length || rsa.KeySize != 4096 ||
+                        !rsa.VerifyData(bytes,sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))
+                    throw Reject("Invalid release signature");
+            }
+
+            // Sign/verify the exact original bytes; do not normalize JSON.
+            digest = Hex(SHA256.HashData(bytes));
+            var doc = JsonDocument.Parse(bytes,new JsonDocumentOptions { MaxDepth = 32 });
+            try {
+                Walk(doc.RootElement);
+                return doc;
+            } catch { doc.Dispose(); throw; }
+        }
+
+        private static void Walk(JsonElement node) {
+            switch (node.ValueKind) {
+                case JsonValueKind.Object:
+                    var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var pair in node.EnumerateObject()) {
+                        if (!keys.Add(pair.Name)) throw Reject("Duplicate or case-conflicting signed key");
+                        Walk(pair.Value);
+                    }
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in node.EnumerateArray()) Walk(item);
+                    break;
+            }
+        }
+
+        private static Version PeVersion(string value) {
+            if (value.Length > 23 || !Version.TryParse(value,out var v) || v.ToString() != value || v.Revision < 0 ||
+                    v.Major > 65535 || v.Minor > 65535 || v.Build > 65535 || v.Revision > 65535)
+                throw Reject("Invalid exact four-part PE version");
+            return v;
+        }
+
+        private static string Text(JsonElement obj,string key) {
+            var value = obj.GetProperty(key);
+            if (value.ValueKind != JsonValueKind.String) throw Reject("Expected signed string: " + key);
+            return value.GetString();
+        }
+
+        private static void Keys(JsonElement value,params string[] allowed) {
+            if (value.ValueKind != JsonValueKind.Object) throw Reject("Expected signed object");
+            var pool = new HashSet<string>(allowed,StringComparer.Ordinal);
+            foreach (var kv in value.EnumerateObject()) if (!pool.Remove(kv.Name)) throw Reject("Unexpected signed object key");
+            if (pool.Count != 0) throw Reject("Missing signed object key");
+        }
+
+        internal static string Hex(byte[] value) {
+            return Convert.ToHexString(value).ToLowerInvariant();
+        }
+        private static bool LowerHex(string value,int length) {
+            if (value.Length != length) return false;
+            foreach (var c in value) if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return false;
+            return true;
+        }
+        private static IOException Reject(string reason) { return new IOException(reason); }
+    }
+}

@@ -110,8 +110,9 @@ namespace Trenvoq.Update.Native {
         private Socket AcceptOwned(Stopwatch started, int timeout) {
             while (true) {
                 var wait = Math.Min(50, Remaining(started,timeout));
-                if (listener.Server.Poll(wait * 1000,SelectMode.SelectRead))
-                    return listener.AcceptSocket();
+                // Pending uses the existing bound socket without reapplying listener options.
+                if (listener.Pending()) return listener.AcceptSocket();
+                System.Threading.Thread.Sleep(wait);
             }
         }
 

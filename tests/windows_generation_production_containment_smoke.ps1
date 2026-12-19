@@ -16,7 +16,8 @@ $ntfs = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($root)
 if ($ntfs.DriveType -ne 'Fixed' -or $ntfs.DriveFormat -ne 'NTFS') { throw 'Fixed local NTFS required' }
 try {
     [void][IO.Directory]::CreateDirectory($root)
-    [TrenvoqProductionTrialEntryFixture]::Check($root,(Join-Path ([Environment]::SystemDirectory) 'cmd.exe'))
+    try { [TrenvoqProductionTrialEntryFixture]::Check($root,(Join-Path ([Environment]::SystemDirectory) 'cmd.exe')) }
+    catch { Write-Output ($_.Exception.ToString()); throw }
     Write-Output 'TRENVOQ_WINDOWS_PRODUCTION_TRIAL_CONTAINMENT_OK native_job_list=true keep_lease=true sibling_denied=true wrong_lease_denied=true killed_on_last_job_close=true child_never_resumed=true routed_no_ready_denied=true'
 } finally {
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root,$true) }

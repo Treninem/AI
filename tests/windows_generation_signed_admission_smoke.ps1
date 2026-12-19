@@ -1,0 +1,83 @@
+# Test only. The production anchor is immutable. A positive signed fixture uses
+# a separately compiled scratch assembly and entropy-generated ephemeral key.
+param([switch] $Native)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ($Native -and ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
+    -not $env:RUNNER_TEMP -or $env:GITHUB_ACTIONS -cne 'true')) {
+    throw 'Native signed admission test requires a disposable Windows CI runner.'
+}
+$root = if ($Native) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+$dir = Join-Path $root ('tqsign-' + [Guid]::NewGuid().ToString('N'))
+$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs',
+    'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs')
+$key = [Security.Cryptography.RSA]::Create(4096)
+try {
+    [void][IO.Directory]::CreateDirectory($dir)
+    $embedded = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../update/native/windows_generation_signed_inventory.cs'))
+    $keyLine = [regex]::new('(?m)private const string ReleaseDerBase64 = "([A-Za-z0-9+/=]+)";')
+    if ($keyLine.Matches($embedded).Count -ne 1) { throw 'Expected one fixed production trust anchor' }
+    $shipPem = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../update/release_public.pub'))
+    $wanted = ($shipPem -replace '(?m)^-----[^\r\n]*','' -replace '\s','')
+    if ($keyLine.Match($embedded).Groups[1].Value -cne $wanted) { throw 'Native anchor differs from shipped release public key' }
+
+    Add-Type -TypeDefinition ($embedded + @'
+
+namespace Trenvoq.Update.Native {
+    public static class VerifyForeignKeyFixture {
+        public static void Deny(byte[] payload,byte[] signature) {
+            try { WindowsGenerationSignedInventory.ReadSignedManagedTarget(payload,signature,new Version(1,5,0,9)); }
+            catch (IOException e) { if (e.Message == "Invalid release signature") return; throw; }
+            throw new IOException("Production code trusted a foreign fixture key");
+        }
+    }
+}
+'@)
+    $body = [Text.Encoding]::UTF8.GetBytes('{"version":"1.5.0.9"}')
+    $foreign = $key.SignData($body,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    [Trenvoq.Update.Native.VerifyForeignKeyFixture]::Deny($body,$foreign)
+
+    $paths = [Collections.Generic.List[string]]::new()
+    foreach ($name in $nativeFiles) {
+        $text = [IO.File]::ReadAllText((Join-Path (Join-Path $PSScriptRoot '../update/native') $name))
+        if ($name -eq 'windows_generation_signed_inventory.cs') {
+            # Change only a throwaway assembly, never a production source path.
+            $fixtureKey = [Convert]::ToBase64String($key.ExportSubjectPublicKeyInfo())
+            $text = $keyLine.Replace($text,('private const string ReleaseDerBase64 = "' + $fixtureKey + '";'),1)
+        }
+        $dest = Join-Path $dir $name
+        [IO.File]::WriteAllText($dest,$text.Replace('Trenvoq.Update.Native','TrenvoqFixture.TrustedStage'))
+        $paths.Add($dest)
+    }
+    $contract = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures/generation_signed_admission_fixture.cs'))
+    $contractFile = Join-Path $dir 'generation_signed_admission_fixture.cs'
+    [IO.File]::WriteAllText($contractFile,$contract.Replace('Trenvoq.Update.Native','TrenvoqFixture.TrustedStage'))
+    $paths.Add($contractFile)
+    $paths.Add((Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'))
+    Add-Type -Path ($paths.ToArray())
+    [TrenvoqSignedAdmissionFixture]::CheckEnvelope($key)
+
+    if ($Native) {
+        $ntfs = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($dir)))
+        if ($ntfs.DriveType -ne 'Fixed' -or $ntfs.DriveFormat -ne 'NTFS') { throw 'Fixed local NTFS required' }
+        $compiler = Join-Path ([IO.Directory]::GetParent([Environment]::SystemDirectory).FullName) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        if (-not (Test-Path -LiteralPath $compiler)) { throw 'Expected inbox Framework64 compiler' }
+        $images = @{}
+        foreach ($version in @('1.5.0.5','1.5.0.9')) {
+            $code = 'using System.Reflection;[assembly: AssemblyVersion("{0}")][assembly: AssemblyFileVersion("{0}")] class Stub {{ static int Main() {{ return 1; }} }}' -f $version
+            $source = Join-Path $dir ("stub-$version.cs")
+            $binary = Join-Path $dir ("stub-$version.exe")
+            [IO.File]::WriteAllText($source,$code)
+            & $compiler /nologo /target:exe /optimize+ "/out:$binary" $source
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $binary)) { throw 'Synthetic PE compilation failed' }
+            $images[$version] = $binary
+        }
+        $install = Join-Path $dir 'staging-fixture'
+        [void][IO.Directory]::CreateDirectory($install)
+        [TrenvoqSignedAdmissionFixture]::CheckNtfs($install,$images['1.5.0.5'],$images['1.5.0.9'],$key)
+    }
+    Write-Output ("TRENVOQ_WINDOWS_SIGNED_ADMISSION_SMOKE_OK platform_rsa=true production_foreign_key_denied=true fixture_key_isolated=true native=" + ([bool]$Native).ToString().ToLowerInvariant())
+} finally {
+    $key.Dispose()
+    if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir,$true) }
+}

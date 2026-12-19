@@ -129,6 +129,8 @@ jobs:
             & $pwsh -NoLogo -NoProfile -NonInteractive -File "tests/$script.ps1"
             if ($LASTEXITCODE -ne 0) { throw "Native fixture failed: $script" }
           }
+          & $pwsh -NoLogo -NoProfile -NonInteractive -File 'tests/windows_generation_signed_admission_smoke.ps1' -Native
+          if ($LASTEXITCODE -ne 0) { throw 'Windows signed staged admission failed' }
       - name: Verify the opt-in desktop shortcut helper on fixtures
         shell: pwsh
         run: .\tests\windows_desktop_shortcut_repair_smoke.ps1
