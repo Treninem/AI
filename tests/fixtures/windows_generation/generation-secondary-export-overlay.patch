@@ -1,0 +1,405 @@
+--- /dev/null
++++ b/fixture/boot_fixture.gd
+@@ -0,0 +1,3 @@
++extends Node
++func _ready() -> void:
++	BootFixturePolicy.drive.call_deferred()
+--- /dev/null
++++ b/fixture/boot_fixture.tscn
+@@ -0,0 +1,4 @@
++[gd_scene load_steps=2 format=3]
++[ext_resource type="Script" path="res://fixture/boot_fixture.gd" id="1"]
++[node name="InertBootFixture" type="Node"]
++script = ExtResource("1")
+--- /dev/null
++++ b/fixture/boot_fixture_policy.gd
+@@ -0,0 +1,93 @@
++extends Node
++
++const Boot = preload("res://fixture/windows_generation_boot_policy.gd")
++const FixtureProvider = preload("res://fixture/generation_ci_fixture_provider.gd")
++var mode := ""
++var allowed := false
++var events: Dictionary = {}
++var failed := false
++
++func _enter_tree() -> void:
++	mode = FixtureProvider.scenario()
++	mark("fixture_enter")
++
++func parked() -> bool:
++	return not allowed
++
++func mark(event: String) -> void:
++	events[event] = int(events.get(event, 0)) + 1
++
++func require(condition: bool, detail: String) -> void:
++	if not condition:
++		failed = true
++		push_error(detail)
++
++func _require_parked() -> void:
++	require(is_instance_valid(AuroraVoice) and is_instance_valid(AuroraUpdate)
++		and is_instance_valid(AuroraCoreCandidateSubmitter), "All real fixture autoloads must instantiate.")
++	for event in ["voice_parked", "update_parked", "candidate_parked"]:
++		require(events.get(event, 0) == 1, "Real entry must have been parked exactly once: " + event)
++	if failed:
++		return
++	for forbidden in ["voice_product", "update_product", "update_tick", "update_dirs",
++		"update_discovery", "candidate_product", "candidate_scan", "main_ready", "computer_ready"]:
++		require(not events.has(forbidden), "Parked policy leaked side effect: %s %s" % [forbidden, events])
++	require(AuroraVoice.get_child_count() == 0, "Voice must not attach bridge or child services while parked.")
++	require(not AuroraUpdate.is_processing() and AuroraUpdate.current_version == "0.0.0",
++		"Updater must not kick off initial or hourly behavior while parked.")
++	require(AuroraCoreCandidateSubmitter.get("_timer") == null, "Candidate submitter must not start a timer while parked.")
++	require(not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("user://updates")),
++		"Parked candidate may not create update paths.")
++
++func _require_started() -> void:
++	for tag in ["voice_product", "update_product", "update_dirs", "candidate_product"]:
++		require(events.get(tag, 0) == 1, "Real entry must start exactly once: %s %s" % [tag, events])
++	require(AuroraVoice.get_child_count() >= 5 and AuroraUpdate.is_processing(),
++		"Existing voice tree and updater process loop must still be restored.")
++	var timer := AuroraCoreCandidateSubmitter.get("_timer") as Timer
++	require(timer != null and not timer.is_stopped(), "Existing candidate submitter timer must still be scheduled.")
++
++func drive() -> void:
++	_require_parked()
++	# Wait past the real first updater/overlay timers to detect leaked startup.
++	await get_tree().create_timer(2.15).timeout
++	_require_parked()
++	var result := Boot.decide(FixtureProvider.facts(mode))
++	var real_windows := OS.has_feature("windows")
++	if mode not in ["normal_admit", "legacy_admit"]:
++		require(not result.allow_normal_services, "Hold or v2 probation must not start services.")
++		require(result.allow_trial_receipt_only == (mode == "probe"), "Only typed V2 probation may report readiness.")
++		_require_parked()
++		if not failed:
++			print("TRENVOQ_GENERATION_CI_BOOT_OK mode=", mode, " windows=", real_windows, " fixture_facts=true main=false")
++		get_tree().quit(1 if failed else 0)
++		return
++
++	require(result.allow_normal_services and result.allow_legacy_same_pid_receipt == (mode == "legacy_admit"),
++		"Only typed admitted proof may enter real main; legacy action retains its receipt permission.")
++	if failed:
++		get_tree().quit(1)
++		return
++	var initial_pid := OS.get_process_id()
++	allowed = true
++	AuroraVoice._fixture_product_ready()
++	AuroraUpdate._fixture_product_ready()
++	AuroraCoreCandidateSubmitter._fixture_product_ready()
++	_require_started()
++	# Headless disposable CI only; do not make real release discovery requests.
++	AuroraUpdate.set_auto_check(false)
++	var tree := get_tree()
++	if tree.change_scene_to_file("res://main.tscn") != OK:
++		push_error("Could not enter the real main scene.")
++		tree.quit(1)
++		return
++	await tree.scene_changed
++	require(tree.current_scene.scene_file_path == "res://main.tscn", "Real Main must become current scene after admission.")
++	require(events.get("main_ready", 0) == 1 and events.get("computer_ready", 0) == 1,
++		"Real Main children must attach once, and only after service admission.")
++	require(initial_pid == OS.get_process_id(), "Legacy entry must remain in the original OS process.")
++	_require_started()
++	if not failed:
++		print("TRENVOQ_GENERATION_CI_BOOT_OK mode=", mode, " windows=", real_windows,
++			" fixture_facts=true main=true same_pid=true native_receipt=false")
++	tree.quit(1 if failed else 0)
+--- /dev/null
++++ b/fixture/generation_ci_fixture_provider.gd
+@@ -0,0 +1,47 @@
++extends RefCounted
++## Embedded-read-only export fixture. This is not a native authorization adapter.
++## No argument, environment variable, file, socket or receipt is consumed.
++
++const Boot = preload("res://fixture/windows_generation_boot_policy.gd")
++const FEATURE_SCENARIOS := {
++	"trenvoq_generation_ci_normal": "normal_admit",
++	"trenvoq_generation_ci_legacy": "legacy_admit",
++	"trenvoq_generation_ci_probation": "probe"
++}
++
++static func scenario() -> String:
++	# Production release templates and unrelated/editor invocations cannot admit.
++	if not (OS.has_feature("windows") and OS.has_feature("debug")
++			and OS.has_feature("trenvoq_generation_ci") and not OS.has_feature("editor")):
++		return "hold"
++	var enabled: Array[String] = []
++	for feature in FEATURE_SCENARIOS:
++		if OS.has_feature(feature):
++			enabled.append(FEATURE_SCENARIOS[feature])
++	return enabled[0] if enabled.size() == 1 else "hold"
++
++static func facts(mode: String) -> Boot.Evidence:
++	# Recheck immutable scenario flags. The selector has no external data authority.
++	var evidence := Boot.Evidence.new()
++	if mode == "hold" or mode != scenario():
++		return evidence
++	evidence.installation_verified = true
++	evidence.v1 = Boot.V1.EXACT_COMMITTED
++	evidence.v2 = Boot.V2.NO_JOURNAL
++	evidence.pointer = Boot.Pointer.ROOT_05
++	evidence.pointer_authoritative = true
++	evidence.active_generation_verified = true
++	evidence.admission = Boot.Admission.OWNED_NORMAL
++	match mode:
++		"probe":
++			evidence.launch = Boot.Launch.V2_PROBATION
++			evidence.admission = Boot.Admission.VERIFIED_V2_BOUND
++			evidence.v2 = Boot.V2.TRIAL
++			evidence.target_generation_verified = true
++			evidence.trial_launch_bound = true
++		"legacy_admit":
++			evidence.launch = Boot.Launch.V1_PROBATION
++			evidence.admission = Boot.Admission.VERIFIED_V1_BOUND
++			evidence.v1 = Boot.V1.EXACT_PENDING
++			evidence.legacy_same_pid_receipt_bound = true
++	return evidence
+--- /dev/null
++++ b/fixture/windows_generation_boot_policy.gd
+@@ -0,0 +1,111 @@
++extends RefCounted
++## Pure, inactive policy prototype. Only a privileged-by-ownership native
++## adapter may construct these facts after verifying them under the same lease.
++## Never populate Evidence directly from JSON, a path, environment, arguments,
++## a PID, or an exposed receipt. This script opens no file and starts no work.
++
++enum Launch { NORMAL, V1_PROBATION, V2_PROBATION, RECOVERY }
++enum Admission { NONE, OWNED_NORMAL, OWNED_RECOVERY, VERIFIED_V1_BOUND, VERIFIED_V2_BOUND, OTHER_OWNS }
++enum V1 { NO_JOURNAL, EXACT_COMMITTED, EXACT_PENDING, UNKNOWN }
++enum V2 { NO_JOURNAL, STAGING, TRIAL, TERMINAL_READY, COMMITTED, ROLLBACK_AUTHORIZED, ROLLED_BACK, UNKNOWN }
++enum Pointer { ROOT_05, PREVIOUS, TARGET, UNKNOWN }
++enum Action { HOLD, WAIT, RUN_ACTIVE, RUN_LEGACY_MAIN, PROBE_NEW_GENERATION, PUBLISH_POINTER_ONLY, RESTORE_POINTER_ONLY }
++
++class Evidence extends RefCounted:
++	# Adapter verifies canonical installation ownership and frozen 05 root.
++	var installation_verified := false
++	var launch := Launch.NORMAL
++	var admission := Admission.NONE
++	var v1 := V1.UNKNOWN
++	var v2 := V2.UNKNOWN
++	var pointer := Pointer.UNKNOWN
++	var pointer_authoritative := false
++	# Verified contents for the pointer slot and its terminal predecessor;
++	# prospective targets must be complete before they are probed/published.
++	var active_generation_verified := false
++	var target_generation_verified := false
++	var previous_generation_verified := false
++	# Bound process/version/nonce/lease proof, established outside the model.
++	var legacy_same_pid_receipt_bound := false
++	var trial_launch_bound := false
++	# A validated terminal result from the isolated exact-image trial.
++	var trial_accepted := false
++	var authorized_local_rollback := false
++
++static func decide(e: Evidence) -> Dictionary:
++	if e == null or not e.installation_verified:
++		return _decision(Action.HOLD)
++	if e.admission == Admission.OTHER_OWNS:
++		return _decision(Action.WAIT)
++	if e.v1 == V1.UNKNOWN or e.v2 == V2.UNKNOWN or e.pointer == Pointer.UNKNOWN or not e.pointer_authoritative:
++		return _decision(Action.HOLD)
++	if e.v1 == V1.EXACT_PENDING:
++		# 04's existing transaction expects the 05 candidate itself to load the
++		# actual app and issue the bound same-PID receipt. This exception is
++		# about unchanged v1 semantics, not permission to run a mixed v2 tree.
++		if e.launch == Launch.V1_PROBATION and e.admission == Admission.VERIFIED_V1_BOUND 			and e.pointer == Pointer.ROOT_05 and e.v2 == V2.NO_JOURNAL and e.active_generation_verified 			and e.legacy_same_pid_receipt_bound:
++			return _decision(Action.RUN_LEGACY_MAIN)
++		return _decision(Action.HOLD)
++	if e.launch == Launch.V1_PROBATION:
++		return _decision(Action.HOLD)
++	# A v2 journal must never run from old 04 or an uncommitted v1 handoff.
++	if e.v2 != V2.NO_JOURNAL and e.v1 != V1.EXACT_COMMITTED:
++		return _decision(Action.HOLD)
++	if e.v2 == V2.NO_JOURNAL:
++		if e.pointer == Pointer.ROOT_05 and e.active_generation_verified and _normal(e):
++			return _decision(Action.RUN_ACTIVE)
++		return _decision(Action.HOLD)
++	match e.v2:
++		V2.STAGING:
++			if _last_known_good(e) and _normal(e):
++				return _decision(Action.RUN_ACTIVE)
++		V2.TRIAL:
++			if _last_known_good(e) and e.target_generation_verified and e.trial_launch_bound 				and e.launch == Launch.V2_PROBATION and e.admission == Admission.VERIFIED_V2_BOUND:
++				return _decision(Action.PROBE_NEW_GENERATION)
++		V2.TERMINAL_READY:
++			# Activation is explicit and atomic. Ordinary launch cannot
++			# promote merely because a prepared target exists.
++			if _last_known_good(e) and e.target_generation_verified and e.trial_accepted and _recovery(e):
++				return _decision(Action.PUBLISH_POINTER_ONLY)
++			# Authentic pointer flip is the commitment boundary. The last
++			# cleanup record may be missing after deliberate interruption.
++			if (e.pointer == Pointer.TARGET and e.active_generation_verified and e.target_generation_verified
++				and e.trial_accepted and _normal(e)):
++				return _decision(Action.RUN_ACTIVE)
++		V2.COMMITTED:
++			if e.pointer == Pointer.TARGET and e.active_generation_verified and e.target_generation_verified 				and e.trial_accepted and _normal(e):
++				return _decision(Action.RUN_ACTIVE)
++		V2.ROLLBACK_AUTHORIZED:
++			# Do not choose an older image on any ordinary invalid input.
++			# Recovery may choose the recorded previous immutable generation
++			# only under explicit policy and its own exclusive admission.
++			if e.pointer == Pointer.TARGET and e.previous_generation_verified and e.trial_accepted 				and e.authorized_local_rollback and _recovery(e):
++				return _decision(Action.RESTORE_POINTER_ONLY)
++			if _known_rollback(e) and _normal(e):
++				return _decision(Action.RUN_ACTIVE)
++		V2.ROLLED_BACK:
++			if _known_rollback(e) and _normal(e):
++				return _decision(Action.RUN_ACTIVE)
++	return _decision(Action.HOLD)
++
++static func _normal(e: Evidence) -> bool:
++	return e.launch == Launch.NORMAL and e.admission == Admission.OWNED_NORMAL
++
++static func _recovery(e: Evidence) -> bool:
++	return e.launch == Launch.RECOVERY and e.admission == Admission.OWNED_RECOVERY
++
++static func _last_known_good(e: Evidence) -> bool:
++	return e.pointer in [Pointer.ROOT_05, Pointer.PREVIOUS] and e.active_generation_verified 		and (e.pointer != Pointer.PREVIOUS or e.previous_generation_verified)
++
++static func _known_rollback(e: Evidence) -> bool:
++	return (e.pointer == Pointer.PREVIOUS and e.active_generation_verified and e.previous_generation_verified
++		and e.trial_accepted and e.authorized_local_rollback)
++
++static func _decision(action: Action) -> Dictionary:
++	return {
++		"action": action,
++		"allow_normal_services": action in [Action.RUN_ACTIVE, Action.RUN_LEGACY_MAIN],
++		"allow_legacy_same_pid_receipt": action == Action.RUN_LEGACY_MAIN,
++		"allow_trial_receipt_only": action == Action.PROBE_NEW_GENERATION,
++		"allow_pointer_mutation": action in [Action.PUBLISH_POINTER_ONLY, Action.RESTORE_POINTER_ONLY],
++	}
+--- a/project.godot
++++ b/project.godot
+@@ -4,9 +4,10 @@
+ config_version=5
+ 
+ [application]
+-config/name="AuroraFox"
++config/name="TRENVOQ Generation CI Fixture"
++config/use_custom_user_dir=false
+ config/version="1.5.0.5"
+-run/main_scene="res://main.tscn"
++run/main_scene="res://fixture/boot_fixture.tscn"
+ config/features=PackedStringArray("4.7")
+ config/icon="res://assets/ui/trenvoq_app_icon.png"
+ config/windows_native_icon="res://assets/ui/trenvoq_windows.ico"
+@@ -17,6 +18,7 @@
+ boot_splash/minimum_display_time=0
+ 
+ [autoload]
++BootFixturePolicy="*res://fixture/boot_fixture_policy.gd"
+ AuroraVoice="*res://voice/voice_manager.gd"
+ AuroraUpdate="*res://update/update_manager.gd"
+ AuroraCoreCandidateSubmitter="*res://scripts/core_candidate_submitter.gd"
+@@ -39,3 +41,7 @@
+ 
+ [editor_plugins]
+ enabled=PackedStringArray("res://addons/AuroraFoxRuntime/plugin.cfg")
++
++[debug]
++file_logging/enable_file_logging=false
++file_logging/enable_file_logging.pc=false
+--- a/scripts/computer_overlay.gd
++++ b/scripts/computer_overlay.gd
+@@ -13,6 +13,7 @@
+ var setup_busy := false
+ 
+ func _ready() -> void:
++	BootFixturePolicy.mark("computer_ready")
+ 	add_child(computer)
+ 	await get_tree().create_timer(0.7).timeout
+ 	main = get_parent() as Control
+--- a/scripts/core_candidate_submitter.gd
++++ b/scripts/core_candidate_submitter.gd
+@@ -18,6 +18,13 @@
+ var _busy := false
+ 
+ func _ready() -> void:
++	if BootFixturePolicy.parked():
++		BootFixturePolicy.mark("candidate_parked")
++		return
++	_fixture_product_ready()
++
++func _fixture_product_ready() -> void:
++	BootFixturePolicy.mark("candidate_product")
+ 	_timer = Timer.new()
+ 	_timer.wait_time = SCAN_INTERVAL_SECONDS
+ 	_timer.one_shot = false
+@@ -131,6 +138,7 @@
+ 	return {"ok": true, "http": code, "response": body}
+ 
+ func _scan_once() -> Dictionary:
++	BootFixturePolicy.mark("candidate_scan")
+ 	if _busy:
+ 		return {"ok": false, "busy": true}
+ 	if not configured():
+--- a/scripts/main.gd
++++ b/scripts/main.gd
+@@ -165,6 +165,7 @@
+ 		child.free()
+ 
+ func _ready() -> void:
++	BootFixturePolicy.mark("main_ready")
+ 	if installed_smoke_mode:
+ 		call_deferred("_run_installed_knowledge_pack_smoke")
+ 		return
+--- a/update/update_manager.gd
++++ b/update/update_manager.gd
+@@ -64,6 +64,14 @@
+ var _next_retry_unix := 0.0
+ 
+ func _ready() -> void:
++	if BootFixturePolicy.parked():
++		set_process(false)
++		BootFixturePolicy.mark("update_parked")
++		return
++	_fixture_product_ready()
++
++func _fixture_product_ready() -> void:
++	BootFixturePolicy.mark("update_product")
+ 	current_version = str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
+ 	_load_settings()
+ 	_ensure_dirs()
+@@ -71,6 +79,7 @@
+ 	call_deferred("_initial_check")
+ 
+ func _process(delta: float) -> void:
++	BootFixturePolicy.mark("update_tick")
+ 	if _windows_auto_apply_pending:
+ 		_windows_auto_apply_poll += delta
+ 		if _windows_auto_apply_poll >= 1.0:
+@@ -86,6 +95,7 @@
+ 		check_for_updates(false)
+ 
+ func _initial_check() -> void:
++	BootFixturePolicy.mark("update_discovery")
+ 	await get_tree().create_timer(2.0).timeout
+ 	if bool(settings.get("auto_check", true)):
+ 		await check_for_updates(false)
+@@ -1071,6 +1081,7 @@
+ 	return true
+ 
+ func _ensure_dirs() -> void:
++	BootFixturePolicy.mark("update_dirs")
+ 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(UPDATES_DIR))
+ 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(LOG_PATH.get_base_dir()))
+ 
+--- a/voice/voice_manager.gd
++++ b/voice/voice_manager.gd
+@@ -48,6 +48,13 @@
+ var _last_event_sound_ms := -10000
+ 
+ func _ready() -> void:
++	if BootFixturePolicy.parked():
++		BootFixturePolicy.mark("voice_parked")
++		return
++	_fixture_product_ready()
++
++func _fixture_product_ready() -> void:
++	BootFixturePolicy.mark("voice_product")
+ 	_load_settings()
+ 	_personality = _load_json(PERSONALITY_PATH)
+ 	add_child(bridge)

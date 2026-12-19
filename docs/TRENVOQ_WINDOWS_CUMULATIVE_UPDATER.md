@@ -48,3 +48,8 @@ The generation-pointer fixture exercises a synthetic local NTFS directory
 with exclusive writer admission, checked expected pointer, flush and rename,
 plus refusal/rollback. It still does not wire native launch, validate real
 install/personal profiles, or prove loss of power at every boundary.
+
+A separate test-only debug export, built exclusively from a disposable copy
+with the explicitly isolated fixture overlay, exercises the real startup path
+on Windows with typed **fixture** facts. It is not a trusted native admission
+provider, actual 04 receipt proof, or a release artifact.

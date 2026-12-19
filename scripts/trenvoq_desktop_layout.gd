@@ -748,57 +748,79 @@ static func _add_date_wing(row: HBoxContainer, region: Rect2) -> void:
 	wing.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(wing)
 
-static func _label_textedit_menu(menu: PopupMenu, labels: Dictionary) -> void:
+static func _text_input_menu_index(menu: PopupMenu, editor_class: StringName, item: StringName) -> int:
+	if not ClassDB.class_has_integer_constant(editor_class, item):
+		return -1
+	return menu.get_item_index(ClassDB.class_get_integer_constant(editor_class, item))
+
+
+static func _label_text_input_menu(menu: PopupMenu, editor_class: StringName, labels: Dictionary) -> void:
 	if menu == null:
 		return
 	menu.theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
-	for id in labels:
-		var index := menu.get_item_index(id)
+	for item in labels:
+		var index := _text_input_menu_index(menu, editor_class, item)
 		if index >= 0:
-			menu.set_item_text(index, labels[id])
+			menu.set_item_text(index, labels[item])
 
-static func _style_composer_context_menu(entry: TextEdit) -> void:
-	var menu := entry.get_menu()
-	# Keep TextEdit's native menu items and handlers. Only change their
-	# presentation, so shortcut and enabled/check state updates still work.
-	_label_textedit_menu(menu, {
-		TextEdit.MENU_EMOJI_AND_SYMBOL: "Эмодзи и символы",
-		TextEdit.MENU_CUT: "Вырезать",
-		TextEdit.MENU_COPY: "Копировать",
-		TextEdit.MENU_PASTE: "Вставить",
-		TextEdit.MENU_SELECT_ALL: "Выделить всё",
-		TextEdit.MENU_CLEAR: "Очистить",
-		TextEdit.MENU_UNDO: "Отменить",
-		TextEdit.MENU_REDO: "Повторить",
-		TextEdit.MENU_SUBMENU_TEXT_DIR: "Направление текста",
-		TextEdit.MENU_DISPLAY_UCC: "Показывать управляющие символы",
-		TextEdit.MENU_SUBMENU_INSERT_UCC: "Вставить управляющий символ",
+
+static func _text_input_submenu(menu: PopupMenu, editor_class: StringName, item: StringName) -> PopupMenu:
+	var index := _text_input_menu_index(menu, editor_class, item)
+	return menu.get_item_submenu_node(index) if index >= 0 else null
+
+
+static func style_text_input_context_menu(editor: Control) -> void:
+	if not (editor is TextEdit or editor is LineEdit):
+		return
+	var menu := (editor as LineEdit).get_menu() if editor is LineEdit else (editor as TextEdit).get_menu()
+	var editor_class: StringName = &"LineEdit" if editor is LineEdit else &"TextEdit"
+	# Native menus can rebuild their entries when an edit field becomes read-only.
+	# Style again on popup, without replacing action IDs, handlers or state.
+	var apply_style := _style_text_input_menu.bind(menu, editor_class)
+	if not menu.about_to_popup.is_connected(apply_style):
+		menu.about_to_popup.connect(apply_style)
+	apply_style.call()
+
+
+static func _style_text_input_menu(menu: PopupMenu, editor_class: StringName) -> void:
+	_label_text_input_menu(menu, editor_class, {
+		&"MENU_EMOJI_AND_SYMBOL": "Эмодзи и символы",
+		&"MENU_CUT": "Вырезать",
+		&"MENU_COPY": "Копировать",
+		&"MENU_PASTE": "Вставить",
+		&"MENU_SELECT_ALL": "Выделить всё",
+		&"MENU_CLEAR": "Очистить",
+		&"MENU_UNDO": "Отменить",
+		&"MENU_REDO": "Повторить",
+		&"MENU_SUBMENU_TEXT_DIR": "Направление текста",
+		&"MENU_DISPLAY_UCC": "Показывать управляющие символы",
+		&"MENU_SUBMENU_INSERT_UCC": "Вставить управляющий символ",
 	})
-	var writing := menu.get_item_submenu_node(menu.get_item_index(TextEdit.MENU_SUBMENU_TEXT_DIR))
-	var controls := menu.get_item_submenu_node(menu.get_item_index(TextEdit.MENU_SUBMENU_INSERT_UCC))
-	_label_textedit_menu(writing, {
-		TextEdit.MENU_DIR_INHERITED: "Как в интерфейсе",
-		TextEdit.MENU_DIR_AUTO: "Определять автоматически",
-		TextEdit.MENU_DIR_LTR: "Слева направо",
-		TextEdit.MENU_DIR_RTL: "Справа налево",
+	var writing := _text_input_submenu(menu, editor_class, &"MENU_SUBMENU_TEXT_DIR")
+	var controls := _text_input_submenu(menu, editor_class, &"MENU_SUBMENU_INSERT_UCC")
+	_label_text_input_menu(writing, editor_class, {
+		&"MENU_DIR_INHERITED": "Как в интерфейсе",
+		&"MENU_DIR_AUTO": "Определять автоматически",
+		&"MENU_DIR_LTR": "Слева направо",
+		&"MENU_DIR_RTL": "Справа налево",
 	})
-	_label_textedit_menu(controls, {
-		TextEdit.MENU_INSERT_LRM: "Метка слева направо (LRM)",
-		TextEdit.MENU_INSERT_RLM: "Метка справа налево (RLM)",
-		TextEdit.MENU_INSERT_LRE: "Вложение слева направо (LRE)",
-		TextEdit.MENU_INSERT_RLE: "Вложение справа налево (RLE)",
-		TextEdit.MENU_INSERT_LRO: "Принудительно слева направо (LRO)",
-		TextEdit.MENU_INSERT_RLO: "Принудительно справа налево (RLO)",
-		TextEdit.MENU_INSERT_PDF: "Конец форматирования направления (PDF)",
-		TextEdit.MENU_INSERT_ALM: "Метка арабского письма (ALM)",
-		TextEdit.MENU_INSERT_LRI: "Изоляция слева направо (LRI)",
-		TextEdit.MENU_INSERT_RLI: "Изоляция справа налево (RLI)",
-		TextEdit.MENU_INSERT_FSI: "Изоляция по первому сильному знаку (FSI)",
-		TextEdit.MENU_INSERT_PDI: "Конец изоляции направления (PDI)",
-		TextEdit.MENU_INSERT_ZWJ: "Соединитель нулевой ширины (ZWJ)",
-		TextEdit.MENU_INSERT_ZWNJ: "Разъединитель нулевой ширины (ZWNJ)",
-		TextEdit.MENU_INSERT_WJ: "Соединитель слов (WJ)",
-		TextEdit.MENU_INSERT_SHY: "Мягкий перенос (SHY)",
+	_label_text_input_menu(controls, editor_class, {
+		&"MENU_INSERT_LRM": "Метка слева направо (LRM)",
+		&"MENU_INSERT_RLM": "Метка справа налево (RLM)",
+		&"MENU_INSERT_LRE": "Вложение слева направо (LRE)",
+		&"MENU_INSERT_RLE": "Вложение справа налево (RLE)",
+		&"MENU_INSERT_LRO": "Принудительно слева направо (LRO)",
+		&"MENU_INSERT_RLO": "Принудительно справа налево (RLO)",
+		&"MENU_INSERT_PDF": "Конец форматирования направления (PDF)",
+		&"MENU_INSERT_ALM": "Метка арабского письма (ALM)",
+		&"MENU_INSERT_LRI": "Изоляция слева направо (LRI)",
+		&"MENU_INSERT_RLI": "Изоляция справа налево (RLI)",
+		&"MENU_INSERT_FSI": "Изоляция по первому сильному знаку (FSI)",
+		&"MENU_INSERT_PDI": "Конец изоляции направления (PDI)",
+		&"MENU_INSERT_ZWJ": "Соединитель нулевой ширины (ZWJ)",
+		&"MENU_INSERT_ZWNJ": "Разъединитель нулевой ширины (ZWNJ)",
+		&"MENU_INSERT_WJ": "Соединитель слов (WJ)",
+		&"MENU_INSERT_SHY": "Мягкий перенос (SHY)",
 	})
 
 
@@ -814,7 +836,7 @@ static func _fit_composer(main: Control) -> void:
 	composer.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	entry.placeholder_text = ""
 	entry.accessibility_name = "Текст сообщения"
-	_style_composer_context_menu(entry)
+	style_text_input_context_menu(entry)
 	entry.custom_minimum_size.y = COMPOSER_SINGLE_LINE
 	entry.add_theme_font_size_override(&"font_size", 13)
 	apply_frameless_icon(attach, KIT_ATTACHMENT, Vector2(34, 30))

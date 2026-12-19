@@ -80,6 +80,7 @@ func _build_ui() -> void:
 	_apply_owner_brand_art()
 	_ensure_work_entry()
 	if _uses_violet_desktop():
+		DesktopLayout.style_text_input_context_menu(feedback_owner_correction)
 		_apply_violet_desktop()
 		_install_desktop_thinking()
 		if message_scroll != null:

@@ -103,6 +103,17 @@ jobs:
       - name: Verify generation pointer behavior on isolated Windows NTFS
         shell: pwsh
         run: ./tests/windows_generation_pointer_native_smoke.ps1
+      - name: Verify private native cache handles and no-overwrite promotion
+        shell: pwsh
+        run: |
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $log = & $ps51 -NoProfile -File tests/windows_managed_cache_native_smoke.ps1 2>&1
+          $code = $LASTEXITCODE
+          $log | Write-Output
+          if ($code -ne 0 -or -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_CACHE_PROOF_OK' -SimpleMatch) -or
+              -not ($log | Select-String -Pattern 'TRENVOQ_WINDOWS_MANAGED_STREAM_PROOF_OK' -SimpleMatch)) {
+            throw 'Windows held-cache fixture did not pass'
+          }
       - name: Verify the opt-in desktop shortcut helper on fixtures
         shell: pwsh
         run: .\tests\windows_desktop_shortcut_repair_smoke.ps1
@@ -117,6 +128,7 @@ jobs:
             @{ Script = 'trenvoq_chat_column_smoke'; Marker = 'TRENVOQ_CHAT_COLUMN_PASS' },
             @{ Script = 'trenvoq_message_text_selection_smoke'; Marker = 'TRENVOQ_MESSAGE_TEXT_SELECTION_OK' },
             @{ Script = 'trenvoq_composer_context_menu_smoke'; Marker = 'TRENVOQ_COMPOSER_CONTEXT_MENU_OK' },
+            @{ Script = 'trenvoq_feedback_context_menu_smoke'; Marker = 'TRENVOQ_FEEDBACK_CONTEXT_MENU_OK right_click=true submenus=2 original_routes=true ru=true editable_guard=true clipboard=true' },
             @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_OK rows=1000'; Seed = 'manual' },
             @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_OK rows=1000'; Seed = 'bottom' },
             @{ Script = 'trenvoq_startup_history_pilot_smoke'; Marker = 'TRENVOQ_STARTUP_PILOT2_NEW_CHAT_OK'; Seed = 'new' }
@@ -163,8 +175,55 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  generation-boot-fixture:
+    if: github.ref == 'refs/heads/fix/trenvoq-v1505-windows-pilot'
+    runs-on: windows-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify an opt-in debug-only Windows boot fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          $dir = Join-Path $env:RUNNER_TEMP ('boot-export-' + [Guid]::NewGuid().ToString('N'))
+          $copy = Join-Path $dir 'fixture-source'
+          New-Item -ItemType Directory -Force $dir,$copy | Out-Null
+          $tar = Join-Path $dir 'source.tar'
+          git archive --format=tar -o $tar HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot isolate checkout' }
+          tar.exe -xf $tar -C $copy
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot unpack isolated checkout' }
+          $base = 'https://github.com/godotengine/godot/releases/download/4.7.1-stable'
+          Invoke-WebRequest "$base/Godot_v4.7.1-stable_win64.exe.zip" -OutFile (Join-Path $dir 'godot.zip')
+          Expand-Archive -LiteralPath (Join-Path $dir 'godot.zip') -DestinationPath (Join-Path $dir 'godot')
+          $godot = (Get-ChildItem (Join-Path $dir 'godot') -Filter '*_console.exe' | Select-Object -First 1).FullName
+          if (-not $godot -or (& $godot --version) -notmatch '^4\.7\.1\.stable') { throw 'Wrong Godot editor' }
+          $archive = Join-Path $dir 'templates.zip'
+          Invoke-WebRequest "$base/Godot_v4.7.1-stable_export_templates.tpz" -OutFile $archive
+          $templates = Join-Path $env:APPDATA 'Godot\export_templates\4.7.1.stable'
+          New-Item -ItemType Directory -Force $templates | Out-Null
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+            $entry = $zip.GetEntry('templates/windows_debug_x86_64.exe')
+            if (-not $entry) { throw 'Windows debug template missing' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $templates $entry.Name),$true)
+          } finally { $zip.Dispose() }
+          Push-Location $copy
+          try {
+            git apply --check -- tests/fixtures/windows_generation/generation-secondary-export-overlay.patch
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture overlay no longer applies to this exact branch head' }
+            git apply -- tests/fixtures/windows_generation/generation-secondary-export-overlay.patch
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot apply fixture-only overlay' }
+            & $godot --headless --editor --path . --import --quit
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture project import failed' }
+            .\tests\fixtures\windows_generation\Test-GenerationSecondaryBoot.ps1 -GodotConsole $godot
+          } finally { Pop-Location }
+
   unsigned-pilot-package:
-    needs: native-ui
+    needs: [native-ui, generation-boot-fixture]
     # The cumulative release is held; ordinary development pushes run gates only.
     if: github.ref == 'refs/heads/fix/trenvoq-v1505-windows-pilot' && github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
