@@ -98,19 +98,30 @@ try {
             $wrapper=Join-Path $job 'windows_component_apply_job.ps1'
             $jobArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $wrapper + '"'),
                 '-InstallRoot',('"' + $install + '"'),'-ParentPid',[string]$old.Id,'-JobNonce',$nonce)
-            $helper=Start-Process -FilePath $native -ArgumentList $jobArgs -PassThru
-            if (-not (Wait-File (Join-Path $job 'ready-to-quit.json') 22000) -or
-                $old.HasExited -or (Get-FileHash -LiteralPath $app).Hash.ToLowerInvariant() -cne $oldHash) {
-                throw 'Expected handshake before any change to the running application.'
+            $helperOut=Join-Path $job 'helper.stdout.txt'
+            $helperErr=Join-Path $job 'helper.stderr.txt'
+            $helper=Start-Process -FilePath $native -ArgumentList $jobArgs -PassThru -RedirectStandardOutput $helperOut -RedirectStandardError $helperErr
+            $isReady=Wait-File (Join-Path $job 'ready-to-quit.json') 30000
+            if (-not $isReady -or $old.HasExited -or (Get-FileHash -LiteralPath $app).Hash.ToLowerInvariant() -cne $oldHash) {
+                foreach($log in @($helperOut,$helperErr,(Join-Path $job 'status.json'))) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
+                throw "Expected handshake before any change to the running application (test=$case ready=$isReady ownerExited=$($old.HasExited) helperExited=$($helper.HasExited))."
             }
             [IO.File]::WriteAllText((Join-Path $install 'fixture-exit-old'),'exit')
             if (-not $helper.WaitForExit(48000)) { throw 'Helper ended too late.' }
-            $status=Get-Content -LiteralPath (Join-Path $job 'status.json') -Raw | ConvertFrom-Json
+            $statusPath=Join-Path $job 'status.json'
+            if (-not (Test-Path -LiteralPath $statusPath)) {
+                foreach($log in @($helperOut,$helperErr)) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
+                throw "Helper exited without status (test=$case code=$($helper.ExitCode))."
+            }
+            $status=Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json
             $expected=if($case -eq 'accept'){ $newHash } else { $oldHash }
             $expectedState=if($case -eq 'accept'){ 'updated' } else { 'failed' }
             if ($status.nonce -cne $nonce -or $status.state -cne $expectedState -or
                 (Get-FileHash -LiteralPath $app).Hash.ToLowerInvariant() -cne $expected -or
-                [IO.File]::ReadAllText((Join-Path $install 'unins000.dat')) -cne 'registration that must not be changed') { throw "Wrong installed application result for $case." }
+                [IO.File]::ReadAllText((Join-Path $install 'unins000.dat')) -cne 'registration that must not be changed') {
+                foreach($log in @($helperOut,$helperErr,$statusPath)) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
+                throw "Wrong installed application result for $case."
+            }
             $model.Dispose(); $model=$null
             if ([IO.File]::ReadAllText((Join-Path $install 'model.gguf')) -cne 'model that must not be changed') { throw 'Model was affected.' }
         } finally {

@@ -45,7 +45,7 @@ try {
         throw 'Activation owner is not the expected running application.'
     }
     $stageArgs = @{InstallRoot=$install;Package=$package;PackageSize=$resolved.size;PackageSha256=$resolved.digest
-        VerifiedTargetJson=$targetJson;ChangedPathsJson='["AuroraFox.exe"]';VerifiedAppPathsJson='["AuroraFox.exe"]';ExecutableOnly=$true}
+        VerifiedTargetJson=$targetJson;ChangedPathsJson='["AuroraFox.exe"]';VerifiedAppPathsJson='["AuroraFox.exe"]';Mode='ExecutableOnly'}
     $staged = & (Join-Path $PSScriptRoot 'windows_component_stage.ps1') @stageArgs | ConvertFrom-Json
     if ($staged.ok -ne $true -or $staged.phase -cne 'VerifyStaging' -or @($staged.files).Count -ne 1 -or
         $staged.files[0].sha256 -cne $spec.new_sha256) { throw 'The verified executable stage is not ready.' }
