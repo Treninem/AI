@@ -224,6 +224,18 @@ try {
         Write-Output $native
     }
 
+    if ($env:TRENVOQ_SETUP_EXACT) {
+        Require ($rcdataMode -and $env:TRENVOQ_GOLDEN_HELPERS) 'Exact installed rehearsal requires the same verified RCDATA candidate'
+        $caseRunner = Join-Path $repo 'tests/windows_installed_component_handoff_smoke.ps1'
+        foreach ($negative in @($false,$true)) {
+            $evidence = @(& $caseRunner -SetupPath $env:TRENVOQ_SETUP_EXACT -TargetExe $exe -GoldenHelpers $env:TRENVOQ_GOLDEN_HELPERS -ExpectStartupFailure:$negative)
+            $evidence | Write-Output
+            $marker = if ($negative) { 'TRENVOQ_EXACT04_BRIDGE_ROLLBACK_OK ' } else { 'TRENVOQ_WINDOWS_ACTUAL_INSTALLED_HANDOFF_OK ' }
+            Require (@($evidence | Where-Object { [string]$_ -clike "$marker*" }).Count -eq 1) 'Expected exact handoff/rollback marker not observed'
+            Require ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $exeHash) 'Rehearsal changed the verified target image'
+        }
+    }
+
     $zipPath = Join-Path $root 'component-bridge-shape.zip'
     $archive = [IO.Compression.ZipFile]::Open($zipPath,[IO.Compression.ZipArchiveMode]::Create)
     try { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$exe,'AuroraFox.exe') }
@@ -237,7 +249,7 @@ try {
             Require ([Convert]::ToHexString($sha.ComputeHash($input)).ToLowerInvariant() -ceq $exeHash) 'EXE-only bridge archive changed bytes'
         } finally { $sha.Dispose(); $input.Dispose() }
     } finally { $archive.Dispose() }
-    Write-Output 'TRENVOQ_EMBEDDED_DISPATCHER_BRIDGE_SPIKE_OK exe_only=true embedded_bytes=true actual_05_v1_writer=true same_direct_pid=true stock04_apply_not_run=true helper_never_loaded=true'
+    Write-Output 'TRENVOQ_EMBEDDED_DISPATCHER_BRIDGE_SPIKE_OK exe_only=true embedded_bytes=true actual_05_v1_writer=true same_direct_pid=true same_pck_proof=true embedded_helper_never_loaded=true'
     if ($staticMode) {
         Write-Output 'TRENVOQ_STATIC_PRODUCT_BRIDGE_OK app=1.5.0.5 engine=a13da4feb receipt=same_direct_pid provider_ready=false outbound=blocked'
     }

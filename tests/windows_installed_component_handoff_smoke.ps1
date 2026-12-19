@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$SetupPath,[Parameter(Mandatory=$true)][string]$TargetExe)
+param([Parameter(Mandatory=$true)][string]$SetupPath,[Parameter(Mandatory=$true)][string]$TargetExe,[string]$GoldenHelpers,[switch]$ExpectStartupFailure)
 $ErrorActionPreference='Stop'
 if ($env:OS -ne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or -not $env:RUNNER_TEMP) { throw 'Isolated GitHub Windows runner only.' }
 $root=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
@@ -13,6 +13,22 @@ $modelSha='d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5'
 if ((Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() -cne $setupSha) { throw 'Installer is not the verified exact setup candidate.' }
 . (Join-Path $PSScriptRoot 'windows_bounded_process.ps1')
 $sourceUpdate=Join-Path $PSScriptRoot '..\update'
+if ($ExpectStartupFailure -and -not $GoldenHelpers) { throw 'Negative startup rehearsal requires pinned Golden source files.' }
+if ($GoldenHelpers) {
+    $sourceUpdate=[IO.Path]::GetFullPath($GoldenHelpers)
+    if (-not $sourceUpdate.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Golden sources must be in runner scratch.' }
+    $expected=@{
+        'windows_component_apply_job.ps1'='ad50ce3a8d7af197ee4436d0671ee8dcf876e66d'
+        'windows_component_replace.ps1'='5cdb5dedca7d5e52855bdf07917c77e5ccab16fd'
+        'windows_component_inventory.ps1'='f8a83240faadf5b6150ad476b0f703dfa3b0e6b7'
+        'windows_component_stage.ps1'='edfbc892a6e1fdfb13184b22f4fa4ceda63743e1'
+    }
+    foreach ($n in $expected.Keys) {
+        $leaf=Get-Item -LiteralPath (Join-Path $sourceUpdate $n)
+        if (($leaf.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $leaf.PSIsContainer -or
+            (& git hash-object --no-filters $leaf.FullName).Trim() -cne $expected[$n]) { throw "Golden source check failed: $n" }
+    }
+}
 . (Join-Path $sourceUpdate 'windows_component_replace.ps1')
 Initialize-TrenvoqComponentReplaceIO
 $native=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -25,7 +41,7 @@ $model=Join-Path $install 'core_runtime\engine\aurorafox-core.gguf'
 $profile=Join-Path $here 'data'
 $oldAppData=$env:APPDATA
 $oldMode=$env:AURORAFOX_INSTALLED_SMOKE_MODE
-$old=$null; $helper=$null; $candidate=$null; $made=$false; $key=$null
+$old=$null; $helper=$null; $candidate=$null; $restored=$null; $rule=$null; $made=$false; $key=$null
 $quote=[char]34
 function LowerHash([string]$Path) { (Get-FileHash -LiteralPath $Path).Hash.ToLowerInvariant() }
 try {
@@ -86,9 +102,26 @@ try {
     $oldLaunch='Start-Process -FilePath $restored.executable -WorkingDirectory $install'
     if ($testHelper.IndexOf($oldLaunch,[StringComparison]::Ordinal) -lt 0) { throw 'Exact helper test rollback launch anchor is missing.' }
     $testHelper=$testHelper.Replace($oldLaunch,$oldLaunch+' -ArgumentList @(''--headless'',''--quit-after'',''180'')')
+    if ($ExpectStartupFailure) {
+        # Allow the same image to start, but omit the product receipt arguments.
+        # The real Golden helper must refuse commit and restore exact 04.
+        $launch='Start-Process -FilePath $activation.executable -WorkingDirectory $install -PassThru -ArgumentList $childArgs'
+        if ($testHelper.IndexOf($launch,[StringComparison]::Ordinal) -lt 0) { throw 'Expected negative-control launch point not found.' }
+        $testHelper=$testHelper.Replace($launch,($launch.Replace('$childArgs',"@('--headless')")))
+        $testHelper=$testHelper.Replace(" -ArgumentList @('--headless','--quit-after','180')"," -ArgumentList @('--headless')")
+    }
     [IO.File]::WriteAllText($helperPath,$testHelper,[Text.UTF8Encoding]::new($false))
     $oldOut=Join-Path $here 'old.stdout.txt'
     $oldErr=Join-Path $here 'old.stderr.txt'
+    if ($GoldenHelpers) {
+        $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore)
+        if ($profiles.Count -ne 3 -or @($profiles | Where-Object { [string]$_.Enabled -cne 'True' }).Count) { throw 'Enabled firewall required' }
+        $rule='TQ-Golden-Rehearsal-'+[Guid]::NewGuid().ToString('N')
+        $null=New-NetFirewallRule -Name $rule -DisplayName $rule -PolicyStore PersistentStore -Direction Outbound -Action Block -Profile Any -Enabled True -Program $app
+        $active=Get-NetFirewallRule -Name $rule -PolicyStore ActiveStore
+        $filter=Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $active
+        if ($active.Enabled -ne 'True' -or $active.Direction -ne 'Outbound' -or $active.Action -ne 'Block' -or $filter.Program -ine $app) { throw 'Exact installed image firewall rule not active' }
+    }
     $old=Start-Process -FilePath $app -WorkingDirectory $install -ArgumentList @('--headless') -PassThru -RedirectStandardOutput $oldOut -RedirectStandardError $oldErr
     $null=$old.Handle
     $hOut=Join-Path $here 'helper.stdout.txt'
@@ -111,6 +144,18 @@ try {
     $statusPath=Join-Path $job 'status.json'
     if (-not (Test-Path -LiteralPath $statusPath -PathType Leaf)) { throw 'Updater did not write a committed status.' }
     $status=[IO.File]::ReadAllText($statusPath) | ConvertFrom-Json
+    if ($ExpectStartupFailure) {
+        if ($status.nonce -cne $nonce -or $status.state -cne 'failed' -or $helper.ExitCode -eq 0 -or
+            (LowerHash $app) -cne $oldHash -or (LowerHash $model) -cne $modelSha) { throw 'Missing verified rollback after deliberately absent startup receipt.' }
+        $back=@(Get-Process -Name AuroraFox -ErrorAction SilentlyContinue | Where-Object {
+            try { $_.Id -ne $old.Id -and -not $_.HasExited -and $_.MainModule.FileName -ieq $app } catch { $false }
+        })
+        if ($back.Count -ne 1) { throw 'Expected exactly one restarted process from the private 04 path.' }
+        $restored=$back[0]
+        if ((LowerHash $uninstaller.FullName) -cne $uninstallSha) { throw 'Rollback touched unrelated installed files.' }
+        Write-Output 'TRENVOQ_EXACT04_BRIDGE_ROLLBACK_OK exact_old=true restarted=true no_receipt=true model_unchanged=true stock04_regular_button=false production_feed=false'
+        return
+    }
     if ($status.nonce -cne $nonce -or $status.state -cne 'updated') { throw 'Installed app did not confirm replacement startup.' }
     $candidate=[Diagnostics.Process]::GetProcessById([int]$status.process_id)
     if ($candidate.HasExited -or -not [string]::Equals($candidate.MainModule.FileName,$app,[StringComparison]::OrdinalIgnoreCase)) { throw 'Receipt did not name the live installed app.' }
@@ -123,9 +168,10 @@ try {
     }
     throw
 } finally {
-    foreach ($proc in @($candidate,$helper,$old)) {
+    foreach ($proc in @($restored,$candidate,$helper,$old)) {
         if ($proc) { if (-not $proc.HasExited) { $proc.Kill(); $null=$proc.WaitForExit(5000) }; $proc.Dispose() }
     }
+    if ($rule) { Remove-NetFirewallRule -Name $rule -PolicyStore PersistentStore -ErrorAction SilentlyContinue }
     if ($key) { $key.Dispose() }
     $env:APPDATA=$oldAppData
     $env:AURORAFOX_INSTALLED_SMOKE_MODE=$oldMode

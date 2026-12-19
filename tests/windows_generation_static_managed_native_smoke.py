@@ -161,7 +161,7 @@ application/modify_resources=false
                                "-NativeHelperSha256", args.native_helper_sha256]
             run("pwsh", "-NoLogo", "-NoProfile", "-File", ROOT / "tests/windows_generation_embedded_dispatcher_spike.ps1",
                 "-GodotConsole", editor, "-StaticTemplate", template, "-StaticTemplateSha256", template_digest,
-                *helper_args, cwd=ROOT, timeout=600)
+                *helper_args, cwd=ROOT, timeout=2400 if os.environ.get("TRENVOQ_SETUP_EXACT") else 600)
 
 
 

@@ -13,9 +13,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: trenvoq-static-managed-native-probe${{ github.event.head_commit.message == 'Prove static bridge RCDATA once' && '-rcdata' || '' }}
+  group: trenvoq-static-managed-native-probe${{ (github.event.head_commit.message == 'Prove static bridge RCDATA once' || github.event.head_commit.message == 'Rehearse exact 04 bridge once') && '-rcdata' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -57,20 +58,51 @@ jobs:
           "TRENVOQ_STATIC_EDITOR=$editor" >> $env:GITHUB_ENV
           "TRENVOQ_STATIC_WORK=$work" >> $env:GITHUB_ENV
       - uses: actions/setup-dotnet@v4
-        if: github.event.head_commit.message == 'Prove static bridge RCDATA once'
+        if: (github.event.head_commit.message == 'Prove static bridge RCDATA once' || github.event.head_commit.message == 'Rehearse exact 04 bridge once')
         with:
           dotnet-version: '10.0.405'
       - name: Optional build, verify and retain the exact diagnostic helper in same-job scratch
-        if: github.event.head_commit.message == 'Prove static bridge RCDATA once'
+        if: (github.event.head_commit.message == 'Prove static bridge RCDATA once' || github.event.head_commit.message == 'Rehearse exact 04 bridge once')
         id: rcdata
         shell: pwsh
         run: |
           pwsh -NoLogo -NoProfile -File tests/windows_managed_dispatcher_nativeaot_smoke.ps1 -NativeAot -RetainForStaticReceipt
           if ($LASTEXITCODE -ne 0) { throw 'Diagnostic helper did not pass same-job custody controls' }
+      - name: Fetch and verify exact previously installed Windows candidate
+        if: github.event.head_commit.message == 'Rehearse exact 04 bridge once'
+        shell: pwsh
+        env:
+          AURORA_ARTIFACT_READ_TOKEN: ${{ github.token }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'trenvoq-verified-1.5.0.4.zip'
+          $payload = Join-Path $env:RUNNER_TEMP 'trenvoq-verified-1.5.0.4'
+          $source = 'https://api.github.com/repos/Treninem/AI/actions/artifacts/17283678682/zip'
+          curl.exe --fail --location --proto '=https' --proto-redir '=https' --max-time 1200 --retry 2 --silent --show-error -H "Authorization: Bearer $env:AURORA_ARTIFACT_READ_TOKEN" -H 'Accept: application/vnd.github+json' -o $zip $source
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch the exact private setup-only artifact.' }
+          if ((Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() -cne '973e939a6e7232e6924e5d5bd0a5c37b75940f5f31ee99349de525df1873d61b') { throw 'Outer archive does not match the first verified installer.' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $payload
+          Remove-Item -LiteralPath $zip
+          $setup=Join-Path $payload 'TRENVOQ-AI-V1.5.0.4-Setup-Windows.exe'
+          if (-not (Test-Path -LiteralPath $setup) -or (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() -cne 'a851442218a0ef0aa471e7f60f5df950a8887407d0ca335ecb2c36f875fabc91') { throw 'Inner Windows setup digest differs.' }
+          "TRENVOQ_SETUP_EXACT=$setup" >> $env:GITHUB_ENV
+          $golden = Join-Path $env:RUNNER_TEMP 'trenvoq-golden-04-helpers'
+          New-Item -ItemType Directory -Path $golden | Out-Null
+          $bind = @{
+            'windows_component_apply_job.ps1' = 'ad50ce3a8d7af197ee4436d0671ee8dcf876e66d'
+            'windows_component_replace.ps1' = '5cdb5dedca7d5e52855bdf07917c77e5ccab16fd'
+            'windows_component_inventory.ps1' = 'f8a83240faadf5b6150ad476b0f703dfa3b0e6b7'
+            'windows_component_stage.ps1' = 'edfbc892a6e1fdfb13184b22f4fa4ceda63743e1'
+          }
+          foreach ($n in $bind.Keys) {
+            $p = Join-Path $golden $n
+            curl.exe --fail --proto '=https' --max-time 60 --silent --show-error -o $p "https://raw.githubusercontent.com/Treninem/AI/0e5e2e2ba187c961293822e8ff1248026f9e63f0/update/$n"
+            if ($LASTEXITCODE -ne 0 -or (& git hash-object --no-filters $p).Trim() -cne $bind[$n]) { throw "Golden helper mismatch: $n" }
+          }
+          "TRENVOQ_GOLDEN_HELPERS=$golden" >> $env:GITHUB_ENV
       - name: Compile static capability-denial smoke and verify real 05 same-PID receipt
         shell: pwsh
         env:
-          TRENVOQ_RCDATA_ENABLED: ${{ github.event.head_commit.message == 'Prove static bridge RCDATA once' }}
+          TRENVOQ_RCDATA_ENABLED: ${{ (github.event.head_commit.message == 'Prove static bridge RCDATA once' || github.event.head_commit.message == 'Rehearse exact 04 bridge once') }}
           TRENVOQ_RCDATA_HELPER: ${{ steps.rcdata.outputs.helper }}
           TRENVOQ_RCDATA_SHA: ${{ steps.rcdata.outputs.sha256 }}
           TRENVOQ_RCDATA_COMMIT: ${{ steps.rcdata.outputs.commit }}
@@ -120,7 +152,7 @@ jobs:
             throw 'Optional native resource did not survive exact same-PID product packaging'
           }
       - name: Delete optional diagnostic custody scratch
-        if: always() && github.event.head_commit.message == 'Prove static bridge RCDATA once' && steps.rcdata.outputs.helper != ''
+        if: always() && (github.event.head_commit.message == 'Prove static bridge RCDATA once' || github.event.head_commit.message == 'Rehearse exact 04 bridge once') && steps.rcdata.outputs.helper != ''
         shell: pwsh
         env:
           TRENVOQ_RCDATA_HELPER: ${{ steps.rcdata.outputs.helper }}
