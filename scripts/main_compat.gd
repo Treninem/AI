@@ -3,6 +3,7 @@ extends "res://scripts/main.gd"
 const OWNER_BACKGROUND_MASTER: Texture2D = preload("res://assets/ui/aurorafox_background_master.png")
 const DesktopMenu = preload("res://scripts/trenvoq_desktop_menu.gd")
 const DesktopLayout = preload("res://scripts/trenvoq_desktop_layout.gd")
+const DesktopChrome = preload("res://scripts/trenvoq_window_chrome_preview.gd")
 const VIOLET_THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const DESKTOP_BACKGROUND: Texture2D = preload("res://assets/ui/trenvoq_desktop_background.png")
 const DESKTOP_SIDEBAR: Texture2D = preload("res://assets/ui/trenvoq_desktop_sidebar.png")
@@ -88,6 +89,8 @@ func _build_ui() -> void:
 		if title_row != null:
 			DesktopMenu.install(title_row, self)
 			DesktopLayout.put_status_last(title_row)
+			if get_window() == get_tree().root and DesktopChrome.uses_native_client_layout(OS.get_name()):
+				DesktopChrome.install(self, false)
 			for launcher_name in ["WorkButton", "EvolutionLauncher"]:
 				var launcher := find_child(launcher_name, true, false) as Button
 				if launcher != null:

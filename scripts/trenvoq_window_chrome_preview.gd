@@ -1,5 +1,5 @@
 extends RefCounted
-## Opt-in preview. The normal application does not install these controls.
+## Approved client-area theme. Windows keeps native captions in normal use.
 
 const MINIMIZE_ICON := preload("res://assets/ui/caption/minimize.png")
 const MAXIMIZE_ICON := preload("res://assets/ui/caption/maximize.png")
@@ -29,15 +29,15 @@ static func _button(glyph: Texture2D, purpose: String, action: Callable) -> Butt
 	button.pressed.connect(action)
 	return button
 
-static func install(main: Control) -> bool:
+static func uses_native_client_layout(platform: String) -> bool:
+	return platform == "Windows"
+
+static func install(main: Control, custom_caption := true) -> bool:
 	var row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
 	var bar := main.find_child("TrenvoqTitleBar", true, false) as PanelContainer
-	if row == null or bar == null or row.get_node_or_null("PreviewCaptionControls") != null:
+	if row == null or bar == null or row.has_meta(&"trenvoq_chrome_installed"):
 		return false
 	var window := main.get_window()
-	window.borderless = true
-	row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	bar.add_theme_stylebox_override(&"panel", _background(Color.TRANSPARENT))
 	var sidebar := main.find_child("Sidebar", true, false) as ColorRect
 	var sidebar_body := main.find_child("SidebarContent", true, false) as VBoxContainer
 	var sidebar_margin := main.find_child("SidebarMargin", true, false) as MarginContainer
@@ -45,6 +45,11 @@ static func install(main: Control) -> bool:
 	var mark := row.get_node_or_null("TrenvoqWordmark") as TextureRect
 	if sidebar == null or sidebar_body == null or sidebar_toggle == null or mark == null:
 		return false
+	row.set_meta(&"trenvoq_chrome_installed", true)
+	if custom_caption:
+		window.borderless = true
+	row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	bar.add_theme_stylebox_override(&"panel", _background(Color.TRANSPARENT))
 	var shared_wave := _use_shared_wave(main, sidebar)
 	var logo_offset := MarginContainer.new()
 	logo_offset.add_theme_constant_override(&"margin_left", 0)
@@ -133,7 +138,7 @@ static func install(main: Control) -> bool:
 		row.move_child(status_gap, status.get_index() + 1)
 	var fit_status_gap := func() -> void:
 		status_gap.visible = status != null and status.visible and window.size.x > 600
-		status_gap.custom_minimum_size.x = roundf(52.0 * clampf((window.size.x - 600.0) / 300.0, 0.0, 1.0))
+		status_gap.custom_minimum_size.x = roundf((52.0 if custom_caption else 145.0) * clampf((window.size.x - 600.0) / 300.0, 0.0, 1.0))
 	if status != null:
 		status.visibility_changed.connect(fit_status_gap)
 	var resize_bar := func() -> void:
@@ -145,43 +150,46 @@ static func install(main: Control) -> bool:
 	resize_bar.call()
 	main.tree_exiting.connect(func():
 		if is_instance_valid(window):
-			window.borderless = false
+			if custom_caption:
+				window.borderless = false
 			if window.size_changed.is_connected(resize_bar):
 				window.size_changed.disconnect(resize_bar)
 	, CONNECT_ONE_SHOT)
 
-	row.gui_input.connect(func(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			if event.double_click:
-				_toggle_maximize(window)
-			else:
-				window.start_drag()
-			row.accept_event()
-	)
+	if custom_caption:
+		row.gui_input.connect(func(event: InputEvent) -> void:
+			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				if event.double_click:
+					_toggle_maximize(window)
+				else:
+					window.start_drag()
+				row.accept_event()
+		)
 	if status != null:
 		status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		status.custom_minimum_size.y = 30.0
 		status.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	var group := HBoxContainer.new()
-	group.name = "PreviewCaptionControls"
-	group.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	group.add_theme_constant_override(&"separation", 0)
-	row.add_child(group)
-	group.add_child(_button(MINIMIZE_ICON, "Свернуть", func(): window.mode = Window.MODE_MINIMIZED))
-	var zoom := _button(MAXIMIZE_ICON, "Развернуть", func(): _toggle_maximize(window))
-	zoom.name = "PreviewCaptionZoom"
-	group.add_child(zoom)
-	var sync_zoom := func():
-		_sync_maximize_icon(zoom, window.mode == Window.MODE_MAXIMIZED)
-	var frame_tree := main.get_tree()
-	frame_tree.process_frame.connect(sync_zoom)
-	main.tree_exiting.connect(func():
-		if is_instance_valid(frame_tree) and frame_tree.process_frame.is_connected(sync_zoom):
-			frame_tree.process_frame.disconnect(sync_zoom)
-	, CONNECT_ONE_SHOT)
-	sync_zoom.call()
-	group.add_child(_button(CLOSE_ICON, "Закрыть", func(): window.close_requested.emit()))
+	if custom_caption:
+		var group := HBoxContainer.new()
+		group.name = "PreviewCaptionControls"
+		group.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		group.add_theme_constant_override(&"separation", 0)
+		row.add_child(group)
+		group.add_child(_button(MINIMIZE_ICON, "Свернуть", func(): window.mode = Window.MODE_MINIMIZED))
+		var zoom := _button(MAXIMIZE_ICON, "Развернуть", func(): _toggle_maximize(window))
+		zoom.name = "PreviewCaptionZoom"
+		group.add_child(zoom)
+		var sync_zoom := func():
+			_sync_maximize_icon(zoom, window.mode == Window.MODE_MAXIMIZED)
+		var frame_tree := main.get_tree()
+		frame_tree.process_frame.connect(sync_zoom)
+		main.tree_exiting.connect(func():
+			if is_instance_valid(frame_tree) and frame_tree.process_frame.is_connected(sync_zoom):
+				frame_tree.process_frame.disconnect(sync_zoom)
+		, CONNECT_ONE_SHOT)
+		sync_zoom.call()
+		group.add_child(_button(CLOSE_ICON, "Закрыть", func(): window.close_requested.emit()))
 	var bar_margin := row.get_parent() as MarginContainer
 	bar_margin.add_theme_constant_override(&"margin_left", 7)
 	bar_margin.add_theme_constant_override(&"margin_right", 9) # Move the caption group right by half a visible glyph.
