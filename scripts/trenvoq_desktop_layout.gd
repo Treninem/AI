@@ -142,9 +142,51 @@ static func install(main: Control) -> HBoxContainer:
 		messages.add_theme_constant_override(&"separation", 10)
 
 	_install_sidebar_toggle(main, body)
+	_install_chat_scrollbar(main)
 	_fit_composer(main)
 	fit(main, main.get_viewport_rect().size)
 	return row
+
+# The actual scroll owner stays in the centered chat column. A non-Control
+# overlay is ignored by MarginContainer's layout and follows the pane edge.
+static func _install_chat_scrollbar(main: Control) -> void:
+	var scroll := main.get("message_scroll") as ScrollContainer
+	var margin := scroll.get_parent() as MarginContainer if scroll != null else null
+	if margin == null or margin.has_meta(&"trenvoq_chat_scrollbar"):
+		return
+	var embedded := scroll.get_v_scroll_bar()
+	# Keep the existing overflow width at all times. Hide only the embedded
+	# control's presentation; the ScrollContainer still owns scrolling.
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
+	embedded.self_modulate.a = 0.0
+	embedded.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	embedded.focus_mode = Control.FOCUS_NONE
+	var rail := VScrollBar.new()
+	rail.name = "TrenvoqChatScrollbar"
+	rail.accessibility_name = "Прокрутка чата"
+	rail.focus_mode = Control.FOCUS_CLICK
+	rail.hide()
+	var overlay := Node2D.new()
+	overlay.name = "TrenvoqChatScrollOverlay"
+	margin.add_child(overlay)
+	overlay.add_child(rail)
+	margin.set_meta(&"trenvoq_chat_scrollbar", rail)
+	var fit_rail := func() -> void:
+		var width := maxf(12.0, rail.get_combined_minimum_size().x)
+		var top := margin.get_theme_constant(&"margin_top")
+		var bottom := margin.get_theme_constant(&"margin_bottom")
+		# Desktop frame and inset put this margin 6 px inside the client.
+		rail.position = Vector2(margin.size.x + 4.0 - width, top)
+		rail.size = Vector2(width, maxf(0.0, margin.size.y - top - bottom))
+	margin.resized.connect(fit_rail)
+	margin.theme_changed.connect(fit_rail)
+	fit_rail.call()
+	embedded.share(rail)
+	var update_visibility := func() -> void:
+		rail.visible = rail.max_value - rail.min_value > rail.page + 0.5
+	embedded.changed.connect(update_visibility)
+	update_visibility.call()
+
 
 static func _configure_desktop_window(main: Control) -> void:
 	var window := main.get_window()

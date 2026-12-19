@@ -1,5 +1,5 @@
 extends RefCounted
-## Approved client-area theme. Windows keeps native captions in normal use.
+## Approved desktop header, with single-row custom Windows caption controls.
 
 const MINIMIZE_ICON := preload("res://assets/ui/caption/minimize.png")
 const MAXIMIZE_ICON := preload("res://assets/ui/caption/maximize.png")
@@ -180,8 +180,12 @@ static func install(main: Control, custom_caption := true) -> bool:
 		var zoom := _button(MAXIMIZE_ICON, "Развернуть", func(): _toggle_maximize(window))
 		zoom.name = "PreviewCaptionZoom"
 		group.add_child(zoom)
+		var resize_edges := _install_resize_grips(main, window)
 		var sync_zoom := func():
 			_sync_maximize_icon(zoom, window.mode == Window.MODE_MAXIMIZED)
+			var allow_resize := window.mode == Window.MODE_WINDOWED and not window.unresizable
+			if resize_edges.visible != allow_resize:
+				resize_edges.visible = allow_resize
 		var frame_tree := main.get_tree()
 		frame_tree.process_frame.connect(sync_zoom)
 		main.tree_exiting.connect(func():
@@ -202,6 +206,43 @@ static func install(main: Control, custom_caption := true) -> bool:
 		)
 	return true
 
+static func _install_resize_grips(main: Control, window: Window) -> Control:
+	# Leave the near-edge chat scrollbar's full hit area intact. Only the two
+	# client pixels outside it are for right-edge resize; corners are wider.
+	const EDGE := 6.0
+	const CORNER := 12.0
+	const RIGHT := 2.0
+	var layer := Control.new()
+	layer.name = "TrenvoqCaptionResizeGrips"
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main.add_child(layer)
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_TOP_LEFT, Control.CURSOR_FDIAGSIZE, Vector4(0, 0, 0, 0), Vector4(0, 0, CORNER, CORNER))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_TOP, Control.CURSOR_VSIZE, Vector4(0, 0, 1, 0), Vector4(CORNER, 0, -CORNER, EDGE))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_TOP_RIGHT, Control.CURSOR_BDIAGSIZE, Vector4(1, 0, 1, 0), Vector4(-CORNER, 0, 0, CORNER))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_LEFT, Control.CURSOR_HSIZE, Vector4(0, 0, 0, 1), Vector4(0, CORNER, EDGE, -CORNER))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_RIGHT, Control.CURSOR_HSIZE, Vector4(1, 0, 1, 1), Vector4(-RIGHT, CORNER, 0, -CORNER))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_BOTTOM_LEFT, Control.CURSOR_BDIAGSIZE, Vector4(0, 1, 0, 1), Vector4(0, -CORNER, CORNER, 0))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_BOTTOM, Control.CURSOR_VSIZE, Vector4(0, 1, 1, 1), Vector4(CORNER, -EDGE, -CORNER, 0))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT, Control.CURSOR_FDIAGSIZE, Vector4(1, 1, 1, 1), Vector4(-CORNER, -CORNER, 0, 0))
+	return layer
+
+static func _resize_grip(layer: Control, window: Window, edge: DisplayServer.WindowResizeEdge, cursor: Control.CursorShape, anchors: Vector4, offsets: Vector4) -> void:
+	var grip := Control.new()
+	grip.name = "ResizeEdge%d" % edge
+	grip.mouse_filter = Control.MOUSE_FILTER_STOP
+	grip.mouse_default_cursor_shape = cursor
+	layer.add_child(grip)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		grip.set_anchor(side, anchors[side])
+		grip.set_offset(side, offsets[side])
+	grip.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and window.mode == Window.MODE_WINDOWED and not window.unresizable:
+			grip.accept_event()
+			window.start_resize(edge)
+	)
+
 static func _style_preview_account(main: Control) -> void:
 	var shell := main.find_child("TrenvoqSidebarAccount", true, false) as PanelContainer
 	var row := main.find_child("DesktopAccountRow", true, false) as HBoxContainer
@@ -211,6 +252,15 @@ static func _style_preview_account(main: Control) -> void:
 		return
 	shell.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	label.add_theme_stylebox_override(&"normal", StyleBoxEmpty.new())
+	# The fixed account lane is wide enough for the idle label. Keep the
+	# highlight but give its text the same space in every interaction state.
+	for state in [&"hover", &"pressed", &"focus", &"disabled", &"hover_pressed"]:
+		if not label.has_theme_stylebox_override(state):
+			continue
+		var style := label.get_theme_stylebox(state).duplicate() as StyleBox
+		style.set_content_margin(SIDE_LEFT, 0)
+		style.set_content_margin(SIDE_RIGHT, 0)
+		label.add_theme_stylebox_override(state, style)
 	# Keep the visual baseline while trimming the transparent vertical targets.
 	shell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	label.custom_minimum_size.y = 24.0
