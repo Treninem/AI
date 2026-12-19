@@ -148,9 +148,15 @@ const MUTED := Color("8d98ad")
 const WHITE := Color("f3f6ff")
 const BORDER := Color(0.34, 0.39, 0.55, 0.45)
 
+const WindowsStartupAdmission = preload("res://startup/windows_generation_startup_admission.gd")
 var installed_smoke_mode := false
 
 func _enter_tree() -> void:
+	# Defense in depth against a direct Main scene argument. Normal Windows
+	# startup goes through the minimal Boot scene before Main is instantiated.
+	if not WindowsStartupAdmission.allows_product_services():
+		_detach_startup_children()
+		return
 	installed_smoke_mode = OS.get_environment(INSTALLED_SMOKE_ENV) in [
 		INSTALLED_KNOWLEDGE_SMOKE_MODE,
 		INSTALLED_PRODUCTION_KNOWLEDGE_SMOKE_MODE,
@@ -160,11 +166,20 @@ func _enter_tree() -> void:
 	# The exported executable must exercise its real entry scene. Detach normal
 	# application children before they enter the tree so the isolated smoke does
 	# not start network-capable services or consume user state.
+	_detach_startup_children()
+
+func _detach_startup_children() -> void:
 	for child in get_children():
 		remove_child(child)
 		child.free()
 
 func _ready() -> void:
+	if not WindowsStartupAdmission.allows_product_services():
+		push_warning("TRENVOQ_WINDOWS_STARTUP_HELD: unsupported or unverified generation state.")
+		get_tree().quit(WindowsStartupAdmission.HOLD_EXIT)
+		return
+	if OS.has_feature("windows") and OS.is_debug_build():
+		print("TRENVOQ_WINDOWS_STARTUP_DIRECT_ROOT_OK")
 	if installed_smoke_mode:
 		call_deferred("_run_installed_knowledge_pack_smoke")
 		return

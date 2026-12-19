@@ -17,7 +17,11 @@ const MAX_RETRY_SECONDS := 3600.0
 var _timer: Timer
 var _busy := false
 
+const WindowsStartupAdmission = preload("res://startup/windows_generation_startup_admission.gd")
+
 func _ready() -> void:
+	if not WindowsStartupAdmission.allows_product_services():
+		return
 	_timer = Timer.new()
 	_timer.wait_time = SCAN_INTERVAL_SECONDS
 	_timer.one_shot = false

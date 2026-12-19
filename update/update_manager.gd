@@ -63,7 +63,12 @@ var downloading := false
 var _timer := 0.0
 var _next_retry_unix := 0.0
 
+const WindowsStartupAdmission = preload("res://startup/windows_generation_startup_admission.gd")
+
 func _ready() -> void:
+	if not WindowsStartupAdmission.allows_product_services():
+		set_process(false)
+		return
 	current_version = str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
 	_load_settings()
 	_ensure_dirs()

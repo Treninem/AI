@@ -7,6 +7,7 @@ config_version=5
 config/name="AuroraFox"
 config/version="1.5.0.5"
 run/main_scene="res://main.tscn"
+run/main_scene.windows="res://startup/windows_generation_boot.tscn"
 config/features=PackedStringArray("4.7")
 config/icon="res://assets/ui/trenvoq_app_icon.png"
 config/windows_native_icon="res://assets/ui/trenvoq_windows.ico"
@@ -39,3 +40,6 @@ audio/driver/enable_input=true
 
 [editor_plugins]
 enabled=PackedStringArray("res://addons/AuroraFoxRuntime/plugin.cfg")
+
+[debug]
+file_logging/enable_file_logging.windows=false

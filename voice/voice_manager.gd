@@ -47,7 +47,11 @@ var _personality: Dictionary = {}
 var _last_local_phrase := ""
 var _last_event_sound_ms := -10000
 
+const WindowsStartupAdmission = preload("res://startup/windows_generation_startup_admission.gd")
+
 func _ready() -> void:
+	if not WindowsStartupAdmission.allows_product_services():
+		return
 	_load_settings()
 	_personality = _load_json(PERSONALITY_PATH)
 	add_child(bridge)

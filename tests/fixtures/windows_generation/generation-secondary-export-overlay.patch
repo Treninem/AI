@@ -347,7 +347,7 @@
 +	}
 --- a/project.godot
 +++ b/project.godot
-@@ -4,9 +4,10 @@
+@@ -4,10 +4,11 @@
  config_version=5
  
  [application]
@@ -356,11 +356,13 @@
 +config/use_custom_user_dir=false
  config/version="1.5.0.5"
 -run/main_scene="res://main.tscn"
+-run/main_scene.windows="res://startup/windows_generation_boot.tscn"
 +run/main_scene="res://fixture/boot_fixture.tscn"
++run/main_scene.windows="res://fixture/boot_fixture.tscn"
  config/features=PackedStringArray("4.7")
  config/icon="res://assets/ui/trenvoq_app_icon.png"
  config/windows_native_icon="res://assets/ui/trenvoq_windows.ico"
-@@ -17,6 +18,7 @@
+@@ -18,6 +19,7 @@
  boot_splash/minimum_display_time=0
  
  [autoload]
@@ -368,12 +370,10 @@
  AuroraVoice="*res://voice/voice_manager.gd"
  AuroraUpdate="*res://update/update_manager.gd"
  AuroraCoreCandidateSubmitter="*res://scripts/core_candidate_submitter.gd"
-@@ -39,3 +41,7 @@
+@@ -43,3 +45,5 @@
  
- [editor_plugins]
- enabled=PackedStringArray("res://addons/AuroraFoxRuntime/plugin.cfg")
-+
-+[debug]
+ [debug]
+ file_logging/enable_file_logging.windows=false
 +file_logging/enable_file_logging=false
 +file_logging/enable_file_logging.pc=false
 --- a/scripts/computer_overlay.gd
@@ -388,8 +388,8 @@
  	main = get_parent() as Control
 --- a/scripts/core_candidate_submitter.gd
 +++ b/scripts/core_candidate_submitter.gd
-@@ -18,6 +18,13 @@
- var _busy := false
+@@ -20,8 +20,15 @@
+ const WindowsStartupAdmission = preload("res://startup/windows_generation_startup_admission.gd")
  
  func _ready() -> void:
 +	if BootFixturePolicy.parked():
@@ -398,11 +398,13 @@
 +	_fixture_product_ready()
 +
 +func _fixture_product_ready() -> void:
+ 	if not WindowsStartupAdmission.allows_product_services():
+ 		return
 +	BootFixturePolicy.mark("candidate_product")
  	_timer = Timer.new()
  	_timer.wait_time = SCAN_INTERVAL_SECONDS
  	_timer.one_shot = false
-@@ -131,6 +138,7 @@
+@@ -135,6 +142,7 @@
  	return {"ok": true, "http": code, "response": body}
  
  func _scan_once() -> Dictionary:
@@ -412,18 +414,18 @@
  	if not configured():
 --- a/scripts/main.gd
 +++ b/scripts/main.gd
-@@ -165,6 +165,7 @@
+@@ -174,6 +174,7 @@
  		child.free()
  
  func _ready() -> void:
 +	BootFixturePolicy.mark("main_ready")
- 	if installed_smoke_mode:
- 		call_deferred("_run_installed_knowledge_pack_smoke")
- 		return
+ 	if not WindowsStartupAdmission.allows_product_services():
+ 		push_warning("TRENVOQ_WINDOWS_STARTUP_HELD: unsupported or unverified generation state.")
+ 		get_tree().quit(WindowsStartupAdmission.HOLD_EXIT)
 --- a/update/update_manager.gd
 +++ b/update/update_manager.gd
-@@ -64,6 +64,14 @@
- var _next_retry_unix := 0.0
+@@ -66,9 +66,17 @@
+ const WindowsStartupAdmission = preload("res://startup/windows_generation_startup_admission.gd")
  
  func _ready() -> void:
 +	if BootFixturePolicy.parked():
@@ -433,11 +435,14 @@
 +	_fixture_product_ready()
 +
 +func _fixture_product_ready() -> void:
+ 	if not WindowsStartupAdmission.allows_product_services():
+ 		set_process(false)
+ 		return
 +	BootFixturePolicy.mark("update_product")
  	current_version = str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
  	_load_settings()
  	_ensure_dirs()
-@@ -71,6 +79,7 @@
+@@ -76,6 +84,7 @@
  	call_deferred("_initial_check")
  
  func _process(delta: float) -> void:
@@ -445,7 +450,7 @@
  	if _windows_auto_apply_pending:
  		_windows_auto_apply_poll += delta
  		if _windows_auto_apply_poll >= 1.0:
-@@ -86,6 +95,7 @@
+@@ -91,6 +100,7 @@
  		check_for_updates(false)
  
  func _initial_check() -> void:
@@ -453,7 +458,7 @@
  	await get_tree().create_timer(2.0).timeout
  	if bool(settings.get("auto_check", true)):
  		await check_for_updates(false)
-@@ -1071,6 +1081,7 @@
+@@ -1076,6 +1086,7 @@
  	return true
  
  func _ensure_dirs() -> void:
@@ -463,8 +468,8 @@
  
 --- a/voice/voice_manager.gd
 +++ b/voice/voice_manager.gd
-@@ -48,6 +48,13 @@
- var _last_event_sound_ms := -10000
+@@ -50,8 +50,15 @@
+ const WindowsStartupAdmission = preload("res://startup/windows_generation_startup_admission.gd")
  
  func _ready() -> void:
 +	if BootFixturePolicy.parked():
@@ -473,6 +478,8 @@
 +	_fixture_product_ready()
 +
 +func _fixture_product_ready() -> void:
+ 	if not WindowsStartupAdmission.allows_product_services():
+ 		return
 +	BootFixturePolicy.mark("voice_product")
  	_load_settings()
  	_personality = _load_json(PERSONALITY_PATH)
