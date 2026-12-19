@@ -14,3 +14,16 @@
 ## Publication deliberately separate
 
 An artifact/signature is not a release. Any later draft transfer/readback and promotion need separate authorization, exact digest re-verification and protected publication tooling. Keep prior tags/assets unchanged; verify against a current global-latest snapshot and do not clobber assets. Before any promotion, account explicitly for stock Android and older Windows using the same `releases/latest`: a Windows-only manifest with no generic Android offer avoids a false APK update, but Android may stop discovering the prior release via that endpoint after a promotion. Historic APK permalink availability is not equivalent to unaffected automatic discovery. A separately accepted compatibility/channel disposition is therefore required; this sign-only proposal keeps current latest and Android behavior unchanged.
+
+## Offline review check (not production evidence)
+
+From this draft checkout, materialize the four reviewed Python files under `build/` separately from exact pilot `2f4759b799a880143a8ff47ce29eb6bdf8e88bb2`. Do not use a mutable branch name. From an offline scratch directory, confirm these SHA-256 digests of the source files before intentionally running them with no credentials:
+
+| File | SHA-256 |
+| --- | --- |
+| `windows_component_artifact.py` | `39ea8d59fe74b2d62248558169c07a76cfa0c56a0c5d9f099d5b68d700b68849` |
+| `windows_component_latest_feed.py` | `e8c2af70cbfa8b9a68f086ba1ecd139b91c8c189fa6381c92d6fe4222b289c76` |
+| `windows_managed_release_plan.py` | `16a46c9dee77b1596d18973b911e0d07acebcecc14c97d61171c3109d2d66585` |
+| `windows_release_publication_preflight.py` | `2a2bec11063f8ab011a252cd5d46471bf16ed40fd8d99230146b137d86811a4e` |
+
+Run `python3 tests/review/windows_component_sign_only_offline_fixture.py --reviewed-build /path/to/reviewed-build` with OpenSSL on PATH. It creates and deletes an ephemeral fixture key, uses the existing package preflight and models separate draft/readback with local files only. Success prints `COMPONENT_RELEASE_SIGNER_OFFLINE_FIXTURE_OK fixture_only=true no_production_keys=true no_remote=true`. No production credentials, GitHub network, permission settings, or Windows install are exercised by this fixture.
