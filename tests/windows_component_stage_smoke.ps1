@@ -42,6 +42,11 @@ function Stage([string]$zip,[string]$changed='["app.exe","app.pck"]',[string]$ov
     & $StageDriver -InstallRoot $install -Package $zip -PackageSize (Get-Item -LiteralPath $zip).Length -PackageSha256 $digest `
         -VerifiedTargetJson $targetJson -ChangedPathsJson $changed -VerifiedAppPathsJson '["app.exe","app.pck"]' | ConvertFrom-Json
 }
+function Stage-Exe([string]$zip,[string]$inventory) {
+    $digest = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
+    & $StageDriver -Mode ExecutableOnly -InstallRoot $install -Package $zip -PackageSize (Get-Item -LiteralPath $zip).Length -PackageSha256 $digest `
+        -VerifiedTargetJson $inventory -ChangedPathsJson '["AuroraFox.exe"]' -VerifiedAppPathsJson '["AuroraFox.exe"]' | ConvertFrom-Json
+}
 function Reject([scriptblock]$body) {
     $rejected=$false
     try { $null = & $body } catch { $rejected=$true }
@@ -79,5 +84,26 @@ try {
         (Get-FileHash -LiteralPath (Join-Path $install 'core\model.gguf')).Hash -cne $model) {
         throw 'Installed fixture was modified.'
     }
+    # Keep the model locked with FileShare.None: stage must never even open it.
+    $exeZip = Join-Path $root 'single app payload.zip'
+    Zip-Entries $exeZip @('AuroraFox.exe')
+    $exeTarget = ConvertTo-Json -InputObject @(@{path='AuroraFox.exe';size=$target[0].size;sha256=$target[0].sha256}) -Compress
+    $sourceExe = Join-Path $install 'AuroraFox.exe'
+    [IO.File]::WriteAllText($sourceExe,'synthetic installed executable retained')
+    $exeBefore = (Get-FileHash -LiteralPath $sourceExe).Hash
+    $lockedModel = [IO.File]::Open((Join-Path $install 'core\model.gguf'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+    try { $single = Stage-Exe $exeZip $exeTarget } finally { $lockedModel.Dispose() }
+    $stagedItems = @(Get-ChildItem -LiteralPath $single.staged_root -Force)
+    if (-not $single.ok -or $single.staging_mode -cne 'ExecutableOnly' -or
+        $stagedItems.Count -ne 1 -or $stagedItems[0].Name -cne 'AuroraFox.exe' -or
+        (Get-FileHash -LiteralPath $stagedItems[0].FullName).Hash.ToLowerInvariant() -cne $target[0].sha256 -or
+        (Get-FileHash -LiteralPath $sourceExe).Hash -cne $exeBefore) {
+        throw 'Executable-only staging did not preserve the working install and exact one-file output.'
+    }
+    $hybrid = Join-Path $root 'invalid application and model.zip'
+    Zip-Entries $hybrid @('AuroraFox.exe','core/model.gguf')
+    Reject { Stage-Exe $hybrid $exeTarget }
+    Reject { Stage-Exe $exeZip (ConvertTo-Json -InputObject @(@{path='AuroraFox.exe';size=$target[0].size;sha256=$target[0].sha256},$target[2]) -Compress) }
+    Write-Output 'TRENVOQ_WINDOWS_EXECUTABLE_ONLY_STAGE_SMOKE_OK'
     Write-Output 'TRENVOQ_WINDOWS_COMPONENT_STAGE_SMOKE_OK'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }

@@ -27,6 +27,12 @@ const PART_RETRY_MAX_SECONDS := 60.0
 const PART_TIMEOUT_MIN_SECONDS := 120.0
 const PART_TIMEOUT_MAX_SECONDS := 900.0
 const PART_MAX_BYTES := 512 * 1024 * 1024
+# Candidate-only until native activation, installed restart and rollback pass.
+const WINDOWS_COMPONENT_DOWNLOAD_ENABLED := false
+const ComponentOffer = preload("res://update/windows_component_offer.gd")
+const ComponentPreflight = preload("res://update/windows_component_preflight.gd")
+const COMPONENT_CACHE_PREFIX := "win-component-v1-"
+const COMPONENT_DIR := UPDATES_DIR + "/components"
 
 const DEFAULT_SETTINGS := {
 	"auto_check": true,
@@ -153,11 +159,16 @@ func check_for_updates(manual := true) -> Dictionary:
 		_log("no update current=%s remote=%s" % [current_version, remote])
 		if manual: no_update.emit(current_version)
 		return {"ok": true, "available": false, "version": remote}
+	if _component_profile():
+		checking = true
+		return await _check_verified_windows_component(info, manual)
 	var asset := _platform_asset(info)
 	if asset.is_empty():
 		return _fail("Для этой платформы в релизе нет пакета обновления", manual)
 	if str(asset.get("url", "")).is_empty() or str(asset.get("sha256", "")).length() != 64:
 		return _fail("Релиз опубликован без корректного URL или SHA-256", manual)
+	info = info.duplicate()
+	info.erase("windows_component_key")
 	info["selected_asset"] = asset
 	_set_selected_update(info)
 	_log("update available %s -> %s" % [current_version, remote])
@@ -173,11 +184,55 @@ func check_for_updates(manual := true) -> Dictionary:
 			response["download"] = await download_update(manual)
 	return response
 
+func _component_profile() -> bool:
+	return WINDOWS_COMPONENT_DOWNLOAD_ENABLED and OS.get_name() == "Windows" and not OS.has_feature("editor")
+
+func _check_verified_windows_component(info: Dictionary, manual: bool) -> Dictionary:
+	var version := str(info.get("version", ""))
+	var recipe := ComponentOffer.prepare(info, current_version)
+	if recipe.get("action") != "verify_installed_inventory":
+		return _component_refusal(version, str(recipe.get("reason", "no_component_recipe")), manual)
+	var scanner := ComponentPreflight.new()
+	var proof := await scanner.scan(get_tree(), recipe)
+	var offer := ComponentOffer.qualify(recipe, proof)
+	var key := str(offer.get("cache_key", ""))
+	if offer.get("action") != "component_offer_for_qualified_applier" or not _valid_component_cache_key(key):
+		return _component_refusal(version, str(offer.get("reason", "invalid_component_offer")), manual)
+	checking = false
+	_set_selected_update({"version": recipe["target"], "selected_asset": offer["asset"],
+		"windows_component_key": key, "windows_component_plan": offer["plan"],
+		"windows_component_recipe": recipe["descriptor"], "windows_component_base_files": recipe["base_files"]})
+	update_available.emit(latest_info)
+	var result := {"ok": true, "available": true, "info": latest_info}
+	if bool(settings.get("auto_download", true)) and not _has_matching_download():
+		result["download"] = await download_update(manual, false)
+	return result
+
+func _component_refusal(version: String, reason: String, manual: bool) -> Dictionary:
+	checking = false
+	_set_selected_update({})
+	_windows_auto_apply_pending = false
+	_log("component update not available; explicit direct GitHub download only: " + reason)
+	if manual:
+		update_error.emit("Маленькое обновление недоступно для этой установки. Полный пакет можно скачать вручную с GitHub.")
+	return {"ok": true, "available": true, "download_allowed": false, "reason": reason, "version": version, "release_page": RELEASE_PAGE_URL}
+
+func _valid_component_cache_key(key: String) -> bool:
+	if not key.begins_with(COMPONENT_CACHE_PREFIX) or key.length() != COMPONENT_CACHE_PREFIX.length() + 64:
+		return false
+	for c in key.substr(COMPONENT_CACHE_PREFIX.length()):
+		if not "0123456789abcdef".contains(c):
+			return false
+	return true
+
 func _uses_windows_update_button() -> bool:
 	return OS.get_name() == "Windows"
 
 
 func _update_identity(info: Dictionary) -> String:
+	var component_key := str(info.get("windows_component_key", ""))
+	if not component_key.is_empty():
+		return component_key if _component_profile() and _valid_component_cache_key(component_key) else ""
 	var asset: Dictionary = info.get("selected_asset", {})
 	var version := str(info.get("version", ""))
 	var expected := str(asset.get("sha256", "")).to_lower()
@@ -234,6 +289,11 @@ func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 		return {"ok": false, "error": "download already running"}
 	if not has_sidebar_update_offer():
 		return {"ok": false, "error": "no newer update selected"}
+	var component_key := str(latest_info.get("windows_component_key", ""))
+	var component := not component_key.is_empty()
+	if component != _component_profile() or (component and not _valid_component_cache_key(component_key)):
+		return _fail("Загрузка полного пакета в этом режиме не выполняется.", manual)
+	var identity := _update_identity(latest_info)
 	var asset: Dictionary = latest_info.get("selected_asset", _platform_asset(latest_info))
 	if asset.is_empty(): return {"ok": false, "error": "no platform asset"}
 	var url := str(asset.get("url", ""))
@@ -241,31 +301,46 @@ func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 	var ext := "apk" if OS.get_name() == "Android" else "zip"
 	var version := str(latest_info.get("version", "update"))
 	var relative := "%s/AuroraFox-%s.%s" % [UPDATES_DIR, version, ext]
+	if component:
+		relative = COMPONENT_DIR.path_join(component_key).path_join("overlay.zip")
 	var absolute := ProjectSettings.globalize_path(relative)
-	DirAccess.make_dir_recursive_absolute(absolute.get_base_dir())
+	var mkdir := DirAccess.make_dir_recursive_absolute(absolute.get_base_dir())
+	if component and mkdir != OK:
+		return _fail("Не удалось подготовить папку маленького обновления.", manual)
 	downloading = true
 	if manual:
 		download_started.emit(latest_info)
 	_log("download started url=%s manual=%s size=%d" % [url, manual, int(asset.get("size", 0))])
 	var parts = asset.get("parts", [])
 	var transfer: Dictionary
-	if parts is Array and not parts.is_empty():
+	if component:
+		if not parts is Array or parts.is_empty():
+			downloading = false
+			return _fail("Подписанное описание маленького обновления не содержит частей.", manual)
+		if _verified_file(absolute, int(asset.get("size", 0)), expected):
+			transfer = {"ok": true, "reused_overlay": true}
+		else:
+			transfer = await _download_chunked_asset(asset, version, absolute, component_key)
+	elif parts is Array and not parts.is_empty():
 		transfer = await _download_chunked_asset(asset, version, absolute)
 	else:
 		transfer = await _download_legacy_asset(url, int(asset.get("size", 0)), absolute)
 	downloading = false
 	if not bool(transfer.get("ok", false)):
 		return _fail(str(transfer.get("error", "Не удалось загрузить обновление")), manual)
+	if identity != _update_identity(latest_info):
+		return _fail("Выбранное обновление изменилось во время скачивания.", manual)
 	var actual := _sha256_file(absolute)
-	if actual.is_empty() or actual != expected:
+	if actual.is_empty() or actual != expected or (component and not _verified_file(absolute, int(asset.get("size", 0)), expected)):
 		DirAccess.remove_absolute(absolute)
 		return _fail("SHA-256 обновления не совпал. Собранный пакет удалён; проверенные части сохранены для повторной сборки.", manual)
 	downloaded_path = absolute
-	_downloaded_identity = _update_identity(latest_info)
+	_downloaded_identity = identity
 	_log("download verified version=%s sha256=%s resumed_parts=%d" % [version, actual, int(transfer.get("resumed_parts", 0))])
-	update_ready.emit(latest_info, downloaded_path)
+	if not component:
+		update_ready.emit(latest_info, downloaded_path)
 	var response := {"ok": true, "path": downloaded_path, "sha256": actual, "verified": true, "resumed_parts": int(transfer.get("resumed_parts", 0))}
-	if allow_auto_apply and bool(settings.get("auto_apply", true)):
+	if allow_auto_apply and not component and bool(settings.get("auto_apply", true)):
 		if _uses_windows_update_button():
 			_arm_windows_auto_apply()
 		elif not OS.has_feature("editor"):
@@ -274,7 +349,7 @@ func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 	return response
 
 func _arm_windows_auto_apply() -> void:
-	_windows_auto_apply_pending = (_uses_windows_update_button() and bool(settings.get("auto_apply", true))
+	_windows_auto_apply_pending = (_uses_windows_update_button() and not _component_profile() and bool(settings.get("auto_apply", true))
 		and _has_matching_download() and str(settings.get("last_windows_auto_attempt", "")) != _downloaded_identity)
 	_windows_auto_apply_poll = 0.0
 
@@ -339,13 +414,19 @@ func _download_legacy_asset(url: String, size_bytes: int, absolute: String) -> D
 		return {"ok": false, "error": "Ошибка загрузки обновления: %s" % _request_failure(transport, code)}
 	return {"ok": true, "resumed_parts": 0}
 
-func _download_chunked_asset(asset: Dictionary, version: String, absolute: String) -> Dictionary:
+func _download_chunked_asset(asset: Dictionary, version: String, absolute: String, component_key := "") -> Dictionary:
 	var validation := _validate_part_plan(asset)
 	if not bool(validation.get("ok", false)):
 		return validation
 	var parts: Array = asset.get("parts", [])
 	var part_dir := ProjectSettings.globalize_path("%s/%s.parts" % [UPDATES_DIR, _safe_component(version)])
-	DirAccess.make_dir_recursive_absolute(part_dir)
+	if not component_key.is_empty():
+		if not _valid_component_cache_key(component_key) or absolute != ProjectSettings.globalize_path(COMPONENT_DIR.path_join(component_key).path_join("overlay.zip")):
+			return {"ok": false, "error": "Путь маленького обновления не соответствует выбранной версии."}
+		part_dir = absolute.get_base_dir().path_join("parts")
+	var mkdir := DirAccess.make_dir_recursive_absolute(part_dir)
+	if not component_key.is_empty() and mkdir != OK:
+		return {"ok": false, "error": "Не удалось подготовить папку частей обновления."}
 	var resumed := 0
 	for index in range(parts.size()):
 		var part: Dictionary = parts[index]
@@ -586,6 +667,10 @@ func _safe_component(value: String) -> String:
 	return out if not out.is_empty() else "update"
 
 func apply_downloaded_update(manual := true) -> Dictionary:
+	# An overlay is never a full Windows archive. Native activation is not
+	# enabled in this candidate, including explicit settings and sidebar calls.
+	if _component_profile() or latest_info.has("windows_component_key"):
+		return _fail("Маленький пакет проверен, но его установка пока отключена.", manual)
 	if not _has_matching_download():
 		return _fail("Нет файла, соответствующего выбранному подписанному обновлению", manual)
 	update_applying.emit(latest_info)
@@ -719,6 +804,8 @@ func _verify_manifest_signature(payload: PackedByteArray, signature: PackedByteA
 	return Crypto.new().verify(HashingContext.HASH_SHA256, digest, signature, key)
 
 func _apply_windows_update(visible_errors := true) -> Dictionary:
+	if _component_profile() or latest_info.has("windows_component_key"):
+		return _fail("Полная замена папки запрещена для маленького пакета.", visible_errors)
 	if OS.has_feature("editor"):
 		return _fail("Установка обновления отключена при запуске из редактора Godot", visible_errors)
 	var helper_res := "res://update/windows_updater.ps1"

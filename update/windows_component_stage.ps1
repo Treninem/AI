@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory=$true)][string]$PackageSha256,
     [Parameter(Mandatory=$true)][string]$VerifiedTargetJson,
     [Parameter(Mandatory=$true)][string]$ChangedPathsJson,
-    [Parameter(Mandatory=$true)][string]$VerifiedAppPathsJson
+    [Parameter(Mandatory=$true)][string]$VerifiedAppPathsJson,
+    [ValidateSet('ExperimentalFullTree','ExecutableOnly')][string]$Mode = 'ExperimentalFullTree'
 )
 # Private staging only. Caller authenticates package reference and inventory; this
 # helper cannot determine manifest trust or activate the staged installation.
@@ -37,6 +38,15 @@ foreach ($path in @($app)) {
 $changedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($path in @($changed)) {
     if ($path -isnot [string] -or -not $appSet.Contains($path) -or -not $changedSet.Add($path)) { throw 'Invalid changed app scope.' }
+}
+
+# This explicit production-candidate scope stages one replacement EXE, not a
+# reconstructed installation. Callers must never swap the staging root itself
+# into place for this mode, or interpret it as a complete installation.
+if ($Mode -eq 'ExecutableOnly' -and ($target.Count -ne 1 -or $appSet.Count -ne 1 -or
+    $changedSet.Count -ne 1 -or -not $target.ContainsKey('AuroraFox.exe') -or
+    -not $changedSet.Contains('AuroraFox.exe') -or $target['AuroraFox.exe'].size -le 0)) {
+    throw 'ExecutableOnly requires exactly AuroraFox.exe in signed target, app and changed scopes.'
 }
 
 $source = @'
@@ -162,13 +172,15 @@ public static class TrenvoqComponentStage {
         }
         foreach(string parent in dirs.Keys) Check(!files.Contains(parent),"file/directory collision");
     }
-    public static string Build(string install,string package,long bytes,string sha,string[] paths,long[] sizes,string[] digests,string[] changed) {
+    public static string Build(string install,string package,long bytes,string sha,string[] paths,long[] sizes,string[] digests,string[] changed,bool executableOnly) {
         install=Canonical(install); package=Canonical(package);
         Check(!package.StartsWith(install+"\\",StringComparison.OrdinalIgnoreCase),"package cannot be stored in installation");
         Check(bytes>0&&bytes<=MaxTree&&Hash.IsMatch(sha),"bad package metadata");
         ValidatePaths(paths,sizes,digests);
         var updates=new HashSet<string>(changed,StringComparer.Ordinal);
         Check(updates.Count>0&&updates.Count==changed.Length,"no deltas or duplicate change");
+        if(executableOnly) Check(paths.Length==1&&paths[0]=="AuroraFox.exe"&&sizes[0]>0
+            &&updates.Count==1&&updates.Contains("AuroraFox.exe"),"invalid executable-only inventory");
         var pins=new List<SafeFileHandle>();
         try {
             PinDirs(install,pins);
@@ -209,6 +221,7 @@ public static class TrenvoqComponentStage {
                                 if(updates.Contains(paths[i])) {
                                     using(var input=members[paths[i]].Open()) CopyExact(input,output,sizes[i],digests[i]);
                                 } else {
+                                    Check(!executableOnly,"executable-only staging must not read any installed file");
                                     using(var handle=Pin(Path.Combine(original,leaf),false))
                                     using(var input=new FileStream(handle,FileAccess.Read,1048576,false)) {
                                         Check(Length(Read(handle))==sizes[i],"unchanged source size differs");
@@ -236,8 +249,8 @@ if (-not ('TrenvoqComponentStage' -as [type])) {
 $stageRows = @($target.Values | ForEach-Object { $_ })
 $stage = [TrenvoqComponentStage]::Build($InstallRoot,$Package,$PackageSize,$PackageSha256,
     [string[]]@($stageRows | ForEach-Object {$_.path}),[long[]]@($stageRows | ForEach-Object {$_.size}),
-    [string[]]@($stageRows | ForEach-Object {$_.sha256}),[string[]]@($changedSet))
+    [string[]]@($stageRows | ForEach-Object {$_.sha256}),[string[]]@($changedSet),($Mode -eq 'ExecutableOnly'))
 # A stage left by a failure is never considered a commit/launch candidate.
 $proof = & $inventory -Root $stage -Phase VerifyStaging -PermitListJson $VerifiedTargetJson | ConvertFrom-Json
 if (-not $proof.ok -or $proof.phase -cne 'VerifyStaging' -or -not $proof.reparse_free) { throw 'Full staging inventory did not pass.' }
-[ordered]@{ok=$true; phase='VerifyStaging'; staged_root=$stage; files=$proof.files} | ConvertTo-Json -Depth 5 -Compress
+[ordered]@{ok=$true; phase='VerifyStaging'; staging_mode=$Mode; staged_root=$stage; files=$proof.files} | ConvertTo-Json -Depth 5 -Compress
