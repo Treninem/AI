@@ -68,6 +68,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Unsigned feed test failed' }
           python tests/windows_managed_release_plan_smoke.py
           if ($LASTEXITCODE -ne 0) { throw 'Managed release plan test failed' }
+          python tests/generation_transaction_coordinator_smoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Generation transaction policy test failed' }
       - name: Verify managed inventory on a disposable native NTFS layout
         shell: pwsh
         run: |
@@ -99,6 +101,9 @@ jobs:
             $env:APPDATA = Join-Path $env:RUNNER_TEMP ('blob-checks-' + [Guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
             Invoke-IsolatedGodot 'windows_managed_blob_cache_smoke' 'WINDOWS_MANAGED_BLOB_CACHE_OK'
+            $env:APPDATA = Join-Path $env:RUNNER_TEMP ('trenvoq-managed-bridge-test-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+            Invoke-IsolatedGodot 'windows_managed_bridge_button_smoke' 'WINDOWS_MANAGED_BRIDGE_BUTTON_OK real_button=true no_background_download=true click_latest=99 stale_06=true requests=2 activating=false'
           } finally {
             $env:APPDATA = $oldAppData
           }
@@ -110,6 +115,7 @@ jobs:
         run: |
           ./tests/windows_generation_location_native_smoke.ps1
           ./tests/windows_generation_image_native_smoke.ps1
+          ./tests/windows_generation_transaction_native_smoke.ps1
       - name: Verify the opt-in desktop shortcut helper on fixtures
         shell: pwsh
         run: .\tests\windows_desktop_shortcut_repair_smoke.ps1

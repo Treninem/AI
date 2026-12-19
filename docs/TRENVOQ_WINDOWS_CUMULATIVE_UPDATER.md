@@ -60,3 +60,11 @@ image suspended until it terminates its original process handle. It never
 loads application code. The pure feed-intake gate verifies detached signatures
 against the exact bytes selected by an independently confirmed latest check;
 it is not wired to the live network or to activation.
+
+The sidebar bridge fixture connects the actual button instance to a fake
+transport, checks a newer signed offer at click time, and rejects a late older
+reply. It cannot reach the production update manager or install anything.
+The independent transaction fixture uses a real isolated Windows lease,
+staged synthetic bytes, and exact suspended process identity. Its readiness
+receipt is deliberately substituted test evidence; suspended fixtures never
+start product services. It is not complete installed-app acceptance.
