@@ -1,12 +1,21 @@
 [CmdletBinding()]
-param([switch] $NativeAot)
+param([switch] $NativeAot,[switch] $RetainForStaticReceipt)
 $ErrorActionPreference = 'Stop'
+if($RetainForStaticReceipt -and (!$NativeAot -or !$IsWindows -or !$env:RUNNER_TEMP -or
+        !$env:GITHUB_OUTPUT -or $env:GITHUB_ACTIONS -cne 'true')){
+    throw 'Static custody requires the same disposable Windows Actions job and NativeAOT mode'
+}
+
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
 $productionParser = Join-Path $repo 'update/native/windows_generation_signed_inventory.cs'
 $productionDispatcher = Join-Path $repo 'update/native/dispatcher'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('tq-aot-dispatcher-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
+$custodySourcePin = $null
+$custody = $null
+$custodyReady = $false
+
 
 function Require([bool] $ok, [string] $reason) { if (!$ok) { throw $reason } }
 
@@ -36,6 +45,13 @@ function Invoke-Frame([string] $exe, [string[]] $arguments, [byte[]] $request, [
     $params.RedirectStandardOutput = $true
     $params.RedirectStandardError = $true
     foreach ($arg in $arguments) { [void]$params.ArgumentList.Add($arg) }
+    if($RetainForStaticReceipt){
+        foreach($key in @('GITHUB_ENV','GITHUB_OUTPUT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN',
+                'ACTIONS_ID_TOKEN_REQUEST_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL')){
+            [void]$params.Environment.Remove($key)
+        }
+    }
+
     foreach ($key in @('HOME','USERPROFILE','APPDATA','LOCALAPPDATA','XDG_DATA_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME')) {
         $target = Join-Path $root "profile-$key"
         [void][IO.Directory]::CreateDirectory($target)
@@ -109,8 +125,15 @@ exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
         Push-Location $tempDispatcher
         try {
             Require ((& dotnet --version) -ceq '10.0.405') 'Supply exact .NET SDK 10.0.405'
-            & dotnet publish trenvoq_managed_dispatcher.csproj --configuration Release --runtime $rid --output $published
+            $publishArgs=@()
+            if($RetainForStaticReceipt){$publishArgs+= '-p:RuntimeFrameworkVersion=10.0.16'}
+            & dotnet publish trenvoq_managed_dispatcher.csproj --configuration Release --runtime $rid --output $published @publishArgs
             Require ($LASTEXITCODE -eq 0) 'NativeAOT compile failed'
+            if($RetainForStaticReceipt){
+                $lock=Get-Content -Raw -LiteralPath 'obj/project.assets.json' | ConvertFrom-Json -AsHashtable
+                $ilc=@($lock.libraries.Keys | Where-Object { $_ -match '(?i)^Microsoft\.DotNet\.ILCompiler/' })
+                Require ($ilc.Count -eq 1 -and $ilc[0] -ceq 'Microsoft.DotNet.ILCompiler/10.0.16') 'The static fixture requires the patched exact NativeAOT compiler pack'
+            }
         } finally { Pop-Location }
         $leaf = if ($IsWindows) { 'TrenvoqManagedDispatcher.exe' } else { 'TrenvoqManagedDispatcher' }
         $built = Join-Path $published $leaf
@@ -121,6 +144,13 @@ exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
         [IO.File]::Copy($built, $productionPath)
         Require ((Get-ChildItem -LiteralPath $alone -Force | Measure-Object).Count -eq 1) 'No native runtime sidecars allowed'
         $productionArguments = @()
+        if($RetainForStaticReceipt){
+            # Hold the exact executable through every direct control and transfer.
+            $custodySourcePin=[IO.File]::Open($productionPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+            Require ($custodySourcePin.Length -gt 0 -and $custodySourcePin.Length -le 32MB) 'Diagnostic executable size outside resource bounds'
+            $custodyHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($custodySourcePin)).ToLowerInvariant()
+            $custodySourcePin.Position=0
+        }
     }
 
     $validVersion = @(1,5,0,6)
@@ -136,7 +166,7 @@ exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
     $managed[2] = [byte]($managed[2] -bxor 1)
     Invoke-Frame $hostPath $fixtureArguments (Convert-Request 2 $managed $managedSig $validVersion) 2
     if ($NativeAot) {
-        if ($IsWindows) {
+        if ($IsWindows -and !$RetainForStaticReceipt) {
             & $hostPath -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'windows_managed_dispatcher_owner_smoke.ps1') -NativeDispatcherExe $productionPath
             Require ($LASTEXITCODE -eq 0) 'Owned diagnostic NativeAOT launch fixture failed'
             & $hostPath -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'windows_generation_external_dispatcher_smoke.ps1') -NativeDispatcherExe $productionPath -ProvisionEmbedded
@@ -147,4 +177,30 @@ exit [Trenvoq.Update.Dispatcher.ManagedDispatcher]::Main()
         Write-Output 'TRENVOQ_MANAGED_DISPATCHER_PROCESS_OK nativeaot=false production_key_foreign_denied=true bounded=true activation=false'
     }
     Write-Output 'TRENVOQ_MANAGED_DISPATCHER_ISOLATED_TRUST_OK legacy=true v2=true bad_target_denied=true tamper_denied=true'
-} finally { Remove-Item -Recurse -Force -LiteralPath $root }
+    if($RetainForStaticReceipt){
+        # Not a publication or production signature. The exact build underwent
+        # direct NACK/bounds controls; independent owner/provisioning tests
+        # remain separate and continue running on the default NativeAOT path.
+        $commit=(& git -C $repo rev-parse HEAD).Trim()
+        Require ($LASTEXITCODE -eq 0 -and $commit -cmatch '^[0-9a-f]{40}$' -and
+            $commit -ceq $env:GITHUB_SHA) 'Cannot attest diagnostic artifact to this exact checkout'
+        $custody=Join-Path $env:RUNNER_TEMP ('tq-static-rcdata-custody-' + [Guid]::NewGuid().ToString('N'))
+        [void][IO.Directory]::CreateDirectory($custody)
+        $pinned=Join-Path $custody 'TrenvoqManagedDispatcher.exe'
+        $out=[IO.File]::Open($pinned,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try { $custodySourcePin.CopyTo($out); $out.Flush($true) } finally { $out.Dispose() }
+        Require ((Get-FileHash -LiteralPath $pinned -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $custodyHash) 'Diagnostic retained bytes changed'
+        ([ordered]@{
+            schema='trenvoq.windows.static.fixture.receipt.v1'; commit=$commit; rid='win-x64'; sdk='10.0.405'
+            ilcompiler='10.0.16'; runtime_requested='10.0.16'; sha256=$custodyHash; image='TrenvoqManagedDispatcher.exe'
+            direct_controls='foreign-key/malformed/oversize/trailing/truncated-denied'; owner_or_provisioning_checked=$false
+        } | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $custody 'fixture-receipt.json') -Encoding utf8
+        Write-Output "TRENVOQ_STATIC_RCDATA_NATIVEAOT_CUSTODY_OK commit=$commit sdk=10.0.405 ilcompiler=10.0.16 sha=$custodyHash direct_controls=true"
+        @("helper=$pinned","sha256=$custodyHash","commit=$commit") | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+        $custodyReady=$true
+    }
+} finally {
+    if($null -ne $custodySourcePin){$custodySourcePin.Dispose()}
+    if(!$custodyReady -and $custody -and (Test-Path -LiteralPath $custody)){Remove-Item -Recurse -Force -LiteralPath $custody}
+    Remove-Item -Recurse -Force -LiteralPath $root
+}

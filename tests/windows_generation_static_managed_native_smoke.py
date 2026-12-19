@@ -54,6 +54,8 @@ def main():
     parser.add_argument("--godot-editor", type=Path, required=True, help="pinned official editor, use console wrapper on Windows")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--product-bridge-proof", action="store_true", help="reuse exact Windows template in disposable real 05 export")
+    parser.add_argument("--native-helper", type=Path, help="exact diagnostic helper already built and qualified in this disposable runner")
+    parser.add_argument("--native-helper-sha256", help="separately pinned lowercase SHA-256 of that diagnostic PE")
     args = parser.parse_args()
     require(1 <= args.jobs <= 16, "choose 1–16 compiler jobs")
     windows = os.name == "nt"
@@ -69,6 +71,9 @@ def main():
             "Expected pinned official editor of the same Godot version")
     require(output(sys.executable, "-c", "import SCons; print(SCons.__version__)") == SCONS_PIN,
             f"Install SCons=={SCONS_PIN} in the selected Python")
+    require(bool(args.native_helper) == bool(args.native_helper_sha256), "supply helper and SHA-256 together")
+    require(not args.native_helper or (args.product_bridge_proof and re.fullmatch(r"[0-9a-f]{64}", args.native_helper_sha256)),
+            "expected exact helper digest in Windows product bridge mode")
     platform = "windows" if windows else "linuxbsd"
     print(f"TRENVOQ_STATIC_RELEASE_ANCHOR_SHA256 {check_release_anchor()}", flush=True)
 
@@ -150,9 +155,13 @@ application/modify_resources=false
         if args.product_bridge_proof:
             with template.open("rb") as stream:
                 template_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            helper_args = []
+            if args.native_helper:
+                helper_args = ["-NativeHelperExe", args.native_helper.resolve(strict=True),
+                               "-NativeHelperSha256", args.native_helper_sha256]
             run("pwsh", "-NoLogo", "-NoProfile", "-File", ROOT / "tests/windows_generation_embedded_dispatcher_spike.ps1",
                 "-GodotConsole", editor, "-StaticTemplate", template, "-StaticTemplateSha256", template_digest,
-                cwd=ROOT, timeout=600)
+                *helper_args, cwd=ROOT, timeout=600)
 
 
 

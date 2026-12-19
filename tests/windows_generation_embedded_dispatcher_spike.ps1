@@ -1,6 +1,7 @@
 # Disposable EXE/PCK packaging proof and genuine candidate-side v1 writer.
 # Never sign, publish, extract/load a dispatcher, or use an installed product.
-param([Parameter(Mandatory)][string] $GodotConsole,[string] $StaticTemplate,[string] $StaticTemplateSha256)
+param([Parameter(Mandatory)][string] $GodotConsole,[string] $StaticTemplate,[string] $StaticTemplateSha256,
+    [string] $NativeHelperExe,[string] $NativeHelperSha256)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not $env:RUNNER_TEMP -or $env:GITHUB_ACTIONS -cne 'true') {
@@ -31,6 +32,10 @@ function Digest([byte[]] $Bytes) {
 
 $staticMode = -not [string]::IsNullOrWhiteSpace($StaticTemplate)
 Require ($staticMode -eq (-not [string]::IsNullOrWhiteSpace($StaticTemplateSha256))) 'Supply exactly one verified static template and digest together'
+$rcdataMode = -not [string]::IsNullOrWhiteSpace($NativeHelperExe)
+Require ($rcdataMode -eq (-not [string]::IsNullOrWhiteSpace($NativeHelperSha256))) 'Supply exact diagnostic helper and digest together'
+Require (-not $rcdataMode -or ($staticMode -and $NativeHelperSha256 -cmatch '^[0-9a-f]{64}$')) 'RCDATA fixture requires the pinned static template and diagnostic helper'
+
 $proc = $null
 $networkRule = $null
 try {
@@ -65,6 +70,18 @@ try {
     $sources = $nativeFiles | ForEach-Object { Join-Path (Join-Path $project 'update/native') $_ }
     $workAssembly = Join-Path $drop 'native_dispatcher_contract.dll'
     Add-Type -Path $sources -OutputAssembly $workAssembly
+    if ($rcdataMode) {
+        # The same production resource reader is compiled only into this
+        # disposable build-tool assembly, not executed from the packaged image.
+        $rcSources = @($sources)
+        $rcSources += @('windows_managed_dispatcher_owner.cs','windows_generation_preparation_dispatcher.cs',
+            'windows_generation_embedded_dispatcher_provision.cs') | ForEach-Object { Join-Path (Join-Path $project 'update/native') $_ }
+        $rcSources += Join-Path $project 'tests/fixtures/windows_generation_static_rcdata_fixture.cs'
+        foreach ($file in $rcSources) { Require (Test-Path -LiteralPath $file -PathType Leaf) 'Missing exact production RCDATA fixture source' }
+        Add-Type -Path $rcSources
+        $helper = [Trenvoq.Tests.StaticBridgeResourceFixture]::ReadPinnedHelper((Resolve-Path -LiteralPath $NativeHelperExe).Path,$NativeHelperSha256)
+        [Trenvoq.Tests.StaticBridgeResourceFixture]::EmbedBeforeExport($privateTemplate,$helper,$NativeHelperSha256)
+    }
     # Compile the actual native-boundary C# leaves into a managed PE. This is
     # deliberately a DATA payload, not a stand-alone or executable downloader.
     [void][Reflection.AssemblyName]::GetAssemblyName($workAssembly)
@@ -112,6 +129,12 @@ try {
         $configuredTemplate = $privateTemplate.Replace('\','/')
         Require ($configuredTemplate -notmatch '["\r\n]') 'Scratch template path is not representable'
         $firstEdited = $templateSlot.Replace($firstEdited,{ param($item) 'custom_template/debug="' + $configuredTemplate + '"' },1)
+        if ($rcdataMode) {
+            $versionSlot = [regex]::new('(?m)^\[preset\.0\.options\](?=\r?$)')
+            Require ($versionSlot.Matches($firstEdited).Count -eq 1 -and $firstEdited -notmatch '(?m)^application/(file_version|product_version)=') 'RCDATA fixture requires an unambiguous Windows version preset'
+            $versionFields = @('[preset.0.options]','application/file_version="1.5.0.5"','application/product_version="1.5.0.5"')
+            $firstEdited = $versionSlot.Replace($firstEdited,($versionFields -join [Environment]::NewLine),1)
+        }
     }
     [IO.File]::WriteAllText($presets,($firstEdited + $all.Substring($first.Length)),$utf8)
 
@@ -140,6 +163,10 @@ try {
     } finally { $env:APPDATA = $appRoaming; $env:LOCALAPPDATA = $appLocal }
     $exe = Join-Path $install 'AuroraFox.exe'
     [IO.File]::Copy($export,$exe)
+    if ($rcdataMode) {
+        [Trenvoq.Tests.StaticBridgeResourceFixture]::AssertExactResourceAndVersion($exe,$helper.Length,$NativeHelperSha256)
+        Write-Output "TRENVOQ_STATIC_PRODUCT_RCDATA_OK resource=10:21585:0409 sha=$NativeHelperSha256 native_file_version=1.5.0.5 before_pck=true helper_started=false"
+    }
     Require (@(Get-ChildItem -LiteralPath $install -Force -File).Count -eq 1) 'Bridge install contained a loose file'
     Require (-not (Test-Path -LiteralPath (Join-Path $drop 'AuroraFox.pck'))) 'Expected one embedded-PCK executable'
 

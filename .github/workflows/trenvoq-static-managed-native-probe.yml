@@ -15,16 +15,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: trenvoq-static-managed-native-probe
+  group: trenvoq-static-managed-native-probe${{ github.event.head_commit.message == 'Prove static bridge RCDATA once' && '-rcdata' || '' }}
   cancel-in-progress: true
 
 jobs:
   same-process-single-exe:
+    if: github.ref == 'refs/heads/fix/trenvoq-v1505-windows-pilot'
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -54,8 +56,24 @@ jobs:
           "TRENVOQ_STATIC_SOURCE=$src" >> $env:GITHUB_ENV
           "TRENVOQ_STATIC_EDITOR=$editor" >> $env:GITHUB_ENV
           "TRENVOQ_STATIC_WORK=$work" >> $env:GITHUB_ENV
+      - uses: actions/setup-dotnet@v4
+        if: github.event.head_commit.message == 'Prove static bridge RCDATA once'
+        with:
+          dotnet-version: '10.0.405'
+      - name: Optional build, verify and retain the exact diagnostic helper in same-job scratch
+        if: github.event.head_commit.message == 'Prove static bridge RCDATA once'
+        id: rcdata
+        shell: pwsh
+        run: |
+          pwsh -NoLogo -NoProfile -File tests/windows_managed_dispatcher_nativeaot_smoke.ps1 -NativeAot -RetainForStaticReceipt
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic helper did not pass same-job custody controls' }
       - name: Compile static capability-denial smoke and verify real 05 same-PID receipt
         shell: pwsh
+        env:
+          TRENVOQ_RCDATA_ENABLED: ${{ github.event.head_commit.message == 'Prove static bridge RCDATA once' }}
+          TRENVOQ_RCDATA_HELPER: ${{ steps.rcdata.outputs.helper }}
+          TRENVOQ_RCDATA_SHA: ${{ steps.rcdata.outputs.sha256 }}
+          TRENVOQ_RCDATA_COMMIT: ${{ steps.rcdata.outputs.commit }}
         run: |
           $venv = Join-Path $env:TRENVOQ_STATIC_WORK 'scons'
           python -m venv $venv
@@ -64,10 +82,54 @@ jobs:
           & $py -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --index-url https://pypi.org/simple 'SCons==4.9.1'
           if ($LASTEXITCODE -ne 0) { throw 'Pinned SCons installation failed' }
           $log = Join-Path $env:TRENVOQ_STATIC_WORK 'static.log'
-          & $py tests/windows_generation_static_managed_native_smoke.py --godot-source $env:TRENVOQ_STATIC_SOURCE --godot-editor $env:TRENVOQ_STATIC_EDITOR --jobs 4 --product-bridge-proof 2>&1 | Tee-Object -FilePath $log
+          $extra = @()
+          if ($env:TRENVOQ_RCDATA_ENABLED -eq 'true') {
+            if ($env:TRENVOQ_RCDATA_COMMIT -cne $env:GITHUB_SHA -or $env:TRENVOQ_RCDATA_SHA -cnotmatch '^[0-9a-f]{64}$') {
+              throw 'Missing exact same-commit diagnostic helper receipt'
+            }
+            $helper = Get-Item -LiteralPath $env:TRENVOQ_RCDATA_HELPER
+            $temp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+            if ($helper.Name -cne 'TrenvoqManagedDispatcher.exe' -or
+                $helper.Directory.Parent.FullName -ine $temp -or
+                $helper.Directory.Name -cnotmatch '^tq-static-rcdata-custody-[0-9a-f]{32}$' -or
+                ($helper.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                ($helper.Directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+              throw 'Diagnostic helper is not the fixed same-job scratch custody image'
+            }
+            $receipt = Get-Content -Raw -LiteralPath (Join-Path $helper.Directory.FullName 'fixture-receipt.json') | ConvertFrom-Json
+            if ($receipt.schema -cne 'trenvoq.windows.static.fixture.receipt.v1' -or
+                $receipt.commit -cne $env:GITHUB_SHA -or $receipt.sha256 -cne $env:TRENVOQ_RCDATA_SHA -or
+                $receipt.rid -cne 'win-x64' -or $receipt.sdk -cne '10.0.405' -or $receipt.ilcompiler -cne '10.0.16' -or
+                $receipt.runtime_requested -cne '10.0.16' -or
+                $receipt.direct_controls -cne 'foreign-key/malformed/oversize/trailing/truncated-denied' -or
+                $receipt.owner_or_provisioning_checked -ne $false -or $receipt.image -cne $helper.Name -or
+                (Get-FileHash -LiteralPath $helper.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $receipt.sha256) {
+              throw 'Diagnostic custody metadata or current image bytes differ'
+            }
+            $extra = @('--native-helper',$helper.FullName,'--native-helper-sha256',$receipt.sha256)
+          }
+          & $py tests/windows_generation_static_managed_native_smoke.py --godot-source $env:TRENVOQ_STATIC_SOURCE --godot-editor $env:TRENVOQ_STATIC_EDITOR --jobs 4 --product-bridge-proof @extra 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch 'TRENVOQ_STATIC_NATIVE_EXE_ONLY_OK linked=true embedded_pck=true same_pid=true no_dll=true ready=false' -Quiet)) {
             throw 'Static embedded-native registration is not verified'
           }
           if (-not (Select-String -LiteralPath $log -SimpleMatch 'TRENVOQ_STATIC_PRODUCT_BRIDGE_OK app=1.5.0.5 engine=a13da4feb receipt=same_direct_pid provider_ready=false outbound=blocked' -Quiet)) {
             throw 'Actual product-source 05 static same-PID bridge is not verified'
+          }
+          if ($env:TRENVOQ_RCDATA_ENABLED -eq 'true' -and -not
+              (Select-String -LiteralPath $log -SimpleMatch "TRENVOQ_STATIC_PRODUCT_RCDATA_OK resource=10:21585:0409 sha=$env:TRENVOQ_RCDATA_SHA native_file_version=1.5.0.5 before_pck=true helper_started=false" -Quiet)) {
+            throw 'Optional native resource did not survive exact same-PID product packaging'
+          }
+      - name: Delete optional diagnostic custody scratch
+        if: always() && github.event.head_commit.message == 'Prove static bridge RCDATA once' && steps.rcdata.outputs.helper != ''
+        shell: pwsh
+        env:
+          TRENVOQ_RCDATA_HELPER: ${{ steps.rcdata.outputs.helper }}
+        run: |
+          $path = [IO.Path]::GetFullPath($env:TRENVOQ_RCDATA_HELPER)
+          $folder = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($path))
+          $temp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+          if ([IO.Path]::GetFileName($path) -ceq 'TrenvoqManagedDispatcher.exe' -and $folder.Parent.FullName -ieq $temp -and
+              $folder.Name -cmatch '^tq-static-rcdata-custody-[0-9a-f]{32}$' -and $folder.Exists -and
+              -not ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $folder.FullName -Recurse -Force
           }
