@@ -232,9 +232,9 @@ int wmain(int argc,wchar_t **argv) {
 		for(int shift=28;shift>=0;shift-=4)out+="0123456789abcdef"[(n>>shift)&15u];
 		return out;
 	};
-	const std::string managed_tuple=lower_hex(cv)+":"+lower_hex(ch)+":"+lower_hex(cl);
+	const std::string managed_tuple=lower_hex(cv)+":"+lower_hex(ch)+lower_hex(cl);
 	const std::string native_tuple=lower_hex(rid.dwVolumeSerialNumber)+":"+
-			lower_hex(rid.nFileIndexHigh)+":"+lower_hex(rid.nFileIndexLow);
+			lower_hex(rid.nFileIndexHigh)+lower_hex(rid.nFileIndexLow);
 	std::printf("TRENVOQ_OWNER_NAMESPACE_SCALARS volume=%u high=%u low=%u high_as_low=%u low_as_high=%u volume_byteswap=%u high_byteswap=%u low_byteswap=%u native_reopen_same=%u native_format=%u expected_format=%u\n",
 			unsigned(cv==rid.dwVolumeSerialNumber),unsigned(ch==rid.nFileIndexHigh),unsigned(cl==rid.nFileIndexLow),
 			unsigned(ch==rid.nFileIndexLow),unsigned(cl==rid.nFileIndexHigh),
@@ -261,5 +261,5 @@ int wmain(int argc,wchar_t **argv) {
 	const bool with_traverse=probe(open,alternate,workspace,name,pid.dwVolumeSerialNumber,1,busy);
 	std::printf("TRENVOQ_OWNER_WORKSPACE_DIAGNOSTIC_DONE original=%u with_traverse=%u actual_ntfs=true no_process_launch=true\n",
 			unsigned(original),unsigned(with_traverse));
-	return 0; // Experimental negative/positive pairing recorded by stages above.
+	return original?0:9; // Same rights and retained peer as the production-shaped path.
 }
