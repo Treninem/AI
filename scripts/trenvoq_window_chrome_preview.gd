@@ -7,6 +7,7 @@ const RESTORE_ICON := preload("res://assets/ui/caption/restore.png")
 const CLOSE_ICON := preload("res://assets/ui/caption/close.png")
 const SIDEBAR_COLLAPSE := preload("res://assets/ui/caption/sidebar-collapse.svg")
 const SIDEBAR_EXPAND := preload("res://assets/ui/caption/sidebar-expand.svg")
+const WORK_AREA_RESTORE := &"trenvoq_caption_work_area_restore"
 
 static func _background(color: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -142,6 +143,8 @@ static func install(main: Control, custom_caption := true) -> bool:
 	if status != null:
 		status.visibility_changed.connect(fit_status_gap)
 	var resize_bar := func() -> void:
+		if not main.is_inside_tree() or main.get_viewport() == null:
+			return
 		bar.custom_minimum_size.y = 34.0
 		row.add_theme_constant_override(&"separation", 3)
 		mark.custom_minimum_size = Vector2(92 if window.size.x < 600 else 112, 27)
@@ -149,21 +152,43 @@ static func install(main: Control, custom_caption := true) -> bool:
 	window.size_changed.connect(resize_bar)
 	resize_bar.call()
 	main.tree_exiting.connect(func():
-		if is_instance_valid(window):
-			if custom_caption:
-				window.borderless = false
-			if window.size_changed.is_connected(resize_bar):
-				window.size_changed.disconnect(resize_bar)
+		# Changing native decorations during quit emits a resize into other
+		# teardown callbacks whose viewports may already have gone away.
+		if is_instance_valid(window) and window.size_changed.is_connected(resize_bar):
+			window.size_changed.disconnect(resize_bar)
 	, CONNECT_ONE_SHOT)
 
 	if custom_caption:
+		var pending := {"drag": false, "start": Vector2.ZERO}
 		row.gui_input.connect(func(event: InputEvent) -> void:
-			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+				if not event.pressed:
+					pending.drag = false
+					return
+				row.accept_event()
 				if event.double_click:
+					pending.drag = false
 					_toggle_maximize(window)
+				elif window.has_meta(WORK_AREA_RESTORE):
+					# Wait for real motion before restoring, so a click/double click
+					# never leaves the work-area alternative stuck.
+					pending.drag = true
+					pending.start = event.position
 				else:
 					window.start_drag()
-				row.accept_event()
+			elif event is InputEventMouseMotion and pending.drag:
+				if not (event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+					pending.drag = false
+					return
+				if event.position.distance_to(pending.start) >= 4.0:
+					pending.drag = false
+					row.accept_event()
+					var pointer := DisplayServer.mouse_get_position()
+					var fraction := clampf(float(pointer.x - window.position.x) / maxf(1.0, window.size.x), 0.0, 1.0)
+					var pointer_y := clampi(pointer.y - window.position.y, 0, 32)
+					_toggle_maximize(window)
+					window.position = pointer - Vector2i(roundi(window.size.x * fraction), pointer_y)
+					window.start_drag()
 		)
 	if status != null:
 		status.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -182,8 +207,9 @@ static func install(main: Control, custom_caption := true) -> bool:
 		group.add_child(zoom)
 		var resize_edges := _install_resize_grips(main, window)
 		var sync_zoom := func():
-			_sync_maximize_icon(zoom, window.mode == Window.MODE_MAXIMIZED)
-			var allow_resize := window.mode == Window.MODE_WINDOWED and not window.unresizable
+			var maximized := is_caption_maximized(window)
+			_sync_maximize_icon(zoom, maximized)
+			var allow_resize := window.mode == Window.MODE_WINDOWED and not maximized and not window.unresizable
 			if resize_edges.visible != allow_resize:
 				resize_edges.visible = allow_resize
 		var frame_tree := main.get_tree()
@@ -238,7 +264,7 @@ static func _resize_grip(layer: Control, window: Window, edge: DisplayServer.Win
 		grip.set_anchor(side, anchors[side])
 		grip.set_offset(side, offsets[side])
 	grip.gui_input.connect(func(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and window.mode == Window.MODE_WINDOWED and not window.unresizable:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and window.mode == Window.MODE_WINDOWED and not is_caption_maximized(window) and not window.unresizable:
 			grip.accept_event()
 			window.start_resize(edge)
 	)
@@ -404,5 +430,31 @@ static func _sync_maximize_icon(button: Button, maximized: bool) -> void:
 	button.tooltip_text = "Восстановить размер окна" if maximized else "Развернуть"
 	button.accessibility_name = button.tooltip_text
 
+static func is_caption_maximized(window: Window) -> bool:
+	return window.mode == Window.MODE_MAXIMIZED or window.has_meta(WORK_AREA_RESTORE)
+
 static func _toggle_maximize(window: Window) -> void:
-	window.mode = Window.MODE_WINDOWED if window.mode == Window.MODE_MAXIMIZED else Window.MODE_MAXIMIZED
+	if window.has_meta(WORK_AREA_RESTORE):
+		var restore: Rect2i = window.get_meta(WORK_AREA_RESTORE)
+		window.remove_meta(WORK_AREA_RESTORE)
+		if window.mode != Window.MODE_WINDOWED:
+			window.mode = Window.MODE_WINDOWED
+		window.size = restore.size
+		window.position = restore.position
+		return
+	if window.mode == Window.MODE_MAXIMIZED:
+		window.mode = Window.MODE_WINDOWED
+		return
+	if OS.get_name() == "Windows" and window.borderless and window.mode == Window.MODE_WINDOWED:
+		var screen := window.current_screen
+		var usable := DisplayServer.screen_get_usable_rect(screen)
+		var full := Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
+		# On Windows Godot 4.7.1 turns borderless MAXIMIZED into FULLSCREEN
+		# when those two rectangles are equal (e.g. no visible taskbar).
+		# Use an ordinary window covering the actual work area in that case.
+		if usable == full and usable.has_area() and usable.size.x >= window.min_size.x and usable.size.y >= window.min_size.y:
+			window.set_meta(WORK_AREA_RESTORE, Rect2i(window.position, window.size))
+			window.position = usable.position
+			window.size = usable.size
+			return
+	window.mode = Window.MODE_MAXIMIZED

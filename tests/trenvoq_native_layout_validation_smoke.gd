@@ -24,6 +24,18 @@ func _click(point: Vector2, double_click := false) -> void:
 		mouse.double_click = double_click and pressed
 		root.push_input(mouse)
 
+func _wait_for_caption(maximized: bool, zoom: Button, layer: Control) -> bool:
+	var deadline := Time.get_ticks_msec() + 2000
+	var expected_icon := Chrome.RESTORE_ICON if maximized else Chrome.MAXIMIZE_ICON
+	while Time.get_ticks_msec() < deadline:
+		if Chrome.is_caption_maximized(root) == maximized and zoom.icon == expected_icon and layer.visible != maximized:
+			return true
+		await process_frame
+	return false
+
+func _window_rect() -> Rect2i:
+	return Rect2i(root.position, root.size)
+
 func _run() -> void:
 	if not _require(Chrome.uses_native_client_layout("Windows")
 		and not Chrome.uses_native_client_layout("Android")
@@ -76,32 +88,38 @@ func _run() -> void:
 	await _frames()
 	if not _require(not settings.popup.visible and (headless or root.borderless), "Closing Settings must keep custom caption"):
 		return
-	var close_state := {"seen": false}
-	root.close_requested.connect(func(): close_state.seen = true)
-	_click(close.get_global_rect().get_center())
-	await _frames()
-	if not _require(close_state.seen, "Clicking custom close must emit the root window close request"):
-		return
 	if not headless:
+		var before := _window_rect()
+		var screen := root.current_screen
+		var work := DisplayServer.screen_get_usable_rect(screen)
+		var full := Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
+		var requires_alternative := active and work == full and work.has_area()
+		var clicks := {"zoom": 0}
+		zoom.pressed.connect(func(): clicks.zoom += 1)
 		_click(zoom.get_global_rect().get_center())
-		await _frames()
-		if not _require(root.mode == Window.MODE_MAXIMIZED and zoom.icon == Chrome.RESTORE_ICON and not layer.visible, "Maximize must show restore and disable resize grips"):
+		var transitioned := await _wait_for_caption(true, zoom, layer)
+		print("TRENVOQ_CAPTION_ZOOM clicks=", clicks.zoom, " mode=", root.mode, " rect=", _window_rect(), " work=", work, " full=", full, " resize=", layer.visible)
+		if not _require(clicks.zoom == 1 and transitioned, "Maximize must receive a click, show restore and disable resize grips"):
+			return
+		if requires_alternative:
+			if not _require(root.mode == Window.MODE_WINDOWED and _window_rect() == work, "A taskbar-less monitor must be covered by an ordinary window, never fullscreen"):
+				return
+		elif not _require(root.mode == Window.MODE_MAXIMIZED, "A normal monitor must maximize with native OS window mode"):
 			return
 		_click(zoom.get_global_rect().get_center())
-		await _frames()
-		if not _require(root.mode == Window.MODE_WINDOWED and zoom.icon == Chrome.MAXIMIZE_ICON and layer.visible, "Restore must re-enable resize"):
+		if not _require(await _wait_for_caption(false, zoom, layer) and root.mode == Window.MODE_WINDOWED and _window_rect() == before,
+			"Restore must restore the previous window geometry and re-enable resize"):
 			return
 		var help := row.get_node("DesktopHelpMenu") as Control
 		var drag_point := Vector2((help.get_global_rect().end.x + group.get_global_rect().position.x) * 0.5, row.get_global_rect().get_center().y)
 		if not _require(group.get_global_rect().position.x - help.get_global_rect().end.x > 4.0, "Blank caption area must remain at minimum size"):
 			return
 		_click(drag_point, true)
-		await _frames()
-		if not _require(root.mode == Window.MODE_MAXIMIZED, "Caption double-click must maximize"):
+		if not _require(await _wait_for_caption(true, zoom, layer), "Caption double-click must maximize"):
 			return
 		_click(zoom.get_global_rect().get_center())
-		await _frames()
-		if not _require(root.mode == Window.MODE_WINDOWED, "Restore button must bring back the window after double-click maximize"):
+		if not _require(await _wait_for_caption(false, zoom, layer) and root.mode == Window.MODE_WINDOWED and _window_rect() == before,
+			"Restore button must bring back the same window geometry after double-click maximize"):
 			return
 		var minimize := group.get_child(0) as Button
 		_click(minimize.get_global_rect().get_center())
@@ -109,5 +127,12 @@ func _run() -> void:
 		if not _require(root.mode == Window.MODE_MINIMIZED, "Minimize must use the OS window mode"):
 			return
 		root.mode = Window.MODE_WINDOWED
+		await _frames()
+	var close_state := {"seen": false}
+	root.close_requested.connect(func(): close_state.seen = true)
+	_click(close.get_global_rect().get_center())
+	await _frames()
+	if not _require(close_state.seen, "Clicking custom close must emit the root window close request"):
+		return
 	print("TRENVOQ_NATIVE_CLIENT_LAYOUT_PASS native_platform=", active, " desktop=", not headless, " resize_grips=8")
 	quit()

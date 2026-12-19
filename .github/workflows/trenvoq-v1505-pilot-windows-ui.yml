@@ -62,7 +62,7 @@ jobs:
             $originalAppData = $env:APPDATA
             try {
               $env:APPDATA = $profile
-              $p = Start-Process -FilePath $env:TRENVOQ_PILOT_GODOT -WorkingDirectory $env:GITHUB_WORKSPACE -ArgumentList @('--path', '.', '--rendering-method', 'gl_compatibility', '--script', "res://tests/$name.gd") -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+              $p = Start-Process -FilePath $env:TRENVOQ_PILOT_GODOT -WorkingDirectory $env:GITHUB_WORKSPACE -ArgumentList @('--path', '.', '--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--script', "res://tests/$name.gd") -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
               if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Timed out: $name" }
               $exit = $p.ExitCode
               $p.Dispose()
