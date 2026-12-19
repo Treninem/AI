@@ -105,8 +105,11 @@ namespace Trenvoq.Update.Native {
                     }
                     all.Add(handle);
                     var id=Inspect(handle,directory);
-                    if(id.Volume!=anchor.Volume || id.Path!=anchor.Path+"\\"+name || !anchor.Same(Inspect(parent,true)))
-                        throw new IOException("Sibling preparation object resolved to a noncanonical child");
+                    var parentNow=Inspect(parent,true);
+                    bool childPath=id.Path==anchor.Path+"\\"+name, childVolume=id.Volume==anchor.Volume;
+                    bool sameParent=anchor.SameDirectoryAnchor(parentNow);
+                    if(!childVolume || !childPath || !sameParent)
+                        throw new IOException($"Sibling preparation object resolved to a noncanonical child: directory={directory}, child_path={childPath}, child_volume={childVolume}, parent_anchor={sameParent}, parent_length_stable={anchor.Length==parentNow.Length}");
                     if(directory) {
                         RequireSourceDirectory(handle,anchor.Volume);
                         WindowsManagedCacheStorage.RequirePrivateStageParent(handle);

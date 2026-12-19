@@ -329,6 +329,11 @@ namespace Trenvoq.Update.Native {
             internal FileIdentity(string path,long bytes,uint volume,uint high,uint low) {
                 Path = path; Length = bytes; Volume = volume; IdHigh = high; IdLow = low;
             }
+            // Only for objects independently inspected as directories.
+            // Adding children can change directory metadata length; it is
+            // not part of the NTFS location/object identity.
+            internal bool SameDirectoryAnchor(FileIdentity other) =>
+                Path == other.Path && Volume == other.Volume && IdHigh == other.IdHigh && IdLow == other.IdLow;
             internal bool Same(FileIdentity other) {
                 return Path == other.Path && Length == other.Length && Volume == other.Volume
                     && IdHigh == other.IdHigh && IdLow == other.IdLow;

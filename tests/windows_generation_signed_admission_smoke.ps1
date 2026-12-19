@@ -135,6 +135,8 @@ namespace Trenvoq.Update.Native {
         Write-Output 'TRENVOQ_DISPOSABLE_MAIN_PARENT_FIXTURE_COMPILE_OK production_gate=false windows_roundtrip=false'
         return
     }
+    [TrenvoqSignedAdmissionFixture]::CheckDirectoryAnchor()
+    Write-Output 'TRENVOQ_WINDOWS_DIRECTORY_ANCHOR_CONTRACT_OK mutable_length_ignored=true exact_path_volume_file_index=true file_length_still_strict=true'
     [TrenvoqSignedAdmissionFixture]::CheckEnvelope($key)
     [TrenvoqSignedAdmissionFixture]::CheckTransferCatalog($key)
     Write-Output 'TRENVOQ_WINDOWS_SIGNED_TRANSFER_CATALOG_OK reused_history=true whole_and_part_bounds=true malicious_metadata_refused=true'
@@ -286,6 +288,7 @@ namespace Trenvoq.Update.Native {
                 }.GetNewClosure())
                 foreach($mode in @(1,2,0)) {
                     [TrenvoqSignedAdmissionFixture]::CheckDisposableMainTrial((Join-Path $dir "main-fixture-$mode"),$images['1.5.0.5'],$product,$externalInertPeer,$key,$mainKey,$guard,$mode)
+                    Write-Output "TRENVOQ_DISPOSABLE_MAIN_CASE_OK mode=$mode shared_private_peer=true"
                 }
                 Write-Output 'TRENVOQ_DISPOSABLE_OWNED_MAIN_TRIAL_OK same_image_after_inert=true native_pid_birth_file=true scope_profile_only=true wrong_and_no_proof_denied=true actual_main=true active=false'
             } finally {

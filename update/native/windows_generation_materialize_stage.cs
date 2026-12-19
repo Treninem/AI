@@ -40,7 +40,7 @@ namespace Trenvoq.Update.Native {
                 RequireExclusive(rootPath+"\\owner.lease");
                 KeepPrivateStageDirectory(all,generations,pinnedRoot.Volume);
                 var stage=KeepPrivateStageDirectory(all,stagePath,pinnedRoot.Volume);
-                if(!stageId.Same(Inspect(stage,true))) throw new IOException("Fresh stage handle changed");
+                if(!stageId.SameDirectoryAnchor(Inspect(stage,true))) throw new IOException("Fresh stage handle changed");
                 using(var existing=Directory.EnumerateFileSystemEntries(stagePath).GetEnumerator()) {
                     if(existing.MoveNext()) throw new IOException("Stage slot was not new and empty");
                 }
@@ -106,7 +106,7 @@ namespace Trenvoq.Update.Native {
                     previous,previousSig,raw,sig,checkedLatest);
                 try {
                     if(admitted.SignedManifestSha256!=expectedDigest || admitted.SignedTargetCommit!=expected.Commit ||
-                            !stageId.Same(Inspect(admitted.heldDirectory,true)))
+                            !stageId.SameDirectoryAnchor(Inspect(admitted.heldDirectory,true)))
                         throw new IOException("Materialized staged admission changed directory identity");
                     admitted.CheckpointInertPending();
                     return admitted;

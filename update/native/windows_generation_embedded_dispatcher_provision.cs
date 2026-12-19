@@ -163,8 +163,7 @@ namespace Trenvoq.Update.Native {
                 // adding a child may change directory metadata length. Regular
                 // artifact pins continue to bind exact length and signed SHA.
                 private static bool SameDispatcherDirectory(FileIdentity before,FileIdentity after) =>
-                    before.Path==after.Path && before.Volume==after.Volume &&
-                    before.IdHigh==after.IdHigh && before.IdLow==after.IdLow;
+                    before.SameDirectoryAnchor(after);
 
                 private static SafeFileHandle CreateDispatcherDirectory(SafeFileHandle home,FileIdentity anchor,string name) {
                     if(name!=DispatcherFolder && name!=DispatcherScratch) throw new IOException("Unknown dispatcher directory");

@@ -44,6 +44,8 @@ public static class TrenvoqSignedAdmissionFixture {
         throw new IOException("Unexpected signed admission success: " + reason);
     }
 
+    public static void CheckDirectoryAnchor() => WindowsGenerationStagedAdmission.CheckDirectoryAnchorFixture();
+
     public static void CheckEnvelope(RSA fixtureKey) {
         var bytes = new [] { new byte[] {1,2,3},new byte[] {4},new byte[] {5} };
         var body = Latest(bytes);
@@ -773,4 +775,22 @@ public static class TrenvoqSignedAdmissionFixture {
             throw new IOException("Pending recovery promoted or adopted interrupted temporary content");
     }
 
+}
+
+
+namespace Trenvoq.Update.Native {
+    internal sealed partial class WindowsGenerationStagedAdmission {
+        internal static void CheckDirectoryAnchorFixture() {
+            const string dir=@"\\?\Volume{fixture}\PrivatePeer";
+            var before=new FileIdentity(dir,0,9,888,777);
+            var grown=new FileIdentity(dir,8192,9,888,777);
+            if(!before.SameDirectoryAnchor(grown) || before.Same(grown) ||
+                    before.SameDirectoryAnchor(new FileIdentity(dir.ToLowerInvariant(),0,9,888,777)) ||
+                    before.SameDirectoryAnchor(new FileIdentity(dir+"-alias",0,9,888,777)) ||
+                    before.SameDirectoryAnchor(new FileIdentity(dir,0,10,888,777)) ||
+                    before.SameDirectoryAnchor(new FileIdentity(dir,0,9,889,777)) ||
+                    before.SameDirectoryAnchor(new FileIdentity(dir,0,9,888,778)))
+                throw new IOException("Growing directory and signed file length must use separate identity checks");
+        }
+    }
 }

@@ -49,7 +49,7 @@ namespace Trenvoq.Update.Native {
                         throw new IOException("Preparation peer must be disjoint and same-volume with the pinned install");
                     var ownedInstall=KeepAt(all,src.Path,true);
                     var installed=KeepAt(all,executable,false);
-                    if(!src.Same(Inspect(ownedInstall,true)) || !originalImage.Same(Inspect(installed,false)) ||
+                    if(!src.SameDirectoryAnchor(Inspect(ownedInstall,true)) || !originalImage.Same(Inspect(installed,false)) ||
                             originalImage.Length<=0 || originalImage.Length>256L*1024*1024)
                         throw new IOException("Pinned predecessor changed or exceeds managed bounds");
                     RequireSelectionDrive(ownedInstall);
@@ -68,7 +68,7 @@ namespace Trenvoq.Update.Native {
                         var err=Win32(); peer.Dispose(); throw err;
                     }
                     all.Add(peer);
-                    if(!peerId.Same(Inspect(peer,true))) throw new IOException("Preparation peer pin changed");
+                    if(!peerId.SameDirectoryAnchor(Inspect(peer,true))) throw new IOException("Preparation peer pin changed");
                     RequireSelectionDrive(peer);
                     RequireSourceDirectory(peer,src.Volume);
                     WindowsManagedCacheStorage.RequirePrivateStageParent(peer);
@@ -87,9 +87,15 @@ namespace Trenvoq.Update.Native {
                     all.Add(workspace);
                     var observed=Inspect(workspace,true);
                     var parentNow=Inspect(peer,true);
-                    if(!parentNow.Same(peerId) || observed.Volume!=src.Volume ||
-                            observed.Path!=peerId.Path+"\\"+nameKey)
-                        throw new IOException("Sibling workspace resolved to a noncanonical child");
+                    var expectedWorkspace=peerId.Path+"\\"+nameKey;
+                    bool childPath=observed.Path==expectedWorkspace, childVolume=observed.Volume==src.Volume;
+                    if(!peerId.SameDirectoryAnchor(parentNow) || !childPath || !childVolume) {
+                        bool sameCaseFold=observed.Path.Equals(expectedWorkspace,StringComparison.OrdinalIgnoreCase);
+                        bool parentPath=peerId.Path==parentNow.Path, parentVolume=peerId.Volume==parentNow.Volume;
+                        bool parentId=peerId.IdHigh==parentNow.IdHigh && peerId.IdLow==parentNow.IdLow;
+                        bool parentLengthStable=peerId.Length==parentNow.Length;
+                        throw new IOException($"Sibling workspace resolved to a noncanonical child: child_path={childPath}, child_case_only={!childPath && sameCaseFold}, child_volume={childVolume}, parent_path={parentPath}, parent_volume={parentVolume}, parent_id={parentId}, parent_length_stable={parentLengthStable}");
+                    }
                     RequireSourceDirectory(workspace,src.Volume);
                     WindowsManagedCacheStorage.RequirePrivateStageParent(workspace);
                     var result=new SiblingPreparation(all,workspace,nameKey,created,previous,ownedInstall,installed);

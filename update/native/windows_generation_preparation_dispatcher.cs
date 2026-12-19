@@ -117,7 +117,7 @@ namespace Trenvoq.Update.Native {
                         using (var image = OpenReadOnlyDispatcherChild(dir,Inventory.DispatcherLeaf)) {
                             var peerPin = Inspect(peer,true);
                             if (peerPin.Path != peerPath || peerPin.Volume != home.Volume ||
-                                    !DisjointSiblingRoots(priorRoot.Path,peerPin.Path) || !home.Same(Inspect(workspace,true)))
+                                    !DisjointSiblingRoots(priorRoot.Path,peerPin.Path) || !home.SameDirectoryAnchor(Inspect(workspace,true)))
                                 throw new IOException("Dispatcher workspace is not anchored under the protected sibling parent");
                             WindowsManagedCacheStorage.RequirePrivateStageParent(peer);
                             var bundle = Inspect(dir,true);
@@ -143,7 +143,7 @@ namespace Trenvoq.Update.Native {
                             // prior root must still be the same after diagnostics.
                             CheckExternalPhase(selected.ManifestSha256);
                             if (!app.Same(Inspect(image,false)) || !source.Same(Inspect(installedImage,false)) ||
-                                    !peerPin.Same(Inspect(peer,true)) || !home.Same(Inspect(workspace,true)))
+                                    !peerPin.SameDirectoryAnchor(Inspect(peer,true)) || !home.SameDirectoryAnchor(Inspect(workspace,true)))
                                 throw new IOException("Prepared dispatcher image identity changed");
                             return result;
                         }
