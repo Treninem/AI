@@ -1,0 +1,35 @@
+extends Node
+# Copy to a disposable minimal project, export the static Windows template
+# as AuroraFox.exe, then run in each matrix case with this script on a Node root scene. Never register the service in another product path.
+func _ready() -> void:
+	var service := Engine.get_singleton("TrenvoqWindowsManagedNative")
+	if service == null:
+		push_error("Missing native provider")
+		get_tree().quit(1)
+		return
+	var proof: Dictionary = service.scan_managed_install()
+	var args := OS.get_cmdline_user_args()
+	if args.is_empty() or args[0] not in ["denied", "present", "missing", "zero"]:
+		push_error("Missing fixture mode")
+		get_tree().quit(1)
+		return
+	var good := false
+	if args[0] == "denied":
+		good = proof.is_empty()
+	elif proof.get("ok") == true and proof.get("version") == "1.5.0.5" and proof.get("files", []).size() == 3:
+		var files: Array = proof.files
+		good = files[0].path == "AuroraFox.exe" and files[0].state == "present" and files[0].size > 0 \
+			and files[1].path == "api/install_api.ps1" and files[2].path == "computer/install_computer.ps1"
+		if args[0] == "missing":
+			good = good and files[1].state == "missing" and files[1].size() == 2 and files[2].state == "present"
+		else:
+			var bytes := PackedByteArray() if args[0] == "zero" else "known fixture bytes".to_utf8_buffer()
+			var hash := HashingContext.new()
+			hash.start(HashingContext.HASH_SHA256)
+			if not bytes.is_empty():
+				hash.update(bytes)
+			good = good and files[1].state == "present" and files[1].size == bytes.size() \
+				and files[1].sha256 == hash.finish().hex_encode() and files[2].state == "present"
+	if good:
+		print("TRENVOQ_WINDOWS_STATIC_INVENTORY_OK case=", args[0])
+	get_tree().quit(0 if good else 1)
