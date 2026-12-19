@@ -93,9 +93,13 @@ static func authorize(tree: SceneTree) -> bool:
 			if text.ends_with("\n") and text.count("\n") == 1 and text.begins_with("TQFM_SIGNED_V1|"):
 				var sig := Marshalls.base64_to_raw(text.trim_prefix("TQFM_SIGNED_V1|").trim_suffix("\n"))
 				if verify_fixture_grant(claim, sig, TEST_PUBLIC_PEM):
-					_granted = true
 					_socket = conn
 					_grant_claim = claim
+					_granted = true
+					if not report_phase("grant_verified"):
+						_granted = false
+						conn.disconnect_from_host()
+						return false
 					return true
 				break
 		await tree.process_frame
@@ -107,6 +111,60 @@ static func authorize(tree: SceneTree) -> bool:
 		conn.put_data(denied.to_utf8_buffer())
 	conn.disconnect_from_host()
 	return false
+
+# The outgoing Boot scene is freed before SceneTree emits scene_changed.
+# A root sibling, not a Boot-owned coroutine, must witness the new scene.
+class SceneWitness extends Node:
+	var expected_scene: String
+	var diagnostic: Callable
+	var completed: Callable
+	var deadline: int
+	var seen_id: int = 0
+
+	func _process(_delta: float) -> void:
+		var tree := get_tree()
+		if Time.get_ticks_msec() >= deadline:
+			diagnostic.call("main_observation_failed")
+			set_process(false)
+			tree.quit(1)
+			return
+		var current := tree.current_scene
+		if current == null or current.scene_file_path != expected_scene or not current.is_node_ready():
+			seen_id = 0
+			return
+		if seen_id == 0:
+			seen_id = current.get_instance_id()
+			if not diagnostic.call("main_current"):
+				set_process(false)
+				tree.quit(1)
+			return
+		set_process(false)
+		if current.get_instance_id() != seen_id:
+			diagnostic.call("main_observation_failed")
+			tree.quit(1)
+			return
+		if not completed.call(current):
+			tree.quit(1)
+		queue_free()
+
+static func arm_actual_main(tree: SceneTree) -> bool:
+	if not has_verified_grant() or _reported:
+		return false
+	var observer := SceneWitness.new()
+	observer.expected_scene = MAIN
+	observer.diagnostic = report_phase
+	observer.completed = report_actual_main
+	observer.deadline = Time.get_ticks_msec() + 10000
+	tree.root.add_child(observer)
+	return report_phase("switch_requested")
+
+static func report_phase(phase: String) -> bool:
+	if not has_verified_grant() or phase not in ["grant_verified", "switch_requested", "main_current", "switch_failed", "main_observation_failed"]:
+		return false
+	if _socket == null or _socket.poll() != OK or _socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		return false
+	var line := "TQFM_PHASE_V1|%d|%s|%s\n" % [OS.get_process_id(), _grant_claim.sha256_text(), phase]
+	return _socket.put_data(line.to_utf8_buffer()) == OK
 
 static func report_actual_main(current: Node) -> bool:
 	if not has_verified_grant() or _reported or current == null or not current.is_node_ready() or \

@@ -1,21 +1,20 @@
 diff --git a/startup/windows_generation_boot.gd b/startup/windows_generation_boot.gd
-index 335773a..3898572 100644
+index 335773a..65368a3 100644
 --- a/startup/windows_generation_boot.gd
 +++ b/startup/windows_generation_boot.gd
 @@ -5,0 +6 @@ const MainScene := "res://main.tscn"
 +const Fixture = preload("res://test_only/fixture_main_admission.gd")
-@@ -11,0 +13,14 @@ func _start() -> void:
+@@ -11,0 +13,13 @@ func _start() -> void:
 +	if Fixture.is_fixture() and Fixture.has_fixture_route():
 +		if not await Fixture.authorize(tree):
 +			push_warning("TRENVOQ_DISPOSABLE_MAIN_DENIED")
 +			tree.quit(Entry.HOLD_EXIT)
 +			return
-+		if tree.change_scene_to_file(MainScene) != OK:
++		if not Fixture.arm_actual_main(tree):
 +			tree.quit(1)
 +			return
-+		await tree.scene_changed
-+		await tree.process_frame
-+		if not Fixture.report_actual_main(tree.current_scene):
++		if tree.change_scene_to_file(MainScene) != OK:
++			Fixture.report_phase("switch_failed")
 +			tree.quit(1)
 +		return
 +

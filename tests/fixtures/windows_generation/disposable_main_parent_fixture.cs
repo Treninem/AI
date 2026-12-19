@@ -141,10 +141,27 @@ namespace Trenvoq.Update.Native {
                                 wire.Write(message,0,message.Length);
                             }
                             if(mode==0) {
-                                var ready=ReadFixtureLine(wire,watch);
-                                CheckFixturePeer(child,peer,version);
-                                if(ready!="TQFM_MAIN_READY_V1|"+child.ProcessId.ToString(CultureInfo.InvariantCulture)+"|"+HashFixtureString(claim))
-                                    throw new IOException("Not the actual held Main-ready on the authorized connection");
+                                var claimBinding=child.ProcessId.ToString(CultureInfo.InvariantCulture)+"|"+HashFixtureString(claim);
+                                var phasePrefix="TQFM_PHASE_V1|"+claimBinding+"|";
+                                var last="grant_sent";
+                                try {
+                                    foreach(var expected in new[]{"grant_verified","switch_requested","main_current"}) {
+                                        var phase=ReadFixtureLine(wire,watch);
+                                        CheckFixturePeer(child,peer,version);
+                                        if(phase==phasePrefix+"switch_failed" || phase==phasePrefix+"main_observation_failed")
+                                            throw new IOException("Owned child reported a fixture scene-transition failure");
+                                        if(phase!=phasePrefix+expected)
+                                            throw new IOException("Unexpected owned child phase");
+                                        last=expected;
+                                        Console.WriteLine("TRENVOQ_DISPOSABLE_MAIN_PHASE phase="+last+" exact_peer=true");
+                                    }
+                                    var ready=ReadFixtureLine(wire,watch);
+                                    CheckFixturePeer(child,peer,version);
+                                    if(ready!="TQFM_MAIN_READY_V1|"+claimBinding)
+                                        throw new IOException("Not the actual held Main-ready on the authorized connection");
+                                } catch(Exception failure) when(failure is IOException || failure is TimeoutException) {
+                                    throw new IOException("Disposable Main did not become ready; last exact peer phase="+last,failure);
+                                }
                             } else {
                                 var denied=ReadFixtureLine(wire,watch);
                                 if(denied!="TQFM_MAIN_DENIED_V1|"+child.ProcessId.ToString(CultureInfo.InvariantCulture)+"|"+HashFixtureString(claim))
