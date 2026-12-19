@@ -21,6 +21,9 @@ function Export-ActualInert([string] $Engine,[string] $Destination,[switch] $Mai
     $originalPresets = [IO.File]::ReadAllText($presets)
     if ($originalProject -notmatch '(?m)^run/main_scene\.windows="res://startup/windows_generation_boot\.tscn"\r?$' -or
         $originalProject -notmatch '(?m)^config/name="AuroraFox"\r?$') { throw 'Expected actual product project, not the debug overlay' }
+    if ($MainFixture -and $originalProject -match '(?m)^config/use_custom_user_dir\s*=\s*true\s*$') {
+        throw 'Disposable Main requires the pinned default Godot scratch profile layout'
+    }
     $versionRx = [regex]::new('(?m)^config/version="1\.5\.0\.5"(?=\r?$)')
     $changedProject = $versionRx.Replace($originalProject,'config/version="1.5.0.9"',1)
     if ($originalProject -ceq $changedProject) { throw 'Production fixture bridge version changed' }
@@ -260,14 +263,20 @@ namespace Trenvoq.Update.Native {
                         }
                         $name='TQ-Disposable-Main-'+[Guid]::NewGuid().ToString('N')
                         $firewallRules[$image]=$name
-                        $deny=@('0.0.0.0/2','64.0.0.0/3','96.0.0.0/4','112.0.0.0/5','120.0.0.0/6','124.0.0.0/7','126.0.0.0/8','128.0.0.0/1','::/0')
-                        $null=New-NetFirewallRule -Name $name -DisplayName $name -PolicyStore PersistentStore -Direction Outbound -Action Block -Profile Any -Enabled True -Program $image -RemoteAddress $deny
+                        if ((Get-Service -Name MpsSvc).Status -ne 'Running') { throw 'Windows Firewall service is not running' }
+                        # No prefixes or allow exceptions. The test only proceeds
+                        # if this exact image can reach its kernel-verified IPv4
+                        # loopback listener without weakening this rule.
+                        $null=New-NetFirewallRule -Name $name -DisplayName $name -PolicyStore PersistentStore -Direction Outbound -Action Block -Profile Any -Enabled True -Program $image -RemoteAddress Any -Protocol Any
                         $active=Get-NetFirewallRule -Name $name -PolicyStore ActiveStore
                         $filter=Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $active
                         $addresses=Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $active
+                        $ports=Get-NetFirewallPortFilter -AssociatedNetFirewallRule $active
                         if ($active.Action -ne 'Block' -or $active.Direction -ne 'Outbound' -or [string]$active.Enabled -cne 'True' -or
-                            $filter.Program -ine $image -or
-                            @(Compare-Object @($addresses.RemoteAddress | Sort-Object) @($deny | Sort-Object)).Count -ne 0) {
+                            [string]$active.Profile -ne 'Any' -or $filter.Program -ine $image -or
+                            (@($addresses.LocalAddress) -join ',') -ne 'Any' -or
+                            (@($addresses.RemoteAddress) -join ',') -ne 'Any' -or
+                            [string]$ports.Protocol -ne 'Any') {
                             throw 'Disposable Main outbound isolation did not bind'
                         }
                     } elseif($firewallRules.ContainsKey($image)) {

@@ -130,7 +130,21 @@ try {
             foreach ($handle in @($image,$dirPin,$rootPin,$lease)) { if ($null -ne $handle) { $handle.Dispose() } }
             [IO.File]::WriteAllText($presets,$baseline)
             foreach ($key in $environment.Keys) { [Environment]::SetEnvironmentVariable($key,$environment[$key]) }
-            if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root,$true) }
+            # All owned processes and handles above are closed before cleanup.
+            # Windows may retain a short-lived sharing lock on the exported PE.
+            # Retry only that specific error, and never turn a persistent lock green.
+            for ($attempt=0; [IO.Directory]::Exists($root); $attempt++) {
+                try { [IO.Directory]::Delete($root,$true); break }
+                catch {
+                    $err=$_.Exception.GetBaseException()
+                    $win32=$err.HResult -band 65535
+                    if ($err -isnot [IO.IOException] -or $win32 -notin @(32,33)) { throw }
+                    if ($attempt -ge 15) {
+                        throw "Disposable Windows preflight cleanup remained locked after a bounded wait (Windows code $win32)."
+                    }
+                    Start-Sleep -Milliseconds 200
+                }
+            }
         }
     }
 }

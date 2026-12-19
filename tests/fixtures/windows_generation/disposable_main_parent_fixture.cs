@@ -107,7 +107,8 @@ namespace Trenvoq.Update.Native {
                     child.primary.Dispose();
                     var watch=Stopwatch.StartNew();
                     while(!listener.Pending()) {
-                        FixtureTimeLeft(watch);
+                        if(watch.ElapsedMilliseconds>=15000)
+                            throw new TimeoutException("No same-image IPv4 loopback while exact outbound Block Any remains active");
                         Thread.Sleep(20);
                     }
                     using(var peer=listener.AcceptTcpClient()) {
@@ -116,8 +117,16 @@ namespace Trenvoq.Update.Native {
                             var challenge=ReadFixtureLine(wire,watch);
                             var prefix="TQFM_CHALLENGE_V1|"+child.ProcessId.ToString(CultureInfo.InvariantCulture)+"|"+version+"|"+
                                 signedHash+"|"+HashFixtureString(profile)+"|";
-                            if(!challenge.StartsWith(prefix,StringComparison.Ordinal) || challenge.Length!=prefix.Length+64)
-                                throw new IOException("Disposable Main challenge does not name owned image/profile/process");
+                            if(!challenge.StartsWith(prefix,StringComparison.Ordinal) || challenge.Length!=prefix.Length+64) {
+                                var fields=challenge.Split('|');
+                                bool shape=fields.Length==6 && fields[0]=="TQFM_CHALLENGE_V1";
+                                bool pid=shape && fields[1]==child.ProcessId.ToString(CultureInfo.InvariantCulture);
+                                bool ver=shape && fields[2]==version.ToString();
+                                bool exe=shape && fields[3]==signedHash;
+                                bool data=shape && fields[4]==HashFixtureString(profile);
+                                bool nonce=shape && fields[5].Length==64;
+                                throw new IOException($"Disposable Main challenge binding denied: shape={shape}, pid={pid}, version={ver}, image={exe}, profile={data}, nonce_size={nonce}");
+                            }
                             foreach(var c in challenge.Substring(prefix.Length))
                                 if(!(c>='0'&&c<='9') && !(c>='a'&&c<='f')) throw new IOException("Invalid disposable challenge");
                             CheckFixturePeer(child,peer,version);
@@ -137,10 +146,11 @@ namespace Trenvoq.Update.Native {
                                 if(ready!="TQFM_MAIN_READY_V1|"+child.ProcessId.ToString(CultureInfo.InvariantCulture)+"|"+HashFixtureString(claim))
                                     throw new IOException("Not the actual held Main-ready on the authorized connection");
                             } else {
+                                var denied=ReadFixtureLine(wire,watch);
+                                if(denied!="TQFM_MAIN_DENIED_V1|"+child.ProcessId.ToString(CultureInfo.InvariantCulture)+"|"+HashFixtureString(claim))
+                                    throw new IOException("Missing proof-bound denial or unexpected Main evidence");
                                 if(child.WaitForInertExit((uint)FixtureTimeLeft(watch))!=78)
                                     throw new IOException("No or wrong proof must exit at the disposable HOLD gate");
-                                wire.ReadTimeout=FixtureTimeLeft(watch);
-                                if(wire.ReadByte()!=-1) throw new IOException("Denied child reported Main evidence");
                             }
                         }
                     }

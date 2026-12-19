@@ -99,6 +99,12 @@ static func authorize(tree: SceneTree) -> bool:
 					return true
 				break
 		await tree.process_frame
+	# A well-formed owned challenge with no valid signed answer stays
+	# fail-closed. Give the same peer an explicit, challenge-bound denial
+	# before closing, rather than make Windows EOF/reset a health signal.
+	if conn.poll() == OK and conn.get_status() == StreamPeerTCP.STATUS_CONNECTED:
+		var denied := "TQFM_MAIN_DENIED_V1|%d|%s\n" % [OS.get_process_id(), claim.sha256_text()]
+		conn.put_data(denied.to_utf8_buffer())
 	conn.disconnect_from_host()
 	return false
 
