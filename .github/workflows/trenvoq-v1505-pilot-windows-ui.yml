@@ -51,6 +51,7 @@ jobs:
             'windows_latest_button_smoke' = 'WINDOWS_LATEST_BUTTON_OK'
             'windows_managed_latest_plan_smoke' = 'WINDOWS_MANAGED_LATEST_PLAN_OK'
             'windows_managed_feed_intake_smoke' = 'WINDOWS_MANAGED_INTAKE_OK'
+            'windows_managed_github_feed_smoke' = 'MANAGED_GITHUB_FEED_BUTTON_OK'
             'windows_generation_location_policy_smoke' = 'TRENVOQ_WINDOWS_GENERATION_LOCATION_POLICY_OK'
           }
           foreach ($case in $cases.GetEnumerator()) {
@@ -68,6 +69,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Unsigned feed test failed' }
           python tests/windows_managed_release_plan_smoke.py
           if ($LASTEXITCODE -ne 0) { throw 'Managed release plan test failed' }
+          python tests/windows_release_publication_preflight_smoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows publication preflight contract failed' }
           python tests/generation_transaction_coordinator_smoke.py
           if ($LASTEXITCODE -ne 0) { throw 'Generation transaction policy test failed' }
       - name: Verify managed inventory on a disposable native NTFS layout
@@ -118,7 +121,8 @@ jobs:
             'windows_generation_location_native_smoke',
             'windows_generation_image_native_smoke',
             'windows_generation_transaction_native_smoke',
-            'windows_generation_readiness_native_smoke'
+            'windows_generation_readiness_native_smoke',
+            'windows_generation_production_containment_smoke'
           )) {
             # Image and transaction tests each compile the same independent helper.
             & $pwsh -NoLogo -NoProfile -NonInteractive -File "tests/$script.ps1"

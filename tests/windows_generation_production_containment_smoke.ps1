@@ -1,0 +1,22 @@
+# Disposable native test for the production containment implementation itself.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not $env:RUNNER_TEMP -or $env:GITHUB_ACTIONS -cne 'true') {
+    throw 'Disposable Windows runner required.'
+}
+$source = @(
+    (Join-Path $PSScriptRoot '../update/native/windows_generation_trial_containment.cs'),
+    (Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'),
+    (Join-Path $PSScriptRoot 'fixtures/generation_production_trial_entry_fixture.cs')
+)
+Add-Type -Path $source
+$root = Join-Path $env:RUNNER_TEMP ('tqjob-' + [Guid]::NewGuid().ToString('N'))
+$ntfs = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($root)))
+if ($ntfs.DriveType -ne 'Fixed' -or $ntfs.DriveFormat -ne 'NTFS') { throw 'Fixed local NTFS required' }
+try {
+    [void][IO.Directory]::CreateDirectory($root)
+    [TrenvoqProductionTrialEntryFixture]::Check($root,(Join-Path ([Environment]::SystemDirectory) 'cmd.exe'))
+    Write-Output 'TRENVOQ_WINDOWS_PRODUCTION_TRIAL_CONTAINMENT_OK native_job_list=true keep_lease=true sibling_denied=true wrong_lease_denied=true killed_on_last_job_close=true child_never_resumed=true'
+} finally {
+    if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root,$true) }
+}
