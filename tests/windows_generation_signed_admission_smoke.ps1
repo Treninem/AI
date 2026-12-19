@@ -44,7 +44,7 @@ function Export-ActualInert([string] $Engine,[string] $Destination) {
 }
 $root = if ($Native) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $dir = Join-Path $root ('tqsign-' + [Guid]::NewGuid().ToString('N'))
-$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs','windows_managed_cache_storage.cs','windows_managed_cache_session.cs','windows_generation_materialize_stage.cs','windows_generation_sibling_preparation.cs','windows_generation_preparation_layout.cs',
+$nativeFiles = @('windows_generation_signed_inventory.cs','windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs','windows_managed_cache_storage.cs','windows_managed_cache_session.cs','windows_generation_materialize_stage.cs','windows_generation_sibling_preparation.cs','windows_generation_preparation_layout.cs','windows_generation_external_stage_pipeline.cs',
     'windows_generation_trial_containment.cs','windows_generation_inert_preflight.cs','windows_generation_pending_journal.cs')
 $key = [Security.Cryptography.RSA]::Create(4096)
 try {
@@ -148,6 +148,8 @@ namespace Trenvoq.Update.Native {
         Write-Output 'TRENVOQ_WINDOWS_PRIVATE_SIBLING_PREP_OK fresh=true deterministic=true alias_reparse_refused=true legacy_root_untouched=true'
         [TrenvoqSignedAdmissionFixture]::CheckSiblingLayout((Join-Path $dir 'sibling-layout-legacy-root'),$images['1.5.0.5'],$images['1.5.0.9'],$preparePeer,$key)
         Write-Output 'TRENVOQ_WINDOWS_SIBLING_PREPARED_LAYOUT_OK signed=true exclusive_external_lease=true fresh_stage=true legacy_untouched=true active=false'
+        [TrenvoqSignedAdmissionFixture]::CheckExternalStagePipeline((Join-Path $dir 'sibling-external-pipeline'),$images['1.5.0.5'],$images['1.5.0.9'],$preparePeer,$key)
+        Write-Output 'TRENVOQ_WINDOWS_SIGNED_EXTERNAL_STAGE_PIPELINE_OK cache=true exact_slot=true previous_unchanged=true model_profile_unchanged=true active=false'
         [TrenvoqSignedAdmissionFixture]::CheckNtfs($install,$images['1.5.0.5'],$images['1.5.0.9'],$key)
         [TrenvoqSignedAdmissionFixture]::CheckPendingRecovery((Join-Path $dir 'journal-fixture'),$images['1.5.0.5'],$images['1.5.0.9'],$key)
         Write-Output 'TRENVOQ_WINDOWS_DURABLE_PENDING_OK owned=true reopened_signed_stage=true orphan_ignored=true corrupt_hold=true stale_active_unchanged=true no_pointer_authority=true'

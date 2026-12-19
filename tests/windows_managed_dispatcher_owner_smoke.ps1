@@ -20,11 +20,32 @@ try {
         $bridgeFile = Join-Path $base 'AuroraFox.exe'
         $path = Join-Path $dispatcher 'TrenvoqManagedDispatcher.exe'
         [IO.File]::Copy((Resolve-Path -LiteralPath $NativeDispatcherExe).Path,$path)
+        # Exact lease slot is a production identity predicate, but this install
+        # and its separately owned scratch are both undisclosed disposable paths.
         [IO.File]::WriteAllBytes((Join-Path $base 'owner.lease'),[byte[]]@(1))
-        # Never executed. Only the exact versioned PE and content pin are needed.
-        $fixturePe = Join-Path $temp 'synthetic-bridge.dll'
-        Add-Type -TypeDefinition 'using System.Reflection; [assembly: AssemblyFileVersion("1.5.0.5")] public class SyntheticBridge { }' -OutputAssembly $fixturePe
-        [IO.File]::Copy($fixturePe,$bridgeFile)
+        # Never executed. Use inbox Framework64 csc as in the signed-stage smoke:
+        # PowerShell Add-Type can emit the attribute without a native VERSIONINFO.
+        $compiler = Join-Path ([IO.Directory]::GetParent([Environment]::SystemDirectory).FullName) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Expected inbox Framework64 compiler for versioned bridge fixture' }
+        $fixtureSource = Join-Path $temp 'synthetic-bridge.cs'
+        [IO.File]::WriteAllText($fixtureSource,'using System.Reflection; [assembly: AssemblyVersion("1.5.0.5")][assembly: AssemblyFileVersion("1.5.0.5")] class SyntheticBridge { static int Main() { return 1; } }')
+        & $compiler /nologo /target:exe /platform:x64 /optimize+ "/out:$bridgeFile" $fixtureSource
+        if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($bridgeFile)) { throw 'Versioned synthetic bridge PE was not built' }
+
+        # Check this synthetic PE before digest/signature preparation. The
+        # extended DOS form is also checked; it is what the production pin yields.
+        $pe = [System.Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($bridgeFile))
+        try { $resources = $pe.PEHeaders.PEHeader.ResourceTableDirectory.Size } finally { $pe.Dispose() }
+        function Read-FixedVersion([string] $image) {
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($image)
+            return [Version]::new($info.FileMajorPart,$info.FileMinorPart,$info.FileBuildPart,$info.FilePrivatePart)
+        }
+        $normal = Read-FixedVersion $bridgeFile
+        $extended = Read-FixedVersion ('\\?\' + [IO.Path]::GetFullPath($bridgeFile))
+        Write-Output "TRENVOQ_DISPATCHER_BRIDGE_FIXTURE_PE normal=$normal extended=$extended resource_table_bytes=$resources"
+        if ($resources -le 0 -or $normal -ne [Version]'1.5.0.5' -or $extended -ne [Version]'1.5.0.5') {
+            throw 'Synthetic bridge native VERSIONINFO must report exact 1.5.0.5 in both Win32 path forms'
+        }
         $pinned = [IO.File]::ReadAllBytes($bridgeFile)
         $helper = [IO.File]::ReadAllBytes($path)
     } else {

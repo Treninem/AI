@@ -15,6 +15,7 @@ $source = @(
     (Join-Path $PSScriptRoot '../update/native/windows_generation_materialize_stage.cs'),
     (Join-Path $PSScriptRoot '../update/native/windows_generation_sibling_preparation.cs'),
     (Join-Path $PSScriptRoot '../update/native/windows_generation_preparation_layout.cs'),
+    (Join-Path $PSScriptRoot '../update/native/windows_generation_external_stage_pipeline.cs'),
     (Join-Path $PSScriptRoot '../update/native/windows_generation_signed_inventory.cs'),
     (Join-Path $PSScriptRoot 'fixtures/generation_image_native_fixture.cs'),
     (Join-Path $PSScriptRoot 'fixtures/generation_production_trial_entry_fixture.cs')

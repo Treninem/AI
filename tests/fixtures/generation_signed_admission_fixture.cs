@@ -551,6 +551,70 @@ public static class TrenvoqSignedAdmissionFixture {
             throw new IOException("Preparation mutated previous app or profile");
     }
 
+    public static void CheckExternalStagePipeline(string root,string first,string next,string privatePeer,RSA key) {
+        Directory.CreateDirectory(Path.Combine(root,"api"));
+        Directory.CreateDirectory(Path.Combine(root,"computer"));
+        Directory.CreateDirectory(Path.Combine(root,"core_runtime","engine"));
+        Directory.CreateDirectory(Path.Combine(root,"profile"));
+        var exe=Path.Combine(root,Paths[0]); File.Copy(first,exe);
+        var before=File.ReadAllBytes(exe);
+        var target=new [] {File.ReadAllBytes(next),new byte[]{7,8},new byte[]{9,10}};
+        File.WriteAllBytes(Path.Combine(root,Paths[2]),target[1]); // cross-path cache-free reuse
+        var model=Path.Combine(root,"core_runtime","engine","model.gguf");
+        var profile=Path.Combine(root,"profile","chats.json");
+        var sentinel=new byte[] {1,8,2,8};
+        File.WriteAllBytes(model,sentinel);
+        File.WriteAllBytes(profile,sentinel);
+        var bridge=Bridge(before); var bridgeSig=Sign(key,bridge);
+        var latest=LatestTransfer(target); var sig=Sign(key,latest); var digest=Sha(latest);
+        using(var roots=Identity.Open(root,true,false))
+        using(var live=Identity.Open(exe,false,true))
+        using(var m=new FileStream(model,FileMode.Open,FileAccess.Read,FileShare.None))
+        using(var p=new FileStream(profile,FileMode.Open,FileAccess.Read,FileShare.None))
+        using(var peer=OpenFixturePreparationPeer(privatePeer,0x200A4,3,IntPtr.Zero,3,0x02200000,IntPtr.Zero))
+        using(var prep=WindowsGenerationStagedAdmission.OpenSiblingPreparation(roots.Handle,live.Handle,peer,bridge,bridgeSig))
+        using(var layout=prep.OpenPreparationLayout(latest,sig,Checked)) {
+            var sibling=Path.Combine(privatePeer,prep.InstallNamespace);
+            var stage=Path.Combine(sibling,".tq-generations",layout.GenerationName);
+            bool noCache=false;
+            try { layout.MaterializeSealed(digest); }
+            catch(System.ComponentModel.Win32Exception e) { noCache=e.NativeErrorCode==2 || e.NativeErrorCode==3; }
+            if(!noCache || Directory.GetFileSystemEntries(stage).Length!=0)
+                throw new IOException("Unsealed sibling cache unexpectedly materialized a slot");
+            var received=layout.SelectForTransfer(digest);
+            if(received.NeededCount!=2 || Selected(received,Sha(target[1])) ||
+                    !Selected(received,Sha(target[0])) || !Selected(received,Sha(target[2])))
+                throw new IOException("Sibling selector did not reuse local managed bytes");
+            using(var fetch=WindowsGenerationStagedAdmission.ManagedCacheSession.BeginSibling(layout,digest)) {
+                for(int i=0;i<received.NeededCount;i++) {
+                    var requested=received.NeededAt(i);
+                    var bytes=requested.Sha256==Sha(target[0])?target[0]:target[2];
+                    long offset=fetch.Offset(requested.Sha256,0);
+                    while(offset<bytes.Length) {
+                        var count=(int)Math.Min(65536,bytes.Length-offset);
+                        var block=new byte[count]; Array.Copy(bytes,offset,block,0,count);
+                        fetch.Append(requested.Sha256,0,offset,block); offset+=count;
+                    }
+                    fetch.Finish(requested.Sha256,0);
+                }
+                if(!fetch.Close(true)) throw new IOException("Sibling cache did not seal");
+            }
+            layout.MaterializeSealed(digest);
+            for(int i=0;i<3;i++)
+                if(Sha(File.ReadAllBytes(Path.Combine(stage,Paths[i])))!=Sha(target[i]))
+                    throw new IOException("Incorrect exact sibling stage file");
+            Reject(delegate { layout.MaterializeSealed(digest); },"Sibling stage was already used");
+            if(File.Exists(Path.Combine(sibling,"active")) || File.Exists(Path.Combine(sibling,".tq-generations","pending.v2")) ||
+                Directory.Exists(Path.Combine(root,".tq-generations")) || File.Exists(Path.Combine(root,"owner.lease")) ||
+                File.Exists(Path.Combine(root,"active")) || File.Exists(Path.Combine(root,Paths[1])) ||
+                Sha(File.ReadAllBytes(Path.Combine(root,Paths[2])))!=Sha(target[1]))
+                throw new IOException("Sibling pipeline changed live locations or created promotion authority");
+        }
+        if(Sha(File.ReadAllBytes(exe))!=Sha(before) || Sha(File.ReadAllBytes(model))!=Sha(sentinel) ||
+                Sha(File.ReadAllBytes(profile))!=Sha(sentinel))
+            throw new IOException("Sibling pipeline touched prior app, model or profile");
+    }
+
     public static void CheckInertRun(string root,string first,string next,RSA fixtureKey,bool expectActualBoot) {
         var stage = Path.Combine(root,".tq-generations",Slot);
         Directory.CreateDirectory(Path.Combine(stage,"api"));

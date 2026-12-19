@@ -32,6 +32,22 @@ namespace Trenvoq.Update.Native {
                 } finally { WindowsGenerationStagedAdmission.Close(owned); }
             }
 
+            internal static ManagedCacheSession BeginSibling(SiblingPreparation.PreparedLayout prepared,string expectedManifest) {
+                if(prepared==null) throw new IOException("Verified sibling preparation layout required");
+                var owned=prepared.DuplicateLeasePin();
+                try {
+                    var plan=prepared.SelectForTransfer(expectedManifest);
+                    using(var anchor=prepared.DuplicateWorkspacePin()) {
+                        var storage=new WindowsManagedCacheStorage(anchor);
+                        try {
+                            var session=new ManagedCacheSession(plan,storage,owned);
+                            owned=null;
+                            return session;
+                        } catch { storage.Dispose(); throw; }
+                    }
+                } finally { if(owned!=null) owned.Dispose(); }
+            }
+
             private ManagedCacheSession(ManagedTransferSelection selection,WindowsManagedCacheStorage storage,SafeFileHandle lease) {
                 plan=selection; store=storage; installLease=lease;
             }

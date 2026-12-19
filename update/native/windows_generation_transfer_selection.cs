@@ -62,49 +62,60 @@ namespace Trenvoq.Update.Native {
                 if(installedObservation.Path!=installExe || leaseObservation.Path!=leaseName ||
                         installedObservation.Volume!=rootIdentity.Volume || leaseObservation.Volume!=rootIdentity.Volume)
                     throw new IOException("Managed source and lease are not the exact anchored install objects");
-                RequireSelectionDrive(root);
-                var rootFence=KeepAt(all,canonicalRoot,true);
-                if(!Inspect(rootFence,true).Same(rootIdentity))
-                    throw new IOException("Managed source root identity changed");
-                RequireSourceDirectory(rootFence,rootIdentity.Volume);
                 RequireOnlyUnnamedSourceStream(lease);
                 RequireExclusive(leaseName);
-                var protectedInstalled=KeepAt(all,installExe,false);
-                var protectedObservation=Inspect(protectedInstalled,false);
-                if(!protectedObservation.Same(installedObservation) || protectedObservation.Length<=0 ||
-                        protectedObservation.Length>256L*1024*1024)
-                    throw new IOException("Managed source executable is not the bounded pinned bridge image");
-                RequireOnlyUnnamedSourceStream(protectedInstalled);
-                RequireContent(protectedInstalled,protectedObservation,source);
-                RequirePeVersion(DosPath(protectedInstalled),new Version(1,5,0,5));
-
-                // A missing managed parent is an unsupported layout, not a
-                // missing file. Parent directory pins deny writes/deletion.
-                var api=KeepAt(all,canonicalRoot+"\\api",true);
-                var computer=KeepAt(all,canonicalRoot+"\\computer",true);
-                RequireSourceDirectory(api,rootIdentity.Volume);
-                RequireSourceDirectory(computer,rootIdentity.Volume);
-                var observations=new [] {
-                    new ManagedSourceObservation(Inventory.App,source.Sha256,source.Length,false),
-                    ObserveOptionalManagedLeaf(all,canonicalRoot,Inventory.Api,rootIdentity.Volume),
-                    ObserveOptionalManagedLeaf(all,canonicalRoot,Inventory.Computer,rootIdentity.Volume)
-                };
-                var liveByDigest=new Dictionary<string,long>(StringComparer.Ordinal);
-                foreach(var have in observations)
-                    if(!have.Missing) liveByDigest[have.Sha256]=have.Length;
-                var needed=new List<Inventory.Blob>();
-                var distinct=new HashSet<string>(StringComparer.Ordinal);
-                for(int i=0;i<observations.Length;i++) {
-                    var want=expected.Target.At(i);
-                    if(liveByDigest.TryGetValue(want.Sha256,out var length) && length==want.Length) continue;
-                    if(!distinct.Add(want.Sha256)) continue;
-                    if(!expected.TryGet(want.Sha256,out var blob) || blob.Length!=want.Length)
-                        throw new IOException("Managed catalog selection mismatch");
-                    needed.Add(blob);
-                }
-                needed.Sort((a,b)=>StringComparer.Ordinal.Compare(a.Sha256,b.Sha256));
-                return new ManagedTransferSelection(expected,observations,needed.ToArray());
+                return SelectTransferAgainstPins(all,root,installed,source,expected);
             } finally { Close(all); }
+        }
+
+        private static ManagedTransferSelection SelectTransferAgainstPins(List<SafeFileHandle> all,SafeFileHandle root,
+                SafeFileHandle installed,Inventory.Row source,Inventory.TransferCatalog expected) {
+            var rootIdentity=Inspect(root,true);
+            var canonicalRoot=rootIdentity.Path.TrimEnd('\\');
+            var installedObservation=Inspect(installed,false);
+            var installExe=PathFor(canonicalRoot,Inventory.App);
+            if(installedObservation.Path!=installExe || installedObservation.Volume!=rootIdentity.Volume)
+                throw new IOException("Managed source is not exact anchored predecessor");
+            RequireSelectionDrive(root);
+            var rootFence=KeepAt(all,canonicalRoot,true);
+            if(!Inspect(rootFence,true).Same(rootIdentity))
+                throw new IOException("Managed source root identity changed");
+            RequireSourceDirectory(rootFence,rootIdentity.Volume);
+            var protectedInstalled=KeepAt(all,installExe,false);
+            var protectedObservation=Inspect(protectedInstalled,false);
+            if(!protectedObservation.Same(installedObservation) || protectedObservation.Length<=0 ||
+                    protectedObservation.Length>256L*1024*1024)
+                throw new IOException("Managed source executable is not the bounded pinned bridge image");
+            RequireOnlyUnnamedSourceStream(protectedInstalled);
+            RequireContent(protectedInstalled,protectedObservation,source);
+            RequirePeVersion(DosPath(protectedInstalled),new Version(1,5,0,5));
+
+            // A missing managed parent is an unsupported layout, not a
+            // missing file. Parent directory pins deny writes/deletion.
+            var api=KeepAt(all,canonicalRoot+"\\api",true);
+            var computer=KeepAt(all,canonicalRoot+"\\computer",true);
+            RequireSourceDirectory(api,rootIdentity.Volume);
+            RequireSourceDirectory(computer,rootIdentity.Volume);
+            var observations=new [] {
+                new ManagedSourceObservation(Inventory.App,source.Sha256,source.Length,false),
+                ObserveOptionalManagedLeaf(all,canonicalRoot,Inventory.Api,rootIdentity.Volume),
+                ObserveOptionalManagedLeaf(all,canonicalRoot,Inventory.Computer,rootIdentity.Volume)
+            };
+            var liveByDigest=new Dictionary<string,long>(StringComparer.Ordinal);
+            foreach(var have in observations)
+                if(!have.Missing) liveByDigest[have.Sha256]=have.Length;
+            var needed=new List<Inventory.Blob>();
+            var distinct=new HashSet<string>(StringComparer.Ordinal);
+            for(int i=0;i<observations.Length;i++) {
+                var want=expected.Target.At(i);
+                if(liveByDigest.TryGetValue(want.Sha256,out var length) && length==want.Length) continue;
+                if(!distinct.Add(want.Sha256)) continue;
+                if(!expected.TryGet(want.Sha256,out var blob) || blob.Length!=want.Length)
+                    throw new IOException("Managed catalog selection mismatch");
+                needed.Add(blob);
+            }
+            needed.Sort((a,b)=>StringComparer.Ordinal.Compare(a.Sha256,b.Sha256));
+            return new ManagedTransferSelection(expected,observations,needed.ToArray());
         }
 
         private static void RequireSelectionDrive(SafeFileHandle handle) {

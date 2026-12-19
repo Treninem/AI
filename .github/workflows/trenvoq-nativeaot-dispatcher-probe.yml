@@ -8,6 +8,9 @@ on:
       - 'update/native/dispatcher/**'
       - 'update/native/windows_generation_signed_inventory.cs'
       - 'tests/windows_managed_dispatcher_nativeaot_smoke.ps1'
+      - 'tests/windows_managed_dispatcher_owner_smoke.ps1'
+      - 'tests/fixtures/windows_managed_dispatcher_owner_fixture.cs'
+      - 'update/native/windows_managed_dispatcher_owner.cs'
 
 permissions:
   contents: read

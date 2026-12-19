@@ -18,9 +18,10 @@ namespace Trenvoq.Update.Native {
             readonly SafeFileHandle workspace;
             internal readonly string InstallNamespace;
             internal readonly bool Created;
-            readonly string installedSha256;
-            private SiblingPreparation(List<SafeFileHandle> handles,SafeFileHandle dir,string name,bool created,string sourceSha) {
-                owned=handles; workspace=dir; InstallNamespace=name; Created=created; installedSha256=sourceSha;
+            readonly Inventory.Row predecessor;
+            readonly SafeFileHandle sourceRoot,sourceImage;
+            private SiblingPreparation(List<SafeFileHandle> handles,SafeFileHandle dir,string name,bool created,Inventory.Row previous,SafeFileHandle install,SafeFileHandle image) {
+                owned=handles; workspace=dir; InstallNamespace=name; Created=created; predecessor=previous; sourceRoot=install; sourceImage=image;
             }
             internal SafeFileHandle DuplicateWorkspacePin() {
                 if(workspace.IsClosed) throw new IOException("Sibling preparation pin is closed");
@@ -56,15 +57,7 @@ namespace Trenvoq.Update.Native {
                     RequireOnlyUnnamedSourceStream(installed);
                     RequireContent(installed,originalImage,previous);
                     RequirePeVersion(DosPath(installed),new Version(1,5,0,5));
-                    int listed=0;
-                    foreach(var entry in Directory.EnumerateFileSystemEntries(src.Path)) {
-                        if(++listed>4096) throw new IOException("Legacy install root enumeration is unbounded");
-                        var name=Path.GetFileName(entry);
-                        if(String.Equals(name,".tq-generations",StringComparison.OrdinalIgnoreCase) ||
-                            String.Equals(name,"active",StringComparison.OrdinalIgnoreCase) ||
-                            String.Equals(name,"owner.lease",StringComparison.OrdinalIgnoreCase))
-                            throw new IOException("Legacy install already contains reserved startup state");
-                    }
+                    RequireBootableLegacyNames(src.Path);
 
                     // Pin identity and independently check the protected DACL
                     // BEFORE attempting any create. Reopen with directory-add
@@ -99,7 +92,7 @@ namespace Trenvoq.Update.Native {
                         throw new IOException("Sibling workspace resolved to a noncanonical child");
                     RequireSourceDirectory(workspace,src.Volume);
                     WindowsManagedCacheStorage.RequirePrivateStageParent(workspace);
-                    var result=new SiblingPreparation(all,workspace,nameKey,created,previous.Sha256);
+                    var result=new SiblingPreparation(all,workspace,nameKey,created,previous,ownedInstall,installed);
                     all=null;
                     return result;
                 } finally { if(all!=null) Close(all); }
@@ -114,6 +107,18 @@ namespace Trenvoq.Update.Native {
                 byte[] predecessorRaw,byte[] predecessorSignature) {
             return SiblingPreparation.OpenTrusted(nativeInstallRoot,nativeInstalledImage,nativeProvisionedPrivatePeer,
                 predecessorRaw,predecessorSignature);
+        }
+
+        private static void RequireBootableLegacyNames(string root) {
+            int visited=0;
+            foreach(var entry in Directory.EnumerateFileSystemEntries(root)) {
+                if(++visited>4096) throw new IOException("Legacy install root enumeration is unbounded");
+                var leaf=Path.GetFileName(entry);
+                if(String.Equals(leaf,".tq-generations",StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(leaf,"active",StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(leaf,"owner.lease",StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Legacy install already contains reserved startup state");
+            }
         }
 
         private static bool DisjointSiblingRoots(string install,string peer) {

@@ -16,26 +16,31 @@ namespace Trenvoq.Update.Native {
                 return PreparedLayout.Open(this,raw,signature,checkedLatest);
             }
 
-            internal sealed class PreparedLayout : IDisposable {
+            internal sealed partial class PreparedLayout : IDisposable {
                 readonly List<SafeFileHandle> pins;
-                readonly SafeFileHandle workspace, exclusiveLease, generations, slot;
+                readonly SafeFileHandle workspace, exclusiveLease, generations, slot, installRoot, installedImage;
+                readonly Inventory.Row predecessor;
                 internal readonly string GenerationName;
                 internal readonly Inventory.TransferCatalog Catalog;
 
                 private PreparedLayout(List<SafeFileHandle> owned,SafeFileHandle home,SafeFileHandle writer,
-                        SafeFileHandle store,SafeFileHandle generation,string name,Inventory.TransferCatalog target) {
+                        SafeFileHandle store,SafeFileHandle generation,string name,Inventory.TransferCatalog target,
+                        SafeFileHandle root,SafeFileHandle image,Inventory.Row prior) {
                     pins=owned; workspace=home; exclusiveLease=writer; generations=store; slot=generation;
-                    Catalog=target; GenerationName=name;
+                    Catalog=target; GenerationName=name; installRoot=root; installedImage=image; predecessor=prior;
                 }
 
                 internal static PreparedLayout Open(SiblingPreparation parent,byte[] raw,byte[] signature,Version checkedLatest) {
                     if(parent==null || parent.workspace.IsClosed) throw new IOException("Verified sibling preparation capability required");
                     var target=Inventory.ReadSignedManagedTransferCatalog(raw,signature,checkedLatest);
-                    if(target.Target.At(0).Sha256==parent.installedSha256)
+                    if(target.Target.At(0).Sha256==parent.predecessor.Sha256)
                         throw new IOException("Compatible forward release must change the embedded executable");
 
                     var all=new List<SafeFileHandle>();
                     try {
+                        var sourceRoot=Retain(all,parent.sourceRoot);
+                        var sourceImage=Retain(all,parent.sourceImage);
+                        RequireBootableLegacyNames(Inspect(sourceRoot,true).Path);
                         var workspace=Retain(all,parent.workspace);
                         var root=Inspect(workspace,true);
                         RequireSourceDirectory(workspace,root.Volume);
@@ -64,7 +69,7 @@ namespace Trenvoq.Update.Native {
                             if(contains.MoveNext()) throw new IOException("Fresh sibling stage contains unexpected bytes");
                         }
 
-                        var result=new PreparedLayout(all,workspace,lease,dirs,slot,name,target);
+                        var result=new PreparedLayout(all,workspace,lease,dirs,slot,name,target,sourceRoot,sourceImage,parent.predecessor);
                         all=null;
                         return result;
                     } finally { if(all!=null) Close(all); }
@@ -84,7 +89,7 @@ namespace Trenvoq.Update.Native {
 
                 private static SafeFileHandle BoundChild(List<SafeFileHandle> all,SafeFileHandle parent,FileIdentity anchor,
                         string name,bool directory,bool fresh) {
-                    if(directory?(name!=".tq-generations" && name!="managed-cache" && !ValidName(name)):name!="owner.lease")
+                    if(directory?(name!=".tq-generations" && name!="managed-cache" && name!="api" && name!="computer" && !ValidName(name)):name!="owner.lease")
                         throw new IOException("Unexpected sibling preparation child name");
                     int status;
                     SafeFileHandle handle=null;
@@ -112,7 +117,7 @@ namespace Trenvoq.Update.Native {
                     return handle;
                 }
 
-                public void Dispose() { Close(pins); }
+                public void Dispose() { lock(phaseGate) { Close(pins); } }
             }
         }
     }
