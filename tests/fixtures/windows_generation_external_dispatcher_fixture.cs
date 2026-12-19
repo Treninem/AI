@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -48,6 +49,21 @@ public static partial class TrenvoqExternalDispatcherFixture {
         throw new IOException("Expected external dispatcher denial: "+detail);
     }
 
+    public static void CheckAuthenticatedDispatcherFrame(RSA fixture) {
+        var raw=Target(); var signature=Sign(fixture,raw);
+        var selected=Inventory.ReadSignedManagedTransferCatalog(raw,signature,V).Target;
+        var wire=WindowsGenerationTrialContainment.EncodePreparedInventoryDiagnostic(raw,signature,selected);
+        uint Word(int at) => BinaryPrimitives.ReadUInt32LittleEndian(wire.AsSpan(at,4));
+        if(wire.Length!=32+raw.Length+512 || Encoding.ASCII.GetString(wire,0,4)!="TQD1" ||
+                Word(4)!=2 || Word(8)!=raw.Length || Word(12)!=512 ||
+                Word(16)!=1 || Word(20)!=5 || Word(24)!=0 || Word(28)!=9 ||
+                !wire.AsSpan(32,raw.Length).SequenceEqual(raw) || !wire.AsSpan(32+raw.Length).SequenceEqual(signature))
+            throw new IOException("Owned frame did not encode the exact selected target");
+        var reformatted=Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(raw)+"\\n");
+        Expect(()=>WindowsGenerationTrialContainment.EncodePreparedInventoryDiagnostic(reformatted,
+            Sign(fixture,reformatted),selected),"differs from the authenticated inventory");
+    }
+
     public static void CheckBundle(RSA fixture) {
         var bridge=new byte[]{2,4}; var helper=new byte[]{9,4}; var target=Target();
         var bridgeRaw=Bridge(bridge);
@@ -91,14 +107,11 @@ public static partial class TrenvoqExternalDispatcherFixture {
             var home=Path.Combine(peer,prep.InstallNamespace);
             var depot=Path.Combine(home,".tq-dispatcher");
             var scratch=Path.Combine(home,".tq-dispatcher-scratch");
-            // Empty request frame is enough to observe positive owned transport
-            // with a deterministic diagnostic failure from the real helper.
-            var payload=new byte[32];
-            Array.Copy(Encoding.ASCII.GetBytes("TQD1"),payload,4);
-            Func<uint> launch=()=>WindowsGenerationTrialContainment.RunAuthenticatedDispatcher(layout,bridge,bridgeSig,
-                target,targetSig,bundle,bundleSig,payload,15000);
+            Func<WindowsGenerationTrialContainment.DispatcherInventoryDiagnostic> launch=()=>
+                WindowsGenerationTrialContainment.RunAuthenticatedDispatcher(layout,bridge,bridgeSig,
+                    target,targetSig,bundle,bundleSig,15000);
             Expect(()=>WindowsGenerationTrialContainment.RunAuthenticatedDispatcher(layout,bridge,bridgeSig,
-                altered,Sign(fixture,altered),alteredBundle,Sign(fixture,alteredBundle),payload,15000),
+                altered,Sign(fixture,altered),alteredBundle,Sign(fixture,alteredBundle),15000),
                 "does not match prepared bridge/target");
             bool missing=false;
             try { launch(); } catch(Win32Exception e) { missing=e.NativeErrorCode==2 || e.NativeErrorCode==3; }
@@ -106,7 +119,8 @@ public static partial class TrenvoqExternalDispatcherFixture {
             MakePrivateDirectory(depot);
             MakePrivateDirectory(scratch);
             WritePrivateFixture(Path.Combine(depot,Inventory.DispatcherLeaf),helper);
-            if(launch()!=1) throw new IOException("Expected malformed-request NACK from authenticated native child");
+            if(launch()!=WindowsGenerationTrialContainment.DispatcherInventoryDiagnostic.Rejected)
+                throw new IOException("Production helper should reject the exact ephemeral fixture-signed inventory");
             Expect(()=>launch(),"operation already consumed");
             var slot=Path.Combine(home,".tq-generations",layout.GenerationName);
             if(Directory.GetFileSystemEntries(scratch).Length!=0 || Directory.GetFileSystemEntries(slot).Length!=0 ||

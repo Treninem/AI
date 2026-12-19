@@ -36,6 +36,8 @@ try {
     $paths.Add((Join-Path $PSScriptRoot 'fixtures/windows_generation_embedded_dispatcher_provision_fixture.cs'))
     Add-Type -Path ($paths.ToArray())
     [TrenvoqExternalDispatcherFixture]::CheckBundle($key)
+    [TrenvoqExternalDispatcherFixture]::CheckAuthenticatedDispatcherFrame($key)
+    Write-Output 'TRENVOQ_OWNED_DISPATCHER_EXACT_TARGET_FRAME_OK signed_bytes=true fixed_operation=true verdict_diagnostic=true'
     [TrenvoqExternalDispatcherFixture]::CheckEmbeddedDirectoryAnchor()
     Write-Output 'TRENVOQ_EMBEDDED_DISPATCHER_DIR_PIN_OK directory_length_mutable=true exact_path=true volume=true both_file_id_halves=true regular_file_size_strict=true'
     [TrenvoqExternalDispatcherFixture]::CheckEmbeddedResource()
@@ -55,7 +57,7 @@ try {
             Write-Output 'TRENVOQ_EMBEDDED_DISPATCHER_PROVISION_OK signed_resource=true fixed_external_slot=true torn_denied=true replay_denied=true launched=false'
         } else {
         [TrenvoqExternalDispatcherFixture]::Native($root,$pe,$helper,$key)
-        Write-Output 'TRENVOQ_EXTERNAL_DISPATCHER_OWNED_ROUNDTRIP_OK external_lease=true prior_untouched=true no_pending=true private_pipes=true replay_denied=true activation=false'
+        Write-Output 'TRENVOQ_EXTERNAL_DISPATCHER_OWNED_ROUNDTRIP_OK external_lease=true prior_untouched=true no_pending=true private_pipes=true exact_target_frame=true production_key_fixture_denied=true replay_denied=true activation=false'
         }
     }
 } finally { $key.Dispose(); if(Test-Path -LiteralPath $root){Remove-Item -Recurse -Force -LiteralPath $root} }

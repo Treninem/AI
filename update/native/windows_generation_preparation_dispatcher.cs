@@ -1,4 +1,6 @@
 using System;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -9,34 +11,64 @@ using Preparation = Trenvoq.Update.Native.WindowsGenerationStagedAdmission.Sibli
 
 namespace Trenvoq.Update.Native {
     internal sealed partial class WindowsGenerationTrialContainment {
-        // Diagnostic only. No raw install, lease, scratch or executable path
-        // can be provided by the caller through this external-preparation edge.
-        internal static uint RunAuthenticatedDispatcher(Preparation preparation,
+        internal enum DispatcherInventoryDiagnostic : uint { Rejected = 2, ParsedOnly = 3 }
+
+        // Diagnostic only. No raw image, lease, scratch or wire frame from the
+        // caller. The reply rides the exact suspended/verified child's private
+        // pipes in one exchange; it is not an install capability or receipt.
+        internal static DispatcherInventoryDiagnostic RunAuthenticatedDispatcher(Preparation preparation,
                 byte[] bridgeRaw, byte[] bridgeSignature, byte[] targetRaw, byte[] targetSignature,
-                byte[] bundleRaw, byte[] bundleSignature, byte[] wireRequest, int deadlineMs) {
+                byte[] bundleRaw, byte[] bundleSignature, int deadlineMs) {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-            if (preparation == null || deadlineMs < 250 || deadlineMs > 30000 || wireRequest == null ||
-                    wireRequest.Length < 32 || wireRequest.Length > 32 + 8 * 1024 * 1024 + 512)
-                throw new IOException("Missing authenticated dispatcher preparation or bounded request");
-            var ownedWire = (byte[])wireRequest.Clone();
+            if (preparation == null || deadlineMs < 250 || deadlineMs > 30000 ||
+                    targetRaw == null || targetRaw.Length < 2 || targetRaw.Length > 8 * 1024 * 1024 ||
+                    targetSignature == null || targetSignature.Length != 512)
+                throw new IOException("Missing authenticated dispatcher preparation or bounded target");
+            // Authenticate and encode the same immutable snapshots. An
+            // independently supplied request cannot diverge from these bytes.
+            var raw = (byte[])targetRaw.Clone();
+            var signature = (byte[])targetSignature.Clone();
             var deadline = Stopwatch.StartNew();
 
-            // Callback remains private to this operation and runs under the
-            // actual preparation object's phase gate with all windows handles held.
-            return preparation.WithReadOnlyDispatcherPins(bridgeRaw,bridgeSignature,targetRaw,targetSignature,
-                bundleRaw,bundleSignature,(image, directory, isolated) => {
+            var reply = preparation.WithReadOnlyDispatcherPins(bridgeRaw,bridgeSignature,raw,signature,
+                bundleRaw,bundleSignature,(image, directory, isolated, selected) => {
                     var imagePin = CheckPlain(image,false);
                     var directoryPin = CheckPlain(directory,true);
                     var scratchPin = CheckPlain(isolated,true);
                     var bundlePath = FinalPath(directory);
                     var canonical = FinalPath(image);
                     var scratchPath = FinalPath(isolated);
-                    if (canonical != bundlePath + "\\" + Inventory.DispatcherLeaf ||
+                    if (canonical != bundlePath + "\\\\" + Inventory.DispatcherLeaf ||
                             imagePin.Volume != directoryPin.Volume || imagePin.Volume != scratchPin.Volume)
                         throw new IOException("External dispatcher pins no longer agree");
+                    var wire = EncodePreparedInventoryDiagnostic(raw,signature,selected);
                     return RoundTripOwnedDispatcher(image,imagePin,canonical,bundlePath,scratchPath,
-                        DispatcherDosPath(isolated),ownedWire,deadline,deadlineMs);
+                        DispatcherDosPath(isolated),wire,deadline,deadlineMs);
                 });
+            if (reply != 2 && reply != 3)
+                throw new IOException("Owned dispatcher returned an unexpected response to a fixed target frame");
+            return (DispatcherInventoryDiagnostic)reply;
+        }
+
+        internal static byte[] EncodePreparedInventoryDiagnostic(byte[] raw,byte[] signature,Inventory.Target target) {
+            if (raw == null || raw.Length < 2 || raw.Length > 8 * 1024 * 1024 ||
+                    signature == null || signature.Length != 512 || target == null ||
+                    Inventory.Hex(SHA256.HashData(raw)) != target.ManifestSha256)
+                throw new IOException("Dispatcher wire target differs from the authenticated inventory");
+            var version = target.Version;
+            var parts = new[] {version.Major,version.Minor,version.Build,version.Revision};
+            foreach (int value in parts)
+                if (value < 0 || value > 65535) throw new IOException("Dispatcher target has an invalid PE version");
+            var result = new byte[32+raw.Length+signature.Length];
+            result[0]=(byte)'T'; result[1]=(byte)'Q'; result[2]=(byte)'D'; result[3]=(byte)'1';
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4,4),2);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8,4),(uint)raw.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(12,4),512);
+            for (int i=0;i<parts.Length;++i)
+                BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(16+i*4,4),(uint)parts[i]);
+            raw.AsSpan().CopyTo(result.AsSpan(32));
+            signature.AsSpan().CopyTo(result.AsSpan(32+raw.Length));
+            return result;
         }
     }
 
@@ -48,7 +80,7 @@ namespace Trenvoq.Update.Native {
                 // actual held external lease. No state transition or create call.
                 internal uint WithReadOnlyDispatcherPins(byte[] bridgeRaw,byte[] bridgeSignature,byte[] targetRaw,
                         byte[] targetSignature,byte[] bundleRaw,byte[] bundleSignature,
-                        Func<SafeFileHandle,SafeFileHandle,SafeFileHandle,uint> visit) {
+                        Func<SafeFileHandle,SafeFileHandle,SafeFileHandle,Inventory.Target,uint> visit) {
                     if (visit == null) throw new ArgumentNullException(nameof(visit));
                     lock (phaseGate) {
                         if (dispatcherRoundTripAttempted) throw new IOException("Prepared dispatcher operation already consumed");
@@ -106,7 +138,7 @@ namespace Trenvoq.Update.Native {
                             CheckExternalPhase(selected.ManifestSha256);
 
                             dispatcherRoundTripAttempted = true;
-                            var result = visit(image,dir,isolated);
+                            var result = visit(image,dir,isolated,selected);
                             // The retained external lease, signed target and clean
                             // prior root must still be the same after diagnostics.
                             CheckExternalPhase(selected.ManifestSha256);
