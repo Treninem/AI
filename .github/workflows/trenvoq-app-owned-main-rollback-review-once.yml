@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '1fb934a3f1bccf799935fb1f2496ed286724b2c6' && github.event.head_commit.message == 'Exercise exact disposable app-owned Main and private rollback after ref contract'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'b2e71621c1a2b61be840f0c9beef102da606c2d4' && github.event.head_commit.message == 'Exercise exact disposable app-owned Main and private rollback after verified guard'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -28,6 +28,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $fixture = 'tests/windows_owned_bootstrap_native_fixture.ps1'
+          $tokens=$null; $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $fixture).Path,[ref]$tokens,[ref]$errors)
+          if (@($errors).Count -ne 0) { throw ('Fixture PowerShell AST rejected: ' + (($errors | ForEach-Object { $_.ErrorId }) -join ', ')) }
           $only = @{
             Source='guard-only'; Editor='guard-only'; Python='guard-only'; NativeHelper='guard-only'
             HelperSha='guard-only'; HelperCommit='guard-only'; SameKeyOwnedResumeFixture=$true
