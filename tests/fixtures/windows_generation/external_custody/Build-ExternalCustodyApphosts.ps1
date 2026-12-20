@@ -95,7 +95,7 @@ try{
     <PublishAot>true</PublishAot>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <!-- The exact SDK pins the .NET runtime. A global RuntimeFrameworkVersion also overrides Windows SDK references. -->
     <NuGetAudit>true</NuGetAudit>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -111,15 +111,46 @@ try{
             throw "Pinned fixture SDK mismatch (selected $identified)"
         }
         Write-Host "External fixture exact SDK selected: $actual"
-        foreach($leaf in @('AuroraFox','TrenvoqManagedDispatcher')){
-            $out=Join-Path $scratch ('published-'+$leaf)
-            & dotnet publish $proj -c Release -o $out "-p:AssemblyName=$leaf" '-p:FileVersion=1.5.0.5' '-p:Version=1.5.0.5' "-p:BaseIntermediateOutputPath=obj/$leaf/" | Out-Host
-            if($LASTEXITCODE -ne 0){throw 'NativeAOT disposable apphost build failed'}
+        $jobs=@(foreach($name in @('AuroraFox','TrenvoqManagedDispatcher')){
+            [pscustomobject]@{Leaf=$name;Output=(Join-Path $scratch ('published-'+$name));
+                Identity=@("-p:AssemblyName=$name",'-p:FileVersion=1.5.0.5','-p:Version=1.5.0.5',"-p:BaseIntermediateOutputPath=obj/$name/")}
+        })
+        # NuGet resolves both exact graphs before linking either PE. Confirm
+        # compiler and independent Windows SDK/runtime downloads in assets.
+        foreach($job in $jobs){
+            $leaf=$job.Leaf
+            $identity=$job.Identity
+            & dotnet restore $proj '-p:Configuration=Release' @identity | Out-Host
+            if($LASTEXITCODE -ne 0){throw "NativeAOT disposable apphost restore failed for $leaf"}
             $assets=Get-Content -Raw -LiteralPath (Join-Path $scratch ("obj/$leaf/project.assets.json")) | ConvertFrom-Json -AsHashtable
             $compiler=@($assets.libraries.Keys | Where-Object { $_ -match '(?i)^Microsoft\.DotNet\.ILCompiler/' })
             if($compiler.Count -ne 1 -or $compiler[0] -cne 'Microsoft.DotNet.ILCompiler/10.0.16'){
                 throw 'Fixture apphost did not restore the reviewed ILCompiler'
             }
+            $framework=$assets.project.frameworks['net10.0-windows10.0.17763.0']
+            if($null -eq $framework){throw 'Fixture restored the wrong Windows framework'}
+            $downloads=@{}
+            foreach($download in $framework.downloadDependencies){
+                if($downloads.ContainsKey($download.name)){throw 'Fixture restored duplicate framework downloads'}
+                $downloads[$download.name]=$download.version
+            }
+            foreach($expected in @{
+                'Microsoft.NETCore.App.Runtime.win-x64'='[10.0.16, 10.0.16]';
+                'Microsoft.NETCore.App.Runtime.NativeAOT.win-x64'='[10.0.16, 10.0.16]';
+                'Microsoft.Windows.SDK.NET.Ref'='[10.0.17763.57, 10.0.17763.57]';
+                'runtime.win-x64.Microsoft.DotNet.ILCompiler'='[10.0.16, 10.0.16]'
+            }.GetEnumerator()){
+                if($downloads[$expected.Key] -cne $expected.Value){
+                    throw ('Fixture restored an unexpected framework or linker version: '+$expected.Key)
+                }
+            }
+        }
+        foreach($job in $jobs){
+            $leaf=$job.Leaf
+            $identity=$job.Identity
+            $out=$job.Output
+            & dotnet publish $proj -c Release --no-restore -o $out @identity | Out-Host
+            if($LASTEXITCODE -ne 0){throw "NativeAOT disposable apphost build failed for $leaf"}
             $exe=Get-Item -LiteralPath (Join-Path $out ($leaf+'.exe'))
             if($exe.Length -le 0 -or $exe.Length -gt 32MB -or
                $exe.VersionInfo.FileVersion -cne '1.5.0.5'){throw 'Invalid disposable apphost artifact'}

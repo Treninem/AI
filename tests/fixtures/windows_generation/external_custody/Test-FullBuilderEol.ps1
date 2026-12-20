@@ -47,6 +47,8 @@ try{
     $global:TqFixtureStubbedNames=[Collections.Generic.List[string]]::new()
     $global:TqFixtureInstalled=@('10.0.405','10.0.900')
     $global:TqFixtureCompiler='10.0.16'
+    $global:TqFixtureWindowsRef='10.0.17763.57'
+    $global:TqFixturePlatformCompiler='10.0.16'
     function dotnet {
         $global:LASTEXITCODE=0
         $probe=[IO.DirectoryInfo]::new($PWD.Path)
@@ -72,31 +74,56 @@ try{
            ![IO.File]::Exists((Join-Path $PWD.Path 'global.json'))){
             throw 'Apphost publish selected wrong SDK/project working dir'
         }
-        if($args.Count -ne 10 -or $args[0] -cne 'publish' -or
-           $args[2] -cne '-c' -or $args[3] -cne 'Release' -or $args[4] -cne '-o' -or
-           $args[6] -cnotmatch '^-p:AssemblyName=(AuroraFox|TrenvoqManagedDispatcher)$' -or
-           $args[7] -cne '-p:FileVersion=1.5.0.5' -or $args[8] -cne '-p:Version=1.5.0.5'){
-            throw ('Unexpected native build arguments: '+($args -join '|'))
-        }
-        $leaf=$Matches[1]
-        if($args[9] -cne "-p:BaseIntermediateOutputPath=obj/$leaf/"){throw 'Wrong PE-specific obj path'}
         $project=[xml][IO.File]::ReadAllText([string]$args[1])
+        if($null -ne $project.Project.PropertyGroup.SelectSingleNode('RuntimeFrameworkVersion')){
+            throw 'Duplicate Windows SDK PackageDownload (NU1505)'
+        }
         if($project.Project.PropertyGroup.RuntimeIdentifier -cne 'win-x64' -or
            $project.Project.PropertyGroup.PublishAot -cne 'true' -or
-           $project.Project.PropertyGroup.RuntimeFrameworkVersion -cne '10.0.16' -or
            $project.Project.PropertyGroup.NuGetAudit -cne 'true' -or
            $project.Project.PropertyGroup.TreatWarningsAsErrors -cne 'true' -or
            $project.Project.PropertyGroup.TargetFramework -cne 'net10.0-windows10.0.17763.0'){
             throw 'Unexpected exact generated NativeAOT project'
         }
+        $restore=$args[0] -ceq 'restore'
+        if($restore){
+            if($args.Count -ne 7 -or $args[2] -cne '-p:Configuration=Release'){throw 'Unexpected restore arguments'}
+            $identity=$args[3..6]
+        }else{
+            if($args.Count -ne 11 -or $args[0] -cne 'publish' -or
+               $args[2] -cne '-c' -or $args[3] -cne 'Release' -or $args[4] -cne '--no-restore' -or $args[5] -cne '-o'){
+                throw ('Unexpected native build arguments: '+($args -join '|'))
+            }
+            $identity=$args[7..10]
+        }
+        if($identity[0] -cnotmatch '^-p:AssemblyName=(AuroraFox|TrenvoqManagedDispatcher)$' -or
+           $identity[1] -cne '-p:FileVersion=1.5.0.5' -or $identity[2] -cne '-p:Version=1.5.0.5'){
+            throw 'Unexpected restore/build identity arguments'
+        }
+        $leaf=$Matches[1]
+        if($identity[3] -cne "-p:BaseIntermediateOutputPath=obj/$leaf/"){throw 'Wrong PE-specific obj path'}
         $actualPub=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $args[1]) 'source/windows_generation_signed_inventory.cs'))
         if($actualPub -cne $global:TqFixtureExpectedBody){throw 'Token transform altered content or EOL'}
-        [void][IO.Directory]::CreateDirectory([string]$args[5])
-        [IO.File]::WriteAllText((Join-Path $args[5] ($leaf+'.exe')),'AOT test-only stand-in '+$leaf)
         $obj=Join-Path $PWD.Path ("obj/$leaf")
-        [void][IO.Directory]::CreateDirectory($obj)
-        $restored=@{libraries=@{("Microsoft.DotNet.ILCompiler/"+$global:TqFixtureCompiler)=@{}}}
-        [IO.File]::WriteAllText((Join-Path $obj 'project.assets.json'),($restored|ConvertTo-Json -Compress))
+        if($restore){
+            [void][IO.Directory]::CreateDirectory($obj)
+            $restored=@{libraries=@{("Microsoft.DotNet.ILCompiler/"+$global:TqFixtureCompiler)=@{}};
+                project=@{frameworks=@{'net10.0-windows10.0.17763.0'=@{downloadDependencies=@(
+                    @{name='Microsoft.NETCore.App.Runtime.win-x64';version='[10.0.16, 10.0.16]'},
+                    @{name='Microsoft.NETCore.App.Runtime.NativeAOT.win-x64';version='[10.0.16, 10.0.16]'},
+                    @{name='Microsoft.Windows.SDK.NET.Ref';version=('[{0}, {0}]' -f $global:TqFixtureWindowsRef)},
+                    @{name='runtime.win-x64.Microsoft.DotNet.ILCompiler';version=('[{0}, {0}]' -f $global:TqFixturePlatformCompiler)}
+                )}}}}
+            [IO.File]::WriteAllText((Join-Path $obj 'project.assets.json'),($restored|ConvertTo-Json -Compress -Depth 10))
+            return
+        }
+        foreach($candidate in @('AuroraFox','TrenvoqManagedDispatcher')){
+            if(!(Test-Path -LiteralPath (Join-Path $PWD.Path "obj/$candidate/project.assets.json") -PathType Leaf)){
+                throw 'Publisher reached before both exact restores'
+            }
+        }
+        [void][IO.Directory]::CreateDirectory([string]$args[6])
+        [IO.File]::WriteAllText((Join-Path $args[6] ($leaf+'.exe')),'AOT test-only stand-in '+$leaf)
         [void]$global:TqFixtureStubbedNames.Add($leaf)
         $global:TqFixtureNativeCallCount++
     }
@@ -131,7 +158,7 @@ try{
     }
 
     $crlf=$gitRaw.Replace("`n","`r`n")
-    Run $oldPortable $crlf $Ephemeral 'Pinned fixture SDK mismatch'
+    Run $oldPortable $crlf $Ephemeral 'Duplicate Windows SDK PackageDownload (NU1505)'
     $global:TqFixtureInstalled=@('10.0.900')
     Run $portable $crlf $Ephemeral 'Pinned fixture SDK mismatch (selected unavailable)'
     $global:TqFixtureInstalled=@('10.0.405','10.0.900')
@@ -139,8 +166,14 @@ try{
     Run $portable $crlf $Ephemeral 'Fixture SDK source is not exact reviewed dispatcher pin'
     [IO.File]::WriteAllText($pinPath,$exactPin)
     $global:TqFixtureCompiler='10.0.900'
-    Run $portable $crlf $Ephemeral 'Fixture apphost did not restore the reviewed ILCompiler' 1
+    Run $portable $crlf $Ephemeral 'Fixture apphost did not restore the reviewed ILCompiler'
     $global:TqFixtureCompiler='10.0.16'
+    $global:TqFixtureWindowsRef='10.0.16'
+    Run $portable $crlf $Ephemeral 'Fixture restored an unexpected framework or linker version: Microsoft.Windows.SDK.NET.Ref'
+    $global:TqFixtureWindowsRef='10.0.17763.57'
+    $global:TqFixturePlatformCompiler='10.0.900'
+    Run $portable $crlf $Ephemeral 'Fixture restored an unexpected framework or linker version: runtime.win-x64.Microsoft.DotNet.ILCompiler'
+    $global:TqFixturePlatformCompiler='10.0.16'
     Run $portable $gitRaw $Ephemeral ''
     Run $portable $crlf $Ephemeral ''
     Run $portable $gitRaw $oldKey 'Unapproved official source key or fixture attempted official key'
@@ -148,7 +181,7 @@ try{
     $line=[regex]::Match($gitRaw,'(?m)^\s*private const string ReleaseDerBase64 = "[^"]+";').Value
     Run $portable ($gitRaw+"`n"+$line+"`n") $Ephemeral 'Missing unique official constant'
     Run $portable ($gitRaw.Replace('ReleaseDerBase64 =','UnknownFixtureConstant =')) $Ephemeral 'Missing unique official constant'
-    'FULL_ACTUAL_BUILDER_SDK_EOL_OK old_unpinned_denied=true multiple_sdk=true missing_sdk_denied=true altered_pin_denied=true wrong_ilcompiler_denied=true lf=true crlf=true exact_two_argv=true old_and_bad_keys_denied=true cleanup=true windows_aot_stubbed=true'
+    'FULL_ACTUAL_BUILDER_RESTORE_GRAPH_CONTRACT_OK old_global_runtime_override_denied=true exact_sdk=true missing_sdk_denied=true altered_pin_denied=true wrong_ilcompiler_denied=true wrong_platform_linker_denied=true wrong_windows_reference_denied=true both_restores_before_links=true lf=true crlf=true exact_two_argv=true old_and_bad_keys_denied=true cleanup=true windows_aot_stubbed=true'
 } finally{
     $keys.Dispose()
     $env:GITHUB_ACTIONS=$oldCi
