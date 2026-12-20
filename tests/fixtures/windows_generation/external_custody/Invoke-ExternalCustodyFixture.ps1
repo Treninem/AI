@@ -11,10 +11,12 @@ if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or
    $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or
    $env:GITHUB_REF -cne 'refs/heads/review/trenvoq-original-lease-native-proof' -or
    $ExpectedReviewCommit -cnotmatch '^[0-9a-f]{40}$' -or
-   $env:GITHUB_SHA -cne $ExpectedReviewCommit -or
-   ((& git -C $SourceRoot rev-parse HEAD) -join '') -cne $ExpectedReviewCommit){
+   $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_EVENT_NAME -cne 'push' -or
+   $env:GITHUB_SHA -cne $ExpectedReviewCommit){
     throw 'Exact isolated review checkout required'
 }
+. (Join-Path $PSScriptRoot 'Assert-TqExactCustodyReview.ps1')
+Assert-TqExactCustodyReview -SourceRoot $SourceRoot -EventPath $env:GITHUB_EVENT_PATH -ExpectedHead $ExpectedReviewCommit
 if($ManagedTargetBase64.Length -gt 16384){throw 'External fixture command transport exceeds bound'}
 [byte[]]$ManagedTargetBytes=[Convert]::FromBase64String($ManagedTargetBase64)
 if([Convert]::ToBase64String($ManagedTargetBytes) -cne $ManagedTargetBase64 -or

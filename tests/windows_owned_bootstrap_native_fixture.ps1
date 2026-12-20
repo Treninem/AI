@@ -123,12 +123,8 @@ $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if ($OwnedMainRollbackReviewFixture) {
     Require ($SameKeyOwnedResumeFixture -and $OwnedStageReviewFixture -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
         $env:GITHUB_SHA -cmatch '^[0-9a-f]{40}$') 'Exact hosted combined review mode required'
-    $checked=(& git -C $root rev-parse HEAD).Trim()
-    $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
-    Require ($checked -ceq $env:GITHUB_SHA -and $event.repository.full_name -ceq 'Treninem/AI' -and
-        $event.ref -ceq $expectedRef -and $event.before -ceq 'e320f981cddeaa6793995a887d1f876398505488' -and
-        $event.after -ceq $checked -and $event.head_commit.id -ceq $checked -and
-        $event.head_commit.message -ceq 'Exercise exact disposable candidate stopped before first switch and normal rollback') 'Exact one-shot review ancestry and source required'
+    . (Join-Path $root 'tests/fixtures/windows_generation/external_custody/Assert-TqExactCustodyReview.ps1')
+    Assert-TqExactCustodyReview -SourceRoot $root -EventPath $env:GITHUB_EVENT_PATH -ExpectedHead $env:GITHUB_SHA
 }
 if ($ReviewGuardOnly) {
     Require $OwnedMainRollbackReviewFixture 'Read-only guard probe is for combined review only'

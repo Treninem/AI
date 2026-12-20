@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'e710bed59817663b012742743012962da3c3b93e' && github.event.head_commit.message == 'Prove external live Windows owner custody once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'a648e117566c49c9c06e63b3e61c5e6d87ec5981' && github.event.head_commit.message == 'Verify exact Windows custody and existing rollback once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -23,12 +23,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 2
       - name: Parse independent external custody fixture before tool setup
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $PWD 'tests/fixtures/windows_generation/external_custody'
-          foreach ($n in @('Build-ExternalCustodyApphosts.ps1','Invoke-ExternalCustodyFixture.ps1')) {
+          foreach ($n in @('Assert-TqExactCustodyReview.ps1','Build-ExternalCustodyApphosts.ps1','Invoke-ExternalCustodyFixture.ps1')) {
             $ts=$null; $errs=$null
             $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root $n),[ref]$ts,[ref]$errs)
             if ($errs.Count) { throw ('External custody fixture AST rejected: '+$n) }
