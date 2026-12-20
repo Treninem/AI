@@ -13,11 +13,12 @@ namespace Trenvoq.Update.Native {
             internal sealed partial class PreparedLayout {
                 internal sealed class ReceivedOwnerLease : IDisposable {
                     readonly SafeFileHandle workspace, lease;
+                    readonly SiblingPreparation issuer;
                     readonly FileIdentity root, expected;
                     readonly long creation;
-                    private ReceivedOwnerLease(SafeFileHandle workspace,SafeFileHandle lease,FileIdentity root,
+                    private ReceivedOwnerLease(SiblingPreparation issuer,SafeFileHandle workspace,SafeFileHandle lease,FileIdentity root,
                             FileIdentity expected,long creation) {
-                        this.workspace=workspace; this.lease=lease; this.root=root; this.expected=expected; this.creation=creation;
+                        this.issuer=issuer; this.workspace=workspace; this.lease=lease; this.root=root; this.expected=expected; this.creation=creation;
                     }
                     // Called by the enclosing trusted leaf, never from a wire or GDScript.
                     internal static ReceivedOwnerLease Verify(SiblingPreparation parent,SafeFileHandle received) {
@@ -41,11 +42,36 @@ namespace Trenvoq.Update.Native {
                                     birth!=ReceivedCreation(lease))
                                 throw new IOException("Received owner lease duplicate differs from original");
                             WindowsManagedCacheStorage.RequirePrivatePreparationLease(lease);
-                            var result=new ReceivedOwnerLease(workspace,lease,root,before,birth);
+                            var result=new ReceivedOwnerLease(parent,workspace,lease,root,before,birth);
                             result.RequireStillHeld();
                             pins=null;
                             return result;
                         } finally { if(pins!=null) Close(pins); }
+                    }
+
+                    // Shared custody mechanics, not an origin verifier. A caller must separately
+                    // authenticate its peer and the signed target before creating a handoff.
+                    private sealed class CustodyHandoff {
+                        readonly ReceivedOwnerLease witness;
+                        readonly string signedTarget;
+                        int unused=1;
+                        internal CustodyHandoff(ReceivedOwnerLease witness,string signedTarget) {
+                            this.witness=witness;this.signedTarget=signedTarget;
+                        }
+                        internal SafeFileHandle Consume(List<SafeFileHandle> pins,SiblingPreparation parent,
+                                SafeFileHandle workspace,string target) {
+                            if(System.Threading.Interlocked.Exchange(ref unused,0)!=1||parent==null||
+                                    parent!=witness.issuer||parent.Created||target!=signedTarget||
+                                    !Inspect(workspace,true).SameDirectoryAnchor(witness.root))
+                                throw new IOException("Received original lease origin is stale or mismatched");
+                            witness.RequireStillHeld();
+                            var resumed=Retain(pins,witness.lease);
+                            if(!CompareObjectHandles(resumed,witness.lease)||
+                                    !witness.expected.Same(Inspect(resumed,false))||
+                                    witness.creation!=ReceivedCreation(resumed))
+                                throw new IOException("Resumed owner object differs from original");
+                            return resumed;
+                        }
                     }
 
 #if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
@@ -54,22 +80,19 @@ namespace Trenvoq.Update.Native {
                     // Production must replace issuance with provenance independently
                     // established by the app-owned native parent/contained helper.
                     internal sealed class ReviewOrigin {
-                        readonly SiblingPreparation issuer;
-                        readonly ReceivedOwnerLease witness;
-                        readonly string signedTarget;
-                        int unused=1;
-                        private ReviewOrigin(SiblingPreparation issuer,ReceivedOwnerLease witness,string signedTarget) {
-                            this.issuer=issuer; this.witness=witness;this.signedTarget=signedTarget;
+                        readonly CustodyHandoff custody;
+                        private ReviewOrigin(ReceivedOwnerLease witness,string signedTarget) {
+                            custody=new CustodyHandoff(witness,signedTarget);
                         }
                         internal static ReviewOrigin ObserveOriginalForReview(SiblingPreparation issuer,
                                 PreparedLayout originalOwner,ReceivedOwnerLease witness) {
-                            if(issuer==null||originalOwner==null||witness==null)
+                            if(issuer==null||originalOwner==null||witness==null||witness.issuer!=issuer)
                                 throw new IOException("Missing review original held lease");
                             using var original=originalOwner.DuplicateLeasePin();
                             witness.RequireStillHeld();
                             if(!CompareObjectHandles(original,witness.lease))
                                 throw new IOException("Received handle differs from independently held original FILE_OBJECT");
-                            return new ReviewOrigin(issuer,witness,originalOwner.Catalog.Target.ManifestSha256);
+                            return new ReviewOrigin(witness,originalOwner.Catalog.Target.ManifestSha256);
                         }
 
                         // Native review receiver only, after independently verifying the kernel
@@ -77,23 +100,14 @@ namespace Trenvoq.Update.Native {
                         // become authority without that independently verified typed peer.
                         internal static ReviewOrigin ObserveNativePeerForReview(SiblingPreparation issuer,
                                 ReceivedOwnerLease witness,ReviewOwnerPipePeer peer,string signedTarget) {
-                            if(issuer==null||witness==null||peer==null)
+                            if(issuer==null||witness==null||peer==null||witness.issuer!=issuer)
                                 throw new IOException("Missing independently verified native owner");
                             peer.Consume(signedTarget);
                             witness.RequireStillHeld();
-                            return new ReviewOrigin(issuer,witness,signedTarget);
+                            return new ReviewOrigin(witness,signedTarget);
                         }
                         internal SafeFileHandle Consume(List<SafeFileHandle> pins,SiblingPreparation parent,
-                                SafeFileHandle workspace,string target) {
-                            if(System.Threading.Interlocked.Exchange(ref unused,0)!=1||parent!=issuer||
-                                    parent==null||parent.Created||target!=signedTarget||!Inspect(workspace,true).SameDirectoryAnchor(witness.root))
-                                throw new IOException("Received original lease origin is stale or mismatched");
-                            witness.RequireStillHeld();
-                            var resumed=Retain(pins,witness.lease);
-                            if(!CompareObjectHandles(resumed,witness.lease))
-                                throw new IOException("Resumed owner object differs from original");
-                            return resumed;
-                        }
+                                SafeFileHandle workspace,string target) => custody.Consume(pins,parent,workspace,target);
                     }
 #endif
 

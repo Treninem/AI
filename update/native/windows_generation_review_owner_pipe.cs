@@ -1,4 +1,3 @@
-#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -10,6 +9,7 @@ using Inventory=Trenvoq.Update.Native.WindowsGenerationSignedInventory;
 
 namespace Trenvoq.Update.Native {
     internal sealed partial class WindowsGenerationStagedAdmission {
+#if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
         // One authenticated transport -> same held lease -> exact PreparedLayout.
         // This review route stops at stage-owner allocation. It does not start,
         // activate, publish, or commit a generation. Existing callers stay off.
@@ -104,17 +104,12 @@ namespace Trenvoq.Update.Native {
             static extern bool ReadFile(SafePipeHandle pipe,[Out] byte[] bytes,uint size,out uint read,IntPtr overlapped);
         }
 
-        // Native helper side of a local *server* pipe. Do not construct from
-        // a caller pipe name, raw CLI values, or TQP2 diagnostic output.
         internal sealed class ReviewOwnerPipePeer : IDisposable {
-            readonly SafePipeHandle server;
-            readonly SafeProcessHandle client;
-            readonly uint pid;
-            readonly ulong birth;
+            readonly AuthenticatedLiveOwnerPipe liveOwner;
             readonly string manifest;
             int once;
-            private ReviewOwnerPipePeer(SafePipeHandle server,SafeProcessHandle client,uint pid,ulong birth,string manifest) {
-                this.server=server;this.client=client;this.pid=pid;this.birth=birth;this.manifest=manifest;
+            private ReviewOwnerPipePeer(AuthenticatedLiveOwnerPipe liveOwner,string manifest) {
+                this.liveOwner=liveOwner;this.manifest=manifest;
             }
             // Only from a helper-owned connected server handle. The helper
             // creates the fixed-scope private server itself; a claimed PID
@@ -149,49 +144,73 @@ namespace Trenvoq.Update.Native {
                 if(!Convert.FromHexString(target.Target.ManifestSha256).AsSpan().SequenceEqual(wire.Slice(48,32)))
                     throw new IOException("Review process target differs from independently signed catalog");
 
-                if(!GetNamedPipeInfo(ownedServer,out uint flags,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero) || (flags&1u)==0 ||
-                        !GetNamedPipeClientProcessId(ownedServer,out uint live)||live!=claimed)
-                    throw new IOException("Review pipe client PID differs from the kernel endpoint");
-                var process=OpenProcess(0x00101000u,false,live); // synchronize + query limited; no DUP_HANDLE/VM access
-                if(process.IsInvalid) { process.Dispose(); throw new IOException("Cannot retain review pipe client"); }
-                try {
-                    var anchored=Inspect(retainedInstall,true);
-                    var exact=Inspect(retainedImage,false);
-                    if(exact.Volume!=anchored.Volume||exact.Path!=PathFor(anchored.Path,Inventory.App))
-                        throw new IOException("Review client image is not the fixed installed image");
-                    var mapped=new StringBuilder(32768);
-                    uint chars=(uint)mapped.Capacity;
-                    if(!QueryFullProcessImageNameW(process,0,mapped,ref chars)||chars==0||chars>=mapped.Capacity)
-                        throw new IOException("Cannot inspect the exact review client mapped image");
-                    var mappedName=mapped.ToString();
-                    if(!mappedName.StartsWith(@"\\?\",StringComparison.Ordinal)) mappedName=@"\\?\"+mappedName;
-                    if(!string.Equals(mappedName,DosPath(retainedImage),StringComparison.Ordinal))
-                        throw new IOException("Review client mapped image differs from the pinned predecessor");
-                    List<SafeFileHandle> pins=new List<SafeFileHandle>();
-                    try {
-                        var reopened=KeepAt(pins,exact.Path,false);
-                        if(!exact.Same(Inspect(reopened,false)))
-                            throw new IOException("Review client predecessor object changed");
-                        RequireOnlyUnnamedSourceStream(reopened);
-                        RequireContent(reopened,exact,prior);
-                        RequirePeVersion(DosPath(reopened),new Version(1,5,0,5));
-                    } finally { Close(pins); }
-                    var result=new ReviewOwnerPipePeer(ownedServer,process,claimed,born,target.Target.ManifestSha256);
-                    result.RequireAlive();
-                    process=null;
-                    return result;
-                } finally { process?.Dispose(); }
+                return new ReviewOwnerPipePeer(AuthenticatedLiveOwnerPipe.Verify(ownedServer,
+                    claimed,born,retainedInstall,retainedImage,prior),target.Target.ManifestSha256);
             }
             internal void Consume(string exactVerifiedTarget) {
                 if(System.Threading.Interlocked.Exchange(ref once,1)!=0 || exactVerifiedTarget!=manifest)
                     throw new IOException("Review owner pipe grant stale or target substituted");
                 RequireAlive();
             }
+            internal void RequireAlive() => liveOwner.RequireAlive();
+            public void Dispose() => liveOwner.Dispose();
+        }
+#endif
+
+        // Review-independent Win32 identity leaf. This verifies a PE mapped by
+        // the live kernel peer; no target, helper, lease or launch grant escapes.
+        // Only callers that independently authenticate prior may reach Verify.
+        private sealed class AuthenticatedLiveOwnerPipe : IDisposable {
+            readonly SafePipeHandle server;
+            readonly SafeProcessHandle client;
+            readonly uint pid;
+            readonly ulong birth;
+            private AuthenticatedLiveOwnerPipe(SafePipeHandle server,SafeProcessHandle client,uint pid,ulong birth) {
+                this.server=server;this.client=client;this.pid=pid;this.birth=birth;
+            }
+            internal static AuthenticatedLiveOwnerPipe Verify(SafePipeHandle server,uint claimed,ulong born,
+                    SafeFileHandle retainedInstall,SafeFileHandle retainedImage,Inventory.Row prior) {
+                if(!OperatingSystem.IsWindows()||server==null||server.IsInvalid||server.IsClosed||
+                    claimed==0||born==0||prior==null||prior.Path!=Inventory.App)
+                    throw new IOException("Missing independently authenticated owner inputs");
+                if(!GetNamedPipeInfo(server,out uint flags,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero) || (flags&1u)==0 ||
+                        !GetNamedPipeClientProcessId(server,out uint live)||live!=claimed)
+                    throw new IOException("Owner pipe client PID differs from the kernel endpoint");
+                var process=OpenProcess(0x00101000u,false,live); // synchronize + query limited; no DUP_HANDLE/VM access
+                if(process.IsInvalid) { process.Dispose(); throw new IOException("Cannot retain owner pipe client"); }
+                try {
+                    var anchored=Inspect(retainedInstall,true);
+                    var exact=Inspect(retainedImage,false);
+                    if(exact.Volume!=anchored.Volume||exact.Path!=PathFor(anchored.Path,Inventory.App))
+                        throw new IOException("Owner client image is not the fixed installed image");
+                    var mapped=new StringBuilder(32768);
+                    uint chars=(uint)mapped.Capacity;
+                    if(!QueryFullProcessImageNameW(process,0,mapped,ref chars)||chars==0||chars>=mapped.Capacity)
+                        throw new IOException("Cannot inspect the exact owner client mapped image");
+                    var mappedName=mapped.ToString();
+                    if(!mappedName.StartsWith(@"\\?\",StringComparison.Ordinal)) mappedName=@"\\?\"+mappedName;
+                    if(!string.Equals(mappedName,DosPath(retainedImage),StringComparison.Ordinal))
+                        throw new IOException("Owner client mapped image differs from the pinned predecessor");
+                    List<SafeFileHandle> pins=new List<SafeFileHandle>();
+                    try {
+                        var reopened=KeepAt(pins,exact.Path,false);
+                        if(!exact.Same(Inspect(reopened,false)))
+                            throw new IOException("Owner client predecessor object changed");
+                        RequireOnlyUnnamedSourceStream(reopened);
+                        RequireContent(reopened,exact,prior);
+                        RequirePeVersion(DosPath(reopened),new Version(1,5,0,5));
+                    } finally { Close(pins); }
+                    var result=new AuthenticatedLiveOwnerPipe(server,process,claimed,born);
+                    result.RequireAlive();
+                    process=null;
+                    return result;
+                } finally { process?.Dispose(); }
+            }
             internal void RequireAlive() {
                 if(!GetNamedPipeClientProcessId(server,out uint live)||live!=pid||
                     GetProcessId(client)!=pid||WaitForSingleObject(client,0)!=0x102||
                     !GetProcessTimes(client,out long created,out _,out _,out _)||unchecked((ulong)created)!=birth)
-                    throw new IOException("Review owner pipe client left or changed");
+                    throw new IOException("Owner pipe client left or changed");
             }
             public void Dispose() => client.Dispose();
 
@@ -212,4 +231,3 @@ namespace Trenvoq.Update.Native {
         }
     }
 }
-#endif

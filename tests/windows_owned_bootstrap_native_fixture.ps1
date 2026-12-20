@@ -377,6 +377,11 @@ try {
             schema='trenvoq.windows.managed.v2';layout='trenvoq.windows.managed-core.v1';target_version='1.5.0.9';
             target_commit=('7'*40);min_compatible_version='1.5.0.5';managed_files=$rows;blobs=$blobs
         }}|ConvertTo-Json -Compress -Depth 10))
+        $externalCustody=Join-Path $root "tests/fixtures/windows_generation/external_custody/Invoke-ExternalCustodyFixture.ps1"
+        $proofB64=[Convert]::ToBase64String($joinedTarget)
+        if($proofB64.Length -gt 16384){throw "External fixture metadata command exceeds bound"}
+        & (Join-Path $PSHOME "pwsh.exe") -NoLogo -NoProfile -File $externalCustody -SourceRoot $root -ExpectedReviewCommit $env:GITHUB_SHA -ExpectedSdk "10.0.405" -ManagedTargetBase64 $proofB64
+        Require ($LASTEXITCODE -eq 0) "External fixture isolated proof process failed"
         $helper=New-OwnedResumeHelper $work $root $key $joinedTarget
         $HelperSha=(Get-FileHash -LiteralPath $helper.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     }

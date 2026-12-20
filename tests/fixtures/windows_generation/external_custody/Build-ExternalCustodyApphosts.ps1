@@ -1,0 +1,96 @@
+# Disposable known-source NativeAOT apphost build (test-only, no signing).
+param(
+    [Parameter(Mandatory)][string]$SourceRoot,
+    [Parameter(Mandatory)][string]$BuildRoot,
+    [Parameter(Mandatory)][string]$FixturePublicSpkiBase64,
+    [Parameter(Mandatory)][string]$ExpectedSdk
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or
+   [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP) -or $ExpectedSdk -cnotmatch '^10\.0\.\d+$'){
+    throw 'Only an isolated Windows Actions fixture is supported'
+}
+$base=(Resolve-Path -LiteralPath $SourceRoot).Path
+$scratch=[IO.Path]::GetFullPath($BuildRoot)
+$runner=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+if([IO.Path]::GetDirectoryName($scratch) -ine $runner -or
+   [IO.Path]::GetFileName($scratch) -cnotmatch '^tq-custody-build-[0-9a-f]{32}$' -or
+   (Test-Path -LiteralPath $scratch)){throw 'Build root must be a fresh fixed-format runner child'}
+if((Get-Item -LiteralPath $runner).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Runner root reparse refused'}
+$der=[Convert]::FromBase64String($FixturePublicSpkiBase64)
+if([Convert]::ToBase64String($der) -cne $FixturePublicSpkiBase64){throw 'Fixture public key encoding not canonical'}
+$pub=[Security.Cryptography.RSA]::Create()
+try{
+    $bytesRead=0
+    $pub.ImportSubjectPublicKeyInfo($der,[ref]$bytesRead)
+    if($bytesRead -ne $der.Length -or $pub.KeySize -ne 4096){throw 'Wrong disposable public SPKI'}
+}finally{$pub.Dispose()}
+$names=@('ExternalOwnerCustodyFixture.cs','ExternalCustodyJobsFixture.cs','ExternalCustodyFixtureChannels.cs',
+    'ExternalCustodyApphost.cs','ExternalCustodyFixtureController.cs')
+$native=Join-Path $base 'update/native'
+$approved=@('windows_generation_external_inert.cs','windows_generation_external_stage_pipeline.cs',
+    'windows_generation_inert_preflight.cs','windows_generation_materialize_stage.cs','windows_generation_pending_journal.cs',
+    'windows_generation_preparation_layout.cs','windows_generation_review_owner_pipe.cs','windows_generation_received_lease.cs','windows_generation_review_canonical_cache.cs',
+    'windows_generation_review_canonical_stage_offer.cs','windows_generation_review_local_server.cs','windows_generation_review_owned_pointer_coord.cs',
+    'windows_generation_review_private_main_pointer.cs','windows_generation_sibling_preparation.cs','windows_generation_signed_inventory.cs',
+    'windows_generation_staged_admission.cs','windows_generation_transfer_selection.cs','windows_generation_trial_containment.cs',
+    'windows_managed_cache_session.cs','windows_managed_cache_storage.cs')
+$paths=@($names|ForEach-Object{Join-Path $PSScriptRoot $_})+@($approved|ForEach-Object{Join-Path $native $_})
+foreach($path in $paths){
+    $item=Get-Item -LiteralPath $path
+    if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Fixture source must be plain file'}
+}
+if(@($paths | ForEach-Object{[IO.Path]::GetFileName($_)} | Sort-Object -Unique).Count -ne $paths.Count){
+    throw 'Ambiguous fixture source inputs'
+}
+[void][IO.Directory]::CreateDirectory($scratch)
+try{
+    $src=Join-Path $scratch 'source'
+    [void][IO.Directory]::CreateDirectory($src)
+    foreach($path in $paths){ [IO.File]::Copy($path,(Join-Path $src ([IO.Path]::GetFileName($path)))) }
+    $inv=Join-Path $src 'windows_generation_signed_inventory.cs'
+    $raw=[IO.File]::ReadAllText($inv)
+    $pattern='(?m)(private const string ReleaseDerBase64 = ")([A-Za-z0-9+/=]+)(";)$'
+    $hits=[regex]::Matches($raw,$pattern)
+    if($hits.Count -ne 1 -or $hits[0].Groups[2].Value -ceq $FixturePublicSpkiBase64){
+        throw 'Missing unique official constant or fixture attempted official key'
+    }
+    $old=$hits[0].Groups[2]
+    $updated=$raw.Substring(0,$old.Index)+$FixturePublicSpkiBase64+$raw.Substring($old.Index+$old.Length)
+    [IO.File]::WriteAllText($inv,$updated,[Text.UTF8Encoding]::new($false))
+    $proj=Join-Path $scratch 'ExternalCustodyFixture.csproj'
+    [IO.File]::WriteAllText($proj,@'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <StartupObject>Trenvoq.Tests.ExternalCustodyApphost</StartupObject>
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup><Compile Include="source/*.cs"/></ItemGroup>
+</Project>
+'@)
+    Push-Location $scratch
+    try{
+        $actual=((& dotnet --version) -join '').Trim()
+        if($LASTEXITCODE -ne 0 -or $actual -cne $ExpectedSdk){throw 'Pinned fixture SDK mismatch'}
+        foreach($leaf in @('AuroraFox','TrenvoqManagedDispatcher')){
+            $out=Join-Path $scratch ('published-'+$leaf)
+            & dotnet publish $proj -c Release -o $out "-p:AssemblyName=$leaf" '-p:FileVersion=1.5.0.5' '-p:Version=1.5.0.5' "-p:BaseIntermediateOutputPath=obj/$leaf/" | Out-Host
+            if($LASTEXITCODE -ne 0){throw 'NativeAOT disposable apphost build failed'}
+            $exe=Get-Item -LiteralPath (Join-Path $out ($leaf+'.exe'))
+            if($exe.Length -le 0 -or $exe.Length -gt 32MB -or
+               $exe.VersionInfo.FileVersion -cne '1.5.0.5'){throw 'Invalid disposable apphost artifact'}
+            [pscustomobject]@{Leaf=$exe.Name;Path=$exe.FullName;Bytes=$exe.Length;
+                Sha256=(Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+        }
+    } finally { Pop-Location }
+} catch {
+    Remove-Item -LiteralPath $scratch -Recurse -Force
+    throw
+}
