@@ -45,6 +45,10 @@ function Export-ExactOwnedMainCandidate([string]$Repository,[string]$Work,[strin
         throw 'Unsafe or unexpected candidate project settings'
     }
     $changed=$rx.Replace($original,'config/version="1.5.0.9"',1)+"`n`n[editor]`nimport/use_multiple_threads=false`n"
+    # Disposable export is never allowed to fall back to the product Main.
+    $baseEntry=[regex]::new('(?m)^run/main_scene="res://main\.tscn"(?=\r?$)')
+    if($baseEntry.Matches($changed).Count -ne 1) { throw 'Unexpected candidate fallback entry' }
+    $changed=$baseEntry.Replace($changed,'run/main_scene="res://startup/windows_generation_boot.tscn"',1)
     [IO.File]::WriteAllText($tree,$changed,$strict)
     $presetPath=Join-Path $scratch 'export_presets.cfg'
     $presets=[IO.File]::ReadAllText($presetPath,$strict)
@@ -68,6 +72,21 @@ function Export-ExactOwnedMainCandidate([string]$Repository,[string]$Work,[strin
     if($code -ne 0 -or !(Test-Path -LiteralPath (Join-Path $scratch '.godot/imported') -PathType Container)) { throw 'Owned candidate import failed' }
     $code=Invoke-AuroraBoundedProcess -FilePath $PinnedEditor -ArgumentList (Get-ExactOwnedMainExportArguments $args $result) -Phase 'actual-owned-candidate-export' -TimeoutSeconds 180 -FailureLogDirectory $Work
     if($code -ne 0 -or !(Test-Path -LiteralPath $result -PathType Leaf)) { throw 'Owned candidate export failed' }
+    # Inspect the actual exported packed image with a separate, inert editor
+    # MainLoop script. Never run candidate app outside its native Job/WFP gate.
+    $inspect=Join-Path $fixtures 'inspect_owned_candidate_pack.gd'
+    $inspectRun=Join-Path $Work 'owned-packed-inspection'
+    [void][IO.Directory]::CreateDirectory($inspectRun)
+    $packedLog=Join-Path $inspectRun 'inspector.log'
+    $inspectArgs=@('--headless','--path',($quote+$inspectRun+$quote),
+        '--log-file',($quote+$packedLog+$quote),'--main-pack',($quote+$result+$quote),
+        '--script',($quote+$inspect+$quote))
+    $code=Invoke-AuroraBoundedProcess -FilePath $PinnedEditor -ArgumentList $inspectArgs -Phase 'actual-owned-candidate-packed-boot' -TimeoutSeconds 60 -FailureLogDirectory $inspectRun
+    if($code -ne 0 -or !(Test-Path -LiteralPath $packedLog -PathType Leaf) -or
+       !(Select-String -Quiet -SimpleMatch -LiteralPath $packedLog 'TRENVOQ_PACKED_CANDIDATE_BOOT_OK explicit_base=true feature=true resources=true no_main=true')) {
+        throw 'Exact packed candidate failed inert entry inspection'
+    }
+    Write-Host 'TRENVOQ_PACKED_CANDIDATE_BOOT_OK explicit_base=true feature=true resources=true no_main=true'
     $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($result)
     if($v.FileMajorPart -ne 1 -or $v.FileMinorPart -ne 5 -or $v.FileBuildPart -ne 0 -or $v.FilePrivatePart -ne 9) {
         throw 'Expected actual exported candidate Win32 version 1.5.0.9'

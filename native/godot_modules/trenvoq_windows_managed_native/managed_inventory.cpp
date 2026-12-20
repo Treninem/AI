@@ -1059,7 +1059,7 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 	add(L"APPDATA=",profile_dos);add(L"LOCALAPPDATA=",profile_dos);add(L"PATH=",system+L"\\System32");
 	add(L"SystemRoot=",system);add(L"TEMP=",profile_dos);add(L"TMP=",profile_dos);
 	add(L"USERPROFILE=",profile_dos);add(L"WINDIR=",system);env+=L'\0';
-	std::wstring cmd=L"\""+candidate.image_path+L"\" --headless --disable-crash-handler";
+	std::wstring cmd=L"\""+candidate.image_path+L"\" --headless --disable-crash-handler res://startup/windows_generation_boot.tscn";
 	next->job.h=CreateJobObjectW(nullptr,nullptr);
 	if(!next->job.h){next->job.h=INVALID_HANDLE_VALUE;return false;}
 	JOBOBJECT_EXTENDED_LIMIT_INFORMATION options{};
