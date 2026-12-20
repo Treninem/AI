@@ -669,6 +669,7 @@ struct SuspendedOwnedDispatcher::Impl {
 	struct ReviewMainChild {
 		Pin process, thread, job, scratch;
 		Pin input, output, error, local_ready_server;
+		std::wstring engine_log;
 		trenvoq_fixture_main_ticket::ApprovedTicket ticket;
 		PackedByteArray detached_ticket, detached_signature;
 		DWORD pid=0;
@@ -1055,11 +1056,24 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 			scratch.find_first_of(L"\"\r\n")!=std::wstring::npos)return false;
 	std::wstring env;
 	const auto add=[&](std::wstring_view key,const std::wstring &value){env.append(key);env+=value;env+=L'\0';};
+	// Godot records the module path for embedded-PCK discovery. The
+	// same held objects have ordinary DOS paths below MAX_PATH; forbid any
+	// alternate root while keeping all later identity checks in place.
+	const auto short_dos=[](const std::wstring &canonical){
+		return canonical.size()>7&&canonical.size()<MAX_PATH&&
+				canonical.rfind(L"\\\\?\\",0)==0&&canonical[5]==L':'&&canonical[6]==L'\\'&&
+				canonical.find_first_of(L"\"\r\n")==std::wstring::npos;
+	};
+	if(!short_dos(scratch)||!short_dos(candidate.image_path))return false;
 	const auto profile_dos=scratch.substr(4);
+	const auto candidate_dos=candidate.image_path.substr(4);
+	const auto engine_log=profile_dos+L"\\tq-candidate-engine.log";
 	add(L"APPDATA=",profile_dos);add(L"LOCALAPPDATA=",profile_dos);add(L"PATH=",system+L"\\System32");
 	add(L"SystemRoot=",system);add(L"TEMP=",profile_dos);add(L"TMP=",profile_dos);
 	add(L"USERPROFILE=",profile_dos);add(L"WINDIR=",system);env+=L'\0';
-	std::wstring cmd=L"\""+candidate.image_path+L"\" --headless --disable-crash-handler res://startup/windows_generation_boot.tscn";
+	std::wstring cmd=L"\""+candidate_dos+L"\" --headless --disable-crash-handler --log-file \""+
+			engine_log+L"\" --main-pack \""+candidate_dos+L"\" res://startup/windows_generation_boot.tscn";
+	next->engine_log=L"\\\\?\\"+engine_log;
 	next->job.h=CreateJobObjectW(nullptr,nullptr);
 	if(!next->job.h){next->job.h=INVALID_HANDLE_VALUE;return false;}
 	JOBOBJECT_EXTENDED_LIMIT_INFORMATION options{};
@@ -1092,9 +1106,9 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 	si.StartupInfo.hStdInput=ci.h;si.StartupInfo.hStdOutput=co.h;si.StartupInfo.hStdError=ce.h;si.lpAttributeList=attrs;
 	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_4");
 	PROCESS_INFORMATION created{};
-	if(!CreateProcessW(candidate.image_path.c_str(),cmd.data(),nullptr,nullptr,TRUE,
+	if(!CreateProcessW(candidate_dos.c_str(),cmd.data(),nullptr,nullptr,TRUE,
 			CREATE_SUSPENDED|EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
-			env.data(),scratch.c_str(),&si.StartupInfo,&created))return false;
+			env.data(),profile_dos.c_str(),&si.StartupInfo,&created))return false;
 	next->process.h=created.hProcess;next->thread.h=created.hThread;next->pid=created.dwProcessId;
 	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_5");
 	BOOL in_candidate=FALSE,in_helper=TRUE;
@@ -1202,6 +1216,10 @@ bool SignedOwnerInventoryPins::send_owned_review_main_ticket(SuspendedOwnedDispa
 				WaitForSingleObject(owned.process.h,0)!=WAIT_TIMEOUT) {
 			DWORD candidate_status=0xffffffffu;
 			GetExitCodeProcess(main.process.h,&candidate_status);
+			const DWORD engine_log_attr=GetFileAttributesW(main.engine_log.c_str());
+			const bool seen_engine_log=engine_log_attr!=INVALID_FILE_ATTRIBUTES&&
+					!(engine_log_attr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY));
+			print_line(vformat("TRENVOQ_REVIEW_CANDIDATE_ENGINE_LOG_CREATED %d",int(seen_engine_log)));
 			std::array<char,4096> diagnostics{};
 			DWORD available=0, gathered=0;
 			if(PeekNamedPipe(main.error.h,nullptr,0,nullptr,&available,nullptr)&&available&&
