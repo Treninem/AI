@@ -1098,8 +1098,9 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 	add(L"SystemRoot=",system);add(L"TEMP=",profile_dos);add(L"TMP=",profile_dos);
 	add(L"TRENVOQ_OWNED_REVIEW_CHILD_TRACE=",L"1");
 	add(L"USERPROFILE=",profile_dos);add(L"WINDIR=",system);env+=L'\0';
-	std::wstring cmd=L"\""+candidate_dos+L"\" --headless --disable-crash-handler --log-file \""+
-			engine_log+L"\" --main-pack \""+candidate_dos+L"\" res://startup/windows_generation_boot.tscn";
+	// Secure export templates reject --main-pack and positional scenes.
+	// The independently inspected embedded pack fixes Boot as both entries.
+	std::wstring cmd=L"\""+candidate_dos+L"\" --headless --disable-crash-handler --log-file \""+engine_log+L"\"";
 	next->engine_log=L"\\\\?\\"+engine_log;
 	next->job.h=CreateJobObjectW(nullptr,nullptr);
 	if(!next->job.h){next->job.h=INVALID_HANDLE_VALUE;return false;}
