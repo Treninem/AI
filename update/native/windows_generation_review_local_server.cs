@@ -224,7 +224,11 @@ namespace Trenvoq.Update.Native {
                     throw new IOException("Review parent is not the fixed app image");
                 var pins=new List<SafeFileHandle>();
                 try {
-                    var held=KeepAt(pins,path,false);
+                    // KeepAt accepts a volume-GUID path. This witness comes from
+                    // QueryFullProcessImageNameW and is a DOS path; compare the
+                    // retained handle in that same namespace after Inspect.
+                    var held=Open(path,false);
+                    pins.Add(held);
                     var id=Inspect(held,false);
                     if(!String.Equals(DosPath(held),path,StringComparison.Ordinal))
                         throw new IOException("Noncanonical review parent image");
