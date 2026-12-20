@@ -666,10 +666,36 @@ struct SuspendedOwnedDispatcher::Impl {
 		trenvoq_owned_candidate::Hash stage_nonce{};
 	};
 	std::unique_ptr<ReviewCandidatePins> review_candidate;
+// Read only the two anonymous pipes created for this exact held Job.
+struct ReviewLaunchDrain {
+	std::array<char,4096> pending{};
+	std::string tail;
+	std::size_t total=0;
+	unsigned marks=0;
+	bool pull(HANDLE pipe) {
+		DWORD available=0,read=0;
+		if(!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr))
+			return GetLastError()==ERROR_BROKEN_PIPE;
+		if(!available)return true;
+		const auto wanted=DWORD(std::min<size_t>(pending.size(),available));
+		if(!ReadFile(pipe,pending.data(),wanted,&read,nullptr)||!read||read>wanted)return false;
+		total+=read;
+		if(total>256u*1024u)return false;
+		tail.append(pending.data(),read);
+		constexpr std::string_view token="TRENVOQ_MAIN_CHILD_TRACE_";
+		for(char phase='1';phase<='9';++phase) {
+			std::string marker(token);marker+=phase;marker+='\n';
+			if(tail.find(marker)!=std::string::npos)marks|=1u<<unsigned(phase-'1');
+		}
+		if(tail.size()>64)tail.erase(0,tail.size()-64);
+		return true;
+	}
+};
 	struct ReviewMainChild {
 		Pin process, thread, job, scratch;
 		Pin input, output, error, local_ready_server;
 		std::wstring engine_log;
+		ReviewLaunchDrain engine_stdout,engine_stderr;
 		trenvoq_fixture_main_ticket::ApprovedTicket ticket;
 		PackedByteArray detached_ticket, detached_signature;
 		DWORD pid=0;
@@ -1070,6 +1096,7 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 	const auto engine_log=profile_dos+L"\\tq-candidate-engine.log";
 	add(L"APPDATA=",profile_dos);add(L"LOCALAPPDATA=",profile_dos);add(L"PATH=",system+L"\\System32");
 	add(L"SystemRoot=",system);add(L"TEMP=",profile_dos);add(L"TMP=",profile_dos);
+	add(L"TRENVOQ_OWNED_REVIEW_CHILD_TRACE=",L"1");
 	add(L"USERPROFILE=",profile_dos);add(L"WINDIR=",system);env+=L'\0';
 	std::wstring cmd=L"\""+candidate_dos+L"\" --headless --disable-crash-handler --log-file \""+
 			engine_log+L"\" --main-pack \""+candidate_dos+L"\" res://startup/windows_generation_boot.tscn";
@@ -1208,6 +1235,10 @@ bool SignedOwnerInventoryPins::send_owned_review_main_ticket(SuspendedOwnedDispa
 	if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr))return false;
 	DWORD connect_status=ERROR_PIPE_LISTENING;
 	for(;;) {
+		if(!main.engine_stdout.pull(main.output.h)||!main.engine_stderr.pull(main.error.h)) {
+			print_line("TRENVOQ_REVIEW_CANDIDATE_BOOT_STDIO_REFUSED");
+			return false;
+		}
 		const BOOL attached=ConnectNamedPipe(pipe,nullptr);
 		connect_status=attached?ERROR_SUCCESS:GetLastError();
 		if((connect_status==ERROR_SUCCESS||connect_status==ERROR_PIPE_CONNECTED)&&get_peer(pipe,&peer))break;
@@ -1220,18 +1251,8 @@ bool SignedOwnerInventoryPins::send_owned_review_main_ticket(SuspendedOwnedDispa
 			const bool seen_engine_log=engine_log_attr!=INVALID_FILE_ATTRIBUTES&&
 					!(engine_log_attr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY));
 			print_line(vformat("TRENVOQ_REVIEW_CANDIDATE_ENGINE_LOG_CREATED %d",int(seen_engine_log)));
-			std::array<char,4096> diagnostics{};
-			DWORD available=0, gathered=0;
-			if(PeekNamedPipe(main.error.h,nullptr,0,nullptr,&available,nullptr)&&available&&
-					ReadFile(main.error.h,diagnostics.data(),DWORD(std::min<size_t>(available,diagnostics.size())),&gathered,nullptr)) {
-				const std::string_view safe(diagnostics.data(),gathered);
-				static constexpr std::string_view prefix="TRENVOQ_MAIN_CHILD_TRACE_";
-				for(char stage='1';stage<='7';++stage) {
-					std::string marker(prefix);marker+=stage;marker+='\n';
-					if(safe.find(marker)!=std::string_view::npos)
-						print_line(vformat("TRENVOQ_REVIEW_CANDIDATE_BOOT_GATE %d",int(stage-'0')));
-				}
-			}
+			print_line(vformat("TRENVOQ_REVIEW_CANDIDATE_BOOT_DIAGNOSTIC marks=%d stdout=%d stderr=%d",
+					int(main.engine_stderr.marks),int64_t(main.engine_stdout.total),int64_t(main.engine_stderr.total)));
 			print_line(vformat("TRENVOQ_REVIEW_CANDIDATE_CONNECT_DENIED status=%d process=%d",int64_t(connect_status),int64_t(candidate_status)));
 			return false;
 		}
@@ -1286,6 +1307,7 @@ trenvoq_fixture_main_ticket::ReadyVerdict SignedOwnerInventoryPins::observe_revi
 	const ULONGLONG start=GetTickCount64();
 	if(!live())return ReadyVerdict::denied;
 	do {
+		if(!next.engine_stdout.pull(next.output.h)||!next.engine_stderr.pull(next.error.h))return ReadyVerdict::denied;
 		DWORD available=0, left=0;
 		if(!PeekNamedPipe(server,nullptr,0,nullptr,&available,&left))return ReadyVerdict::missing;
 		if(available) {

@@ -3,6 +3,10 @@
 #include "release_trust.h"
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
 #include "owned_bootstrap.h"
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 #include "core/config/engine.h"
@@ -50,6 +54,19 @@ static TrenvoqFixtureOwnedMainNative *fixture_main_native=nullptr;
 #endif
 
 void initialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel p_level) {
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
+	if(p_level==MODULE_INITIALIZATION_LEVEL_CORE||p_level==MODULE_INITIALIZATION_LEVEL_SCENE) {
+		wchar_t enabled[2]{};
+		if(GetEnvironmentVariableW(L"TRENVOQ_OWNED_REVIEW_CHILD_TRACE",enabled,2)==1&&enabled[0]==L'1') {
+			const auto pipe=GetStdHandle(STD_ERROR_HANDLE);
+			char marker[]="TRENVOQ_MAIN_CHILD_TRACE_0\n";
+			marker[sizeof(marker)-3]=p_level==MODULE_INITIALIZATION_LEVEL_CORE?'8':'9';
+			DWORD wrote=0;
+			if(pipe&&pipe!=INVALID_HANDLE_VALUE&&GetFileType(pipe)==FILE_TYPE_PIPE)
+				WriteFile(pipe,marker,sizeof(marker)-1,&wrote,nullptr);
+		}
+	}
+#endif
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
