@@ -1157,6 +1157,7 @@ bool SignedOwnerInventoryPins::run_review_candidate_main_with_offline_scope(Susp
 	main.resumed=true;
 	print_line("TRENVOQ_REVIEW_TRACE run_review_candidate_main_with_offline_scope_5");
 	if(!send_owned_review_main_ticket(child,6500))return false;
+	print_line("TRENVOQ_REVIEW_CANDIDATE_TICKET_SENT");
 	return observe_review_main_receipt(child,10000)==trenvoq_fixture_main_ticket::ReadyVerdict::actual_main &&
 			main.offline->active(); // observed actual Main only; no pointer write, no publication.
 #endif
@@ -1187,12 +1188,40 @@ bool SignedOwnerInventoryPins::send_owned_review_main_ticket(SuspendedOwnedDispa
 	};
 	const auto start=GetTickCount64();
 	ULONG peer=0;
-	while(!get_peer(pipe,&peer)) {
-		if(GetTickCount64()-start>=milliseconds||WaitForSingleObject(main.process.h,0)!=WAIT_TIMEOUT||
-				WaitForSingleObject(owned.process.h,0)!=WAIT_TIMEOUT)return false;
+	// Pinned local first instance; explicitly drive the server connection.
+	// Use NOWAIT only for the connect deadline, never for the signed frames.
+	DWORD mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+	if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr))return false;
+	DWORD connect_status=ERROR_PIPE_LISTENING;
+	for(;;) {
+		const BOOL attached=ConnectNamedPipe(pipe,nullptr);
+		connect_status=attached?ERROR_SUCCESS:GetLastError();
+		if((connect_status==ERROR_SUCCESS||connect_status==ERROR_PIPE_CONNECTED)&&get_peer(pipe,&peer))break;
+		if((connect_status!=ERROR_PIPE_LISTENING&&connect_status!=ERROR_SUCCESS&&connect_status!=ERROR_PIPE_CONNECTED)||GetTickCount64()-start>=milliseconds||
+				WaitForSingleObject(main.process.h,0)!=WAIT_TIMEOUT||
+				WaitForSingleObject(owned.process.h,0)!=WAIT_TIMEOUT) {
+			DWORD candidate_status=0xffffffffu;
+			GetExitCodeProcess(main.process.h,&candidate_status);
+			std::array<char,4096> diagnostics{};
+			DWORD available=0, gathered=0;
+			if(PeekNamedPipe(main.error.h,nullptr,0,nullptr,&available,nullptr)&&available&&
+					ReadFile(main.error.h,diagnostics.data(),DWORD(std::min<size_t>(available,diagnostics.size())),&gathered,nullptr)) {
+				const std::string_view safe(diagnostics.data(),gathered);
+				static constexpr std::string_view prefix="TRENVOQ_MAIN_CHILD_TRACE_";
+				for(char stage='1';stage<='7';++stage) {
+					std::string marker(prefix);marker+=stage;marker+='\n';
+					if(safe.find(marker)!=std::string_view::npos)
+						print_line(vformat("TRENVOQ_REVIEW_CANDIDATE_BOOT_GATE %d",int(stage-'0')));
+				}
+			}
+			print_line(vformat("TRENVOQ_REVIEW_CANDIDATE_CONNECT_DENIED status=%d process=%d",int64_t(connect_status),int64_t(candidate_status)));
+			return false;
+		}
 		Sleep(10);
 	}
-	if(!exact(peer))return false;
+	mode=PIPE_READMODE_MESSAGE|PIPE_WAIT;
+	if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr)||!get_peer(pipe,&peer)||!exact(peer))return false;
+	print_line("TRENVOQ_REVIEW_CANDIDATE_TICKET_PEER_BOUND");
 	std::array<uint8_t,12> metadata{};
 	std::memcpy(metadata.data(),"TQBT",4);
 	diagnostic_word(metadata.data()+4,main.detached_ticket.size());diagnostic_word(metadata.data()+8,size);
@@ -1331,6 +1360,15 @@ bool verify_review_main_target(const PackedByteArray &raw,const PackedByteArray 
 }
 
 bool fixture_candidate_verify_main_ticket_once() {
+	const auto mark=[](char stage) {
+		const HANDLE output=GetStdHandle(STD_ERROR_HANDLE);
+		char marker[]="TRENVOQ_MAIN_CHILD_TRACE_0\n";
+		marker[sizeof(marker)-3]=stage;
+		DWORD written=0;
+		if(output&&output!=INVALID_HANDLE_VALUE&&GetFileType(output)==FILE_TYPE_PIPE)
+			WriteFile(output,marker,sizeof(marker)-1,&written,nullptr);
+	};
+	mark('1');
 	if(main_client_used.exchange(true))return false;
 	const ULONGLONG until=GetTickCount64()+7500;
 	const HANDLE bootstrap=GetStdHandle(STD_INPUT_HANDLE);
@@ -1339,6 +1377,7 @@ bool fixture_candidate_verify_main_ticket_once() {
 	if(!bootstrap||bootstrap==INVALID_HANDLE_VALUE||GetFileType(bootstrap)!=FILE_TYPE_PIPE||
 			!review_read_pipe_bounded(bootstrap,locator.data(),DWORD(locator.size()),until,false)||
 			std::memcmp(locator.data(),prefix.data(),prefix.size())!=0)return false;
+	mark('2');
 	std::wstring name=L"\\\\.\\pipe\\trenvoq-owned-candidate-review-";
 	for(std::size_t i=4;i<locator.size();++i){
 		const auto b=locator[i];if(!((b>='0'&&b<='9')||(b>='a'&&b<='f')))return false;
@@ -1349,6 +1388,7 @@ bool fixture_candidate_verify_main_ticket_once() {
 	peer->pipe.h=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE|FILE_READ_ATTRIBUTES,0,nullptr,
 			OPEN_EXISTING,SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,nullptr);
 	if(peer->pipe.h==INVALID_HANDLE_VALUE)return false;
+	mark('3');
 	DWORD mode=PIPE_READMODE_MESSAGE;
 	if(!SetNamedPipeHandleState(peer->pipe.h,&mode,nullptr,nullptr))return false;
 	using Pid=BOOL(WINAPI *)(HANDLE,PULONG);
@@ -1360,6 +1400,7 @@ bool fixture_candidate_verify_main_ticket_once() {
 	peer->owner.h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,p);
 	if(!peer->owner.h){peer->owner.h=INVALID_HANDLE_VALUE;return false;}
 	if(!GetProcessTimes(peer->owner.h,&peer->owner_birth,&leave,&cpu,&usr)||!review_client_expected_peer(*peer))return false;
+	mark('4');
 	std::wstring parent_path,self_path;
 	BY_HANDLE_FILE_INFORMATION parent_id{},self_id{};
 	if(!get_mapped_review_image(peer->owner.h,parent_path)||
@@ -1371,6 +1412,7 @@ bool fixture_candidate_verify_main_ticket_once() {
 	const auto old_hash=digest(peer->owner_image,length(parent_id)).ascii();
 	const auto self_hash=digest(peer->self_image,length(self_id)).ascii();
 	if(old_hash.length()!=64||self_hash.length()!=64)return false;
+	mark('5');
 	std::array<uint8_t,12> metadata{};
 	if(!review_read_pipe_bounded(peer->pipe.h,metadata.data(),DWORD(metadata.size()),until,true)||
 			std::memcmp(metadata.data(),"TQBT",4)!=0)return false;
@@ -1381,6 +1423,7 @@ bool fixture_candidate_verify_main_ticket_once() {
 		if(field.first->resize(field.second)!=OK||
 				!review_read_pipe_bounded(peer->pipe.h,field.first->ptrw(),field.second,until,true))return false;
 	}
+	mark('6');
 	std::string target_hash;
 	if(!verify_review_main_target(target,target_sig,std::string(self_hash.get_data(),self_hash.length()),
 				length(self_id),target_hash)||!trenvoq_release_trust::verify_detached_signature(ticket,ticket_sig)||
@@ -1401,6 +1444,7 @@ bool fixture_candidate_verify_main_ticket_once() {
 			!hold_directory(peer->scratch,scratch,self_id.dwVolumeSerialNumber)||
 			!private_owner_acl(peer->scratch,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)||
 			!review_client_expected_peer(*peer))return false;
+	mark('7');
 	main_client=std::move(peer);
 	return true;
 }
