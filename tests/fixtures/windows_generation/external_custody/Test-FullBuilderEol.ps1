@@ -27,8 +27,14 @@ try{
     $gitRaw=[IO.File]::ReadAllText($baseline).Replace("`r`n","`n")
     $oldKey=[regex]::Match($gitRaw,'ReleaseDerBase64 = "([A-Za-z0-9+/=]+)"').Groups[1].Value
     $raw=[IO.File]::ReadAllText($builder)
-    $legacy=((& git -C $root show 'HEAD^:tests/fixtures/windows_generation/external_custody/Build-ExternalCustodyApphosts.ps1') -join "`n")+"`n"
-    if($LASTEXITCODE -ne 0){throw 'Cannot read original exact build script'}
+    # Replay the known-bad project property against the exact current
+    # builder. A later unrelated corrective parent is not an error fixture.
+    $ridAnchor='    <RuntimeIdentifier>win-x64</RuntimeIdentifier>'
+    if(([regex]::Matches($raw,[regex]::Escape($ridAnchor))).Count -ne 1 -or
+       $raw.Contains('<RuntimeFrameworkVersion>',[StringComparison]::Ordinal)){
+        throw 'Unexpected fixture runtime graph source'
+    }
+    $legacy=$raw.Replace($ridAnchor,($ridAnchor+"`n    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>"))
     # Linux cannot emulate a Windows native launcher; this test substitutes
     # only the one OS predicate and AOT publish/metadata in disposable test
     # copies. The full actual builder performs all other guards and transforms.

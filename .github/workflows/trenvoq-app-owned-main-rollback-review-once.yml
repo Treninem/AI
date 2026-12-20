@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '2127e8e3f22c82863c08fd63bb4772552da4896f' && github.event.head_commit.message == 'Verify Windows custody with separated audited apphost restores once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '03cd00635d9f07c16c4c8ee59783b43adc2050ff' && github.event.head_commit.message == 'Verify Windows custody with explicit scratch ACL read once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:

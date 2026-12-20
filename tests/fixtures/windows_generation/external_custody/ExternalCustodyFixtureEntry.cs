@@ -1,6 +1,7 @@
 // Test-only controller entry. Invoke only from isolated disposable runner.
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -9,6 +10,13 @@ namespace Trenvoq.Update.Native {
     internal sealed partial class WindowsGenerationStagedAdmission {
         internal sealed partial class SiblingPreparation {
             internal sealed partial class PreparedLayout {
+                internal static void RequireExternalScratchAccess(SafeFileHandle handle,uint required) {
+                    const uint synchronize=0x00100000u;
+                    int status=QueryReceivedAccess(handle,out var io,out uint granted,4,8);
+                    if(status!=0||io.Information.ToUInt64()!=4||(granted&~synchronize)!=required)
+                        throw new IOException("Fixture scratch has unexpected granted access");
+                }
+
                 internal static SafeFileHandle CreateExactExternalFixtureLease(SiblingPreparation parent) {
                     var all=new List<SafeFileHandle>();
                     try {
@@ -32,7 +40,7 @@ namespace Trenvoq.Update.Native {
                 if(privatePeer.IsInvalid) {var error=Win32();privatePeer.Dispose();throw error;}
                 all.Add(privatePeer);
                 var helperPin=Open(helper,false); all.Add(helperPin);
-                var profilePin=Open(profile,true); all.Add(profilePin);
+                var profilePin=OpenExactExternalFixtureScratch(profile); all.Add(profilePin);
                 var image=Open(Path.Combine(install,"AuroraFox.exe"),false); all.Add(image);
                 using var prep=SiblingPreparation.OpenTrusted(root,image,privatePeer,env[0],env[1]);
                 if(!prep.Created)throw new IOException("Fixture workspace must be fresh");
@@ -48,6 +56,35 @@ namespace Trenvoq.Update.Native {
                     throw new IOException("Fixture workspace changed or unexpectedly staged");
             } finally { Close(all); }
         }
+        private static SafeFileHandle OpenExactExternalFixtureScratch(string path) {
+            const uint fileReadAttributes=0x80u, readControl=0x00020000u;
+            // Keep the attributes-only handle held as an independent same-object
+            // witness; OWNER|DACL query on this exact object must be denied.
+            using var attributesOnly=Open(path,true);
+            var expected=Inspect(attributesOnly,true);
+            SiblingPreparation.PreparedLayout.RequireExternalScratchAccess(attributesOnly,fileReadAttributes);
+            bool accessDenied=false;
+            try { WindowsManagedCacheStorage.RequirePrivateStageParent(attributesOnly); }
+            catch(Win32Exception error) when(error.NativeErrorCode==5) {accessDenied=true;}
+            if(!accessDenied) throw new IOException("Fixture owner/DACL query must require READ_CONTROL");
+
+            // No other access or share rights change (no write/delete/sharing).
+            const uint shareRead=1, openExisting=3, directoryNoFollow=0x02200000u;
+            var checkedScratch=CreateFileW(path,fileReadAttributes|readControl,shareRead,IntPtr.Zero,
+                openExisting,directoryNoFollow,IntPtr.Zero);
+            if(checkedScratch.IsInvalid) {var error=Win32();checkedScratch.Dispose();throw error;}
+            try {
+                if(!expected.SameDirectoryAnchor(Inspect(checkedScratch,true)))
+                    throw new IOException("Fixture read-control proof pinned a different scratch object");
+                SiblingPreparation.PreparedLayout.RequireExternalScratchAccess(checkedScratch,fileReadAttributes|readControl);
+                WindowsManagedCacheStorage.RequirePrivateStageParent(checkedScratch);
+                Console.WriteLine("TRENVOQ_WINDOWS_FIXTURE_SCRATCH_ACL_PIN_OK attributes_only_denied=true read_control=true same_object=true writable=false");
+                var owned=checkedScratch;
+                checkedScratch=null;
+                return owned;
+            } finally {checkedScratch?.Dispose();}
+        }
+
         private static bool ExactlyLease(string path) {
             var names=Directory.EnumerateFileSystemEntries(path).Take(2).Select(Path.GetFileName).ToArray();
             return names.Length==1&&names[0]=="owner.lease";
