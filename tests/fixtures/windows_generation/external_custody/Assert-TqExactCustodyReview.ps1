@@ -6,8 +6,8 @@ function Assert-TqExactCustodyReview {
           [Parameter(Mandatory)][string]$EventPath,
           [Parameter(Mandatory)][string]$ExpectedHead)
     Set-StrictMode -Version Latest
-    $expectedParent='0c337583e2f241cacb6a1e6a544efe814bf653bc'
-    $expectedMessage='Verify retained bootstrap and both isolated rollbacks once'
+    $expectedParent='3d4cffc1241e44f35bc442dc71f65925ea425a0a'
+    $expectedMessage='Verify retained RCDATA contract before Windows link once'
     $expectedRef='refs/heads/review/trenvoq-original-lease-native-proof'
     if($ExpectedHead -cnotmatch '^[0-9a-f]{40}$') {throw 'Exact one-shot review head syntax required'}
     $head=@(& git -C $SourceRoot rev-parse --verify HEAD)

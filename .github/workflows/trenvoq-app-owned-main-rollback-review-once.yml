@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '0c337583e2f241cacb6a1e6a544efe814bf653bc' && github.event.head_commit.message == 'Verify retained bootstrap and both isolated rollbacks once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '3d4cffc1241e44f35bc442dc71f65925ea425a0a' && github.event.head_commit.message == 'Verify retained RCDATA contract before Windows link once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:

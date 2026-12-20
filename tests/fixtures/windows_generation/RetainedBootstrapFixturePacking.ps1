@@ -125,7 +125,7 @@ function Export-RetainedFixtureWire([string]$Work,[string]$Editor,[string]$Templ
     foreach($d in @($project,$wire,$drop)){[void][IO.Directory]::CreateDirectory($d)}
     $helperBytes=[IO.File]::ReadAllBytes($Helper.FullName)
     $helperSha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($helperBytes)).ToLowerInvariant()
-    $sealedTemplate=Join-Path $drop 'fixture-v3-debug.exe'
+    $sealedTemplate=Join-Path $drop 'fixture-static-debug.exe'
     [IO.File]::Copy($Template,$sealedTemplate)
     [Trenvoq.Tests.StaticBridgeResourceFixture]::EmbedBeforeExport($sealedTemplate,$helperBytes,$helperSha)
     [IO.File]::Copy($ProbeSource,(Join-Path $project 'probe.gd'))
@@ -221,4 +221,75 @@ function Remove-RetainedFixtureBuildRoot([string]$Root) {
         else{[IO.File]::Delete($item.FullName)}
     }
     [IO.Directory]::Delete($full,$false)
+}
+
+function Assert-RetainedFixturePackagingContract([string]$PackingScript,[string]$FreshRoot) {
+    # Use the caller's exact AST, not a second hand-written model of its name.
+    $tokens=$null; $errors=$null
+    $ast=[Management.Automation.Language.Parser]::ParseFile($PackingScript,[ref]$tokens,[ref]$errors)
+    if($errors.Count){throw 'Retained packaging AST rejected'}
+    $exports=@($ast.FindAll({param($n)
+        $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Export-RetainedFixtureWire'
+    },$true))
+    if($exports.Count -ne 1){throw 'Expected one retained exporter'}
+    $sets=@($exports[0].FindAll({param($n)
+        $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$sealedTemplate'
+    },$true))
+    if($sets.Count -ne 1 -or $sets[0].Extent.Text -cne '$sealedTemplate=Join-Path $drop ''fixture-static-debug.exe'''){
+        throw 'Retained RCDATA copy must use the exact writer basename'
+    }
+    $drop=Join-Path $FreshRoot 'not-created-rcdata-contract'
+    if(Test-Path -LiteralPath $drop){throw 'Contract probe must not point at an existing path'}
+    . ([scriptblock]::Create($sets[0].Extent.Text))
+    [byte[]]$bytes=@(1,2,3,4)
+    $sha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    $pastGuard=$false
+    try { [Trenvoq.Tests.StaticBridgeResourceFixture]::EmbedBeforeExport($sealedTemplate,$bytes,$sha) }
+    catch {
+        if($_.Exception.InnerException -isnot [IO.DirectoryNotFoundException]){throw}
+        $pastGuard=$true
+    }
+    if(!$pastGuard){throw 'Exact retained exporter path did not reach actual resource File.Open'}
+    foreach($case in @(
+        @{Path=(Join-Path $drop 'fixture-v3-debug.exe');Bytes=$bytes;Sha=$sha},
+        @{Path=$sealedTemplate;Bytes=$bytes;Sha=('0'*64)},
+        @{Path=$sealedTemplate;Bytes=[byte[]]::new(32MB+1);Sha=$sha}
+    )) {
+        $denied=$false
+        try {[Trenvoq.Tests.StaticBridgeResourceFixture]::EmbedBeforeExport($case.Path,$case.Bytes,$case.Sha)}
+        catch {
+            if($_.Exception.InnerException -isnot [IO.IOException] -or
+                    $_.Exception.InnerException.Message -cne 'Unexpected owned static resource input'){throw}
+            $denied=$true
+        }
+        if(!$denied){throw 'Actual resource writer accepted invalid fixture input'}
+    }
+    $text=$exports[0].Extent.Text
+    $ordered=@(
+        '$area=Join-Path $Work ''retained-bootstrap-v3''',
+        "if(Test-Path -LiteralPath `$area){throw 'Refuse reused proof export area'}",
+        '$drop=Join-Path $area ''drop''',
+        '[IO.File]::Copy($Template,$sealedTemplate)',
+        '::EmbedBeforeExport($sealedTemplate,$helperBytes,$helperSha)',
+        '$preset.Replace(''@TEMPLATE@'',$sealedTemplate.Replace(''\'',''/''))',
+        '($exportArgs+@(''--import''))',
+        '$exe=Join-Path $drop ''AuroraFox.exe''',
+        '($exportArgs+@(''--export-debug'',''RetainedProof'',($quote+$exe+$quote)))',
+        '::AssertExactResourceAndVersion($exe,$helperBytes.Length,$helperSha)',
+        '$bridgeSha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256)',
+        '$base.schema=''trenvoq.windows.dispatcher.bundle.v3''',
+        '$EphemeralSigner.SignData'
+    )
+    $last=-1
+    foreach($token in $ordered) {
+        $now=$text.IndexOf($token,$last+1,[StringComparison]::Ordinal)
+        if($now -le $last){throw 'Retained packaging path or artifact order changed'}
+        $last=$now
+    }
+    foreach($line in @('name="RetainedProof"','platform="Windows Desktop"',
+        'custom_features="trenvoq_owned_retained_cache_proof"','binary_format/embed_pck=true',
+        'binary_format/architecture="x86_64"','application/modify_resources=false')) {
+        if(!$text.Contains($line,[StringComparison]::Ordinal)){throw 'Retained export preset identity changed'}
+    }
+    Write-Output 'TRENVOQ_WINDOWS_RETAINED_RCDATA_HANDOFF_OK actual_guard=true old_leaf_denied=true wrong_hash_denied=true oversize_denied=true before_link=true'
 }

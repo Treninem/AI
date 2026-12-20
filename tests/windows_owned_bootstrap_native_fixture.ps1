@@ -421,6 +421,9 @@ try {
         $rcSources+=Join-Path $root 'tests/fixtures/windows_owner_joined_prestage.cs'
     }
     Add-Type -Path $rcSources
+    if($RetainedBootstrapReviewFixture) {
+        Assert-RetainedFixturePackagingContract (Join-Path $root 'tests/fixtures/windows_generation/RetainedBootstrapFixturePacking.ps1') $work
+    }
     $writerType=[Trenvoq.Tests.StaticBridgeResourceFixture]
     $readerType=$writerType.Assembly.GetType('Trenvoq.Update.Native.WindowsGenerationStagedAdmission+SiblingPreparation+PreparedLayout',$true)
     Require ($readerType.Assembly -eq $writerType.Assembly -and $null -ne $readerType.GetMethod(
