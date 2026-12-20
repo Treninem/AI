@@ -227,7 +227,7 @@ namespace Trenvoq.Update.Native {
                     // KeepAt accepts a volume-GUID path. This witness comes from
                     // QueryFullProcessImageNameW and is a DOS path; compare the
                     // retained handle in that same namespace after Inspect.
-                    var held=Open(path,false);
+                    var held=WindowsGenerationStagedAdmission.Open(path,false);
                     pins.Add(held);
                     var id=Inspect(held,false);
                     if(!String.Equals(DosPath(held),path,StringComparison.Ordinal))

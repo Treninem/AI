@@ -126,9 +126,9 @@ if ($OwnedMainRollbackReviewFixture) {
     $checked=(& git -C $root rev-parse HEAD).Trim()
     $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
     Require ($checked -ceq $env:GITHUB_SHA -and $event.repository.full_name -ceq 'Treninem/AI' -and
-        $event.ref -ceq $expectedRef -and $event.before -ceq 'daf71b64be9881d4c0d38300304de1fdd5905f71' -and
+        $event.ref -ceq $expectedRef -and $event.before -ceq '310e2b2ac08f6d1e0089e5a9802d8496ff099305' -and
         $event.after -ceq $checked -and $event.head_commit.id -ceq $checked -and
-        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with exact DOS predecessor path') 'Exact one-shot review ancestry and source required'
+        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with qualified predecessor open') 'Exact one-shot review ancestry and source required'
 }
 if ($ReviewGuardOnly) {
     Require $OwnedMainRollbackReviewFixture 'Read-only guard probe is for combined review only'
