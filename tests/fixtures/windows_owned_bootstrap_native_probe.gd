@@ -96,7 +96,7 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 		return false
 	var mode := OS.get_environment("TRENVOQ_OWNED_RESUME_MODE")
 	var wanted := 1 if mode == "busy" else 2
-	if mode != "busy" and mode != "released":
+	if mode != "busy" and mode != "released" and not (wants_main and mode == "released_dead"):
 		_fail("fixture run mode absent")
 		return false
 	var result: int = invoke_owned.call(bridge_sig, tsig)
@@ -109,6 +109,8 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 		return false
 	if mode == "busy":
 		print("TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true")
+	elif wants_main and mode == "released_dead":
+		print("TRENVOQ_WINDOWS_APP_OWNED_DEAD_BEFORE_FIRST_SWITCH_OK live_exact_main_observed=true stopped_exact_child=true private_pointer_unchanged=true active=false ready=false")
 	elif wants_main:
 		print("TRENVOQ_WINDOWS_APP_OWNED_MAIN_ROLLBACK_OK live_exact_main=true private_pointer_restored=true active=false ready=false")
 	elif wants_stage:

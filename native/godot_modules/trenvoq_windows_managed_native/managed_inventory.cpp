@@ -1578,7 +1578,7 @@ struct SuspendedOwnedDispatcher::Impl::Exchange {
 	std::atomic_bool canceled{false};
 	std::atomic_bool parsed_only{false};
 #ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
-	bool review=false, canonical=false, main_review=false, pointer_review=false;
+	bool review=false, canonical=false, main_review=false, pointer_review=false, dead_first_review=false;
 	PackedByteArray bridge, bridge_sig, changed_app;
 	std::string changed_sha;
 	Pin canonical_offer_available, canonical_reply, fixture_pointer_committed, fixture_pointer_restore;
@@ -1586,6 +1586,7 @@ struct SuspendedOwnedDispatcher::Impl::Exchange {
 	std::array<uint8_t,88> fixture_pointer_wire{};
 	std::atomic_bool canonical_approved{false};
 	std::atomic_bool fixture_pointer_restored{false};
+	std::atomic_bool fixture_pointer_never_switched{false};
 	trenvoq_owned_lease::Wire original{};
 	std::atomic_bool review_closed{false};
 #endif
@@ -1696,7 +1697,11 @@ unsigned __stdcall SuspendedOwnedDispatcher::Impl::worker(void *opaque) {
 				prev_index=want.index;prev_offset=want.offset+want.count;seen=true;
 			}
 			if(!offered)return 33;
-			if(e.pointer_review) {
+			if(e.dead_first_review) {
+				if(!one(e.fixture_pointer_wire.data(),e.fixture_pointer_wire.size())||
+						!move_bytes(proc.output.h,answer.data(),answer.size(),false)||std::memcmp(answer.data(),"TQNX",4)!=0)return 41;
+				(*transfer)->fixture_pointer_never_switched.store(true);
+			} else if(e.pointer_review) {
 				if(!one(e.fixture_pointer_wire.data(),e.fixture_pointer_wire.size())||
 						!move_bytes(proc.output.h,answer.data(),answer.size(),false)||std::memcmp(answer.data(),"TQMP",4)!=0||
 						!SetEvent(e.fixture_pointer_committed.h)||WaitForSingleObject(e.fixture_pointer_restore.h,5000)!=WAIT_OBJECT_0)return 34;
@@ -1747,7 +1752,10 @@ bool SignedOwnerInventoryPins::run_owned_main_preparation_for_disposable_review_
 		const PackedByteArray &ticket,const PackedByteArray &ticket_sig) {
 	const auto result=run_review_or_diagnostic(true,&changed_app,&ticket,&ticket_sig);
 #ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
-	return result==DispatcherProbeReply::review_private_committed_rolled_back;
+	wchar_t mode[32]{};
+	const auto len=GetEnvironmentVariableW(L"TRENVOQ_OWNED_RESUME_MODE",mode,32);
+	const bool dead_first=len==13&&std::wstring_view(mode,len)==L"released_dead";
+	return result==(dead_first?DispatcherProbeReply::review_private_dead_first_denied:DispatcherProbeReply::review_private_committed_rolled_back);
 #else
 	return result==DispatcherProbeReply::review_main_prepared_suspended;
 #endif
@@ -1800,6 +1808,10 @@ DispatcherProbeReply SignedOwnerInventoryPins::run_exact_owned_dispatcher_diagno
 			probe->main_review=true;
 #ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
 			probe->pointer_review=true;
+			wchar_t mode[32]{};
+			const auto len=GetEnvironmentVariableW(L"TRENVOQ_OWNED_RESUME_MODE",mode,32);
+			const bool dead_first=len==13&&std::wstring_view(mode,len)==L"released_dead";
+			probe->dead_first_review=dead_first;
 			const auto alloc=[](Pin &event) {
 				event.h=CreateEventW(nullptr,TRUE,FALSE,nullptr);
 				if(event.h)return true;
@@ -1880,7 +1892,7 @@ DispatcherProbeReply SignedOwnerInventoryPins::run_exact_owned_dispatcher_diagno
 					const auto value=reinterpret_cast<ULONG_PTR>(remote);
 					if(!value||value>0x7ffffffcu||(value&3u))accepted=false;
 					auto &wire=probe->fixture_pointer_wire;
-					std::memcpy(wire.data(),"TQMC",4);diagnostic_word(wire.data()+4,main.pid);
+					std::memcpy(wire.data(),probe->dead_first_review?"TQMX":"TQMC",4);diagnostic_word(wire.data()+4,main.pid);
 					diagnostic_word(wire.data()+8,main.birth.dwLowDateTime);
 					diagnostic_word(wire.data()+12,main.birth.dwHighDateTime);
 					for(std::size_t i=0;i<8;++i)wire[16+i]=uint8_t(std::uint64_t(value)>>(8*i));
@@ -1889,10 +1901,17 @@ DispatcherProbeReply SignedOwnerInventoryPins::run_exact_owned_dispatcher_diagno
 				}
 			}
 #endif
+#ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
+			if(accepted&&probe->dead_first_review) {
+				auto &main=*child.review_main;
+				accepted=WaitForSingleObject(main.process.h,0)==WAIT_TIMEOUT&&
+						TerminateJobObject(main.job.h,1)&&WaitForSingleObject(main.process.h,2000)==WAIT_OBJECT_0;
+			}
+#endif
 			probe->canonical_approved.store(accepted);
 			SetEvent(probe->canonical_reply.h);
 #ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
-			if(accepted&&probe->pointer_review) {
+			if(accepted&&probe->pointer_review&&!probe->dead_first_review) {
 				const HANDLE ack[]={probe->fixture_pointer_committed.h,worker.h};
 				const DWORD committed=WaitForMultipleObjects(2,ack,FALSE,5000);
 				auto &main=*child.review_main;
@@ -1942,6 +1961,8 @@ DispatcherProbeReply SignedOwnerInventoryPins::run_exact_owned_dispatcher_diagno
 		if(!probe->canonical_approved.load())return DispatcherProbeReply::denied;
 		if(!ticket)return DispatcherProbeReply::review_canonical_repinned;
 #ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
+		if(probe->dead_first_review)
+			return probe->fixture_pointer_never_switched.load()?DispatcherProbeReply::review_private_dead_first_denied:DispatcherProbeReply::denied;
 		return probe->fixture_pointer_restored.load()?DispatcherProbeReply::review_private_committed_rolled_back:DispatcherProbeReply::denied;
 #else
 		return DispatcherProbeReply::review_main_prepared_suspended;

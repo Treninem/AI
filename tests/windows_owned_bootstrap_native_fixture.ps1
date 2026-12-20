@@ -126,9 +126,9 @@ if ($OwnedMainRollbackReviewFixture) {
     $checked=(& git -C $root rev-parse HEAD).Trim()
     $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
     Require ($checked -ceq $env:GITHUB_SHA -and $event.repository.full_name -ceq 'Treninem/AI' -and
-        $event.ref -ceq $expectedRef -and $event.before -ceq '572fccaf83b1a95792ff689d4bf5e81b92c15125' -and
+        $event.ref -ceq $expectedRef -and $event.before -ceq 'e320f981cddeaa6793995a887d1f876398505488' -and
         $event.after -ceq $checked -and $event.head_commit.id -ceq $checked -and
-        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with secure template launch arguments') 'Exact one-shot review ancestry and source required'
+        $event.head_commit.message -ceq 'Exercise exact disposable candidate stopped before first switch and normal rollback') 'Exact one-shot review ancestry and source required'
 }
 if ($ReviewGuardOnly) {
     Require $OwnedMainRollbackReviewFixture 'Read-only guard probe is for combined review only'
@@ -532,8 +532,16 @@ application/modify_resources=false
         $target=[IO.File]::ReadAllBytes((Join-Path $candidateOut 'target.json'))
         $fixtureTicket=[IO.File]::ReadAllBytes((Join-Path $candidateOut 'ticket.json'))
         [IO.File]::WriteAllBytes((Join-Path $wire 'candidate.exe'),[IO.File]::ReadAllBytes($candidate))
-        [IO.File]::WriteAllBytes((Join-Path $wire 'candidate-ticket.json'),$fixtureTicket)
-        [IO.File]::WriteAllBytes((Join-Path $wire 'candidate-ticket.sig'),(SignFixture $fixtureTicket))
+        $fixtureSignature=[byte[]](SignFixture $fixtureTicket)
+        $deadNonce=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+        Require ($fixtureNonce -cne $deadNonce) 'Repeated private trial nonce'
+        $deadOut=Join-Path $work 'owned-review-dead-input'
+        & $py $writer --owner $exe --candidate $candidate --aux $ancillary --commit $env:GITHUB_SHA --nonce $deadNonce --output $deadOut
+        Require ($LASTEXITCODE -eq 0) 'Exact disposable negative ticket producer failed'
+        Require ((Get-FileHash -LiteralPath (Join-Path $deadOut 'target.json')).Hash -ceq
+            (Get-FileHash -LiteralPath (Join-Path $candidateOut 'target.json')).Hash) 'Negative ticket changed immutable release bytes'
+        $deadTicket=[IO.File]::ReadAllBytes((Join-Path $deadOut 'ticket.json'))
+        $deadSignature=[byte[]](SignFixture $deadTicket)
     }
     $targetHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($target)).ToLowerInvariant()
     $meta=@{schema='trenvoq.windows.dispatcher.bundle.v2';channel='stable';bridge_version='1.5.0.5';bridge_sha256=$imageSha;
@@ -549,7 +557,68 @@ application/modify_resources=false
     [IO.File]::WriteAllBytes((Join-Path $wire 'wrong-bundle.json'),$wrong)
     [IO.File]::WriteAllBytes((Join-Path $wire 'wrong-bundle.sig'),(SignFixture $wrong))
 
+    function Remove-ExactOwnedReviewCase {
+        if($joinedWorkspace) {
+            # Only the VM-owned workspace just allocated and returned by native
+            # setup. Reject links and unsafe shapes before deleting anything.
+            Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
+                (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$') 'Refuse cleanup outside owned workspace'
+            $todo=[Collections.Generic.Queue[string]]::new()
+            $known=[Collections.Generic.List[object]]::new()
+            $todo.Enqueue($joinedWorkspace)
+            while($todo.Count) {
+                $next=$todo.Dequeue()
+                foreach($item in (Get-ChildItem -LiteralPath $next -Force)) {
+                    Require ($known.Count -lt $(if($OwnedMainRollbackReviewFixture){512}else{64}) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Refuse unsafe workspace cleanup'
+                    $known.Add($item)
+                    if($item.PSIsContainer){$todo.Enqueue($item.FullName)}
+                }
+            }
+            for($i=$known.Count-1;$i -ge 0;$i--) {
+                $item=$known[$i]
+                if($item.PSIsContainer){[IO.Directory]::Delete($item.FullName,$false)}else{[IO.File]::Delete($item.FullName)}
+            }
+            [IO.Directory]::Delete($joinedWorkspace,$false)
+        }
+        if($madePeer) { [IO.Directory]::Delete($peer,$false) }
+        if($madeInstall) {
+            if(Test-Path -LiteralPath $installed) { [IO.File]::Delete($installed) }
+            if($OwnedMainRollbackReviewFixture) {
+                foreach($known in @('api/install_api.ps1','computer/install_computer.ps1')) {
+                    $ownedFile=Join-Path $install $known
+                    if(Test-Path -LiteralPath $ownedFile -PathType Leaf){ [IO.File]::Delete($ownedFile) }
+                }
+            }
+            foreach($d in @('api','computer')) { $path=Join-Path $install $d; if(Test-Path -LiteralPath $path) { [IO.Directory]::Delete($path,$false) } }
+            [IO.Directory]::Delete($install,$false)
+        }
+    }
     if (!(Test-Path -LiteralPath $programs)) { [void][IO.Directory]::CreateDirectory($programs); $madePrograms=$true }
+    if($SameKeyOwnedResumeFixture) {
+        $bridge=$utf8.GetBytes((@{version='1.5.0.5';channel='stable';windows_components=@{descriptor=@{
+            schema='trenvoq.windows.components.v1';base_version='1.5.0.4';target_version='1.5.0.5';
+            files=@(@{path='AuroraFox.exe';size=([IO.FileInfo]::new($exe).Length);sha256=$imageSha})
+        }}}|ConvertTo-Json -Compress -Depth 10))
+        $bridgeSig=SignFixture $bridge
+        $targetSig=SignFixture $target
+        $bundleSig=SignFixture $bundle
+        [IO.File]::WriteAllBytes((Join-Path $wire 'bridge.json'),$bridge)
+        [IO.File]::WriteAllBytes((Join-Path $wire 'bridge.sig'),$bridgeSig)
+    }
+    if($OwnedMainRollbackReviewFixture) { $key.Dispose() } # both immutable trial tickets were signed before either process.
+    $cases=if($OwnedMainRollbackReviewFixture){@('dead_first','commit_rollback')}else{@('baseline')}
+    $priorWorkspace=$null
+    foreach($case in $cases) {
+    $deadFirst=$case -ceq 'dead_first'
+    if($OwnedMainRollbackReviewFixture) {
+        $caseNonce=if($deadFirst){$deadNonce}else{$fixtureNonce}
+        $caseTicket=if($deadFirst){$deadTicket}else{$fixtureTicket}
+        $caseSignature=if($deadFirst){$deadSignature}else{$fixtureSignature}
+        [IO.File]::WriteAllBytes((Join-Path $wire 'candidate-ticket.json'),$caseTicket)
+        [IO.File]::WriteAllBytes((Join-Path $wire 'candidate-ticket.sig'),$caseSignature)
+        $profile=Join-Path $work ('owned-case-profile-'+$case)
+        [void][IO.Directory]::CreateDirectory($profile)
+    }
     Require (!(Test-Path -LiteralPath $install) -and !(Test-Path -LiteralPath $peer)) 'Pre-existing state appeared'
     [void][IO.Directory]::CreateDirectory($install)
     $madeInstall=$true
@@ -566,25 +635,16 @@ application/modify_resources=false
     [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($peer),$acl)
     $madePeer=$true
     if($SameKeyOwnedResumeFixture) {
-        $bridge=$utf8.GetBytes((@{version='1.5.0.5';channel='stable';windows_components=@{descriptor=@{
-            schema='trenvoq.windows.components.v1';base_version='1.5.0.4';target_version='1.5.0.5';
-            files=@(@{path='AuroraFox.exe';size=([IO.FileInfo]::new($installed).Length);sha256=$imageSha})
-        }}}|ConvertTo-Json -Compress -Depth 10))
-        $bridgeSig=SignFixture $bridge
-        $targetSig=SignFixture $target
-        $bundleSig=SignFixture $bundle
-        [IO.File]::WriteAllBytes((Join-Path $wire 'bridge.json'),$bridge)
-        [IO.File]::WriteAllBytes((Join-Path $wire 'bridge.sig'),$bridgeSig)
         $joinedWorkspace=[TrenvoqExternalDispatcherFixture]::PrepareExactOwnedAppForResume(
             $install,$peer,$bridge,$bridgeSig,$target,$targetSig,$bundle,$bundleSig)
         Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
             (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$') 'Unexpected stage path returned'
+        Require ($joinedWorkspace -cne $priorWorkspace) 'First-switch trials did not receive independent native namespace'
         $reviewStore=Join-Path $joinedWorkspace '.tq-generations'
         if($OwnedMainRollbackReviewFixture) {
-            $scratch=Join-Path $joinedWorkspace ('tq-review-main-'+$fixtureNonce.Substring(0,32))
+            $scratch=Join-Path $joinedWorkspace ('tq-review-main-'+$caseNonce.Substring(0,32))
             Require (!(Test-Path -LiteralPath $scratch)) 'Refuse existing disposed Main profile namespace'
             [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($scratch),$acl)
-            $key.Dispose() # pre-signed all proofs; no runtime signer in any process
         }
         if($OwnedStageReviewFixture) { $priorSlots=@(Get-ChildItem -LiteralPath $reviewStore -Force -Name | Sort-Object) }
         $leasePath=Join-Path $joinedWorkspace 'owner.lease'
@@ -601,7 +661,8 @@ application/modify_resources=false
         [void]$psi.Environment.Remove($n)
     }
     if($SameKeyOwnedResumeFixture) {
-        foreach($mode in @('busy','released')) {
+        $modes=if($deadFirst){@('released_dead')}else{@('busy','released')}
+        foreach($mode in $modes) {
             if(Test-Path -LiteralPath $log){[IO.File]::Delete($log)}
             Require ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $imageSha) 'App executable changed before native test'
             $psi.Environment['TRENVOQ_OWNED_RESUME_MODE']=$mode
@@ -615,6 +676,7 @@ application/modify_resources=false
                 $child=[Diagnostics.Process]::Start($psi)
                 Require ($child.WaitForExit(45000)) 'Owned resumed Windows fixture exceeded deadline'
                 $needle=if($mode -ceq 'busy'){'TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true'}
+                        elseif($deadFirst){'TRENVOQ_WINDOWS_APP_OWNED_DEAD_BEFORE_FIRST_SWITCH_OK live_exact_main_observed=true stopped_exact_child=true private_pointer_unchanged=true active=false ready=false'}
                         elseif($OwnedMainRollbackReviewFixture){'TRENVOQ_WINDOWS_APP_OWNED_MAIN_ROLLBACK_OK live_exact_main=true private_pointer_restored=true active=false ready=false'}
                         elseif($OwnedStageReviewFixture){'TRENVOQ_WINDOWS_APP_OWNED_STAGE_REVIEW_CLOSED spawned=1 resumed=1 invalid_evidence_denied=true active=false ready=false'}
                         else{'TRENVOQ_WINDOWS_APP_OWNED_RESUME_PARSED_ONLY spawned=1 resumed=1 invalid_evidence_denied=true activation=false ready=false'}
@@ -639,6 +701,17 @@ application/modify_resources=false
                     Require ((Get-FileHash -LiteralPath (Join-Path $sealed $file)).Hash -ceq
                         (Get-FileHash -LiteralPath (Join-Path $ancillary $file)).Hash) 'Reusable staged auxiliary bytes changed'
                 }
+                if($deadFirst) {
+                    $pointerDir=Join-Path $joinedWorkspace ('tq-main-scratch-'+$caseNonce.Substring(0,32)+'-pointer')
+                    $pointerInfo=Get-Item -LiteralPath $pointerDir
+                    Require ($pointerInfo.PSIsContainer -and -not ($pointerInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Unexpected negative pointer directory'
+                    $contents=@(Get-ChildItem -LiteralPath $pointerDir -Force)
+                    Require ($contents.Count -eq 1 -and $contents[0].Name -ceq 'fixture-current' -and
+                        -not $contents[0].PSIsContainer -and $contents[0].Length -le 256 -and
+                        -not ($contents[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Stopped-before-switch left a pointer write'
+                    Require ([IO.File]::ReadAllText($contents[0].FullName) -ceq ("TQFX_CURRENT_V1 previous "+$imageSha+"`n")) 'Stopped-before-switch changed previous pointer bytes'
+                    Write-Host 'TRENVOQ_WINDOWS_DEAD_FIRST_PRIVATE_POINTER_INSPECTED only_previous=true no_temp=true'
+                }
             } else {
                 Require (($priorSlots -join '|') -ceq ($afterSlots -join '|')) 'Owned helper left a new quarantine slot'
             }
@@ -658,6 +731,10 @@ application/modify_resources=false
     }
     Require ((Get-FileHash -LiteralPath $installed).Hash.ToLowerInvariant() -ceq $imageSha) 'Installed fixture image changed'
     Require (@(& git -C $root status --porcelain).Count -eq 0) 'Repository changed during test'
+    $priorWorkspace=$joinedWorkspace
+    Remove-ExactOwnedReviewCase
+    $joinedWorkspace=$null; $madePeer=$false; $madeInstall=$false
+    }
 } finally {
     $key.Dispose()
     $env:APPDATA=$oldAppData
@@ -667,39 +744,6 @@ application/modify_resources=false
         if(!$child.HasExited){ $child.Kill(); $child.WaitForExit(3000)|Out-Null }
         $child.Dispose()
     }
-    if($joinedWorkspace) {
-        # Only the VM-owned workspace just allocated and returned by native
-        # setup. Reject links and unsafe shapes before deleting anything.
-        Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
-            (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$') 'Refuse cleanup outside owned workspace'
-        $todo=[Collections.Generic.Queue[string]]::new()
-        $known=[Collections.Generic.List[object]]::new()
-        $todo.Enqueue($joinedWorkspace)
-        while($todo.Count) {
-            $next=$todo.Dequeue()
-            foreach($item in (Get-ChildItem -LiteralPath $next -Force)) {
-                Require ($known.Count -lt $(if($OwnedMainRollbackReviewFixture){512}else{64}) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Refuse unsafe workspace cleanup'
-                $known.Add($item)
-                if($item.PSIsContainer){$todo.Enqueue($item.FullName)}
-            }
-        }
-        for($i=$known.Count-1;$i -ge 0;$i--) {
-            $item=$known[$i]
-            if($item.PSIsContainer){[IO.Directory]::Delete($item.FullName,$false)}else{[IO.File]::Delete($item.FullName)}
-        }
-        [IO.Directory]::Delete($joinedWorkspace,$false)
-    }
-    if($madePeer) { [IO.Directory]::Delete($peer,$false) }
-    if($madeInstall) {
-        if(Test-Path -LiteralPath $installed) { [IO.File]::Delete($installed) }
-        if($OwnedMainRollbackReviewFixture) {
-            foreach($known in @('api/install_api.ps1','computer/install_computer.ps1')) {
-                $ownedFile=Join-Path $install $known
-                if(Test-Path -LiteralPath $ownedFile -PathType Leaf){ [IO.File]::Delete($ownedFile) }
-            }
-        }
-        foreach($d in @('api','computer')) { $path=Join-Path $install $d; if(Test-Path -LiteralPath $path) { [IO.Directory]::Delete($path,$false) } }
-        [IO.Directory]::Delete($install,$false)
-    }
+    if($joinedWorkspace -or $madePeer -or $madeInstall) { Remove-ExactOwnedReviewCase }
     if($madePrograms) { [IO.Directory]::Delete($programs,$false) }
 }

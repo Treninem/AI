@@ -106,6 +106,13 @@ namespace Trenvoq.Update.Native {
                             RequirePeVersion(DosPath(exact),layout.Catalog.Target.Version);
                         } finally { Close(verify); }
                     }
+                    internal void RejectStoppedBeforeFirstSwitch(byte[] message) {
+                        if(requested)throw new IOException("Private pointer negative replay");
+                        requested=true;
+                        Bind(message,"TQMX",false);
+                        VerifyCandidate(false);
+                        pointer.ExpectStaleChildRejected(()=>VerifyCandidate(true));
+                    }
                     internal void CommitAfterNativeObservedMain(byte[] message) {
                         if(requested)throw new IOException("Private pointer commit replay");
                         requested=true;

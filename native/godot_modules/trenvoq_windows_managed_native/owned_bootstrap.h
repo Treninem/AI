@@ -67,7 +67,7 @@ public:
 // a helper, and no implication that the signed target is the latest release.
 enum class DispatcherProbeReply : uint8_t { denied, parsed_only
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
-	 , review_stage_closed, review_canonical_repinned, review_main_prepared_suspended, review_main_observed_no_activation, review_private_committed_rolled_back
+	 , review_stage_closed, review_canonical_repinned, review_main_prepared_suspended, review_main_observed_no_activation, review_private_committed_rolled_back, review_private_dead_first_denied
 #endif
 };
 class SignedOwnerInventoryPins final {

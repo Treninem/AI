@@ -88,11 +88,17 @@ namespace Trenvoq.Update.Native {
                         report.Write(offer);report.Flush();
                         if(pointer!=null) {
                             phase=24;
-                            pointer.CommitAfterNativeObservedMain(ReadReviewMessage(server,88,boundedClose.Token));
-                            report.Write("TQMP"u8);report.Flush();
-                            phase=25;
-                            pointer.RestoreAfterOwnedProcessStopped(ReadReviewMessage(server,88,boundedClose.Token));
-                            report.Write("TQMD"u8);report.Flush();
+                            byte[] pointerCommand=ReadReviewMessage(server,88,boundedClose.Token);
+                            if(pointerCommand.AsSpan(0,4).SequenceEqual("TQMX"u8)) {
+                                pointer.RejectStoppedBeforeFirstSwitch(pointerCommand);
+                                report.Write("TQNX"u8);report.Flush();
+                            } else {
+                                pointer.CommitAfterNativeObservedMain(pointerCommand);
+                                report.Write("TQMP"u8);report.Flush();
+                                phase=25;
+                                pointer.RestoreAfterOwnedProcessStopped(ReadReviewMessage(server,88,boundedClose.Token));
+                                report.Write("TQMD"u8);report.Flush();
+                            }
                         }
                     } else {
                         report.Write("TQLA"u8);report.Flush(); // empty quarantine only.
