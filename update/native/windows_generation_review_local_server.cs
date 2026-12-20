@@ -15,7 +15,7 @@ namespace Trenvoq.Update.Native {
     internal sealed partial class WindowsGenerationStagedAdmission {
         // This is the disposable helper's actual entry. Enabling the build
         // symbol does NOT enable any activation or product availability.
-        internal static int ServeOwnedReviewLease(Stream control,Stream report) {
+        internal static int ServeOwnedReviewLease(Stream control,Stream report,bool canonicalMaterialization=false) {
             if(!OperatingSystem.IsWindows()) return 1;
             try {
                 // Initial stdin framing only selects this ephemeral review server.
@@ -24,7 +24,7 @@ namespace Trenvoq.Update.Native {
                 byte[] nonce=RandomNumberGenerator.GetBytes(16);
                 string name=Convert.ToHexString(nonce).ToLowerInvariant();
                 using var server=CreateReviewServer(name);
-                using var time=new CancellationTokenSource(7000);
+                using var time=new CancellationTokenSource(canonicalMaterialization?15000:7000);
                 Span<byte> hello=stackalloc byte[36];
                 "TQLS"u8.CopyTo(hello);
                 Encoding.ASCII.GetBytes(name.AsSpan(),hello.Slice(4));
@@ -56,10 +56,32 @@ namespace Trenvoq.Update.Native {
                 using var fixedCaps=ReviewFixedReceivedHandles.TakeFromVerifiedPeer(claim);
                 using(var stage=AcceptReviewOwnerLeaseForStage(server.SafePipeHandle,claim,
                         fixedCaps.All[0],fixedCaps.All[1],fixedCaps.All[2],fixedCaps.All[3],
-                        prior,priorSig,successor,nextSig,version)) {
+                        prior,priorSig,successor,nextSig,version,canonicalMaterialization)) {
                     stage.CheckLiveOwnerForNextPhase();
-                    report.Write("TQLA"u8); report.Flush(); // stage admitted, never Main-ready/committed.
-                    if(!ReadReviewMessage(server,4,time.Token).AsSpan().SequenceEqual("TQLC"u8)) return 1;
+                    using var boundedClose=canonicalMaterialization?new CancellationTokenSource(33000):null;
+                    if(canonicalMaterialization) {
+                        var command=ReadReviewMessage(server,37,time.Token);
+                        if(!command.AsSpan(0,4).SequenceEqual("TQCN"u8)||command[36]>1)return 1;
+                        var nativeNonce=command.AsSpan(4,32).ToArray();
+                        var offer=stage.MaterializeCanonical(successor,nextSig,nativeNonce,
+                            (digest,index,offset,count)=>RequestCanonicalPart(report,server,digest,index,offset,count,time.Token),
+                            time.Token);
+                        if(offer.Length!=96||!offer.AsSpan(0,4).SequenceEqual("TQSO"u8))return 1;
+                        // Initial original-pointer snapshot before native parent
+                        // resumes the separately owned actual Main candidate.
+                        using var pointer=command[36]==1?stage.OpenPrivatePointer(nativeNonce):null;
+                        report.Write(offer);report.Flush();
+                        if(pointer!=null) {
+                            pointer.CommitAfterNativeObservedMain(ReadReviewMessage(server,88,boundedClose.Token));
+                            report.Write("TQMP"u8);report.Flush();
+                            pointer.RestoreAfterOwnedProcessStopped(ReadReviewMessage(server,88,boundedClose.Token));
+                            report.Write("TQMD"u8);report.Flush();
+                        }
+                    } else {
+                        report.Write("TQLA"u8);report.Flush(); // empty quarantine only.
+                    }
+                    var closeToken=boundedClose==null?time.Token:boundedClose.Token;
+                    if(!ReadReviewMessage(server,4,closeToken).AsSpan().SequenceEqual("TQLC"u8)) return 1;
                     stage.CheckLiveOwnerForNextPhase();
                 } // owner pins and stage capability end before the final ACK
                 fixedCaps.Dispose();
@@ -68,6 +90,23 @@ namespace Trenvoq.Update.Native {
             } catch(Exception error) when(error is IOException||error is OperationCanceledException||
                     error is ArgumentException||error is FormatException||error is System.ComponentModel.Win32Exception||
                     error is UnauthorizedAccessException) { return 1; }
+        }
+
+        private static byte[] RequestCanonicalPart(Stream report,NamedPipeServerStream server,string digest,
+                int index,long offset,int count,CancellationToken cancel) {
+            if(digest==null||digest.Length!=64||index<0||index>255||offset<0||count<1||count>65536)
+                throw new IOException("Malformed owned canonical part demand");
+            cancel.ThrowIfCancellationRequested();
+            Span<byte> command=stackalloc byte[84];
+            "TQDR"u8.CopyTo(command);
+            Encoding.ASCII.GetBytes(digest.AsSpan(),command.Slice(4,64));
+            BinaryPrimitives.WriteInt32LittleEndian(command.Slice(68,4),index);
+            BinaryPrimitives.WriteInt64LittleEndian(command.Slice(72,8),offset);
+            BinaryPrimitives.WriteInt32LittleEndian(command.Slice(80,4),count);
+            report.Write(command);report.Flush();
+            // The parent answers one exact message only; the signed cache
+            // port re-verifies complete part and full blob before staging.
+            return ReadReviewMessage(server,count,cancel);
         }
 
         private static int Part(byte[] b,int at) => BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(at,4));

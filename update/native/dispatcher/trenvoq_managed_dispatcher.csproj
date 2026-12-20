@@ -35,5 +35,9 @@
     <Compile Include="../windows_generation_received_lease.cs" Link="windows_generation_received_lease.cs" />
     <Compile Include="../windows_generation_review_owner_pipe.cs" Link="windows_generation_review_owner_pipe.cs" />
     <Compile Include="../windows_generation_review_local_server.cs" Link="windows_generation_review_local_server.cs" />
+    <Compile Include="../windows_generation_review_canonical_stage_offer.cs" Link="windows_generation_review_canonical_stage_offer.cs" />
+    <Compile Include="../windows_generation_review_canonical_cache.cs" Link="windows_generation_review_canonical_cache.cs" />
+    <Compile Include="../windows_generation_review_private_main_pointer.cs" Link="windows_generation_review_private_main_pointer.cs" />
+    <Compile Include="../windows_generation_review_owned_pointer_coord.cs" Link="windows_generation_review_owned_pointer_coord.cs" />
   </ItemGroup>
 </Project>

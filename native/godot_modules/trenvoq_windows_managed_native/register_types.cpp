@@ -1,6 +1,9 @@
 #include "register_types.h"
 #include "managed_inventory.h"
 #include "release_trust.h"
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
+#include "owned_bootstrap.h"
+#endif
 
 #include "core/config/engine.h"
 #include "core/object/class_db.h"
@@ -27,6 +30,25 @@ public:
 
 static TrenvoqWindowsManagedNative *managed_native = nullptr;
 
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
+class TrenvoqFixtureOwnedMainNative : public Object {
+	GDCLASS(TrenvoqFixtureOwnedMainNative,Object);
+protected:
+	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("verify_and_consume_owned_main_ticket"),&TrenvoqFixtureOwnedMainNative::verify);
+		ClassDB::bind_method(D_METHOD("owned_main_grant_is_live"),&TrenvoqFixtureOwnedMainNative::live);
+		ClassDB::bind_method(D_METHOD("report_observed_owned_main_ready"),&TrenvoqFixtureOwnedMainNative::report);
+		ClassDB::bind_method(D_METHOD("cancel_owned_main_fixture"),&TrenvoqFixtureOwnedMainNative::cancel);
+	}
+public:
+	bool verify() { return trenvoq_owned_bootstrap::fixture_candidate_verify_main_ticket_once(); }
+	bool live() const { return trenvoq_owned_bootstrap::fixture_candidate_main_grant_live(); }
+	bool report() { return trenvoq_owned_bootstrap::fixture_candidate_report_main_ready(); }
+	void cancel() { trenvoq_owned_bootstrap::fixture_candidate_cancel_main(); }
+};
+static TrenvoqFixtureOwnedMainNative *fixture_main_native=nullptr;
+#endif
+
 void initialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
@@ -41,9 +63,26 @@ void initialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel 
 	GDREGISTER_ABSTRACT_CLASS(TrenvoqWindowsManagedNative);
 	managed_native = memnew(TrenvoqWindowsManagedNative);
 	engine->add_singleton(Engine::Singleton("TrenvoqWindowsManagedNative", managed_native, "TrenvoqWindowsManagedNative"));
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
+	if(!engine->has_singleton("TrenvoqFixtureOwnedMainNative")&&!ClassDB::class_exists("TrenvoqFixtureOwnedMainNative")){
+		GDREGISTER_ABSTRACT_CLASS(TrenvoqFixtureOwnedMainNative);
+		fixture_main_native=memnew(TrenvoqFixtureOwnedMainNative);
+		engine->add_singleton(Engine::Singleton("TrenvoqFixtureOwnedMainNative",fixture_main_native,"TrenvoqFixtureOwnedMainNative"));
+	}
+#endif
 }
 
 void uninitialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel p_level) {
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
+	if(p_level==MODULE_INITIALIZATION_LEVEL_SCENE&&fixture_main_native){
+		Engine *engine=Engine::get_singleton();
+		if(engine&&engine->get_singleton_object("TrenvoqFixtureOwnedMainNative")==fixture_main_native)
+			engine->remove_singleton("TrenvoqFixtureOwnedMainNative");
+		trenvoq_owned_bootstrap::fixture_candidate_cancel_main();
+		memdelete(fixture_main_native);
+		fixture_main_native=nullptr;
+	}
+#endif
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE && managed_native) {
 		Engine *engine = Engine::get_singleton();
 		if (engine && engine->has_singleton("TrenvoqWindowsManagedNative") &&

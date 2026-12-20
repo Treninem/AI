@@ -1,0 +1,107 @@
+extends RefCounted
+## Disposable candidate only. No path, token, PID, or mode from Godot arguments
+## enters admission. The native provider must validate its real inherited parent
+## pipe, signed detached fixture ticket and owner proof before returning true.
+const FEATURE := "trenvoq_fixture_owned_main_trial_v2"
+const SERVICE := "TrenvoqFixtureOwnedMainNative"
+const MAIN := "res://main.tscn"
+
+static var _attempted := false
+static var _armed := false
+static var _reported := false
+static var _native: Object
+
+static func is_fixture() -> bool:
+	return OS.get_name() == "Windows" and OS.has_feature("windows") and not OS.has_feature("editor") and \
+		OS.has_feature(FEATURE) and OS.has_feature("trenvoq_generation_secondary")
+
+static func has_fixture_route() -> bool:
+	# A missing provider on a selected fixture remains a denial, not stock
+	# admission with production behavior or passed proof.
+	return is_fixture()
+
+static func has_verified_grant() -> bool:
+	return is_fixture() and _native != null and bool(_native.call("owned_main_grant_is_live"))
+
+static func authorize(_tree: SceneTree) -> bool:
+	if not is_fixture() or _attempted:
+		return false
+	_attempted = true
+	if not Engine.has_singleton(SERVICE):
+		return false
+	var candidate := Engine.get_singleton(SERVICE)
+	if candidate == null or candidate.get_class() != SERVICE or candidate.get_script() != null:
+		return false
+	for method in ["verify_and_consume_owned_main_ticket", "owned_main_grant_is_live",
+			"report_observed_owned_main_ready", "cancel_owned_main_fixture"]:
+		if not candidate.has_method(method):
+			return false
+	if not bool(candidate.call("verify_and_consume_owned_main_ticket")):
+		return false
+	_native = candidate
+	return has_verified_grant()
+
+class OwnedMainWitness extends Node:
+	var deadline: int
+	var main_path: String
+	var is_grant_live: Callable
+	var report_ready: Callable
+	var abort_owned: Callable
+	var previous_id := 0
+
+	func _process(_delta: float) -> void:
+		var tree := get_tree()
+		if Time.get_ticks_msec() >= deadline or not bool(is_grant_live.call()):
+			cancel_and_quit(tree)
+			return
+		var current := tree.current_scene
+		if current == null or current.scene_file_path != main_path or not current.is_node_ready():
+			previous_id = 0
+			return
+		var stable_id := current.get_instance_id()
+		if stable_id != previous_id:
+			previous_id = stable_id
+			return # Must still be the same actual Main on the next frame.
+		set_process(false)
+		if not bool(report_ready.call(current)):
+			cancel_and_quit(tree)
+			return
+		queue_free()
+
+	func cancel_and_quit(tree: SceneTree) -> void:
+		set_process(false)
+		abort_owned.call()
+		tree.quit(1)
+
+static func arm_actual_main(tree: SceneTree) -> bool:
+	if not has_verified_grant() or _armed or _reported:
+		return false
+	_armed = true
+	var observer := OwnedMainWitness.new()
+	observer.main_path = MAIN
+	observer.is_grant_live = has_verified_grant
+	observer.report_ready = report_actual_main
+	observer.abort_owned = abort_fixture
+	observer.deadline = Time.get_ticks_msec() + 10000
+	tree.root.add_child(observer)
+	return true
+
+static func abort_fixture() -> void:
+	if _native != null:
+		_native.call("cancel_owned_main_fixture")
+
+static func report_phase(phase: String) -> bool:
+	if phase in ["switch_failed", "main_observation_failed"]:
+		if _native != null:
+			_native.call("cancel_owned_main_fixture")
+		return false
+	return has_verified_grant()
+
+static func report_actual_main(current: Node) -> bool:
+	if not has_verified_grant() or not _armed or _reported or current == null or not current.is_node_ready() or \
+			current.scene_file_path != MAIN or current.get_tree().current_scene != current:
+		return false
+	_reported = true
+	# No self-asserted pid/birth/hash or script-side fake ready. The native
+	# provider observes the actual current SceneTree and owns the peer.
+	return bool(_native.call("report_observed_owned_main_ready"))

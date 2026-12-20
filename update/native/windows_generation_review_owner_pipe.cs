@@ -16,13 +16,24 @@ namespace Trenvoq.Update.Native {
         internal sealed class ReviewRetainedStage : IDisposable {
             readonly ReviewOwnerPipePeer owner;
             readonly SiblingPreparation.PreparedLayout stage;
-            internal ReviewRetainedStage(ReviewOwnerPipePeer owner,SiblingPreparation.PreparedLayout stage) {
-                this.owner=owner;this.stage=stage;
+            readonly bool canonical;
+            internal ReviewRetainedStage(ReviewOwnerPipePeer owner,SiblingPreparation.PreparedLayout stage,bool canonical) {
+                this.owner=owner;this.stage=stage;this.canonical=canonical;
+            }
+            internal byte[] MaterializeCanonical(byte[] raw,byte[] signature,ReadOnlySpan<byte> nonce,
+                    ReadReviewPart readPart,System.Threading.CancellationToken stop) {
+                if(!canonical) throw new IOException("Quarantine reservations cannot materialize");
+                owner.RequireAlive();
+                return stage.MaterializeAuthenticatedCanonicalReview(owner,raw,signature,nonce,readPart,stop);
+            }
+            internal SiblingPreparation.PreparedLayout.ReviewOwnedPointerTrial OpenPrivatePointer(byte[] nativeNonce) {
+                if(!canonical)throw new IOException("Quarantine reservation cannot make a fixture pointer");
+                return stage.OpenReviewPrivatePointer(owner,nativeNonce);
             }
             // No raw PreparedLayout or active-pointer capability escapes.
             internal void CheckLiveOwnerForNextPhase() => owner.RequireAlive();
             public void Dispose() {
-                try { stage.ReapOwnedEmptyReviewSlot(); }
+                try { if(!canonical) stage.ReapOwnedEmptyReviewSlot(); }
                 finally {
                     try { stage.Dispose(); }
                     finally { owner.Dispose(); }
@@ -33,7 +44,7 @@ namespace Trenvoq.Update.Native {
         internal static ReviewRetainedStage AcceptReviewOwnerLeaseForStage(
                 SafePipeHandle privateServer,ReadOnlySpan<byte> wire,SafeFileHandle install,SafeFileHandle image,
                 SafeFileHandle peer,SafeFileHandle originalLease,byte[] bridge,byte[] bridgeSig,
-                byte[] target,byte[] targetSig,Version checkedLatest) {
+                byte[] target,byte[] targetSig,Version checkedLatest,bool canonicalMaterialization=false) {
             var transport=ReviewOwnerPipePeer.Verify(privateServer,wire,install,image,peer,originalLease,
                 bridge,bridgeSig,target,targetSig,checkedLatest);
             SiblingPreparation.PreparedLayout prepared=null;
@@ -43,15 +54,16 @@ namespace Trenvoq.Update.Native {
                 var expected=Inventory.ReadSignedManagedTransferCatalog(target,targetSig,checkedLatest).Target.ManifestSha256;
                 var origin=SiblingPreparation.PreparedLayout.ReceivedOwnerLease.ReviewOrigin.ObserveNativePeerForReview(
                     parent,held,transport,expected);
-                prepared=SiblingPreparation.PreparedLayout.OpenFromReceivedOriginalForReview(parent,target,targetSig,checkedLatest,origin);
+                prepared=SiblingPreparation.PreparedLayout.OpenFromReceivedOriginalForReview(
+                    parent,target,targetSig,checkedLatest,origin,canonicalMaterialization);
                 transport.RequireAlive();
-                var result=new ReviewRetainedStage(transport,prepared);
+                var result=new ReviewRetainedStage(transport,prepared,canonicalMaterialization);
                 prepared=null; transport=null;
                 return result;
             } finally {
                 try {
                     if(prepared!=null) {
-                        try { prepared.ReapOwnedEmptyReviewSlot(); }
+                        try { if(!canonicalMaterialization) prepared.ReapOwnedEmptyReviewSlot(); }
                         finally { prepared.Dispose(); }
                     }
                 } finally { transport?.Dispose(); }

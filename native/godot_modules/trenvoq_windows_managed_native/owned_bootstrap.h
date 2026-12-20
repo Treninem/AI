@@ -4,8 +4,23 @@
 #include "core/variant/variant.h"
 #include <memory>
 #include <vector>
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
+#include "owned_original_lease_frame.h"
+#include "owned_candidate_stage_offer.h"
+#include "owned_review_part_demand.h"
+#include "owned_review_ready_wire.h"
+#include <initializer_list>
+#include "signed_owner_inventory.h"
+#endif
 
 namespace trenvoq_owned_bootstrap {
+
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
+bool fixture_candidate_verify_main_ticket_once();
+bool fixture_candidate_main_grant_live();
+bool fixture_candidate_report_main_ready();
+void fixture_candidate_cancel_main();
+#endif
 
 // Opaque evidence-and-pins only. Never exported to ClassDB or GDScript.
 // No file writes, spawning, activation or readiness.
@@ -50,12 +65,29 @@ public:
 
 // Inactive native-only witness. No accessors for handles, paths, or running
 // a helper, and no implication that the signed target is the latest release.
-enum class DispatcherProbeReply : uint8_t { denied, parsed_only };
+enum class DispatcherProbeReply : uint8_t { denied, parsed_only
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
+	 , review_stage_closed, review_canonical_repinned, review_main_prepared_suspended, review_main_observed_no_activation, review_private_committed_rolled_back
+#endif
+};
 class SignedOwnerInventoryPins final {
 	std::unique_ptr<ParentPins> pins;
 	String helper_sha;
 	uint32_t helper_size=0;
 	std::vector<uint8_t> signed_request;
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
+	owner_inventory::CandidateRows review_signed_rows;
+	PackedByteArray review_signed_bridge,review_signed_bridge_sig;
+	bool prepare_review_main_job_suspended(SuspendedOwnedDispatcher &,const PackedByteArray &,const PackedByteArray &);
+	bool run_review_candidate_main_with_offline_scope(SuspendedOwnedDispatcher &) const;
+	bool send_owned_review_main_ticket(SuspendedOwnedDispatcher &,unsigned milliseconds) const;
+	trenvoq_fixture_main_ticket::ReadyVerdict observe_review_main_receipt(SuspendedOwnedDispatcher &,unsigned milliseconds) const;
+	bool repin_review_candidate_offer(SuspendedOwnedDispatcher &,const trenvoq_owned_candidate::Offer &,
+			const trenvoq_owned_candidate::Hash &) const;
+	DispatcherProbeReply run_review_or_diagnostic(bool,const PackedByteArray *canonical_bytes=nullptr,
+			const PackedByteArray *ticket=nullptr,const PackedByteArray *ticket_sig=nullptr);
+	bool duplicate_review_original_owner_once(SuspendedOwnedDispatcher &,trenvoq_owned_lease::Wire &) const;
+#endif
 	explicit SignedOwnerInventoryPins(std::unique_ptr<ParentPins> p_pins,const String &p_sha,uint32_t p_size,
 			std::vector<uint8_t> p_request);
 public:
@@ -65,6 +97,12 @@ public:
 	// Native owner only; the result never has a resume or handle-export method.
 	std::unique_ptr<SuspendedOwnedDispatcher> create_suspended_existing_dispatcher_once();
 	DispatcherProbeReply run_exact_owned_dispatcher_diagnostic_once();
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
+	bool run_owned_lease_stage_for_disposable_review_once();
+	bool run_owned_canonical_cache_for_disposable_review_once(const PackedByteArray &changed_app);
+	bool run_owned_main_preparation_for_disposable_review_once(const PackedByteArray &changed_app,
+			const PackedByteArray &ticket,const PackedByteArray &ticket_sig);
+#endif
 	SignedOwnerInventoryPins(const SignedOwnerInventoryPins &) = delete;
 	SignedOwnerInventoryPins &operator=(const SignedOwnerInventoryPins &) = delete;
 	static std::unique_ptr<SignedOwnerInventoryPins> verify(

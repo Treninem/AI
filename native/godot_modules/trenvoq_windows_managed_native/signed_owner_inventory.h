@@ -123,6 +123,15 @@ inline bool version_after_05(std::string_view input) {
 constexpr uint64_t mib=1024u*1024u;
 inline constexpr std::array<std::string_view,3> paths={"AuroraFox.exe","api/install_api.ps1","computer/install_computer.ps1"};
 using Row=std::pair<std::string_view,uint64_t>;
+// Exact row bytes extracted only after the parent holds both authenticated
+// catalogs and has matched the current installed image. This is data for a
+// native re-pin, not a launch or readiness capability.
+struct CandidateRows {
+	struct Item { std::string sha; uint64_t size=0; };
+	std::array<Item,3> rows{};
+	std::string manifest;
+	std::string version;
+};
 inline bool row(const Node &n,std::string_view path,uint64_t limit,Row &out) {
 	const auto &hash=n.at("sha256");
 	const auto size=positive(n.at("size"),limit);
@@ -132,7 +141,8 @@ inline bool row(const Node &n,std::string_view path,uint64_t limit,Row &out) {
 // Structural phase only. Digest/length values must come from the already-held
 // current PE and exact authenticated target bytes; no paths or locators escape.
 inline bool matches(std::string_view bridge,std::string_view target,const DetachedDispatcherDescriptor &bound,
-		std::string_view exact_target_sha,std::string_view installed_sha,uint64_t installed_size) {
+		std::string_view exact_target_sha,std::string_view installed_sha,uint64_t installed_size,CandidateRows *successor=nullptr) {
+	if(successor)*successor={};
 	Node b,t;
 	if(!StrictJson(bridge).parse(b)||!StrictJson(target).parse(t)||!b.at("channel").text("stable")||
 			!b.at("version").text("1.5.0.5")||!t.at("channel").text("stable")||
@@ -171,6 +181,14 @@ inline bool matches(std::string_view bridge,std::string_view target,const Detach
 	const auto &blobs=m.at("blobs");
 	if(!blobs.keys(expected.size()))return false;
 	for(const auto &r:expected)if(blobs.at(r.first).kind!='{')return false;
+	if(successor) {
+		for(std::size_t i=0;i<seen.size();++i) {
+			successor->rows[i].sha=seen[i].first;
+			successor->rows[i].size=seen[i].second;
+		}
+		successor->manifest=exact_target_sha;
+		successor->version=bound.target_version;
+	}
 	return true;
 }
 } // namespace owner_inventory

@@ -57,12 +57,35 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 		return false
 	bad_sig[0] = bad_sig[0] ^ 1
 	var bad_size := tsig.slice(0, 511)
+	var wants_main := OS.get_environment("TRENVOQ_OWNED_MAIN_REVIEW") == "1"
+	if wants_main != service.has_method("check_exact_owned_main_rollback_fixture"):
+		_fail("explicit native owned Main controller does not match fixture intent")
+		return false
+	var candidate := PackedByteArray()
+	var candidate_ticket := PackedByteArray()
+	var candidate_ticket_sig := PackedByteArray()
+	if wants_main:
+		var candidate_path := root.path_join("candidate.exe")
+		var candidate_size := FileAccess.get_size(candidate_path)
+		if candidate_size <= 0 or candidate_size > 256 * 1024 * 1024:
+			_fail("owned fixture candidate overall limit")
+			return false
+		candidate = FileAccess.get_file_as_bytes(candidate_path)
+		candidate_ticket = FileAccess.get_file_as_bytes(root.path_join("candidate-ticket.json"))
+		candidate_ticket_sig = FileAccess.get_file_as_bytes(root.path_join("candidate-ticket.sig"))
+		if candidate.size() != candidate_size or candidate_ticket.size() < 2 or candidate_ticket.size() > 1024 or candidate_ticket_sig.size() != 512:
+			_fail("owned fixture ticket/PE exact input bounds")
+			return false
+	var invoke_owned := func(old_sig: PackedByteArray, new_sig: PackedByteArray) -> int:
+		if wants_main:
+			return service.check_exact_owned_main_rollback_fixture(bridge, old_sig, bundle, bsig, target, new_sig, candidate, candidate_ticket, candidate_ticket_sig)
+		return service.check_owned_resume_fixture(bridge, old_sig, bundle, bsig, target, new_sig)
 	var counts_before: int = service.fixture_owned_resume_counts()
 	if counts_before != 0:
 		_fail("unexpected prior execution")
 		return false
-	if (service.check_owned_resume_fixture(bridge, bad_sig, bundle, bsig, target, tsig) != 0
-			or service.check_owned_resume_fixture(bridge, bridge_sig, bundle, bsig, target, bad_size) != 0
+	if (invoke_owned.call(bad_sig, tsig) != 0
+			or invoke_owned.call(bridge_sig, bad_size) != 0
 			or service.fixture_owned_resume_counts() != counts_before):
 		_fail("invalid or truncated evidence launched helper")
 		return false
@@ -75,7 +98,7 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 	if mode != "busy" and mode != "released":
 		_fail("fixture run mode absent")
 		return false
-	var result: int = service.check_owned_resume_fixture(bridge, bridge_sig, bundle, bsig, target, tsig)
+	var result: int = invoke_owned.call(bridge_sig, tsig)
 	var expected_counts: int = 0 if mode == "busy" else ((1 << 32) | 1)
 	var lease_status: int = service.fixture_owned_resume_lease_status()
 	var expected_lease_status: int = 0xc0000043 if mode == "busy" else 0
@@ -85,6 +108,8 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 		return false
 	if mode == "busy":
 		print("TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true")
+	elif wants_main:
+		print("TRENVOQ_WINDOWS_APP_OWNED_MAIN_ROLLBACK_OK live_exact_main=true private_pointer_restored=true active=false ready=false")
 	elif wants_stage:
 		print("TRENVOQ_WINDOWS_APP_OWNED_STAGE_REVIEW_CLOSED spawned=1 resumed=1 invalid_evidence_denied=true active=false ready=false")
 	else:

@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][string]$HelperSha,
     [Parameter(Mandatory)][string]$HelperCommit,
     [switch]$SameKeyOwnedResumeFixture,
-    [switch]$OwnedStageReviewFixture
+    [switch]$OwnedStageReviewFixture,
+    [switch]$OwnedMainRollbackReviewFixture
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -70,6 +71,7 @@ function Transform-Once([string]$text,[string]$anchor,[string]$replacement) {
     return $text.Replace($anchor,$replacement)
 }
 
+if($OwnedMainRollbackReviewFixture -and !$OwnedStageReviewFixture) { throw 'Owned Main rollback requires exact disposable stage mode' }
 if($OwnedStageReviewFixture -and !$SameKeyOwnedResumeFixture) { throw 'Owned stage review requires disposable same-key runner' }
 
 function New-OwnedResumeHelper([string]$temp,[string]$repo,[Security.Cryptography.RSA]$signer,[byte[]]$target) {
@@ -181,9 +183,27 @@ try {
     Require ($pattern.Matches($sourceHeader).Count -eq 1 -and
         (($keyAnchor.Value -replace '\s','') -ceq ([IO.File]::ReadAllText((Join-Path $root 'update/release_public.pub')) -replace '\s',''))) 'Unexpected product signing anchor'
     Put $header ($pattern.Replace($sourceHeader,([Text.RegularExpressions.MatchEvaluator]{param($m) $key.ExportSubjectPublicKeyInfoPem().Trim()}),1))
+    if($OwnedMainRollbackReviewFixture) {
+        # No SCons/link of the app until exact native WFP source compiles,
+        # wins the two readbacks and leaves both dynamic filters absent.
+        $probeRoot=Join-Path $work 'tq-owned-wfp-preflight'
+        [void][IO.Directory]::CreateDirectory($probeRoot)
+        $probeExe=Join-Path $probeRoot 'owned-wfp-probe.exe'
+        $dummy=Join-Path $probeRoot 'review-executable.exe'
+        [IO.File]::Copy((Join-Path ([Environment]::SystemDirectory) 'where.exe'),$dummy)
+        $gcc=(Get-Command 'g++.exe' -ErrorAction Stop).Source
+        $probeSource=Join-Path $root 'tests/fixtures/windows_generation/review_owned_wfp_preflight.cpp'
+        & $gcc '-std=c++17' '-municode' '-static' "-I$module" $probeSource '-lole32' '-o' $probeExe
+        Require ($LASTEXITCODE -eq 0) 'Exact WFP Windows preflight compile failed'
+        & $probeExe ('\\?\'+$dummy)
+        Require ($LASTEXITCODE -eq 0) 'Dynamic exact-image WFP v4/v6 or no-lasting-rule preflight failed'
+    }
     [IO.File]::AppendAllText((Join-Path $module 'SCsub'),([Environment]::NewLine + 'env_modules.Append(CPPDEFINES=["TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED"])' + [Environment]::NewLine),$utf8)
     if($OwnedStageReviewFixture) {
         [IO.File]::AppendAllText((Join-Path $module 'SCsub'),('env_modules.Append(CPPDEFINES=["TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN"])'+[Environment]::NewLine),$utf8)
+    }
+    if($OwnedMainRollbackReviewFixture) {
+        [IO.File]::AppendAllText((Join-Path $module 'SCsub'),('env_modules.Append(CPPDEFINES=["TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED","TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION"])'+[Environment]::NewLine),$utf8)
     }
     $register=Join-Path $module 'register_types.cpp'
     $text=[IO.File]::ReadAllText($register)
@@ -207,6 +227,9 @@ try {
         ClassDB::bind_method(D_METHOD("fixture_owned_resume_counts"), &TrenvoqWindowsManagedNative::fixture_owned_resume_counts);
 #ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
         ClassDB::bind_method(D_METHOD("fixture_owned_stage_review_native"), &TrenvoqWindowsManagedNative::fixture_owned_stage_review_native);
+#ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
+        ClassDB::bind_method(D_METHOD("check_exact_owned_main_rollback_fixture","bridge","bridge_sig","bundle","bundle_sig","target","target_sig","candidate","ticket","ticket_sig"), &TrenvoqWindowsManagedNative::check_exact_owned_main_rollback_fixture);
+#endif
 #endif
         ClassDB::bind_method(D_METHOD("fixture_owned_resume_lease_status"), &TrenvoqWindowsManagedNative::fixture_owned_resume_lease_status);
 '@)
@@ -217,6 +240,16 @@ try {
         }
 #ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
         bool fixture_owned_stage_review_native() const { return true; }
+#ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
+        int check_exact_owned_main_rollback_fixture(const PackedByteArray &bridge,const PackedByteArray &bridge_sig,
+                const PackedByteArray &bundle,const PackedByteArray &bundle_sig,const PackedByteArray &target,const PackedByteArray &target_sig,
+                const PackedByteArray &candidate,const PackedByteArray &ticket,const PackedByteArray &ticket_sig) {
+            using namespace trenvoq_owned_bootstrap;
+            auto proof=SignedOwnerInventoryPins::verify(bridge,bridge_sig,bundle,bundle_sig,target,target_sig);
+            if(!proof) return 0;
+            return proof->run_owned_main_preparation_for_disposable_review_once(candidate,ticket,ticket_sig)?2:1;
+        }
+#endif
 #endif
         int64_t fixture_owned_resume_counts() const {
             return trenvoq_owned_bootstrap::fixture_dispatcher_attempt_counts();
@@ -385,6 +418,24 @@ application/modify_resources=false
         );blobs=@{('a'*64)=@{}}
     }}|ConvertTo-Json -Compress -Depth 10))
     if($SameKeyOwnedResumeFixture){$target=$joinedTarget}
+    if($OwnedMainRollbackReviewFixture) {
+        . (Join-Path $PSScriptRoot 'fixtures/windows_generation/export_owned_main_review_candidate.ps1')
+        $candidate=Export-ExactOwnedMainCandidate $root $work $editor $template $env:GITHUB_SHA
+        $candidateOut=Join-Path $work 'owned-review-input'
+        $ancillary=Join-Path $work 'owned-review-base-aux'
+        foreach($leaf in @('api','computer')) { [void][IO.Directory]::CreateDirectory((Join-Path $ancillary $leaf)) }
+        Put (Join-Path $ancillary 'api/install_api.ps1') '# exact owned review reusable API sentinel'
+        Put (Join-Path $ancillary 'computer/install_computer.ps1') '# exact owned review reusable Computer sentinel'
+        $fixtureNonce=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+        $writer=Join-Path $PSScriptRoot 'fixtures/windows_generation/review_owned_candidate_producer.py'
+        & $py $writer --owner $exe --candidate $candidate --aux $ancillary --commit $env:GITHUB_SHA --nonce $fixtureNonce --output $candidateOut
+        Require ($LASTEXITCODE -eq 0) 'Exact disposable candidate producer failed'
+        $target=[IO.File]::ReadAllBytes((Join-Path $candidateOut 'target.json'))
+        $fixtureTicket=[IO.File]::ReadAllBytes((Join-Path $candidateOut 'ticket.json'))
+        [IO.File]::WriteAllBytes((Join-Path $wire 'candidate.exe'),[IO.File]::ReadAllBytes($candidate))
+        [IO.File]::WriteAllBytes((Join-Path $wire 'candidate-ticket.json'),$fixtureTicket)
+        [IO.File]::WriteAllBytes((Join-Path $wire 'candidate-ticket.sig'),(SignFixture $fixtureTicket))
+    }
     $targetHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($target)).ToLowerInvariant()
     $meta=@{schema='trenvoq.windows.dispatcher.bundle.v2';channel='stable';bridge_version='1.5.0.5';bridge_sha256=$imageSha;
         target_version='1.5.0.9';target_manifest_sha256=$targetHash;
@@ -405,6 +456,11 @@ application/modify_resources=false
     $madeInstall=$true
     foreach($d in @('api','computer')) { [void][IO.Directory]::CreateDirectory((Join-Path $install $d)) }
     [IO.File]::Copy($exe,$installed)
+    if($OwnedMainRollbackReviewFixture) {
+        foreach($file in @('api/install_api.ps1','computer/install_computer.ps1')) {
+            [IO.File]::Copy((Join-Path $ancillary $file),(Join-Path $install $file))
+        }
+    }
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $acl=[Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm("O:$($sid)D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;$sid)")
@@ -425,6 +481,12 @@ application/modify_resources=false
         Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
             (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$') 'Unexpected stage path returned'
         $reviewStore=Join-Path $joinedWorkspace '.tq-generations'
+        if($OwnedMainRollbackReviewFixture) {
+            $scratch=Join-Path $joinedWorkspace ('tq-review-main-'+$fixtureNonce.Substring(0,32))
+            Require (!(Test-Path -LiteralPath $scratch)) 'Refuse existing disposed Main profile namespace'
+            [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($scratch),$acl)
+            $key.Dispose() # pre-signed all proofs; no runtime signer in any process
+        }
         if($OwnedStageReviewFixture) { $priorSlots=@(Get-ChildItem -LiteralPath $reviewStore -Force -Name | Sort-Object) }
         $leasePath=Join-Path $joinedWorkspace 'owner.lease'
         $lease=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
@@ -444,6 +506,8 @@ application/modify_resources=false
             if(Test-Path -LiteralPath $log){[IO.File]::Delete($log)}
             Require ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $imageSha) 'App executable changed before native test'
             $psi.Environment['TRENVOQ_OWNED_RESUME_MODE']=$mode
+            if($OwnedMainRollbackReviewFixture){ $psi.Environment['TRENVOQ_OWNED_MAIN_REVIEW']='1' }
+            else { [void]$psi.Environment.Remove('TRENVOQ_OWNED_MAIN_REVIEW') }
             if($OwnedStageReviewFixture){ $psi.Environment['TRENVOQ_OWNED_STAGE_REVIEW']='1' }
             else { [void]$psi.Environment.Remove('TRENVOQ_OWNED_STAGE_REVIEW') }
             $blocker=$null
@@ -452,6 +516,7 @@ application/modify_resources=false
                 $child=[Diagnostics.Process]::Start($psi)
                 Require ($child.WaitForExit(45000)) 'Owned resumed Windows fixture exceeded deadline'
                 $needle=if($mode -ceq 'busy'){'TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true'}
+                        elseif($OwnedMainRollbackReviewFixture){'TRENVOQ_WINDOWS_APP_OWNED_MAIN_ROLLBACK_OK live_exact_main=true private_pointer_restored=true active=false ready=false'}
                         elseif($OwnedStageReviewFixture){'TRENVOQ_WINDOWS_APP_OWNED_STAGE_REVIEW_CLOSED spawned=1 resumed=1 invalid_evidence_denied=true active=false ready=false'}
                         else{'TRENVOQ_WINDOWS_APP_OWNED_RESUME_PARSED_ONLY spawned=1 resumed=1 invalid_evidence_denied=true activation=false ready=false'}
                 if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log}
@@ -464,7 +529,20 @@ application/modify_resources=false
         }
         if($OwnedStageReviewFixture) {
             $afterSlots=@(Get-ChildItem -LiteralPath $reviewStore -Force -Name | Sort-Object)
-            Require (($priorSlots -join '|') -ceq ($afterSlots -join '|')) 'Owned helper left a new quarantine slot'
+            if($OwnedMainRollbackReviewFixture) {
+                $difference=@(Compare-Object @($priorSlots+@('prior-sentinel')) @($afterSlots+@('prior-sentinel')))
+                Require ($difference.Count -eq 1 -and $difference[0].SideIndicator -ceq '=>' -and
+                    $difference[0].InputObject -cmatch '^generation-[0-9]{16}$') 'Expected exactly one private canonical, never active, review slot'
+                $sealed=Join-Path $reviewStore $difference[0].InputObject
+                Require ((Get-FileHash -LiteralPath (Join-Path $sealed 'AuroraFox.exe')).Hash -ceq
+                    (Get-FileHash -LiteralPath $candidate).Hash) 'Canonical candidate bytes changed'
+                foreach($file in @('api/install_api.ps1','computer/install_computer.ps1')) {
+                    Require ((Get-FileHash -LiteralPath (Join-Path $sealed $file)).Hash -ceq
+                        (Get-FileHash -LiteralPath (Join-Path $ancillary $file)).Hash) 'Reusable staged auxiliary bytes changed'
+                }
+            } else {
+                Require (($priorSlots -join '|') -ceq ($afterSlots -join '|')) 'Owned helper left a new quarantine slot'
+            }
         }
         $installedHelper=Join-Path $joinedWorkspace '.tq-dispatcher/TrenvoqManagedDispatcher.exe'
         Require ((Get-FileHash -LiteralPath $installedHelper -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $HelperSha -and
@@ -501,7 +579,7 @@ application/modify_resources=false
         while($todo.Count) {
             $next=$todo.Dequeue()
             foreach($item in (Get-ChildItem -LiteralPath $next -Force)) {
-                Require ($known.Count -lt 64 -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Refuse unsafe workspace cleanup'
+                Require ($known.Count -lt $(if($OwnedMainRollbackReviewFixture){512}else{64}) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Refuse unsafe workspace cleanup'
                 $known.Add($item)
                 if($item.PSIsContainer){$todo.Enqueue($item.FullName)}
             }
@@ -515,6 +593,12 @@ application/modify_resources=false
     if($madePeer) { [IO.Directory]::Delete($peer,$false) }
     if($madeInstall) {
         if(Test-Path -LiteralPath $installed) { [IO.File]::Delete($installed) }
+        if($OwnedMainRollbackReviewFixture) {
+            foreach($known in @('api/install_api.ps1','computer/install_computer.ps1')) {
+                $ownedFile=Join-Path $install $known
+                if(Test-Path -LiteralPath $ownedFile -PathType Leaf){ [IO.File]::Delete($ownedFile) }
+            }
+        }
         foreach($d in @('api','computer')) { $path=Join-Path $install $d; if(Test-Path -LiteralPath $path) { [IO.Directory]::Delete($path,$false) } }
         [IO.Directory]::Delete($install,$false)
     }

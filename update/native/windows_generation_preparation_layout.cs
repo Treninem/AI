@@ -32,19 +32,19 @@ namespace Trenvoq.Update.Native {
 
                 internal static PreparedLayout Open(SiblingPreparation parent,byte[] raw,byte[] signature,Version checkedLatest) {
 #if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
-                    return OpenCore(parent,raw,signature,checkedLatest,null);
+                    return OpenCore(parent,raw,signature,checkedLatest,null,false);
                 }
 
                 // Review-only continuation. No public dispatcher / app entry point
                 // can obtain this specific origin witness.
                 internal static PreparedLayout OpenFromReceivedOriginalForReview(SiblingPreparation parent,
-                        byte[] raw,byte[] signature,Version checkedLatest,ReceivedOwnerLease.ReviewOrigin origin) {
+                        byte[] raw,byte[] signature,Version checkedLatest,ReceivedOwnerLease.ReviewOrigin origin,bool canonicalMaterialization=false) {
                     if(origin==null) throw new IOException("Missing review original owner provenance");
-                    return OpenCore(parent,raw,signature,checkedLatest,origin);
+                    return OpenCore(parent,raw,signature,checkedLatest,origin,canonicalMaterialization);
                 }
 
                 private static PreparedLayout OpenCore(SiblingPreparation parent,byte[] raw,byte[] signature,Version checkedLatest,
-                        ReceivedOwnerLease.ReviewOrigin origin) {
+                        ReceivedOwnerLease.ReviewOrigin origin,bool canonicalMaterialization) {
 #endif
                     if(parent==null || parent.workspace.IsClosed) throw new IOException("Verified sibling preparation capability required");
                     var target=Inventory.ReadSignedManagedTransferCatalog(raw,signature,checkedLatest);
@@ -85,7 +85,7 @@ namespace Trenvoq.Update.Native {
                         var name="generation-"+sequence.ToString("D16",CultureInfo.InvariantCulture);
                         if(!ValidName(name)) throw new IOException("Invalid allocated sibling generation name");
 #if TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
-                        bool reviewOnly=origin!=null;
+                        bool reviewOnly=origin!=null && !canonicalMaterialization;
                         if(reviewOnly) name+="-review-hold"; // Never a legal activation/generation name.
                         var slot=BoundChild(all,dirs,gens,name,true,true,deleteReviewSlot:reviewOnly);
 #else
