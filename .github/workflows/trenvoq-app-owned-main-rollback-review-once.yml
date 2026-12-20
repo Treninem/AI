@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '37961b41d54802d44d72211f2916eff037faae42' && github.event.head_commit.message == 'Exercise disposable owned Main rollback with exact XML review links'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '7229da3fa6fd969ba27b309b89aa154a89ba7138' && github.event.head_commit.message == 'Exercise disposable owned Main rollback with exact Windows export argv'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -37,6 +37,9 @@ jobs:
             OwnedStageReviewFixture=$true; OwnedMainRollbackReviewFixture=$true; ReviewGuardOnly=$true
           }
           & $fixture @only
+          . ./tests/fixtures/windows_generation/export_owned_main_review_candidate.ps1
+          $argv=Get-ExactOwnedMainExportArguments @('--headless') 'C:\review scratch\output.exe'
+          if (($argv -join ' ') -cne '--headless --export-debug "Windows Desktop" "C:\review scratch\output.exe"') { throw 'Incorrect exact candidate export command line' }
           $actual = $env:GITHUB_REF
           try {
             foreach ($wrong in @('refs/heads/main','refs/heads/review/trenvoq-managed-native-recovery','refs/heads/review/trenvoq-original-lease-native-proof-other')) {

@@ -1,3 +1,8 @@
+# The bounded wrapper uses Start-Process, which joins ArgumentList with spaces.
+function Get-ExactOwnedMainExportArguments([string[]]$Base,[string]$Result) {
+    $q=[char]34
+    return $Base+@('--export-debug',($q+'Windows Desktop'+$q),($q+$Result+$q))
+}
 # Imported ONLY by the protected disposable Windows integration fixture.
 function Export-ExactOwnedMainCandidate([string]$Repository,[string]$Work,[string]$PinnedEditor,
         [string]$OwnedTemplate,[string]$ExpectedCommit) {
@@ -61,7 +66,7 @@ function Export-ExactOwnedMainCandidate([string]$Repository,[string]$Work,[strin
     $args=@('--headless','--path',($quote+$scratch+$quote))
     $code=Invoke-AuroraBoundedProcess -FilePath $PinnedEditor -ArgumentList ($args+@('--import')) -Phase 'actual-owned-candidate-preimport' -TimeoutSeconds 180
     if($code -ne 0 -or !(Test-Path -LiteralPath (Join-Path $scratch '.godot/imported') -PathType Container)) { throw 'Owned candidate import failed' }
-    $code=Invoke-AuroraBoundedProcess -FilePath $PinnedEditor -ArgumentList ($args+@('--export-debug','Windows Desktop',($quote+$result+$quote))) -Phase 'actual-owned-candidate-export' -TimeoutSeconds 180
+    $code=Invoke-AuroraBoundedProcess -FilePath $PinnedEditor -ArgumentList (Get-ExactOwnedMainExportArguments $args $result) -Phase 'actual-owned-candidate-export' -TimeoutSeconds 180 -FailureLogDirectory $Work
     if($code -ne 0 -or !(Test-Path -LiteralPath $result -PathType Leaf)) { throw 'Owned candidate export failed' }
     $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($result)
     if($v.FileMajorPart -ne 1 -or $v.FileMinorPart -ne 5 -or $v.FileBuildPart -ne 0 -or $v.FilePrivatePart -ne 9) {
