@@ -14,6 +14,81 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 function Require([bool]$ok,[string]$reason) { if (!$ok) { throw $reason } }
+function Transform-Once([string]$text,[string]$anchor,[string]$replacement) {
+    $i=$text.IndexOf($anchor,[StringComparison]::Ordinal)
+    Require ($i -ge 0 -and $text.IndexOf($anchor,$i+$anchor.Length,[StringComparison]::Ordinal) -lt 0) ('Unexpected fixture compile anchor: '+$anchor)
+    return $text.Substring(0,$i)+$replacement+$text.Substring($i+$anchor.Length)
+}
+function New-ReviewRegistrationOverlay([string]$text,[bool]$SameKeyOwnedResumeFixture) {
+    Require (!$text.Contains("`r") -or !$text.Replace("`r`n",'').Contains("`r")) 'Unexpected bare CR in registration source'
+    $newline=if($text.Contains("`r`n")){"`r`n"}else{"`n"}
+    $text=$text.Replace("`r`n","`n")
+    # Use one canonical newline during insertion (PowerShell here-strings may use EOL from the runner).
+    $outputNewline=$newline
+    $newline="`n"
+    $text=Transform-Once $text '#include "register_types.h"' ('#include "register_types.h"' + $newline + '#include "owned_bootstrap.h"')
+    $anchor='ClassDB::bind_method(D_METHOD("managed_update_ready"), &TrenvoqWindowsManagedNative::managed_update_ready);'
+    $text=Transform-Once $text $anchor ($anchor + $newline + @'
+        ClassDB::bind_method(D_METHOD("check_bootstrap_fixture", "bundle", "bundle_sig", "target", "target_sig"), &TrenvoqWindowsManagedNative::check_bootstrap_fixture);
+'@)
+    $anchor='bool managed_update_ready() const { return false; }'
+    $text=Transform-Once $text $anchor ($anchor + $newline + @'
+        int check_bootstrap_fixture(const PackedByteArray &bundle,const PackedByteArray &bsig,const PackedByteArray &target,const PackedByteArray &tsig) {
+            auto fused=trenvoq_owned_bootstrap::ParentPins::open_read_only(bundle,bsig,target,tsig);
+            if(!fused) return 0;
+            return fused->materialize_then_discard_for_fixture()?2:1;
+        }
+'@)
+    if($SameKeyOwnedResumeFixture) {
+        $anchor='ClassDB::bind_method(D_METHOD("managed_update_ready"), &TrenvoqWindowsManagedNative::managed_update_ready);'
+        $text=Transform-Once $text $anchor ($anchor + $newline + @'
+        ClassDB::bind_method(D_METHOD("check_owned_resume_fixture", "bridge", "bridge_sig", "bundle", "bundle_sig", "target", "target_sig"), &TrenvoqWindowsManagedNative::check_owned_resume_fixture);
+        ClassDB::bind_method(D_METHOD("fixture_owned_resume_counts"), &TrenvoqWindowsManagedNative::fixture_owned_resume_counts);
+#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+        ClassDB::bind_method(D_METHOD("fixture_owned_stage_review_native"), &TrenvoqWindowsManagedNative::fixture_owned_stage_review_native);
+#ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
+        ClassDB::bind_method(D_METHOD("check_exact_owned_main_rollback_fixture","bridge","bridge_sig","bundle","bundle_sig","target","target_sig","candidate","ticket","ticket_sig"), &TrenvoqWindowsManagedNative::check_exact_owned_main_rollback_fixture);
+#endif
+#endif
+        ClassDB::bind_method(D_METHOD("fixture_owned_resume_lease_status"), &TrenvoqWindowsManagedNative::fixture_owned_resume_lease_status);
+'@)
+        $anchor='bool managed_update_ready() const { return false; }'
+        $text=Transform-Once $text $anchor ($anchor + $newline + @'
+        int64_t fixture_owned_resume_lease_status() const {
+            return trenvoq_owned_bootstrap::fixture_dispatcher_lease_status();
+        }
+#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+        bool fixture_owned_stage_review_native() const { return true; }
+#ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
+        int check_exact_owned_main_rollback_fixture(const PackedByteArray &bridge,const PackedByteArray &bridge_sig,
+                const PackedByteArray &bundle,const PackedByteArray &bundle_sig,const PackedByteArray &target,const PackedByteArray &target_sig,
+                const PackedByteArray &candidate,const PackedByteArray &ticket,const PackedByteArray &ticket_sig) {
+            using namespace trenvoq_owned_bootstrap;
+            auto proof=SignedOwnerInventoryPins::verify(bridge,bridge_sig,bundle,bundle_sig,target,target_sig);
+            if(!proof) return 0;
+            return proof->run_owned_main_preparation_for_disposable_review_once(candidate,ticket,ticket_sig)?2:1;
+        }
+#endif
+#endif
+        int64_t fixture_owned_resume_counts() const {
+            return trenvoq_owned_bootstrap::fixture_dispatcher_attempt_counts();
+        }
+        int check_owned_resume_fixture(const PackedByteArray &bridge,const PackedByteArray &bridge_sig,
+                const PackedByteArray &bundle,const PackedByteArray &bundle_sig,const PackedByteArray &target,const PackedByteArray &target_sig) {
+            using namespace trenvoq_owned_bootstrap;
+            auto proof=SignedOwnerInventoryPins::verify(bridge,bridge_sig,bundle,bundle_sig,target,target_sig);
+            if(!proof) return 0;
+#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
+            return proof->run_owned_lease_stage_for_disposable_review_once()?2:1;
+#else
+            return proof->run_exact_owned_dispatcher_diagnostic_once()==DispatcherProbeReply::parsed_only?2:1;
+#endif
+        }
+'@)
+    }
+    $text=$text.Replace("`r`n","`n")
+    return $text.Replace("`n",$outputNewline)
+}
 $expectedRef='refs/heads/review/trenvoq-managed-native-recovery'
 if ($OwnedMainRollbackReviewFixture) {
     $expectedRef='refs/heads/review/trenvoq-original-lease-native-proof'
@@ -28,12 +103,33 @@ if ($OwnedMainRollbackReviewFixture) {
     $checked=(& git -C $root rev-parse HEAD).Trim()
     $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
     Require ($checked -ceq $env:GITHUB_SHA -and $event.repository.full_name -ceq 'Treninem/AI' -and
-        $event.ref -ceq $expectedRef -and $event.before -ceq '55d8cb5ecdc699bb035eecc3ddc69c5fb4a3a29d' -and
+        $event.ref -ceq $expectedRef -and $event.before -ceq '7309bed90b049f6d2989a2698655dd26852bac6e' -and
         $event.after -ceq $checked -and $event.head_commit.id -ceq $checked -and
-        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with exact WFP SDK constants') 'Exact one-shot review ancestry and source required'
+        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with exact registration overlay') 'Exact one-shot review ancestry and source required'
 }
 if ($ReviewGuardOnly) {
     Require $OwnedMainRollbackReviewFixture 'Read-only guard probe is for combined review only'
+    $raw=[IO.File]::ReadAllText((Join-Path $root 'native/godot_modules/trenvoq_windows_managed_native/register_types.cpp'))
+    foreach($eol in @("`n","`r`n")) {
+        $base=$raw.Replace("`r`n","`n").Replace("`n",$eol)
+        foreach($sameKey in @($false,$true)) {
+            $result=New-ReviewRegistrationOverlay $base $sameKey
+            $owner=$result.IndexOf('class TrenvoqWindowsManagedNative : public Object',[StringComparison]::Ordinal)
+            $candidate=$result.IndexOf('class TrenvoqFixtureOwnedMainNative : public Object',[StringComparison]::Ordinal)
+            $baseCandidate=$base.IndexOf('class TrenvoqFixtureOwnedMainNative : public Object',[StringComparison]::Ordinal)
+            Require ($owner -ge 0 -and $candidate -gt $owner -and $baseCandidate -ge 0 -and
+                $result.Substring($candidate) -ceq $base.Substring($baseCandidate)) 'Candidate native registration was changed by owner overlay'
+            $prefix=$result.Substring($owner,$candidate-$owner)
+            Require ($prefix.Contains('bool managed_update_ready() const { return false; }') -and
+                $prefix.Contains('D_METHOD("check_bootstrap_fixture",') -and
+                $prefix.Contains('int check_bootstrap_fixture(')) 'Owner bootstrap binding/method missing'
+            foreach($marker in @('check_owned_resume_fixture','fixture_owned_resume_lease_status','fixture_owned_resume_counts','fixture_owned_stage_review_native','check_exact_owned_main_rollback_fixture')) {
+                Require (($prefix.Contains('D_METHOD("'+$marker+'"') -eq $sameKey) -and
+                    ($prefix.Contains($marker+'(') -eq $sameKey)) ('Wrong owner overlay mode for '+$marker)
+            }
+        }
+    }
+    Write-Host 'TRENVOQ_WINDOWS_OWNER_REGISTER_OVERLAY_OK lf_crlf=true baseline_candidate_unchanged=true owner_both_modes=true'
     return
 }
 $source=(Resolve-Path -LiteralPath $Source).Path
@@ -84,10 +180,6 @@ $key=[Security.Cryptography.RSA]::Create(4096)
 function Put([string]$path,[string]$value) { [IO.File]::WriteAllText($path,$value,$utf8) }
 function SignFixture([byte[]]$bytes) {
     return ,$key.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
-}
-function Transform-Once([string]$text,[string]$anchor,[string]$replacement) {
-    Require ([regex]::Matches($text,[regex]::Escape($anchor)).Count -eq 1) "Unexpected fixture compile anchor"
-    return $text.Replace($anchor,$replacement)
 }
 
 if($OwnedMainRollbackReviewFixture -and !$OwnedStageReviewFixture) { throw 'Owned Main rollback requires exact disposable stage mode' }
@@ -226,65 +318,8 @@ try {
     }
     $register=Join-Path $module 'register_types.cpp'
     $text=[IO.File]::ReadAllText($register)
-    $text=Transform-Once $text '#include "register_types.h"' ('#include "register_types.h"' + [Environment]::NewLine + '#include "owned_bootstrap.h"')
-    $anchor='static void _bind_methods() {'
-    $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
-        ClassDB::bind_method(D_METHOD("check_bootstrap_fixture", "bundle", "bundle_sig", "target", "target_sig"), &TrenvoqWindowsManagedNative::check_bootstrap_fixture);
-'@)
-    $anchor='bool managed_update_ready() const { return false; }'
-    $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
-        int check_bootstrap_fixture(const PackedByteArray &bundle,const PackedByteArray &bsig,const PackedByteArray &target,const PackedByteArray &tsig) {
-            auto fused=trenvoq_owned_bootstrap::ParentPins::open_read_only(bundle,bsig,target,tsig);
-            if(!fused) return 0;
-            return fused->materialize_then_discard_for_fixture()?2:1;
-        }
-'@)
+    $text=New-ReviewRegistrationOverlay $text ([bool]$SameKeyOwnedResumeFixture)
     if($SameKeyOwnedResumeFixture) {
-        $anchor='static void _bind_methods() {'
-        $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
-        ClassDB::bind_method(D_METHOD("check_owned_resume_fixture", "bridge", "bridge_sig", "bundle", "bundle_sig", "target", "target_sig"), &TrenvoqWindowsManagedNative::check_owned_resume_fixture);
-        ClassDB::bind_method(D_METHOD("fixture_owned_resume_counts"), &TrenvoqWindowsManagedNative::fixture_owned_resume_counts);
-#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
-        ClassDB::bind_method(D_METHOD("fixture_owned_stage_review_native"), &TrenvoqWindowsManagedNative::fixture_owned_stage_review_native);
-#ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
-        ClassDB::bind_method(D_METHOD("check_exact_owned_main_rollback_fixture","bridge","bridge_sig","bundle","bundle_sig","target","target_sig","candidate","ticket","ticket_sig"), &TrenvoqWindowsManagedNative::check_exact_owned_main_rollback_fixture);
-#endif
-#endif
-        ClassDB::bind_method(D_METHOD("fixture_owned_resume_lease_status"), &TrenvoqWindowsManagedNative::fixture_owned_resume_lease_status);
-'@)
-        $anchor='bool managed_update_ready() const { return false; }'
-        $text=Transform-Once $text $anchor ($anchor + [Environment]::NewLine + @'
-        int64_t fixture_owned_resume_lease_status() const {
-            return trenvoq_owned_bootstrap::fixture_dispatcher_lease_status();
-        }
-#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
-        bool fixture_owned_stage_review_native() const { return true; }
-#ifdef TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION
-        int check_exact_owned_main_rollback_fixture(const PackedByteArray &bridge,const PackedByteArray &bridge_sig,
-                const PackedByteArray &bundle,const PackedByteArray &bundle_sig,const PackedByteArray &target,const PackedByteArray &target_sig,
-                const PackedByteArray &candidate,const PackedByteArray &ticket,const PackedByteArray &ticket_sig) {
-            using namespace trenvoq_owned_bootstrap;
-            auto proof=SignedOwnerInventoryPins::verify(bridge,bridge_sig,bundle,bundle_sig,target,target_sig);
-            if(!proof) return 0;
-            return proof->run_owned_main_preparation_for_disposable_review_once(candidate,ticket,ticket_sig)?2:1;
-        }
-#endif
-#endif
-        int64_t fixture_owned_resume_counts() const {
-            return trenvoq_owned_bootstrap::fixture_dispatcher_attempt_counts();
-        }
-        int check_owned_resume_fixture(const PackedByteArray &bridge,const PackedByteArray &bridge_sig,
-                const PackedByteArray &bundle,const PackedByteArray &bundle_sig,const PackedByteArray &target,const PackedByteArray &target_sig) {
-            using namespace trenvoq_owned_bootstrap;
-            auto proof=SignedOwnerInventoryPins::verify(bridge,bridge_sig,bundle,bundle_sig,target,target_sig);
-            if(!proof) return 0;
-#ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
-            return proof->run_owned_lease_stage_for_disposable_review_once()?2:1;
-#else
-            return proof->run_exact_owned_dispatcher_diagnostic_once()==DispatcherProbeReply::parsed_only?2:1;
-#endif
-        }
-'@)
         $rows=@(
             @{path='AuroraFox.exe';size=37;sha256=('a'*64)},@{path='api/install_api.ps1';size=8;sha256=('b'*64)},
             @{path='computer/install_computer.ps1';size=9;sha256=('c'*64)}

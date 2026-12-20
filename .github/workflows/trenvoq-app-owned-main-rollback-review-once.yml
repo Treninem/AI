@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '55d8cb5ecdc699bb035eecc3ddc69c5fb4a3a29d' && github.event.head_commit.message == 'Exercise disposable owned Main rollback with exact WFP SDK constants'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '7309bed90b049f6d2989a2698655dd26852bac6e' && github.event.head_commit.message == 'Exercise disposable owned Main rollback with exact registration overlay'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
