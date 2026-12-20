@@ -105,7 +105,7 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 	var expected_lease_status: int = 0xc0000043 if mode == "busy" else 0
 	if (result != wanted or service.fixture_owned_resume_counts() != expected_counts
 			or lease_status != expected_lease_status or service.managed_update_ready()):
-		_fail("owned resume mismatch mode=%s status=%s lease_ntstatus=%x" % [mode, result, lease_status])
+		_fail("owned resume mismatch mode=%s status=%s lease_ntstatus=%x counts=%x" % [mode, result, lease_status, service.fixture_owned_resume_counts()])
 		return false
 	if mode == "busy":
 		print("TRENVOQ_WINDOWS_APP_OWNED_RESUME_BUSY_DENIED spawned=0 resumed=0 invalid_evidence_denied=true")
