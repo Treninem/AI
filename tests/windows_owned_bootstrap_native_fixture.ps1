@@ -89,6 +89,29 @@ function New-ReviewRegistrationOverlay([string]$text,[bool]$SameKeyOwnedResumeFi
     $text=$text.Replace("`r`n","`n")
     return $text.Replace("`n",$outputNewline)
 }
+function Get-DisposableReviewSources([xml]$Project,[bool]$Enabled) {
+    if (!$Enabled) { return }
+    Require ($null -ne $Project.DocumentElement -and $Project.DocumentElement.LocalName -ceq 'Project' -and
+        $Project.DocumentElement.NamespaceURI -ceq '') 'Invalid disposable project root'
+    $condition="'`$(TrenvoqDisposableReview)' == 'true'"
+    $items=@($Project.SelectNodes('/Project/ItemGroup') | Where-Object {
+        ([System.Xml.XmlElement]$_).GetAttribute('Condition') -ceq $condition
+    })
+    Require ($items.Count -eq 1) 'No exact disposable review source group'
+    $names=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $children=@($items[0].SelectNodes('*'))
+    foreach($child in $children) {
+        $element=[System.Xml.XmlElement]$child
+        $name=$element.GetAttribute('Link')
+        Require ($element.Name -ceq 'Compile' -and $element.NamespaceURI -ceq '' -and
+            $element.Attributes.Count -eq 2 -and $element.ChildNodes.Count -eq 0 -and
+            $name -cmatch '^windows_(generation|managed)_[a-z0-9_]+[.]cs$' -and
+            $element.GetAttribute('Include') -ceq ('../'+$name) -and $names.Add($name)) 'Invalid exact linked review source'
+    }
+    Require ($names.Count -eq 19 -and $names.Contains('windows_generation_review_local_server.cs') -and
+        $names.Contains('windows_generation_preparation_layout.cs')) 'Missing review flow source'
+    foreach ($child in $children) { ([System.Xml.XmlElement]$child).GetAttribute('Link') }
+}
 $expectedRef='refs/heads/review/trenvoq-managed-native-recovery'
 if ($OwnedMainRollbackReviewFixture) {
     $expectedRef='refs/heads/review/trenvoq-original-lease-native-proof'
@@ -103,9 +126,9 @@ if ($OwnedMainRollbackReviewFixture) {
     $checked=(& git -C $root rev-parse HEAD).Trim()
     $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
     Require ($checked -ceq $env:GITHUB_SHA -and $event.repository.full_name -ceq 'Treninem/AI' -and
-        $event.ref -ceq $expectedRef -and $event.before -ceq '7309bed90b049f6d2989a2698655dd26852bac6e' -and
+        $event.ref -ceq $expectedRef -and $event.before -ceq '37961b41d54802d44d72211f2916eff037faae42' -and
         $event.after -ceq $checked -and $event.head_commit.id -ceq $checked -and
-        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with exact registration overlay') 'Exact one-shot review ancestry and source required'
+        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with exact XML review links') 'Exact one-shot review ancestry and source required'
 }
 if ($ReviewGuardOnly) {
     Require $OwnedMainRollbackReviewFixture 'Read-only guard probe is for combined review only'
@@ -129,6 +152,33 @@ if ($ReviewGuardOnly) {
             }
         }
     }
+    $projectRaw=[IO.File]::ReadAllText((Join-Path $root 'update/native/dispatcher/trenvoq_managed_dispatcher.csproj'))
+    [xml]$exactProject=$projectRaw
+    $links=@(Get-DisposableReviewSources $exactProject $true)
+    Require ($links.Count -eq 19 -and @(Get-DisposableReviewSources $exactProject $false).Count -eq 0 -and
+        $links -cnotcontains 'managed_dispatcher.cs' -and $links -cnotcontains 'windows_generation_signed_inventory.cs') 'Wrong selected review links'
+    foreach($link in $links) {
+        Require (Test-Path -LiteralPath (Join-Path $root ('update/native/'+$link)) -PathType Leaf) 'Missing checked review link on disk'
+    }
+    foreach($mode in @('duplicate-group','missing-link','unsafe-include','conditioned-compile')) {
+        [xml]$mutated=$projectRaw
+        $review=[System.Xml.XmlElement]@($mutated.SelectNodes('/Project/ItemGroup') | Where-Object { ([System.Xml.XmlElement]$_).HasAttribute('Condition') })[0]
+        $first=[System.Xml.XmlElement]$review.SelectSingleNode('Compile')
+        switch ($mode) {
+            'duplicate-group' { [void]$mutated.DocumentElement.AppendChild($review.CloneNode($true)) }
+            'missing-link' { $first.RemoveAttribute('Link') }
+            'unsafe-include' { $first.SetAttribute('Include','../../other.cs') }
+            'conditioned-compile' { $first.SetAttribute('Condition','false') }
+        }
+        $rejected=$false
+        try { [void]@(Get-DisposableReviewSources $mutated $true) }
+        catch {
+            if ($_.Exception.Message -cnotin @('No exact disposable review source group','Invalid exact linked review source')) { throw }
+            $rejected=$true
+        }
+        Require $rejected ('XML negative unexpectedly accepted: '+$mode)
+    }
+    Write-Host 'TRENVOQ_WINDOWS_REVIEW_XML_LINKS_OK exact=19 inactive=0 negatives=4'
     Write-Host 'TRENVOQ_WINDOWS_OWNER_REGISTER_OVERLAY_OK lf_crlf=true baseline_candidate_unchanged=true owner_both_modes=true'
     return
 }
@@ -208,17 +258,9 @@ function New-OwnedResumeHelper([string]$temp,[string]$repo,[Security.Cryptograph
     $reviewBuild=@()
     if($OwnedStageReviewFixture) {
         [xml]$stagedProject=[IO.File]::ReadAllText($projectFile)
-        $items=@($stagedProject.Project.ItemGroup | Where-Object { $_.Condition -ceq "'`$(TrenvoqDisposableReview)' == 'true'" })
-        Require ($items.Count -eq 1) 'No exact disposable review source group'
-        $checkedNames=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        foreach($file in $items[0].Compile) {
-            $name=[string]$file.Link
-            Require ($name -cmatch '^windows_(generation|managed)_[a-z0-9_]+[.]cs$' -and
-                $file.Include -ceq ('../'+$name) -and $checkedNames.Add($name)) 'Invalid exact linked review source'
+        foreach($name in (Get-DisposableReviewSources $stagedProject $true)) {
             [IO.File]::Copy((Join-Path $managedRoot $name),(Join-Path $sourceTemp $name))
         }
-        Require ($checkedNames.Contains('windows_generation_review_local_server.cs') -and
-            $checkedNames.Contains('windows_generation_preparation_layout.cs')) 'Missing review flow source'
         $reviewBuild=@('-p:TrenvoqDisposableReview=true')
     }
     Require (([IO.File]::ReadAllText($projectFile)).Contains('<TreatWarningsAsErrors>true</TreatWarningsAsErrors>',[StringComparison]::Ordinal)) 'NativeAOT audit guard removed'
