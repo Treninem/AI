@@ -21,11 +21,12 @@ func _ready() -> void:
 	if inventory.is_empty() or inventory.get("version") != "1.5.0.5" or inventory.get("files", []).size() != 3:
 		_fail("actual default install native inventory")
 		return
-	var bytes_hash := FileAccess.get_sha256(OS.get_executable_path())
-	var rows: Array = inventory["files"]
-	if rows[0].get("sha256") != bytes_hash or rows[0].get("path") != "AuroraFox.exe" \
-			or rows[1].get("state") != "missing" or rows[2].get("state") != "missing":
-		_fail("native scanner byte/shape mismatch")
+	var image := OS.get_executable_path()
+	var main_review := OS.has_feature("trenvoq_owned_resume_fixture") and OS.get_environment("TRENVOQ_OWNED_MAIN_REVIEW") == "1"
+	var signed_target: Variant = JSON.parse_string(target.get_string_from_utf8()) if main_review else null
+	var scanner_issue := _scanner_issue(inventory["files"], FileAccess.get_sha256(image), FileAccess.get_size(image), main_review, signed_target)
+	if not scanner_issue.is_empty():
+		_fail("native scanner byte/shape mismatch: " + scanner_issue)
 		return
 	var bad := bsig.duplicate()
 	bad[0] = bad[0] ^ 1
@@ -119,3 +120,35 @@ func _check_owned_resume(service: Object, root: String, bundle: PackedByteArray,
 func _fail(reason: String) -> void:
 	printerr("TRENVOQ_WINDOWS_OWNED_BOOTSTRAP_FAIL ",reason)
 	get_tree().quit(1)
+
+# Fixture oracle only. Native signature/admission checks still run independently.
+static func _scanner_issue(rows: Array, image_hash: String, image_size: int, main_review: bool, target: Variant) -> String:
+	if rows.size() != 3 or image_hash.length() != 64 or image_size <= 0:
+		return "installed-image-shape"
+	var expected := ["AuroraFox.exe", "api/install_api.ps1", "computer/install_computer.ps1"]
+	var staged: Array = []
+	if main_review:
+		if not target is Dictionary or not target.get("windows_managed") is Dictionary:
+			return "target-shape"
+		var target_rows: Variant = target["windows_managed"].get("managed_files")
+		if not target_rows is Array or target_rows.size() != 3:
+			return "target-row-count"
+		staged = target_rows
+	for i in range(3):
+		if not rows[i] is Dictionary or rows[i].get("path") != expected[i]:
+			return "installed-row-%d" % i
+		if i == 0:
+			if rows[i].get("state") != "present" or rows[i].get("sha256") != image_hash or rows[i].get("size") != image_size:
+				return "installed-image-bytes"
+		elif main_review:
+			if not staged[i] is Dictionary or staged[i].get("path") != expected[i]:
+				return "target-aux-row-%d" % i
+			var hash: Variant = staged[i].get("sha256")
+			var length: Variant = staged[i].get("size")
+			if not hash is String or hash.length() != 64 or not (length is float or length is int) or length <= 0:
+				return "target-aux-shape-%d" % i
+			if rows[i].get("state") != "present" or rows[i].get("sha256") != hash or rows[i].get("size") != length:
+				return "installed-aux-bytes-%d" % i
+		elif rows[i].get("state") != "missing" or rows[i].has("sha256") or rows[i].has("size"):
+			return "unexpected-legacy-aux-%d" % i
+	return ""

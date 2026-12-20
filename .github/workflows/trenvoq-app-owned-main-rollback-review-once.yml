@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '7229da3fa6fd969ba27b309b89aa154a89ba7138' && github.event.head_commit.message == 'Exercise disposable owned Main rollback with exact Windows export argv'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '22690c9d45205697b447d1c061c7363f8040b061' && github.event.head_commit.message == 'Exercise disposable owned Main rollback with exact scanner inventory expectations'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:

@@ -126,9 +126,9 @@ if ($OwnedMainRollbackReviewFixture) {
     $checked=(& git -C $root rev-parse HEAD).Trim()
     $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
     Require ($checked -ceq $env:GITHUB_SHA -and $event.repository.full_name -ceq 'Treninem/AI' -and
-        $event.ref -ceq $expectedRef -and $event.before -ceq '7229da3fa6fd969ba27b309b89aa154a89ba7138' -and
+        $event.ref -ceq $expectedRef -and $event.before -ceq '22690c9d45205697b447d1c061c7363f8040b061' -and
         $event.after -ceq $checked -and $event.head_commit.id -ceq $checked -and
-        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with exact Windows export argv') 'Exact one-shot review ancestry and source required'
+        $event.head_commit.message -ceq 'Exercise disposable owned Main rollback with exact scanner inventory expectations') 'Exact one-shot review ancestry and source required'
 }
 if ($ReviewGuardOnly) {
     Require $OwnedMainRollbackReviewFixture 'Read-only guard probe is for combined review only'
@@ -445,6 +445,9 @@ renderer/rendering_method="gl_compatibility"
     $projectArgs=@('--headless','--path',($quote+$project+$quote))
     $code=Invoke-AuroraBoundedProcess -FilePath $editor -ArgumentList ($projectArgs+@('--check-only','--script','res://probe.gd')) -Phase 'combined-owned-bootstrap-parse' -TimeoutSeconds 60
     Require ($code -eq 0) 'Owned fixture GDScript preflight failed'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures/windows_owned_scanner_oracle_probe.gd') -Destination (Join-Path $project 'scanner_oracle.gd')
+    $code=Invoke-AuroraBoundedProcess -FilePath $editor -ArgumentList ($projectArgs+@('--script','res://scanner_oracle.gd')) -Phase 'combined-owned-scanner-oracle' -TimeoutSeconds 60 -FailureLogDirectory $work
+    Require ($code -eq 0) 'Owned fixture scanner positives and negatives failed'
     Push-Location $source
     try {
         $nativeBuild=@('platform=windows','arch=x86_64','target=template_debug','d3d12=no',"custom_modules=$moduleDir",'-j4')
