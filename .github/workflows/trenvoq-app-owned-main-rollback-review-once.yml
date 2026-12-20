@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'a79dae56f3c50989987a0d5f2cdc23ec84a25395' && github.event.head_commit.message == 'Exercise exact disposable app-owned Main and private rollback once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '1fb934a3f1bccf799935fb1f2496ed286724b2c6' && github.event.head_commit.message == 'Exercise exact disposable app-owned Main and private rollback after ref contract'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -23,6 +23,31 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Check exact workflow and fixture ref contract before tool setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = 'tests/windows_owned_bootstrap_native_fixture.ps1'
+          $only = @{
+            Source='guard-only'; Editor='guard-only'; Python='guard-only'; NativeHelper='guard-only'
+            HelperSha='guard-only'; HelperCommit='guard-only'; SameKeyOwnedResumeFixture=$true
+            OwnedStageReviewFixture=$true; OwnedMainRollbackReviewFixture=$true; ReviewGuardOnly=$true
+          }
+          & $fixture @only
+          $actual = $env:GITHUB_REF
+          try {
+            foreach ($wrong in @('refs/heads/main','refs/heads/review/trenvoq-managed-native-recovery','refs/heads/review/trenvoq-original-lease-native-proof-other')) {
+              $env:GITHUB_REF = $wrong
+              $rejected = $false
+              try { & $fixture @only }
+              catch {
+                if ($_.Exception.Message -cne 'Exact review-only Windows Actions fixture required') { throw }
+                $rejected = $true
+              }
+              if (!$rejected) { throw 'Fixture accepted a wrong ref' }
+            }
+          } finally { $env:GITHUB_REF = $actual }
+          Write-Host 'TRENVOQ_WINDOWS_EXACT_REVIEW_REF_CONTRACT_OK expected=true wrong_refs_denied=3 before_tool_setup=true'
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
