@@ -4,6 +4,7 @@
 #include "core/variant/variant.h"
 #include <memory>
 #include <vector>
+#include <array>
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
 #include "owned_original_lease_frame.h"
 #include "owned_candidate_stage_offer.h"
@@ -50,6 +51,9 @@ class ParentPins {
 	struct Impl;
 	std::unique_ptr<Impl> held;
 	explicit ParentPins(std::unique_ptr<Impl> p_pins);
+	static std::unique_ptr<ParentPins> open_read_only_bound(
+			const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,bool);
+
 
 public:
 	~ParentPins();
@@ -75,6 +79,19 @@ class SignedOwnerInventoryPins final {
 	String helper_sha;
 	uint32_t helper_size=0;
 	std::vector<uint8_t> signed_request;
+	bool retained_cache_role=false;
+	std::array<uint8_t,32> retained_cache_manifest{};
+	// Exact verified bytes retained privately for the fixed TQB3 order:
+	// predecessor, target, helper descriptor; each body then signature.
+	std::array<PackedByteArray,6> retained_cache_control_envelopes;
+	std::shared_ptr<const uint8_t> retained_cache_issuer_binding;
+	static std::unique_ptr<SignedOwnerInventoryPins> verify_bound(
+			const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,
+			const PackedByteArray &,const PackedByteArray &,bool);
+	std::unique_ptr<SuspendedOwnedDispatcher> create_suspended_owned_once();
+	bool issue_retained_cache_to_connected_helper_once(SuspendedOwnedDispatcher &,unsigned deadline_ms);
+	bool write_retained_cache_control_once(SuspendedOwnedDispatcher &,unsigned deadline_ms);
+
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
 	owner_inventory::CandidateRows review_signed_rows;
 	PackedByteArray review_signed_bridge,review_signed_bridge_sig;
@@ -96,6 +113,18 @@ public:
 	std::unique_ptr<ExistingDispatcherOwnerLease> try_hold_existing_dispatcher_owner_lease() const;
 	// Native owner only; the result never has a resume or handle-export method.
 	std::unique_ptr<SuspendedOwnedDispatcher> create_suspended_existing_dispatcher_once();
+	// Narrow ordinary signed-purpose route. Currently stopped at an exact
+	// owned suspended process and private pending input; no resume/grant.
+	std::unique_ptr<SuspendedOwnedDispatcher> create_suspended_retained_cache_once();
+#ifdef TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF
+	// Separate diagnostic driver only. Not bound at Godot startup or the
+	// updater ABI; returns a scoped Job, never installation/ready state.
+	std::unique_ptr<SuspendedOwnedDispatcher> exercise_retained_cache_bootstrap_for_fixture(unsigned deadline_ms);
+#endif
+	static std::unique_ptr<SignedOwnerInventoryPins> verify_retained_cache(
+			const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,
+			const PackedByteArray &,const PackedByteArray &);
+
 	DispatcherProbeReply run_exact_owned_dispatcher_diagnostic_once();
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
 	bool run_owned_lease_stage_for_disposable_review_once();

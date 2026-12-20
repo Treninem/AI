@@ -34,7 +34,31 @@ namespace Trenvoq.Update.Native {
                     byte[] predecessorRaw,byte[] predecessorSignature, bool existingOnly=false) {
                 if(Environment.OSVersion.Platform!=PlatformID.Win32NT)
                     throw new PlatformNotSupportedException("Sibling preparation requires Windows NTFS");
-                var previous=Inventory.ReadSignedBridge05(predecessorRaw,predecessorSignature);
+                return OpenAuthenticatedSibling(nativeInstallRoot,nativeInstalledImage,nativeProvisionedPrivatePeer,
+                    Inventory.ReadSignedBridge05(predecessorRaw,predecessorSignature),
+                    existingOnly?SiblingScope.ExistingReview:SiblingScope.Writable,null);
+            }
+
+            // Only the ordinary, officially authenticated role may take the
+            // read-share-compatible observation path. No directory-add or
+            // permission to materialize is issued here.
+            internal static SiblingPreparation OpenExistingRetainedCache(
+                    SafeFileHandle nativeInstallRoot,SafeFileHandle nativeInstalledImage,
+                    SafeFileHandle nativeProvisionedPrivatePeer,SafeFileHandle nativeHeldWorkspace,
+                    Inventory.RetainedCacheLaunchDescriptor role) {
+                if(!OperatingSystem.IsWindows()||role==null||nativeHeldWorkspace==null||
+                        nativeHeldWorkspace.IsInvalid||nativeHeldWorkspace.IsClosed)
+                    throw new IOException("Missing verified retained-cache workspace witness");
+                return OpenAuthenticatedSibling(nativeInstallRoot,nativeInstalledImage,nativeProvisionedPrivatePeer,
+                    role.Owner,SiblingScope.ExistingRetainedCache,nativeHeldWorkspace);
+            }
+
+            enum SiblingScope { Writable, ExistingReview, ExistingRetainedCache }
+
+            private static SiblingPreparation OpenAuthenticatedSibling(SafeFileHandle nativeInstallRoot,
+                    SafeFileHandle nativeInstalledImage,SafeFileHandle nativeProvisionedPrivatePeer,
+                    Inventory.Row previous,SiblingScope scope,SafeFileHandle nativeHeldWorkspace) {
+                bool retainedReadOnly=scope==SiblingScope.ExistingRetainedCache;
                 var all=new List<SafeFileHandle>();
                 try {
                     var givenInstall=Retain(all,nativeInstallRoot);
@@ -59,15 +83,19 @@ namespace Trenvoq.Update.Native {
                     RequirePeVersion(DosPath(installed),new Version(1,5,0,5));
                     RequireBootableLegacyNames(src.Path);
 
-                    // Pin identity and independently check the protected DACL
-                    // BEFORE attempting any create. Reopen with directory-add
-                    // rights but no delete sharing. A relative child open/write
-                    // cannot be redirected by renaming a DOS-path ancestor.
-                    var peer=CreateFileW(peerId.Path,0x200A4,3,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
-                    if(peer.IsInvalid) {
-                        var err=Win32(); peer.Dispose(); throw err;
+                    // This ordinary role arrives with the native read-share
+                    // peer already pinned. Do not reopen it with add rights.
+                    SafeFileHandle peer=givenPeer;
+                    if(retainedReadOnly) {
+                        RequireRetainedDirectoryReadGrant(peer,false);
+                    } else {
+                        // Existing review/creation behavior is unchanged.
+                        peer=CreateFileW(peerId.Path,0x200A4,3,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+                        if(peer.IsInvalid) {
+                            var err=Win32(); peer.Dispose(); throw err;
+                        }
+                        all.Add(peer);
                     }
-                    all.Add(peer);
                     if(!peerId.SameDirectoryAnchor(Inspect(peer,true))) throw new IOException("Preparation peer pin changed");
                     RequireSelectionDrive(peer);
                     RequireSourceDirectory(peer,src.Volume);
@@ -75,11 +103,16 @@ namespace Trenvoq.Update.Native {
 
                     var nameKey=SiblingNamespace(src,previous.Sha256);
                     bool created=false;
-                    var workspace=OpenSiblingChild(peer,nameKey,false,out var status);
+                    // The native launcher must transfer a reduced-access
+                    // duplicate of the original workspace object, not its
+                    // own writable directory handle.
+                    if(retainedReadOnly)RequireRetainedDirectoryReadGrant(nativeHeldWorkspace,true);
+                    var originalWorkspace=retainedReadOnly?Inspect(nativeHeldWorkspace,true):null;
+                    var workspace=OpenSiblingChild(peer,nameKey,false,out var status,retainedReadOnly);
                     if(workspace==null) {
                         if(status!=unchecked((int)0xc0000034))
                             throw new Win32Exception((int)SiblingNtToDos(status),"Cannot prove absent sibling workspace");
-                        if(existingOnly) throw new IOException("Received owner must not allocate a missing workspace");
+                        if(scope!=SiblingScope.Writable) throw new IOException("Received owner must not allocate a missing workspace");
                         workspace=OpenSiblingChild(peer,nameKey,true,out status);
                         if(workspace==null)
                             throw new Win32Exception((int)SiblingNtToDos(status),"Create-only sibling workspace refused");
@@ -96,6 +129,12 @@ namespace Trenvoq.Update.Native {
                         bool parentId=peerId.IdHigh==parentNow.IdHigh && peerId.IdLow==parentNow.IdLow;
                         bool parentLengthStable=peerId.Length==parentNow.Length;
                         throw new IOException($"Sibling workspace resolved to a noncanonical child: child_path={childPath}, child_case_only={!childPath && sameCaseFold}, child_volume={childVolume}, parent_path={parentPath}, parent_volume={parentVolume}, parent_id={parentId}, parent_length_stable={parentLengthStable}");
+                    }
+                    if(retainedReadOnly) {
+                        if(!originalWorkspace.SameDirectoryAnchor(observed)||
+                                !originalWorkspace.SameDirectoryAnchor(Inspect(nativeHeldWorkspace,true)))
+                            throw new IOException("Retained cache workspace is not the original native object");
+                        RequireRetainedDirectoryReadGrant(workspace,true);
                     }
                     RequireSourceDirectory(workspace,src.Volume);
                     WindowsManagedCacheStorage.RequirePrivateStageParent(workspace);
@@ -141,7 +180,24 @@ namespace Trenvoq.Update.Native {
             return "tq-prep-"+Inventory.Hex(SHA256.HashData(Encoding.UTF8.GetBytes(scope)));
         }
 
-        private static SafeFileHandle OpenSiblingChild(SafeFileHandle parent,string name,bool create,out int status) {
+        private const uint RetainedDirectoryRequiredRead=0x000200A0u; // READ_CONTROL|READ_ATTR|TRAVERSE
+        private const uint RetainedDirectoryReadSync=0x00100000u;
+        private const uint RetainedWorkspaceAccess=RetainedDirectoryRequiredRead|RetainedDirectoryReadSync;
+
+        internal static bool IsRetainedDirectoryReadGrant(uint granted,bool workspace) {
+            uint required=workspace?RetainedWorkspaceAccess:RetainedDirectoryRequiredRead;
+            uint allowed=workspace?RetainedWorkspaceAccess:RetainedDirectoryRequiredRead|RetainedDirectoryReadSync;
+            return (granted&required)==required&&(granted&~allowed)==0;
+        }
+
+        private static void RequireRetainedDirectoryReadGrant(SafeFileHandle directory,bool workspace) {
+            if(NtQuerySourceInfo(directory,out var io,out uint granted,4,8)!=0||
+                    io.Information.ToUInt64()!=4||!IsRetainedDirectoryReadGrant(granted,workspace))
+                throw new IOException("Retained-cache directory did not hold the exact read-only rights");
+        }
+
+        private static SafeFileHandle OpenSiblingChild(SafeFileHandle parent,string name,bool create,out int status,
+                bool retainedReadOnly=false) {
             // Fixed names only (computed above, not caller text). Relative
             // RootDirectory, OBJ_CASE_INSENSITIVE so case-alias existing
             // names are opened and then rejected by exact canonical path.
@@ -149,11 +205,13 @@ namespace Trenvoq.Update.Native {
                 throw new IOException("Unexpected sibling namespace");
             foreach(char c in name.Substring(8))
                 if(!(c>='0'&&c<='9') && !(c>='a'&&c<='f')) throw new IOException("Malformed sibling namespace");
-            return OpenPreparationChild(parent,name,create,true,out status);
+            return OpenPreparationChild(parent,name,create,true,out status,retainedReadOnly:retainedReadOnly);
         }
 
         private static SafeFileHandle OpenPreparationChild(SafeFileHandle parent,string name,bool create,bool directory,
-                out int status,bool deleteCreatedReviewSlot=false) {
+                out int status,bool deleteCreatedReviewSlot=false,bool retainedReadOnly=false) {
+            if(retainedReadOnly&&(!directory||create||deleteCreatedReviewSlot))
+                throw new IOException("Retained-cache directory may only open an existing child");
             if(deleteCreatedReviewSlot && (!create || !directory || !name.EndsWith("-review-hold",StringComparison.Ordinal)))
                 throw new IOException("Review cleanup access requires a fresh quarantined directory");
             if(String.IsNullOrEmpty(name) || name.Length>72 || name.IndexOfAny(new [] {'/','\\',':','\0'})>=0)
@@ -173,7 +231,9 @@ namespace Trenvoq.Update.Native {
                 // Open existing without FILE_DIRECTORY_FILE to allow an
                 // explicit no-follow leaf inspection; use FILE_DIRECTORY_FILE
                 // only with create-only, which never follows an existing leaf.
-                uint rights=directory?0x001200A7u:0xc0120000u;
+                // Same workspace share R/W (never delete) as the already
+                // held native writer; the new descriptor gets no write bits.
+                uint rights=retainedReadOnly?RetainedWorkspaceAccess:directory?0x001200A7u:0xc0120000u;
                 if(deleteCreatedReviewSlot) rights|=0x00010000u; // DELETE only for the fresh review quarantine handle.
                 status=CreateSiblingObject(out var handle,rights,ref attributes,out var io,
                     IntPtr.Zero,0,directory?3u:0u,create?2u:1u,create?(directory?0x21u:0x60u):0x00200020u,IntPtr.Zero,0);

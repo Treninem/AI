@@ -6,6 +6,7 @@
 #include <string_view>
 
 namespace trenvoq_owned_bootstrap {
+enum class DescriptorPurpose { diagnostic, retained_cache };
 struct DetachedDispatcherDescriptor {
 	std::string_view bridge_sha256;
 	std::string_view manifest_sha256;
@@ -104,11 +105,12 @@ class DescriptorReader {
 
 public:
 	explicit DescriptorReader(std::string_view raw) : input(raw) {}
-	bool read(DetachedDispatcherDescriptor &result) {
+	bool read(DetachedDispatcherDescriptor &result, DescriptorPurpose purpose = DescriptorPurpose::diagnostic) {
 		DetachedDispatcherDescriptor parsed;
 		if (input.empty() || input.size() > 16384 || !take('{')) return false;
 		unsigned seen = 0;
-		for (int i = 0; i < 7; ++i) {
+		const bool cache = purpose == DescriptorPurpose::retained_cache;
+		for (int i = 0; i < (cache ? 8 : 7); ++i) {
 			std::string_view key, value;
 			if ((i && !take(',')) || !word(key) || !take(':')) return false;
 			if (key == "helper") {
@@ -117,7 +119,9 @@ public:
 			}
 			if (!word(value)) return false;
 			if (key == "schema") {
-				if (!unseen(seen, 1) || value != "trenvoq.windows.dispatcher.bundle.v2") return false;
+				if (!unseen(seen, 1) || value != (cache ? "trenvoq.windows.dispatcher.bundle.v3" : "trenvoq.windows.dispatcher.bundle.v2")) return false;
+			} else if (key == "purpose") {
+				if (!cache || !unseen(seen, 128) || value != "managed-retained-cache") return false;
 			} else if (key == "channel") {
 				if (!unseen(seen, 2) || value != "stable") return false;
 			} else if (key == "bridge_version") {
@@ -133,7 +137,7 @@ public:
 				parsed.manifest_sha256 = value;
 			} else return false;
 		}
-		if (seen != 127 || !take('}')) return false;
+		if (seen != (cache ? 255u : 127u) || !take('}')) return false;
 		space();
 		if (pos != input.size()) return false;
 		result = parsed;

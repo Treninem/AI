@@ -108,6 +108,50 @@ namespace Trenvoq.Update.Native {
             }
         }
 
+        // A separate detached production purpose. Neither v1 nor v2 can be
+        // interpreted as this role, even for an otherwise valid helper.
+        internal sealed class RetainedCacheLaunchDescriptor {
+            internal readonly Row Owner,Helper;
+            internal readonly Target Target;
+            RetainedCacheLaunchDescriptor(Row owner,Row helper,Target target) {
+                Owner=owner;Helper=helper;Target=target;
+            }
+
+            internal static RetainedCacheLaunchDescriptor Read(byte[] signedBridge,byte[] bridgeSignature,
+                    byte[] signedTarget,byte[] targetSignature,Version checkedLatest,byte[] raw,byte[] signature) {
+                if(raw==null||raw.Length>16384)throw Reject("Missing bounded managed-cache helper descriptor");
+                using(var doc=Authenticate(raw,signature,out _)) {
+                    var j=doc.RootElement;
+                    Keys(j,"schema","purpose","channel","bridge_version","bridge_sha256","target_version","target_manifest_sha256","helper");
+                    if(Text(j,"schema")!="trenvoq.windows.dispatcher.bundle.v3"||
+                        Text(j,"purpose")!="managed-retained-cache"||Text(j,"channel")!="stable"||
+                        Text(j,"bridge_version")!="1.5.0.5")
+                        throw Reject("Not the signed managed-cache helper purpose");
+                    var owner=ReadSignedBridge05(signedBridge,bridgeSignature);
+                    var target=ReadSignedManagedTransferCatalog(signedTarget,targetSignature,checkedLatest).Target;
+                    if(Text(j,"bridge_sha256")!=owner.Sha256||Text(j,"target_version")!=target.Version.ToString()||
+                        Text(j,"target_manifest_sha256")!=target.ManifestSha256)
+                        throw Reject("Managed-cache helper descriptor binding was substituted");
+                    var row=j.GetProperty("helper");
+                    Keys(row,"path","size","sha256");
+                    var digest=Text(row,"sha256");
+                    if(Text(row,"path")!=DispatcherLeaf||
+                        !row.GetProperty("size").TryGetInt64(out long size)||size<=0||size>32L*1024*1024||
+                        !LowerHex(digest,64))
+                        throw Reject("Unexpected signed managed-cache helper image");
+                    return new RetainedCacheLaunchDescriptor(owner,new Row(DispatcherLeaf,size,digest),target);
+                }
+            }
+        }
+
+        // A signed proposed version, not a discovery/latest assertion. The
+        // admitted app owner and independently signed bundle bind this exact
+        // version again before any fixture helper can observe custody.
+        internal static Version ReadSignedRetainedBootstrapTargetVersion(byte[] raw,byte[] signature) {
+            using var doc=Authenticate(raw,signature,out _);
+            return PeVersion(Text(doc.RootElement,"version"));
+        }
+
         internal static Target ReadSignedManagedTarget(byte[] raw, byte[] signature, Version checkedLatest) {
             using (var doc = Authenticate(raw, signature, out var digest))
                 return ReadManagedTarget(doc.RootElement, digest, checkedLatest);

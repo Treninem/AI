@@ -9,6 +9,7 @@ param(
     [switch]$SameKeyOwnedResumeFixture,
     [switch]$OwnedStageReviewFixture,
     [switch]$OwnedMainRollbackReviewFixture,
+    [switch]$RetainedBootstrapReviewFixture,
     [switch]$ReviewGuardOnly
 )
 Set-StrictMode -Version Latest
@@ -126,6 +127,10 @@ if ($OwnedMainRollbackReviewFixture) {
     . (Join-Path $root 'tests/fixtures/windows_generation/external_custody/Assert-TqExactCustodyReview.ps1')
     Assert-TqExactCustodyReview -SourceRoot $root -EventPath $env:GITHUB_EVENT_PATH -ExpectedHead $env:GITHUB_SHA
 }
+if($RetainedBootstrapReviewFixture) {
+    Require $OwnedMainRollbackReviewFixture 'Retained bootstrap proof requires the combined guarded Main review'
+    . (Join-Path $root 'tests/fixtures/windows_generation/RetainedBootstrapFixturePacking.ps1')
+}
 if ($ReviewGuardOnly) {
     Require $OwnedMainRollbackReviewFixture 'Read-only guard probe is for combined review only'
     $raw=[IO.File]::ReadAllText((Join-Path $root 'native/godot_modules/trenvoq_windows_managed_native/register_types.cpp'))
@@ -219,6 +224,7 @@ $madeInstall=$false
 $madePeer=$false
 $child=$null
 $joinedWorkspace=$null
+$proofBuild=$null
 $oldMode=$env:TRENVOQ_OWNED_RESUME_MODE
 $oldAppData=$env:APPDATA
 $oldWire=$env:TRENVOQ_NATIVE_PROOF_WIRE
@@ -353,6 +359,12 @@ try {
     }
     if($OwnedMainRollbackReviewFixture) {
         [IO.File]::AppendAllText((Join-Path $module 'SCsub'),('env_modules.Append(CPPDEFINES=["TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED","TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION"])'+[Environment]::NewLine),$utf8)
+    }
+    if($RetainedBootstrapReviewFixture) {
+        [IO.File]::AppendAllText((Join-Path $module 'SCsub'),('env_modules.Append(CPPDEFINES=["TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF"])'+[Environment]::NewLine),$utf8)
+        $proofBuild=Join-Path $runner ('tq-v3-helper-'+[Guid]::NewGuid().ToString('N'))
+        $proofPublic=[Convert]::ToBase64String($key.ExportSubjectPublicKeyInfo())
+        $proofHelper=Build-RetainedFixtureHelper $root $proofBuild $proofPublic
     }
     $register=Join-Path $module 'register_types.cpp'
     $text=[IO.File]::ReadAllText($register)
@@ -606,6 +618,10 @@ application/modify_resources=false
         [IO.File]::WriteAllBytes((Join-Path $wire 'bridge.json'),$bridge)
         [IO.File]::WriteAllBytes((Join-Path $wire 'bridge.sig'),$bridgeSig)
     }
+    if($RetainedBootstrapReviewFixture) {
+        $retained=Export-RetainedFixtureWire $work $editor $template $proofHelper $target $key (
+            Join-Path $root 'tests/fixtures/windows_generation/retained_cache_fixture_probe.gd')
+    }
     if($OwnedMainRollbackReviewFixture) { $key.Dispose() } # both immutable trial tickets were signed before either process.
     $cases=if($OwnedMainRollbackReviewFixture){@('dead_first','commit_rollback')}else{@('baseline')}
     $priorWorkspace=$null
@@ -736,6 +752,78 @@ application/modify_resources=false
     Remove-ExactOwnedReviewCase
     $joinedWorkspace=$null; $madePeer=$false; $madeInstall=$false
     }
+    if($RetainedBootstrapReviewFixture) {
+        # Existing two rollback trials and their cleanup have completed. The
+        # exact fixed Known Folder names are recreated with new identities;
+        # prior private workspace, export and profile never get reused.
+        Require (!(Test-Path -LiteralPath $install) -and !(Test-Path -LiteralPath $peer)) 'Historical fixture namespace still present'
+        [void][IO.Directory]::CreateDirectory($install); $madeInstall=$true
+        [IO.File]::Copy($retained.Bridge,$installed)
+        foreach($leaf in @('api','computer')) {
+            [void][IO.Directory]::CreateDirectory((Join-Path $install $leaf))
+        }
+        foreach($file in @('api/install_api.ps1','computer/install_computer.ps1')) {
+            [IO.File]::Copy((Join-Path $ancillary $file),(Join-Path $install $file))
+        }
+        [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($peer),$acl)
+        $madePeer=$true
+        $data=@(foreach($name in @('bridge.json','bridge.sig','target.json','target.sig','bundle-setup-v2.json','bundle-setup-v2.sig')){
+            ,([IO.File]::ReadAllBytes((Join-Path $retained.Wire $name)))
+        })
+        Require ($data.Count -eq 6) 'Expected exact setup envelope slots'
+        $joinedWorkspace=[TrenvoqExternalDispatcherFixture]::PrepareExactOwnedAppForResume(
+            $install,$peer,$data[0],$data[1],$data[2],$data[3],$data[4],$data[5])
+        Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
+            (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$' -and
+            $joinedWorkspace -cne $priorWorkspace) 'Proof reused a historical workspace'
+        $leasePath=Join-Path $joinedWorkspace 'owner.lease'
+        $retainedHelper=Join-Path $joinedWorkspace '.tq-dispatcher/TrenvoqManagedDispatcher.exe'
+        $scratchDir=Join-Path $joinedWorkspace '.tq-dispatcher-scratch'
+        $generationStore=Join-Path $joinedWorkspace '.tq-generations'
+        $checkRetained={
+            Require ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $retained.BridgeSha -and
+                (Get-FileHash -LiteralPath $retainedHelper -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $retained.HelperSha -and
+                !(Test-Path -LiteralPath (Join-Path $joinedWorkspace 'active')) -and
+                @(Get-ChildItem -LiteralPath $scratchDir -Force).Count -eq 0 -and
+                @(Get-ChildItem -LiteralPath $generationStore -Force).Count -eq 0) 'Proof modified installed image or staging contents'
+        }
+        & $checkRetained
+        foreach($mode in @('busy','success')) {
+            $proofLog=Join-Path $retained.Area ('proof-'+$mode+'.log')
+            $proofProfile=Join-Path $retained.Area ('profile-'+$mode)
+            [void][IO.Directory]::CreateDirectory($proofProfile)
+            $proc=[Diagnostics.ProcessStartInfo]::new($installed)
+            $proc.WorkingDirectory=$retained.Area
+            $proc.UseShellExecute=$false
+            foreach($item in @('--headless','--log-file',$proofLog)){ $proc.ArgumentList.Add($item) }
+            foreach($name in @('GITHUB_ENV','GITHUB_OUTPUT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+                'ACTIONS_ID_TOKEN_REQUEST_URL','TRENVOQ_OWNED_RESUME_MODE','TRENVOQ_OWNED_MAIN_REVIEW','TRENVOQ_OWNED_STAGE_REVIEW')){
+                [void]$proc.Environment.Remove($name)
+            }
+            $proc.Environment['APPDATA']=$proofProfile
+            $proc.Environment['TRENVOQ_NATIVE_PROOF_WIRE']=$retained.Wire
+            $proc.Environment['TRENVOQ_RETAINED_PROOF_EXPECT']=$mode
+            $blocker=$null
+            try {
+                if($mode -ceq 'busy'){$blocker=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
+                $child=[Diagnostics.Process]::Start($proc)
+                Require ($child.WaitForExit(30000)) 'Retained proof controller exceeded deadline'
+                if(Test-Path -LiteralPath $proofLog){Get-Content -LiteralPath $proofLog}
+                $accepted=if($mode -ceq 'success'){'true'}else{'false'}
+                Require ($child.ExitCode -eq 0 -and (Test-Path -LiteralPath $proofLog) -and
+                    (Select-String -Quiet -SimpleMatch -LiteralPath $proofLog ('TRENVOQ_ORDINARY_RETAINED_PROOF accepted='+$accepted+' activated=false ready=false'))) ('Retained proof failed: '+$mode)
+                $child.Dispose();$child=$null
+            } finally { if($blocker){$blocker.Dispose()} }
+            $lease=[IO.File]::Open($leasePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+            $lease.Dispose()
+            & $checkRetained
+        }
+        Remove-ExactOwnedReviewCase
+        $joinedWorkspace=$null; $madePeer=$false; $madeInstall=$false
+        Require (!(Test-Path -LiteralPath $install) -and !(Test-Path -LiteralPath $peer)) 'Proof cleanup left a canonical path'
+        Remove-RetainedFixtureBuildRoot $proofBuild
+        $proofBuild=$null
+    }
 } finally {
     $key.Dispose()
     $env:APPDATA=$oldAppData
@@ -747,4 +835,5 @@ application/modify_resources=false
     }
     if($joinedWorkspace -or $madePeer -or $madeInstall) { Remove-ExactOwnedReviewCase }
     if($madePrograms) { [IO.Directory]::Delete($programs,$false) }
+    if($proofBuild -and (Test-Path -LiteralPath $proofBuild)){Remove-RetainedFixtureBuildRoot $proofBuild}
 }

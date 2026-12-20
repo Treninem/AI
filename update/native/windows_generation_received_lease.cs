@@ -120,6 +120,18 @@ namespace Trenvoq.Update.Native {
                             throw new IOException("Received owner lease identity changed");
                         RequireReceivedExclusive(lease,expected.Path);
                     }
+                    // Receiver has already authenticated the connected issuer
+                    // and bound the frame nonce/target. A handle value cannot
+                    // stand in for same FILE_OBJECT proof or grant alone.
+                    internal void VerifyIssuedDuplicate(SafeFileHandle candidate) {
+                        RequireStillHeld();
+                        if(candidate==null||candidate.IsInvalid||candidate.IsClosed||
+                                candidate.DangerousGetHandle()==lease.DangerousGetHandle()||
+                                !CompareObjectHandles(candidate,lease)||
+                                !expected.Same(Inspect(candidate,false))||creation!=ReceivedCreation(candidate))
+                            throw new IOException("Native cache issuer did not transfer the exact held lease");
+                        RequireReceivedExclusive(candidate,expected.Path);
+                    }
                     public void Dispose() {
                         lease.Dispose();
                         workspace.Dispose();

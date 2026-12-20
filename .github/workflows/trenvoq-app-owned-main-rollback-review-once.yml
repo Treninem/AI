@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '03cd00635d9f07c16c4c8ee59783b43adc2050ff' && github.event.head_commit.message == 'Verify Windows custody with explicit scratch ACL read once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '0c337583e2f241cacb6a1e6a544efe814bf653bc' && github.event.head_commit.message == 'Verify retained bootstrap and both isolated rollbacks once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -50,7 +50,7 @@ jobs:
           $only = @{
             Source='guard-only'; Editor='guard-only'; Python='guard-only'; NativeHelper='guard-only'
             HelperSha='guard-only'; HelperCommit='guard-only'; SameKeyOwnedResumeFixture=$true
-            OwnedStageReviewFixture=$true; OwnedMainRollbackReviewFixture=$true; ReviewGuardOnly=$true
+            OwnedStageReviewFixture=$true; OwnedMainRollbackReviewFixture=$true; RetainedBootstrapReviewFixture=$true; ReviewGuardOnly=$true
           }
           & $fixture @only
           . ./tests/fixtures/windows_generation/export_owned_main_review_candidate.ps1
@@ -81,7 +81,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Wrong preflight source' }
-          foreach($path in @('tests/windows_owned_bootstrap_native_fixture.ps1','tests/windows_generation_signed_admission_smoke.ps1','tests/windows_managed_dispatcher_nativeaot_smoke.ps1','tests/fixtures/windows_generation/export_owned_main_review_candidate.ps1')) {
+          foreach($path in @('tests/windows_owned_bootstrap_native_fixture.ps1','tests/windows_generation_signed_admission_smoke.ps1','tests/windows_managed_dispatcher_nativeaot_smoke.ps1','tests/fixtures/windows_generation/export_owned_main_review_candidate.ps1','tests/fixtures/windows_generation/RetainedBootstrapFixturePacking.ps1')) {
             $tokens=$null; $errors=$null
             $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $path).Path,[ref]$tokens,[ref]$errors)
             if ($null -eq $ast -or @($errors).Count -ne 0) {
@@ -162,5 +162,5 @@ jobs:
           $py = Join-Path $venv 'Scripts/python.exe'
           & $py -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --index-url https://pypi.org/simple 'SCons==4.9.1'
           if ($LASTEXITCODE -ne 0) { throw 'Pinned SCons installation failed' }
-          pwsh -NoLogo -NoProfile -File tests/windows_owned_bootstrap_native_fixture.ps1 -Source $src -Editor $editor -Python $py -NativeHelper $env:TRENVOQ_REVIEW_HELPER -HelperSha $env:TRENVOQ_REVIEW_HELPER_SHA -HelperCommit $env:TRENVOQ_REVIEW_HELPER_COMMIT -SameKeyOwnedResumeFixture -OwnedStageReviewFixture -OwnedMainRollbackReviewFixture
+          pwsh -NoLogo -NoProfile -File tests/windows_owned_bootstrap_native_fixture.ps1 -Source $src -Editor $editor -Python $py -NativeHelper $env:TRENVOQ_REVIEW_HELPER -HelperSha $env:TRENVOQ_REVIEW_HELPER_SHA -HelperCommit $env:TRENVOQ_REVIEW_HELPER_COMMIT -SameKeyOwnedResumeFixture -OwnedStageReviewFixture -OwnedMainRollbackReviewFixture -RetainedBootstrapReviewFixture
           if ($LASTEXITCODE -ne 0) { throw 'Combined real Windows native proof failed' }

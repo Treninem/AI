@@ -1,13 +1,16 @@
 #include "managed_inventory.h"
 #include "owned_bootstrap.h"
+#include "owned_cache_control_wire.h"
 #include "detached_dispatcher_descriptor.h"
 #include "signed_owner_inventory.h"
 #include "owner_preparation_name.h"
 #include "owner_private_diagnostic.h"
+#include "managed_cache_handoff_wire.h"
 #include "bootstrap_leaf_policy.h"
 #include "release_trust.h"
 
 #ifdef WINDOWS_ENABLED
+#include <algorithm>
 #include "core/crypto/hashing_context.h"
 #include "core/crypto/crypto.h"
 #include "core/variant/array.h"
@@ -33,9 +36,7 @@
 #include <atomic>
 #include <vector>
 #include <process.h>
-#if defined(TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED) || defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN)
 #include <sddl.h>
-#endif
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
 #include <cstddef>
 #include <cstdio>
@@ -364,12 +365,17 @@ ParentPins::~ParentPins() = default;
 std::unique_ptr<ParentPins> ParentPins::open_read_only(
 		const PackedByteArray &p_bundle, const PackedByteArray &p_bundle_signature,
 		const PackedByteArray &p_target, const PackedByteArray &p_target_signature) {
+	return open_read_only_bound(p_bundle,p_bundle_signature,p_target,p_target_signature,false);
+}
+std::unique_ptr<ParentPins> ParentPins::open_read_only_bound(
+		const PackedByteArray &p_bundle, const PackedByteArray &p_bundle_signature,
+		const PackedByteArray &p_target, const PackedByteArray &p_target_signature,bool cache) {
 	if (p_bundle.size() <= 0 || p_bundle.size() > 16384 ||
 			!trenvoq_release_trust::verify_detached_signature(p_bundle, p_bundle_signature) ||
 			!trenvoq_release_trust::verify_detached_signature(p_target, p_target_signature)) return {};
 	const std::string_view bundle(reinterpret_cast<const char *>(p_bundle.ptr()), p_bundle.size());
 	DetachedDispatcherDescriptor bound;
-	if (!DescriptorReader(bundle).read(bound) ||
+	if (!DescriptorReader(bundle).read(bound,cache?DescriptorPurpose::retained_cache:DescriptorPurpose::diagnostic) ||
 			!matches_hex(bytes_sha256(p_target.ptr(), p_target.size()), bound.manifest_sha256) ||
 			own_version() != "1.5.0.5") return {};
 
@@ -440,7 +446,10 @@ std::unique_ptr<ParentPins> ParentPins::open_read_only(
 #else
 	const DWORD peer_share=FILE_SHARE_READ;
 #endif
-	if (!hold_directory(out->peer,peer,serial,peer_share) || !identify(out->peer,peer,true,out->peer_id) ||
+	// Ordinary v3 needs relative read-only traversal from this exact pin;
+	// it never acquires directory-add access or expands the peer's shares.
+	if (!hold_directory(out->peer,peer,serial,cache?FILE_SHARE_READ:peer_share,cache?FILE_TRAVERSE:0) ||
+			!identify(out->peer,peer,true,out->peer_id) ||
 			!private_owner_acl(out->peer) || pin(out->image,executable,false)!=ERROR_SUCCESS ||
 			!identify(out->image,executable,false,out->image_id) || out->image_id.dwVolumeSerialNumber!=serial ||
 			!only_default_stream(out->image) || length(out->image_id)==0 || length(out->image_id) > 256ull*1024*1024 ||
@@ -487,6 +496,18 @@ std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify(
 		const PackedByteArray &bridge,const PackedByteArray &bridge_signature,
 		const PackedByteArray &bundle,const PackedByteArray &bundle_signature,
 		const PackedByteArray &target,const PackedByteArray &target_signature) {
+	return verify_bound(bridge,bridge_signature,bundle,bundle_signature,target,target_signature,false);
+}
+std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify_retained_cache(
+		const PackedByteArray &bridge,const PackedByteArray &bridge_signature,
+		const PackedByteArray &bundle,const PackedByteArray &bundle_signature,
+		const PackedByteArray &target,const PackedByteArray &target_signature) {
+	return verify_bound(bridge,bridge_signature,bundle,bundle_signature,target,target_signature,true);
+}
+std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify_bound(
+		const PackedByteArray &bridge,const PackedByteArray &bridge_signature,
+		const PackedByteArray &bundle,const PackedByteArray &bundle_signature,
+		const PackedByteArray &target,const PackedByteArray &target_signature,bool cache) {
 	const auto deny=[](unsigned stage) -> std::unique_ptr<SignedOwnerInventoryPins> {
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
 		std::fprintf(stderr,"TRENVOQ_WINDOWS_OWNER_WITNESS_DENIED phase=%u\n",stage);
@@ -503,10 +524,10 @@ std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify(
 	const PackedByteArray prior=bridge, prior_sig=bridge_signature, binding=bundle,
 			binding_sig=bundle_signature, successor=target, successor_sig=target_signature;
 	if (!trenvoq_release_trust::verify_detached_signature(prior,prior_sig)) return deny(2);
-	auto pins=ParentPins::open_read_only(binding,binding_sig,successor,successor_sig);
+	auto pins=ParentPins::open_read_only_bound(binding,binding_sig,successor,successor_sig,cache);
 	if (!pins || !pins->held || pins->held->pid!=GetCurrentProcessId()) return deny(3);
 	DetachedDispatcherDescriptor bound;
-	if (!DescriptorReader(std::string_view(reinterpret_cast<const char *>(binding.ptr()),binding.size())).read(bound))
+	if (!DescriptorReader(std::string_view(reinterpret_cast<const char *>(binding.ptr()),binding.size())).read(bound,cache?DescriptorPurpose::retained_cache:DescriptorPurpose::diagnostic))
 		return deny(4);
 	const auto &source=pins->held->image;
 	const auto &source_id=pins->held->image_id;
@@ -530,15 +551,23 @@ std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify(
 			length(source_id)!=length(after) || CompareFileTime(&source_id.ftLastWriteTime,&after.ftLastWriteTime)!=0 ||
 			!only_default_stream(source)) return deny(7);
 	std::vector<uint8_t> wire;
-	if (!encode_signed_diagnostic(wire,successor.ptr(),successor.size(),successor_sig.ptr(),successor_sig.size(),bound.target_version))
+	if (!cache && !encode_signed_diagnostic(wire,successor.ptr(),successor.size(),successor_sig.ptr(),successor_sig.size(),bound.target_version))
 		return deny(8);
 #ifdef TRENVOQ_NATIVE_BOOTSTRAP_MATERIALIZE_FIXTURE_ENABLED
 	std::fprintf(stderr,"TRENVOQ_WINDOWS_OWNER_WITNESS_VERIFIED\n");
 #endif
 	auto result=std::unique_ptr<SignedOwnerInventoryPins>(new(std::nothrow) SignedOwnerInventoryPins(std::move(pins),
 			String::utf8(bound.helper_sha256.data(),bound.helper_sha256.size()),bound.helper_size,std::move(wire)));
+	if(result&&cache) {
+		const auto nibble=[](char c){return c<='9'?c-'0':10+c-'a';};
+		for(std::size_t i=0;i<32;++i)result->retained_cache_manifest[i]=uint8_t(16*nibble(bound.manifest_sha256[2*i])+nibble(bound.manifest_sha256[2*i+1]));
+		result->retained_cache_issuer_binding=std::shared_ptr<const uint8_t>(new(std::nothrow) uint8_t(0));
+		if(!result->retained_cache_issuer_binding)return deny(8);
+		result->retained_cache_control_envelopes={prior,prior_sig,successor,successor_sig,binding,binding_sig};
+		result->retained_cache_role=true;
+	}
 #ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
-	if(result) {
+	if(result&&!cache) {
 		result->review_signed_bridge=prior; result->review_signed_bridge_sig=prior_sig;
 		result->review_signed_rows=std::move(candidate);
 	}
@@ -653,6 +682,13 @@ struct SuspendedOwnedDispatcher::Impl {
 	Pin image, directory, scratch;
 	Pin process, thread, job;
 	Pin input, output, error;
+	Pin ordinary_cache_server,ordinary_cache_owner_proof;
+	std::atomic_bool ordinary_cache_control_sent{false};
+	std::wstring ordinary_cache_address;
+	trenvoq_owned_cache_control::Header ordinary_cache_control_header{};
+	std::shared_ptr<const uint8_t> ordinary_cache_issuer_binding;
+	std::atomic_bool ordinary_cache_control_used{false};
+	std::atomic_bool ordinary_cache_issue_used{false};
 	FILETIME creation{};
 #ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
 	const SignedOwnerInventoryPins *review_issuer=nullptr;
@@ -737,7 +773,45 @@ struct ReviewLaunchDrain {
 SuspendedOwnedDispatcher::SuspendedOwnedDispatcher(std::unique_ptr<Impl> p_pins):held(std::move(p_pins)) {}
 SuspendedOwnedDispatcher::~SuspendedOwnedDispatcher() = default;
 
+namespace {
+bool make_owned_ordinary_cache_server(Pin &out,std::wstring &name,bool control_reader=false) {
+	Ref<Crypto> crypto=Crypto::create();
+	if(crypto.is_null())return false;
+	const auto entropy=crypto->generate_random_bytes(16);
+	if(entropy.size()!=16)return false;
+	constexpr char hex[]="0123456789abcdef";
+	name=control_reader?LR"(\\.\pipe\trenvoq-owned-cache-control-)":LR"(\\.\pipe\trenvoq-owned-cache-)";
+	for(unsigned i=0;i<16;++i) {
+		name+=wchar_t(hex[entropy[i]>>4]);
+		name+=wchar_t(hex[entropy[i]&15]);
+	}
+	Pin token;
+	if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.h))return false;
+	alignas(TOKEN_USER) unsigned char storage[4096]{};
+	DWORD got=0;
+	if(!GetTokenInformation(token.h,TokenUser,storage,sizeof(storage),&got))return false;
+	const auto *user=reinterpret_cast<const TOKEN_USER *>(storage);
+	wchar_t *sid=nullptr;
+	if(!ConvertSidToStringSidW(user->User.Sid,&sid)||!sid)return false;
+	const auto release_sid=std::unique_ptr<wchar_t,decltype(&LocalFree)>(sid,LocalFree);
+	std::wstring sddl=L"O:";sddl+=sid;sddl+=L"D:P(A;;FA;;;SY)(A;;FA;;;";sddl+=sid;sddl+=L")";
+	PSECURITY_DESCRIPTOR descriptor=nullptr;
+	if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr))return false;
+	const auto release_descriptor=std::unique_ptr<void,decltype(&LocalFree)>(descriptor,LocalFree);
+	SECURITY_ATTRIBUTES attrs{};attrs.nLength=sizeof(attrs);attrs.lpSecurityDescriptor=descriptor;
+	out.h=CreateNamedPipeW(name.c_str(),(control_reader?PIPE_ACCESS_INBOUND:PIPE_ACCESS_DUPLEX)|FILE_FLAG_FIRST_PIPE_INSTANCE,
+			PIPE_TYPE_BYTE|PIPE_READMODE_BYTE|(control_reader?PIPE_WAIT:PIPE_NOWAIT)|PIPE_REJECT_REMOTE_CLIENTS,1,4096,4096,0,&attrs);
+	DWORD flags=0;
+	return out.h!=INVALID_HANDLE_VALUE&&GetHandleInformation(out.h,&flags)&&!(flags&HANDLE_FLAG_INHERIT);
+}
+}
 std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspended_existing_dispatcher_once() {
+	return retained_cache_role?nullptr:create_suspended_owned_once();
+}
+std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspended_retained_cache_once() {
+	return retained_cache_role?create_suspended_owned_once():nullptr;
+}
+std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspended_owned_once() {
 #if defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
 	struct ReviewLaunchPhase {
 		int gate=1;
@@ -831,6 +905,10 @@ std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspe
 	limits.BasicLimitInformation.ActiveProcessLimit=1;
 	if (!SetInformationJobObject(owned->job.h,JobObjectExtendedLimitInformation,&limits,sizeof(limits))) return {};
 	TQ_LAUNCH_GATE(9);
+	if(retained_cache_role) {
+		if(!make_owned_ordinary_cache_server(owned->ordinary_cache_server,owned->ordinary_cache_address))return {};
+		owned->ordinary_cache_issuer_binding=retained_cache_issuer_binding;
+	}
 	Pin child_input, child_output, child_error;
 	const auto one_pipe=[](Pin &parent,Pin &child,bool child_reads) {
 		Pin endpoint;
@@ -843,7 +921,23 @@ std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspe
 		return GetHandleInformation(parent.h,&parent_flags) && !(parent_flags & HANDLE_FLAG_INHERIT) &&
 				GetHandleInformation(child.h,&child_flags) && (child_flags & HANDLE_FLAG_INHERIT);
 	};
-	if (!one_pipe(owned->input,child_input,true) ||
+	if(retained_cache_role) {
+		// Inbound server becomes the helper's only stdin. Only the exact
+		// app opens the private overlapped writer, before the child exists.
+		Pin reader;
+		std::wstring control_address;
+		if(!make_owned_ordinary_cache_server(reader,control_address,true))return {};
+		owned->input.h=CreateFileW(control_address.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,
+				FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,nullptr);
+		ULONG actual_client=0;
+		DWORD parent_flags=0,child_flags=0;
+		if(owned->input.h==INVALID_HANDLE_VALUE||
+				!GetNamedPipeClientProcessId(reader.h,&actual_client)||actual_client!=GetCurrentProcessId()||
+				!GetHandleInformation(owned->input.h,&parent_flags)||(parent_flags&HANDLE_FLAG_INHERIT)||
+				!DuplicateHandle(GetCurrentProcess(),reader.h,GetCurrentProcess(),&child_input.h,0,TRUE,DUPLICATE_SAME_ACCESS)||
+				!GetHandleInformation(child_input.h,&child_flags)||!(child_flags&HANDLE_FLAG_INHERIT))return {};
+	}
+	if ((!retained_cache_role&&!one_pipe(owned->input,child_input,true)) ||
 			!one_pipe(owned->output,child_output,false) ||
 			!one_pipe(owned->error,child_error,false)) return {};
 	TQ_LAUNCH_GATE(10);
@@ -891,7 +985,7 @@ std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspe
 			!QueryFullProcessImageNameW(owned->process.h,0,queried.data(),&cap) || !cap || cap>=queried.size()) return {};
 	owned->creation=birth;
 #ifdef TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN
-	owned->review_issuer=this;
+	if(!retained_cache_role)owned->review_issuer=this;
 #endif
 	TQ_LAUNCH_GATE(13);
 	std::wstring mapped(queried.data(),cap);
@@ -901,11 +995,241 @@ std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspe
 	if (mapped!=image || pin(observed,mapped,false)!=ERROR_SUCCESS ||
 			!identify(observed,image,false,current) || !same_file(exact,current) || length(current)!=helper_size ||
 			!only_default_stream(observed) || digest(observed,helper_size)!=helper_sha) return {};
+	// Only the already authenticated ordinary-purpose helper gets these
+	// initial kernel objects. Failure drops the exact Job while suspended;
+	// process-owned duplicates are reclaimed by Windows, not by locator.
+	if(retained_cache_role) {
+		using namespace trenvoq_owned_cache_control;
+		Control control{};
+		control.owner_pid=source.pid;
+		control.owner_birth=(uint64_t(source.creation.dwHighDateTime)<<32)|source.creation.dwLowDateTime;
+		constexpr std::wstring_view issuance_prefix=LR"(\\.\pipe\trenvoq-owned-cache-)";
+		const std::wstring_view address=owned->ordinary_cache_address;
+		if(address.size()!=issuance_prefix.size()+32||address.substr(0,issuance_prefix.size())!=issuance_prefix)return {};
+		const auto nibble=[](wchar_t c)->int {
+			return c>=L'0'&&c<=L'9'?int(c-L'0'):c>=L'a'&&c<=L'f'?int(c-L'a'+10):-1;
+		};
+		for(std::size_t i=0;i<control.route.size();++i) {
+			const auto at=issuance_prefix.size()+2*i;
+			const int a=nibble(address[at]),b=nibble(address[at+1]);
+			if(a<0||b<0)return {};
+			control.route[i]=uint8_t(16*a+b);
+		}
+		for(std::size_t i=0;i<control.lengths.size();++i) {
+			const auto &body=retained_cache_control_envelopes[2*i];
+			const auto &sig=retained_cache_control_envelopes[2*i+1];
+			if(body.size()<2||body.size()>int64_t(i==2?MaxDescriptor:MaxCatalog)||sig.size()!=int64_t(SignatureBytes))return {};
+			control.lengths[i]=uint32_t(body.size());
+		}
+		const std::array<HANDLE,static_cast<std::size_t>(Slot::Count)> sources{
+			source.directories[source.install_slot].h,source.image.h,source.peer.h,scope.workspace.h,
+			owned->directory.h,owned->image.h,scope.lease.h,
+		};
+		for(std::size_t i=0;i<sources.size();++i) {
+			const bool reduced_workspace=i==static_cast<std::size_t>(Slot::ReadOnlyWorkspace);
+			HANDLE in_child=nullptr;
+			if(sources[i]==INVALID_HANDLE_VALUE||!DuplicateHandle(GetCurrentProcess(),sources[i],owned->process.h,&in_child,
+					reduced_workspace?0x001200A0u:0u,FALSE,reduced_workspace?0u:DUPLICATE_SAME_ACCESS))return {};
+			control.locators[i]=reinterpret_cast<ULONG_PTR>(in_child);
+		}
+		if(!encode_header(control,owned->ordinary_cache_control_header))return {};
+	}
 	// Still suspended, returns no handles or capability to resume. The next
 	// phase must own bounded private request/reply before it can permit resume.
 	TQ_LAUNCH_GATE(0);
 	return std::unique_ptr<SuspendedOwnedDispatcher>(new(std::nothrow) SuspendedOwnedDispatcher(std::move(owned)));
 }
+
+bool SignedOwnerInventoryPins::write_retained_cache_control_once(SuspendedOwnedDispatcher &child,unsigned deadline_ms) {
+	using namespace trenvoq_owned_cache_control;
+	if(!retained_cache_role||!child.held||!retained_cache_issuer_binding||
+			child.held->ordinary_cache_issuer_binding!=retained_cache_issuer_binding||
+			deadline_ms<250||deadline_ms>10000||child.held->ordinary_cache_control_used.exchange(true))return false;
+	auto &owned=*child.held;
+	const auto fail=[&]() {
+		// Never release owned pins/lease while the exact helper could still
+		// use them. The scoped Job remains kill-on-close.
+		if(owned.job.h!=INVALID_HANDLE_VALUE&&!TerminateJobObject(owned.job.h,1)) { CloseHandle(owned.job.h);owned.job.h=INVALID_HANDLE_VALUE; }
+		WaitForSingleObject(owned.process.h,2000);
+		if(owned.input.h!=INVALID_HANDLE_VALUE) { CloseHandle(owned.input.h);owned.input.h=INVALID_HANDLE_VALUE; }
+		return false;
+	};
+	const auto live=[&]() {
+		BOOL inside=FALSE;
+		FILETIME birth{},exit{},kernel{},user{};
+		return WaitForSingleObject(owned.process.h,0)==WAIT_TIMEOUT&&
+			IsProcessInJob(owned.process.h,owned.job.h,&inside)&&inside&&
+			GetProcessTimes(owned.process.h,&birth,&exit,&kernel,&user)&&CompareFileTime(&birth,&owned.creation)==0;
+	};
+	if(owned.input.h==INVALID_HANDLE_VALUE||owned.ordinary_cache_control_header[0]!='T'||!live())return fail();
+	Pin event;
+	event.h=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+	if(!event.h){event.h=INVALID_HANDLE_VALUE;return fail();}
+	const uint64_t deadline=GetTickCount64()+deadline_ms;
+	const auto write=[&](const uint8_t *p,std::size_t n) {
+		for(std::size_t off=0;off<n;) {
+			const auto now=GetTickCount64();
+			if(now>=deadline||!live()||!ResetEvent(event.h))return false;
+			const DWORD chunk=DWORD(std::min<std::size_t>(n-off,4096));
+			OVERLAPPED op{};op.hEvent=event.h;
+			DWORD done=0;
+			if(!WriteFile(owned.input.h,p+off,chunk,&done,&op)) {
+				if(GetLastError()!=ERROR_IO_PENDING)return false;
+				HANDLE waited[]={event.h,owned.process.h};
+				if(WaitForMultipleObjects(2,waited,FALSE,DWORD(deadline-now))!=WAIT_OBJECT_0) {
+					CancelIoEx(owned.input.h,&op);
+					// Drain this invocation's canceled local kernel operation
+					// before destroying its OVERLAPPED and buffer. The child
+					// reader belongs solely to this Job; close it first.
+					if(owned.job.h!=INVALID_HANDLE_VALUE&&!TerminateJobObject(owned.job.h,1)) { CloseHandle(owned.job.h);owned.job.h=INVALID_HANDLE_VALUE; }
+					GetOverlappedResult(owned.input.h,&op,&done,TRUE);
+					return false;
+				}
+				if(!GetOverlappedResult(owned.input.h,&op,&done,FALSE))return false;
+			}
+			if(!done||done>chunk)return false;
+			off+=done;
+		}
+		return true;
+	};
+	if(!write(owned.ordinary_cache_control_header.data(),HeaderBytes))return fail();
+	for(const auto &part:retained_cache_control_envelopes)
+		if(!write(part.ptr(),std::size_t(part.size())))return fail();
+	if(GetTickCount64()>=deadline||!live())return fail();
+	// This is the writer/client end, not the server. Closing it signals
+	// the single-message EOF expected by the child's bounded parser.
+	CloseHandle(owned.input.h);owned.input.h=INVALID_HANDLE_VALUE;
+	owned.ordinary_cache_control_sent=true;
+	return true;
+}
+
+bool SignedOwnerInventoryPins::issue_retained_cache_to_connected_helper_once(SuspendedOwnedDispatcher &child,unsigned deadline_ms) {
+	using namespace managed_cache_handoff;
+	if(!retained_cache_role||!pins||!pins->held||!child.held||!retained_cache_issuer_binding||
+			child.held->ordinary_cache_issuer_binding!=retained_cache_issuer_binding||
+			!child.held->lease||!child.held->lease->held||deadline_ms<250||deadline_ms>10000||
+			child.held->ordinary_cache_issue_used.exchange(true))return false;
+	auto &owned=*child.held;
+	const auto &scope=*owned.lease->held;
+	const HANDLE pipe=owned.ordinary_cache_server.h;
+	const DWORD pid=GetProcessId(owned.process.h);
+	const uint64_t deadline=GetTickCount64()+deadline_ms;
+	const auto abort=[&]() {
+		if(owned.ordinary_cache_server.h!=INVALID_HANDLE_VALUE) {
+			CloseHandle(owned.ordinary_cache_server.h);owned.ordinary_cache_server.h=INVALID_HANDLE_VALUE;
+		}
+		TerminateJobObject(owned.job.h,1);
+		WaitForSingleObject(owned.process.h,2000);
+		return false;
+	};
+	const auto own_live=[&]() {
+		BOOL inside=FALSE;
+		FILETIME birth{},exit{},kernel{},user{};
+		return pid&&WaitForSingleObject(owned.process.h,0)==WAIT_TIMEOUT&&
+			IsProcessInJob(owned.process.h,owned.job.h,&inside)&&inside&&
+			GetProcessTimes(owned.process.h,&birth,&exit,&kernel,&user)&&CompareFileTime(&birth,&owned.creation)==0;
+	};
+	const auto peer_live=[&]() {
+		ULONG actual=0;
+		return own_live()&&GetNamedPipeClientProcessId(pipe,&actual)&&actual==pid;
+	};
+	if(pipe==INVALID_HANDLE_VALUE||scope.lease.h==INVALID_HANDLE_VALUE||!own_live()||
+			!owned.ordinary_cache_control_sent.load()||owned.ordinary_cache_address.size()<32)return abort();
+	// The helper must create and own its reverse proof server. Never pass
+	// a preconnected duplicate; kernel provenance must report this app.
+	const auto proof_name=std::wstring(LR"(\\.\pipe\trenvoq-owner-proof-)")+
+			owned.ordinary_cache_address.substr(owned.ordinary_cache_address.size()-32);
+	for(;;) {
+		if(!own_live()||GetTickCount64()>=deadline)return abort();
+		owned.ordinary_cache_owner_proof.h=CreateFileW(proof_name.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,
+				FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,nullptr);
+		if(owned.ordinary_cache_owner_proof.h!=INVALID_HANDLE_VALUE)break;
+		const DWORD why=GetLastError();
+		if(why!=ERROR_FILE_NOT_FOUND&&why!=ERROR_PIPE_BUSY)return abort();
+		Sleep(1);
+	}
+	ULONG proof_server=0;
+	DWORD proof_flags=0;
+	if(!GetNamedPipeServerProcessId(owned.ordinary_cache_owner_proof.h,&proof_server)||proof_server!=pid||
+			!GetHandleInformation(owned.ordinary_cache_owner_proof.h,&proof_flags)||(proof_flags&HANDLE_FLAG_INHERIT)||
+			!own_live())return abort();
+	while(!peer_live()) {
+		if(!own_live()||GetTickCount64()>=deadline)return abort();
+		ULONG actual=0;
+		if(GetNamedPipeClientProcessId(pipe,&actual)&&actual!=pid)return abort();
+		if(!ConnectNamedPipe(pipe,nullptr)) {
+			const DWORD why=GetLastError();
+			if(why!=ERROR_PIPE_CONNECTED&&why!=ERROR_PIPE_LISTENING)return abort();
+		}
+		if(!peer_live())Sleep(1);
+	}
+	const auto copy_exact=[&](uint8_t *bytes,DWORD amount,bool write) {
+		DWORD cursor=0;
+		while(cursor<amount&&GetTickCount64()<deadline&&peer_live()) {
+			DWORD copied=0;
+			const BOOL ok=write?WriteFile(pipe,bytes+cursor,amount-cursor,&copied,nullptr):
+					ReadFile(pipe,bytes+cursor,amount-cursor,&copied,nullptr);
+			if(!ok&&GetLastError()!=ERROR_NO_DATA)return false;
+			if(copied>amount-cursor)return false;
+			cursor+=copied;
+			if(!copied)Sleep(1);
+		}
+		return cursor==amount;
+	};
+	Digest challenge{};
+	if(!copy_exact(challenge.data(),DWORD(challenge.size()),false))return abort();
+	// Re-pin the mapped helper after rendezvous and before duplication.
+	std::array<wchar_t,32768> queried{};
+	DWORD cap=DWORD(queried.size());
+	if(!QueryFullProcessImageNameW(owned.process.h,0,queried.data(),&cap)||!cap||cap>=queried.size())return abort();
+	std::wstring mapped(queried.data(),cap);
+	if(mapped.rfind(LR"(\\?\)",0)!=0)mapped=LR"(\\?\)"+mapped;
+	const auto expected=scope.path+LR"(\.tq-dispatcher\)"+std::wstring(helper_leaf);
+	Pin image_now;
+	BY_HANDLE_FILE_INFORMATION held_id{},now_id{};
+	if(mapped!=expected||!identify(owned.image,expected,false,held_id)||pin(image_now,mapped,false)!=ERROR_SUCCESS||
+			!identify(image_now,expected,false,now_id)||!same_file(held_id,now_id)||length(now_id)!=helper_size||
+			!only_default_stream(image_now)||digest(image_now,helper_size)!=helper_sha||!peer_live())return abort();
+	HANDLE transferred=nullptr;
+	if(!DuplicateHandle(GetCurrentProcess(),scope.lease.h,owned.process.h,&transferred,0,FALSE,DUPLICATE_SAME_ACCESS))return abort();
+	Receipt receipt{};
+	if(!encode(receipt,reinterpret_cast<ULONG_PTR>(transferred),challenge,retained_cache_manifest)||
+			!copy_exact(receipt.data(),DWORD(receipt.size()),true))return abort();
+	Ack ack{};
+	if(!copy_exact(ack.data(),DWORD(ack.size()),false)||!valid_ack(ack,challenge,retained_cache_manifest)||!peer_live())return abort();
+	// The receipt and ACK do not commit an install. Keep the existing owner
+	// lease/Job, close this one-shot pipe, and expose no handle/locator.
+	CloseHandle(owned.ordinary_cache_server.h);owned.ordinary_cache_server.h=INVALID_HANDLE_VALUE;
+	return true;
+}
+
+#ifdef TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF
+std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::exercise_retained_cache_bootstrap_for_fixture(unsigned deadline_ms) {
+	if(!retained_cache_role||deadline_ms<1000||deadline_ms>10000)return {};
+	const uint64_t deadline=GetTickCount64()+deadline_ms;
+	auto child=create_suspended_retained_cache_once();
+	if(!child||!child->held||!child->held->lease||!child->held->lease->held)return {};
+	auto &owned=*child->held;
+	const auto budget=[&]() {
+		const auto now=GetTickCount64();
+		return now<deadline?unsigned(deadline-now):0u;
+	};
+	const DWORD pid=GetProcessId(owned.process.h);
+	BOOL in_job=FALSE;
+	FILETIME birth{},exit{},kernel{},user{};
+	if(budget()<500||!pid||GetProcessIdOfThread(owned.thread.h)!=pid||
+			!IsProcessInJob(owned.process.h,owned.job.h,&in_job)||!in_job||
+			WaitForSingleObject(owned.process.h,0)!=WAIT_TIMEOUT||
+			!GetProcessTimes(owned.process.h,&birth,&exit,&kernel,&user)||CompareFileTime(&birth,&owned.creation)!=0||
+			ResumeThread(owned.thread.h)!=1)return {};
+	// Child process/Job/lease remain owned across control EOF, reciprocal
+	// kernel provenance, and original-lease ACK. Any failure destroys Job.
+	if(!write_retained_cache_control_once(*child,budget())||
+			!issue_retained_cache_to_connected_helper_once(*child,budget())||
+			!budget()||WaitForSingleObject(owned.process.h,0)!=WAIT_TIMEOUT)return {};
+	return child;
+}
+#endif
 
 #undef TQ_LAUNCH_GATE
 #undef TQ_LAUNCH_GATE_IMPL
@@ -1767,7 +2091,7 @@ DispatcherProbeReply SignedOwnerInventoryPins::run_exact_owned_dispatcher_diagno
 #endif
 	// No wire is supplied via the caller. This is the exact signed envelope
 	// retained at verify() before taking filesystem/process authority.
-	if (signed_request.size()<546 || signed_request.size()>32+8u*1024u*1024u+512u) return DispatcherProbeReply::denied;
+	if (retained_cache_role || signed_request.size()<546 || signed_request.size()>32+8u*1024u*1024u+512u) return DispatcherProbeReply::denied;
 	auto probe=std::shared_ptr<SuspendedOwnedDispatcher::Impl::Exchange>(new(std::nothrow) SuspendedOwnedDispatcher::Impl::Exchange);
 	if (!probe) return DispatcherProbeReply::denied;
 	probe->request=signed_request;
@@ -2231,6 +2555,16 @@ ExistingDispatcherOwnerLease::~ExistingDispatcherOwnerLease() = default;
 struct SuspendedOwnedDispatcher::Impl {};
 SuspendedOwnedDispatcher::~SuspendedOwnedDispatcher() = default;
 std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspended_existing_dispatcher_once() {return {};}
+std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::create_suspended_retained_cache_once() {return {};}
+#ifdef TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF
+std::unique_ptr<SuspendedOwnedDispatcher> SignedOwnerInventoryPins::exercise_retained_cache_bootstrap_for_fixture(unsigned) {return {};}
+#endif
+bool SignedOwnerInventoryPins::write_retained_cache_control_once(SuspendedOwnedDispatcher &,unsigned) {return false;}
+bool SignedOwnerInventoryPins::issue_retained_cache_to_connected_helper_once(SuspendedOwnedDispatcher &,unsigned) {return false;}
+std::unique_ptr<SignedOwnerInventoryPins> SignedOwnerInventoryPins::verify_retained_cache(
+		const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,const PackedByteArray &,
+		const PackedByteArray &,const PackedByteArray &) { return {}; }
+
 DispatcherProbeReply SignedOwnerInventoryPins::run_exact_owned_dispatcher_diagnostic_once() { return DispatcherProbeReply::denied; }
 SignedOwnerInventoryPins::~SignedOwnerInventoryPins() = default;
 std::unique_ptr<ExistingDispatcherOwnerLease> SignedOwnerInventoryPins::try_hold_existing_dispatcher_owner_lease() const { return {}; }

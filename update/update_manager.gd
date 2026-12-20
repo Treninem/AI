@@ -230,11 +230,30 @@ func _managed_native() -> Object:
 	var service := Engine.get_singleton(MANAGED_NATIVE_CLASS)
 	if not is_instance_valid(service) or service.get_class() != MANAGED_NATIVE_CLASS or service.get_script() != null:
 		return null
-	for method in [&"managed_update_ready", &"scan_managed_install"]:
-		if not ClassDB.class_has_method(MANAGED_NATIVE_CLASS, method, true):
-			return null
+	# Do not discover or advertise a managed offer from a partial provider.
+	# In particular, a scanner/verifier is not an authenticated cache owner.
+	var exact_method := func(method: StringName) -> bool:
+		return ClassDB.class_has_method(MANAGED_NATIVE_CLASS, method, true)
+	if not _managed_provider_abi_complete(exact_method, ManagedTransfer.NATIVE_METHODS):
+		return null
 	var grant: Variant = service.call(&"managed_update_ready")
 	return service if grant is bool and grant else null
+
+static func _managed_provider_abi_complete(has_native_method: Callable, required_cache_methods: Array) -> bool:
+	if not has_native_method.is_valid():
+		return false
+	for method in [&"managed_update_ready", &"scan_managed_install", &"verify_release_signature"] + required_cache_methods:
+		if not has_native_method.call(method):
+			return false
+	return true
+
+func _managed_verify_signature(service: Object, raw: PackedByteArray, signature: PackedByteArray) -> bool:
+	# The native managed route never falls back to the packaged legacy
+	# verifier if its compiled trust provider changes or refuses.
+	if not is_instance_valid(service) or service != _managed_native():
+		return false
+	var verified: Variant = service.call(&"verify_release_signature", raw, signature)
+	return verified is bool and verified
 
 func _managed_inventory(service: Object) -> Dictionary:
 	# Native scanner discovers running installed EXE/version itself. It is
@@ -259,7 +278,9 @@ func _check_managed_latest(manual: bool) -> Dictionary:
 	if _managed_feed == null:
 		_managed_feed = ManagedFeed.new()
 		add_child(_managed_feed)
-	var checked := await _managed_feed.check(proof, _verify_manifest_signature)
+	var verify := func(raw: PackedByteArray, signature: PackedByteArray) -> bool:
+		return _managed_verify_signature(service, raw, signature)
+	var checked := await _managed_feed.check(proof, verify)
 	if service != _managed_native() or not checked.get("ok", false):
 		return _managed_refusal("Не удалось подтвердить последнее подписанное обновление Windows.", manual)
 	var lease: String = checked["lease"]
@@ -296,7 +317,9 @@ func _authorize_managed_sidebar() -> Dictionary:
 	var proof := _managed_inventory(service)
 	if proof.is_empty() or service != _managed_native():
 		return {}
-	var authorization := _managed_feed.reauthorize_for_stage(_managed_lease, proof, _verify_manifest_signature)
+	var verify := func(raw: PackedByteArray, signature: PackedByteArray) -> bool:
+		return _managed_verify_signature(service, raw, signature)
+	var authorization := _managed_feed.reauthorize_for_stage(_managed_lease, proof, verify)
 	if not authorization.get("ok", false) or authorization.get("lease") != _managed_lease:
 		return {}
 	return authorization

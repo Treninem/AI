@@ -21,7 +21,30 @@ namespace Trenvoq.Update.Dispatcher {
             SignedInventoryParsedOnly = 3,
         }
 
+#if TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF
+        // Separate disposable apphost compilation unit only. No argv,
+        // environment, fallback protocol, product activation or readiness.
+        public static int Main() {
+            try {
+                using var lifetime=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var input=Console.OpenStandardInput();
+                using var verified=WindowsGenerationStagedAdmission.VerifiedRetainedCachePeer
+                    .CompleteOwnedBootstrapFromControl(input,lifetime.Token).GetAwaiter().GetResult();
+                // Do not race the parent's post-ACK liveness check. The
+                // owner Job is the primary kill/cleanup boundary; this
+                // diagnostic child also has a strict independent limit.
+                while(!lifetime.IsCancellationRequested) {
+                    verified.RequireIssuedAndStillLive();
+                    System.Threading.Thread.Sleep(25);
+                }
+                return 0;
+            } catch(IOException) { return 1; }
+              catch(UnauthorizedAccessException) { return 1; }
+              catch(OperationCanceledException) { return 1; }
+        }
+#else
         public static int Main() => RunOwnedEntry(Console.OpenStandardInput(), Console.OpenStandardOutput());
+#endif
 
         public static int RunOwnedEntry(Stream request,Stream response) {
             Span<byte> magic=stackalloc byte[4];

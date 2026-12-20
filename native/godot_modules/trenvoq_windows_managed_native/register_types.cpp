@@ -1,6 +1,9 @@
 #include "register_types.h"
 #include "managed_inventory.h"
 #include "release_trust.h"
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF)
+#include "owned_bootstrap.h"
+#endif
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
 #include "owned_bootstrap.h"
 #ifndef NOMINMAX
@@ -33,6 +36,35 @@ public:
 };
 
 static TrenvoqWindowsManagedNative *managed_native = nullptr;
+
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF)
+// Separately built disposable controller only. Accept signed bytes, never
+// paths, OS identifiers, handles, key material, slots, or readiness flags.
+class TrenvoqFixtureRetainedCacheNative : public Object {
+	GDCLASS(TrenvoqFixtureRetainedCacheNative,Object);
+protected:
+	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("prove_original_lease","bridge","bridge_sig","bundle","bundle_sig","target","target_sig"),
+				&TrenvoqFixtureRetainedCacheNative::prove_original_lease);
+	}
+public:
+	bool prove_original_lease(const PackedByteArray &bridge,const PackedByteArray &bridge_sig,
+			const PackedByteArray &bundle,const PackedByteArray &bundle_sig,
+			const PackedByteArray &target,const PackedByteArray &target_sig) {
+		auto owner=trenvoq_owned_bootstrap::SignedOwnerInventoryPins::verify_retained_cache(
+				bridge,bridge_sig,bundle,bundle_sig,target,target_sig);
+		if(!owner)return false;
+		auto scoped=owner->exercise_retained_cache_bootstrap_for_fixture(10000);
+		if(!scoped)return false;
+		// Kill/shutdown the exact owned helper while the original lease,
+		// scratch and file pins are still held. No installed state changes.
+		scoped.reset();
+		return true;
+	}
+};
+static TrenvoqFixtureRetainedCacheNative *fixture_retained_cache_native=nullptr;
+#endif
+
 
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
 class TrenvoqFixtureOwnedMainNative : public Object {
@@ -80,6 +112,14 @@ void initialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel 
 	GDREGISTER_ABSTRACT_CLASS(TrenvoqWindowsManagedNative);
 	managed_native = memnew(TrenvoqWindowsManagedNative);
 	engine->add_singleton(Engine::Singleton("TrenvoqWindowsManagedNative", managed_native, "TrenvoqWindowsManagedNative"));
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF)
+	if(!engine->has_singleton("TrenvoqFixtureRetainedCacheNative")&&!ClassDB::class_exists("TrenvoqFixtureRetainedCacheNative")) {
+		GDREGISTER_ABSTRACT_CLASS(TrenvoqFixtureRetainedCacheNative);
+		fixture_retained_cache_native=memnew(TrenvoqFixtureRetainedCacheNative);
+		engine->add_singleton(Engine::Singleton("TrenvoqFixtureRetainedCacheNative",fixture_retained_cache_native,
+				"TrenvoqFixtureRetainedCacheNative"));
+	}
+#endif
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
 	if(!engine->has_singleton("TrenvoqFixtureOwnedMainNative")&&!ClassDB::class_exists("TrenvoqFixtureOwnedMainNative")){
 		GDREGISTER_ABSTRACT_CLASS(TrenvoqFixtureOwnedMainNative);
@@ -90,6 +130,15 @@ void initialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel 
 }
 
 void uninitialize_trenvoq_windows_managed_native_module(ModuleInitializationLevel p_level) {
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF)
+	if(p_level==MODULE_INITIALIZATION_LEVEL_SCENE&&fixture_retained_cache_native) {
+		Engine *engine=Engine::get_singleton();
+		if(engine&&engine->get_singleton_object("TrenvoqFixtureRetainedCacheNative")==fixture_retained_cache_native)
+			engine->remove_singleton("TrenvoqFixtureRetainedCacheNative");
+		memdelete(fixture_retained_cache_native);
+		fixture_retained_cache_native=nullptr;
+	}
+#endif
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
 	if(p_level==MODULE_INITIALIZATION_LEVEL_SCENE&&fixture_main_native){
 		Engine *engine=Engine::get_singleton();

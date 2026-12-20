@@ -212,8 +212,18 @@ namespace Trenvoq.Update.Native {
                     !GetProcessTimes(client,out long created,out _,out _,out _)||unchecked((ulong)created)!=birth)
                     throw new IOException("Owner pipe client left or changed");
             }
+            internal void RequireSameOwnerServer(SafePipeHandle dedicatedClient) {
+                RequireAlive();
+                if(dedicatedClient==null||dedicatedClient.IsClosed||dedicatedClient.IsInvalid||
+                    !GetNamedPipeInfo(dedicatedClient,out uint flags,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)||
+                    (flags&1u)!=0||!GetNamedPipeServerProcessId(dedicatedClient,out uint live)||live!=pid)
+                    throw new IOException("Cache transfer peer is not the same authenticated application");
+                RequireAlive();
+            }
             public void Dispose() => client.Dispose();
 
+            [DllImport("kernel32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)]
+            static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint pid);
             [DllImport("kernel32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)]
             static extern bool GetNamedPipeInfo(SafePipeHandle pipe,out uint flags,IntPtr send,IntPtr receive,IntPtr maxInstances);
             [DllImport("kernel32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)]
