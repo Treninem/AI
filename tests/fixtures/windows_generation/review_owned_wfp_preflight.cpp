@@ -5,6 +5,7 @@
 #define TRENVOQ_NATIVE_REVIEW_WFP_MINI_PROBE
 #include "../../../native/godot_modules/trenvoq_windows_managed_native/review_owned_candidate_offline_wfp.h"
 #include <objbase.h>
+#include <cstdint>
 #include <iostream>
 
 int wmain(int argc,wchar_t **argv) {
@@ -15,7 +16,7 @@ int wmain(int argc,wchar_t **argv) {
 	// Deterministic isolated per-run array populated from fresh OS UUID.
 	GUID id{};
 	if(CoCreateGuid(&id)!=S_OK) return 4;
-	std::array<uint8_t,16> key{};
+	std::array<std::uint8_t,16> key{};
 	std::memcpy(key.data(),&id,key.size());
 	std::array<UINT64,2> installed{};
 	{

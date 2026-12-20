@@ -4,14 +4,28 @@
 // installs a service or uses an external rule/caller-supplied path.
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_WFP_ISOLATION)
 #include <windows.h>
-#include <initguid.h>
 #include <fwpmu.h>
 #include <sddl.h>
 #include <array>
+#include <cstdint>
 #include <cwchar>
 #include <cstring>
 #include <string>
 namespace trenvoq_fixture_offline {
+// Official Windows SDK fwpmtypes.h and fwpmu.h ABI constants. MinGW can
+// provide the API/structs without providing these flag macros or GUIDs.
+inline constexpr UINT32 dynamic_session_flag=0x00000001;
+inline constexpr UINT32 clear_action_right_flag=0x00000008;
+#ifdef FWPM_SESSION_FLAG_DYNAMIC
+static_assert(dynamic_session_flag == FWPM_SESSION_FLAG_DYNAMIC);
+#endif
+#ifdef FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT
+static_assert(clear_action_right_flag == FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT);
+#endif
+inline constexpr GUID ale_app_id{0xd78e1e87,0x8644,0x4ea5,{0x94,0x37,0xd8,0x09,0xec,0xef,0xc9,0x71}};
+inline constexpr GUID auth_connect_v4{0xc38d57d1,0x05a7,0x4c33,{0x90,0x4f,0x7f,0xbc,0xee,0xe6,0x0e,0x82}};
+inline constexpr GUID auth_connect_v6{0x4a72393b,0x319f,0x44bc,{0x84,0xc3,0xba,0x54,0xdc,0xb3,0xb6,0xb4}};
+inline constexpr std::array<GUID,2> outbound_layers{auth_connect_v4,auth_connect_v6};
 class Scope {
 	HMODULE api=nullptr;
 	HANDLE engine=nullptr;
@@ -31,7 +45,7 @@ public:
 		if(api)FreeLibrary(api);
 	}
 	// Only the app's independently pinned canonical candidate supplies image.
-	bool protect_owned_fixture(const std::wstring &image,const std::array<uint8_t,16> &identifier) {
+	bool protect_owned_fixture(const std::wstring &image,const std::array<std::uint8_t,16> &identifier) {
 		if(api||image.rfind(L"\\\\?\\",0)!=0||image.size()<7||image[5]!=L':'||image[6]!=L'\\')return false;
 		api=LoadLibraryExW(L"fwpuclnt.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
 		if(!api)return false;
@@ -45,7 +59,7 @@ public:
 		if(!close_engine||!open||!free_mem||!filter_by_id||!app_id||!add_sublayer||!add)return false;
 		// No persisted object: without a live dynamic engine and both hard
 		// block filters the separately owned candidate remains suspended.
-		FWPM_SESSION0 session{};session.flags=FWPM_SESSION_FLAG_DYNAMIC;session.txnWaitTimeoutInMSec=1200;
+		FWPM_SESSION0 session{};session.flags=dynamic_session_flag;session.txnWaitTimeoutInMSec=1200;
 		if(open(nullptr,RPC_C_AUTHN_WINNT,nullptr,&session,&engine)!=ERROR_SUCCESS||
 				app_id(image.c_str()+4,&app)!=ERROR_SUCCESS||!app||!app->size||!app->data)return false;
 		FWPM_SUBLAYER0 sub{};
@@ -58,17 +72,16 @@ public:
 		sub.weight=0xffff;
 		if(add_sublayer(engine,&sub,nullptr)!=ERROR_SUCCESS)return false;
 		FWPM_FILTER_CONDITION0 app_condition{};
-		app_condition.fieldKey=FWPM_CONDITION_ALE_APP_ID;
+		app_condition.fieldKey=ale_app_id;
 		app_condition.matchType=FWP_MATCH_EQUAL;
 		app_condition.conditionValue.type=FWP_BYTE_BLOB_TYPE;
 		app_condition.conditionValue.byteBlob=app;
-		const std::array<GUID,2> layers={FWPM_LAYER_ALE_AUTH_CONNECT_V4,FWPM_LAYER_ALE_AUTH_CONNECT_V6};
-		for(std::size_t i=0;i<layers.size();++i) {
+		for(std::size_t i=0;i<outbound_layers.size();++i) {
 			FWPM_FILTER0 filter{};
 			filter.displayData.name=const_cast<wchar_t*>(L"TRENVOQ disposable candidate outbound hard block");
-			filter.layerKey=layers[i];filter.subLayerKey=sub.subLayerKey;
+			filter.layerKey=outbound_layers[i];filter.subLayerKey=sub.subLayerKey;
 			filter.weight.type=FWP_UINT8;filter.weight.uint8=15;
-			filter.action.type=FWP_ACTION_BLOCK;filter.flags=FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT;
+			filter.action.type=FWP_ACTION_BLOCK;filter.flags=clear_action_right_flag;
 			filter.numFilterConditions=1;filter.filterCondition=&app_condition;
 			if(add(engine,&filter,nullptr,&ids[i])!=ERROR_SUCCESS||!ids[i])return false;
 		}
@@ -79,17 +92,16 @@ public:
 #endif
 	bool active() const {
 		if(!engine||!app||!filter_by_id||!free_mem||!ids[0]||!ids[1]||ids[0]==ids[1])return false;
-		const std::array<GUID,2> layers={FWPM_LAYER_ALE_AUTH_CONNECT_V4,FWPM_LAYER_ALE_AUTH_CONNECT_V6};
-		for(std::size_t i=0;i<layers.size();++i) {
+		for(std::size_t i=0;i<outbound_layers.size();++i) {
 			FWPM_FILTER0 *found=nullptr;
 			if(filter_by_id(engine,ids[i],&found)!=ERROR_SUCCESS||!found)return false;
-			bool ok=found->filterId==ids[i]&&IsEqualGUID(found->layerKey,layers[i])&&
-					found->action.type==FWP_ACTION_BLOCK&&(found->flags&FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT)&&
+			bool ok=found->filterId==ids[i]&&IsEqualGUID(found->layerKey,outbound_layers[i])&&
+					found->action.type==FWP_ACTION_BLOCK&&(found->flags&clear_action_right_flag)&&
 					found->numFilterConditions==1&&found->filterCondition;
 			if(ok){
 				const auto &f=found->filterCondition[0];
 				const auto *blob=f.conditionValue.type==FWP_BYTE_BLOB_TYPE?f.conditionValue.byteBlob:nullptr;
-				ok=IsEqualGUID(f.fieldKey,FWPM_CONDITION_ALE_APP_ID)&&f.matchType==FWP_MATCH_EQUAL&&blob&&
+				ok=IsEqualGUID(f.fieldKey,ale_app_id)&&f.matchType==FWP_MATCH_EQUAL&&blob&&
 						blob->size==app->size&&blob->data&&std::memcmp(blob->data,app->data,blob->size)==0;
 			}
 			void *p=found;free_mem(&p);
