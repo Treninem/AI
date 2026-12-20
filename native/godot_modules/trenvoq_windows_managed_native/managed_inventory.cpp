@@ -11,8 +11,8 @@
 #include "core/crypto/hashing_context.h"
 #include "core/crypto/crypto.h"
 #include "core/variant/array.h"
-#if defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
 #include "core/string/print_string.h"
+#if defined(TRENVOQ_NATIVE_REVIEW_ORIGINAL_LEASE_JOIN) && defined(TRENVOQ_NATIVE_REVIEW_MAIN_CANDIDATE_ENABLED)
 #include "scene/main/node.h"
 #include "scene/main/scene_tree.h"
 #endif
@@ -889,6 +889,7 @@ bool SignedOwnerInventoryPins::repin_review_candidate_offer(SuspendedOwnedDispat
 	if(!pins||!pins->held||pins->held->pid!=GetCurrentProcessId()||!child.held||
 			child.held->review_issuer!=this||!child.held->review_original_sent.load()||
 			!child.held->lease||!child.held->lease->held||child.held->review_offer_used.exchange(true))return false;
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_1");
 	auto &owned=*child.held;
 	const auto &scope=*owned.lease->held;
 	BOOL in_job=FALSE;
@@ -896,11 +897,13 @@ bool SignedOwnerInventoryPins::repin_review_candidate_offer(SuspendedOwnedDispat
 	if(!IsProcessInJob(owned.process.h,owned.job.h,&in_job)||!in_job||
 			WaitForSingleObject(owned.process.h,0)!=WAIT_TIMEOUT||
 			!GetProcessTimes(owned.process.h,&birth,&exit,&kernel,&user)||CompareFileTime(&birth,&owned.creation)!=0)return false;
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_2");
 	BY_HANDLE_FILE_INFORMATION lease{}, workspace{};
 	if(!identify(scope.lease,scope.path+L"\\owner.lease",false,lease)||lease.dwVolumeSerialNumber!=scope.volume||
 			!identify(scope.workspace,scope.path,true,workspace)||workspace.dwVolumeSerialNumber!=scope.volume||
 			!private_owner_acl(scope.lease,0)||!only_default_stream(scope.lease)||
 			!private_owner_acl(scope.workspace,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE))return false;
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_3");
 	trenvoq_owned_candidate::Claim claim;
 	if(!trenvoq_owned_candidate::decode(offer,claim)||
 			!trenvoq_owned_candidate::bound_to(claim,{lease.dwVolumeSerialNumber,lease.nFileIndexHigh,lease.nFileIndexLow},
@@ -908,6 +911,7 @@ bool SignedOwnerInventoryPins::repin_review_candidate_offer(SuspendedOwnedDispat
 	std::wstring name=L"generation-";
 	for(char c:claim.sequence)name+=wchar_t(c);
 	const std::wstring generations=scope.path+L"\\.tq-generations",base=generations+L"\\"+name;
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_4");
 	const auto missing=[](const std::wstring &p) {
 		return GetFileAttributesW(p.c_str())==INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND;
 	};
@@ -915,6 +919,7 @@ bool SignedOwnerInventoryPins::repin_review_candidate_offer(SuspendedOwnedDispat
 	auto fixed=std::unique_ptr<SuspendedOwnedDispatcher::Impl::ReviewCandidatePins>(new(std::nothrow)
 			SuspendedOwnedDispatcher::Impl::ReviewCandidatePins);
 	if(!fixed)return false;
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_5");
 	const auto anchored=[&](Pin &dir,const std::wstring &path) {
 		return hold_directory(dir,path,scope.volume,FILE_SHARE_READ|FILE_SHARE_WRITE)&&
 				private_owner_acl(dir,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE);
@@ -937,6 +942,7 @@ bool SignedOwnerInventoryPins::repin_review_candidate_offer(SuspendedOwnedDispat
 		const DWORD why=GetLastError();FindClose(f);
 		return good&&why==ERROR_NO_MORE_FILES&&count==expected.size();
 	};
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_6");
 	for(std::size_t i=0;i<exact_paths.size();++i) {
 		auto &file=fixed->files[i];const auto &expected=review_signed_rows.rows[i];
 		BY_HANDLE_FILE_INFORMATION id{};
@@ -945,10 +951,12 @@ bool SignedOwnerInventoryPins::repin_review_candidate_offer(SuspendedOwnedDispat
 				!private_owner_acl(file,0)||!matches_hex(digest(file,expected.size),expected.sha))return false;
 		if(i==0){fixed->image_path=exact_paths[i];fixed->image_id=id;}
 	}
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_7");
 	if(!exact_entries(base,{L"AuroraFox.exe",L"api",L"computer"})||
 			!exact_entries(base+L"\\api",{L"install_api.ps1"})||
 			!exact_entries(base+L"\\computer",{L"install_computer.ps1"})||
 			!missing(scope.path+L"\\active")||!missing(generations+L"\\pending.v2"))return false;
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_8");
 	BY_HANDLE_FILE_INFORMATION lease_now{}, ws_now{};
 	if(!identify(scope.lease,scope.path+L"\\owner.lease",false,lease_now)||!same_file(lease,lease_now)||
 			CompareFileTime(&lease.ftCreationTime,&lease_now.ftCreationTime)!=0||
@@ -958,6 +966,7 @@ bool SignedOwnerInventoryPins::repin_review_candidate_offer(SuspendedOwnedDispat
 	owned.review_candidate=std::move(fixed);
 	// The separate one-PID candidate Job may consume this still-held native
 	// state in a later operation, after PE/runtime gate. No Resume/commit here.
+	print_line("TRENVOQ_REVIEW_TRACE repin_review_candidate_offer_9");
 	return true;
 }
 
@@ -1002,6 +1011,7 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 			!child.held->lease->held||child.held->review_main_created.exchange(true)||
 			ticket_raw.size()<2||ticket_raw.size()>1024||ticket_signature.size()!=512||
 			!trenvoq_release_trust::verify_detached_signature(ticket_raw,ticket_signature))return false;
+	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_1");
 	auto &owned=*child.held;
 	const auto &source=*pins->held;
 	auto &candidate=*owned.review_candidate;
@@ -1009,6 +1019,7 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 	if(WaitForSingleObject(owned.process.h,0)!=WAIT_TIMEOUT)return false;
 	const auto old_sha=digest(source.image,length(source.image_id)).ascii();
 	const auto &want=review_signed_rows.rows[0];
+	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_2");
 	BY_HANDLE_FILE_INFORMATION known{};
 	if(!identify(candidate.files[0],candidate.image_path,false,known)||!same_file(known,candidate.image_id)||
 			length(known)!=want.size||!matches_hex(digest(candidate.files[0],want.size),want.sha))return false;
@@ -1021,6 +1032,7 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 	std::array<uint8_t,36> locator{};
 	if(!make_review_candidate_server(next->local_ready_server,locator))return false;
 	next->detached_ticket=ticket_raw;next->detached_signature=ticket_signature;
+	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_3");
 	std::wstring scratch=scope.path+L"\\tq-review-main-";
 	for(const auto c:next->ticket.nonce.substr(0,32))scratch+=wchar_t(c);
 	if(!hold_directory(next->scratch,scratch,scope.volume)||
@@ -1078,11 +1090,13 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 			!UpdateProcThreadAttribute(attrs,0,job_list,&next->job.h,sizeof(HANDLE),nullptr,nullptr))return false;
 	STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof(si);si.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
 	si.StartupInfo.hStdInput=ci.h;si.StartupInfo.hStdOutput=co.h;si.StartupInfo.hStdError=ce.h;si.lpAttributeList=attrs;
+	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_4");
 	PROCESS_INFORMATION created{};
 	if(!CreateProcessW(candidate.image_path.c_str(),cmd.data(),nullptr,nullptr,TRUE,
 			CREATE_SUSPENDED|EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
 			env.data(),scratch.c_str(),&si.StartupInfo,&created))return false;
 	next->process.h=created.hProcess;next->thread.h=created.hThread;next->pid=created.dwProcessId;
+	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_5");
 	BOOL in_candidate=FALSE,in_helper=TRUE;
 	FILETIME exit{},kernel{},user{};
 	std::array<wchar_t,32768> queried{};
@@ -1093,6 +1107,7 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 			!GetProcessTimes(next->process.h,&next->birth,&exit,&kernel,&user)||
 			(!next->birth.dwLowDateTime&&!next->birth.dwHighDateTime)||
 			!QueryFullProcessImageNameW(next->process.h,0,queried.data(),&cap)||!cap||cap>=queried.size())return false;
+	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_6");
 	auto mapped=std::wstring(queried.data(),cap);
 	if(mapped.rfind(L"\\\\?\\",0)!=0)mapped=L"\\\\?\\"+mapped;
 	Pin check;
@@ -1100,10 +1115,12 @@ bool SignedOwnerInventoryPins::prepare_review_main_job_suspended(SuspendedOwnedD
 	if(mapped!=candidate.image_path||pin(check,mapped,false)!=ERROR_SUCCESS||
 			!identify(check,mapped,false,mapped_id)||!same_file(mapped_id,known)||
 			!matches_hex(digest(check,want.size),want.sha)||WaitForSingleObject(next->process.h,0)!=WAIT_TIMEOUT)return false;
+	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_7");
 	DWORD sent=0;
 	if(!WriteFile(next->input.h,locator.data(),DWORD(locator.size()),&sent,nullptr)||sent!=locator.size())return false;
 	CloseHandle(next->input.h);next->input.h=INVALID_HANDLE_VALUE;
 	owned.review_main=std::move(next);
+	print_line("TRENVOQ_REVIEW_TRACE prepare_review_main_job_suspended_8");
 	return true; // deliberately SUSPENDED, no writer/activation/false readiness
 }
 
@@ -1115,6 +1132,7 @@ bool SignedOwnerInventoryPins::run_review_candidate_main_with_offline_scope(Susp
 	if(!child.held||child.held->review_issuer!=this||!child.held->review_main||
 			!child.held->review_candidate||!child.held->lease||
 			!child.held->lease->held||WaitForSingleObject(child.held->process.h,0)!=WAIT_TIMEOUT)return false;
+	print_line("TRENVOQ_REVIEW_TRACE run_review_candidate_main_with_offline_scope_1");
 	auto &owned=*child.held;
 	auto &main=*owned.review_main;
 	const auto &stage=*owned.review_candidate;
@@ -1125,15 +1143,19 @@ bool SignedOwnerInventoryPins::run_review_candidate_main_with_offline_scope(Susp
 	if(rnd.size()!=16)return false;
 	std::array<uint8_t,16> key{};
 	std::memcpy(key.data(),rnd.ptr(),key.size());
+	print_line("TRENVOQ_REVIEW_TRACE run_review_candidate_main_with_offline_scope_2");
 	auto offline=std::unique_ptr<trenvoq_fixture_offline::Scope>(new(std::nothrow)trenvoq_fixture_offline::Scope);
 	if(!offline||!offline->protect_owned_fixture(stage.image_path,key)||!offline->active())return false;
+	print_line("TRENVOQ_REVIEW_TRACE run_review_candidate_main_with_offline_scope_3");
 	BY_HANDLE_FILE_INFORMATION exact{};
 	if(!identify(stage.files[0],stage.image_path,false,exact)||!same_file(exact,stage.image_id)||
 			!matches_hex(digest(stage.files[0],review_signed_rows.rows[0].size),review_signed_rows.rows[0].sha)||
 			WaitForSingleObject(owned.process.h,0)!=WAIT_TIMEOUT||!offline->active())return false;
 	main.offline=std::move(offline);
+	print_line("TRENVOQ_REVIEW_TRACE run_review_candidate_main_with_offline_scope_4");
 	if(ResumeThread(main.thread.h)!=1)return false;
 	main.resumed=true;
+	print_line("TRENVOQ_REVIEW_TRACE run_review_candidate_main_with_offline_scope_5");
 	if(!send_owned_review_main_ticket(child,6500))return false;
 	return observe_review_main_receipt(child,10000)==trenvoq_fixture_main_ticket::ReadyVerdict::actual_main &&
 			main.offline->active(); // observed actual Main only; no pointer write, no publication.
@@ -1564,10 +1586,10 @@ unsigned __stdcall SuspendedOwnedDispatcher::Impl::worker(void *opaque) {
 				if(std::memcmp(answer.data(),"TQSO",4)==0) {
 					auto &offer=(*transfer)->canonical_offer;
 					std::memcpy(offer.data(),answer.data(),answer.size());
-					if(!move_bytes(proc.output.h,offer.data()+4,offer.size()-4,false)||
-							!SetEvent(e.canonical_offer_available.h)||
-							WaitForSingleObject(e.canonical_reply.h,e.main_review?26000:15000)!=WAIT_OBJECT_0||
-							!e.canonical_approved.load())return 28;
+					if(!move_bytes(proc.output.h,offer.data()+4,offer.size()-4,false))return 28;
+					if(!SetEvent(e.canonical_offer_available.h))return 38;
+					if(WaitForSingleObject(e.canonical_reply.h,e.main_review?26000:15000)!=WAIT_OBJECT_0)return 39;
+					if(!e.canonical_approved.load())return 40;
 					offered=true;break;
 				}
 				trenvoq_review_parts::Frame frame{};
