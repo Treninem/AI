@@ -65,6 +65,26 @@ try{
     }
     $updated=$raw.Substring(0,$old.Index)+$FixturePublicSpkiBase64+$raw.Substring($old.Index+$old.Length)
     [IO.File]::WriteAllText($inv,$updated,[Text.UTF8Encoding]::new($false))
+    # The dotnet muxer searches for global.json from its current working
+    # directory, not from a path passed to publish. Bind both apphost builds
+    # to the same reviewed dispatcher pin before entering fresh runner temp.
+    $sdkSource=Join-Path $base 'update/native/dispatcher/global.json'
+    $sdkAnchor=Get-Item -LiteralPath $sdkSource
+    if($sdkAnchor.PSIsContainer -or ($sdkAnchor.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+        throw 'Fixture SDK source must be a plain file'
+    }
+    $pin=[IO.File]::ReadAllText($sdkSource)
+    $pinHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+        [Text.Encoding]::UTF8.GetBytes($pin.Replace("`r`n","`n")))).ToLowerInvariant()
+    if($pinHash -cne 'f6d7a4064608b374f57a00a671aebced05c259feeb666f9ab365d7b211594308'){
+        throw 'Fixture SDK source is not exact reviewed dispatcher pin'
+    }
+    $sdkPin=$pin|ConvertFrom-Json
+    if($sdkPin.sdk.version -cne $ExpectedSdk -or $sdkPin.sdk.rollForward -cne 'disable'){
+        throw 'Fixture SDK pin does not match expected SDK'
+    }
+    [IO.File]::WriteAllText((Join-Path $scratch 'global.json'),$pin,[Text.UTF8Encoding]::new($false))
+
     $proj=Join-Path $scratch 'ExternalCustodyFixture.csproj'
     [IO.File]::WriteAllText($proj,@'
 <Project Sdk="Microsoft.NET.Sdk">
@@ -75,6 +95,8 @@ try{
     <PublishAot>true</PublishAot>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <NuGetAudit>true</NuGetAudit>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
@@ -84,11 +106,20 @@ try{
     Push-Location $scratch
     try{
         $actual=((& dotnet --version) -join '').Trim()
-        if($LASTEXITCODE -ne 0 -or $actual -cne $ExpectedSdk){throw 'Pinned fixture SDK mismatch'}
+        if($LASTEXITCODE -ne 0 -or $actual -cne $ExpectedSdk){
+            $identified=if($actual -cmatch '^\d+\.\d+\.\d+$'){$actual}else{'unavailable'}
+            throw "Pinned fixture SDK mismatch (selected $identified)"
+        }
+        Write-Host "External fixture exact SDK selected: $actual"
         foreach($leaf in @('AuroraFox','TrenvoqManagedDispatcher')){
             $out=Join-Path $scratch ('published-'+$leaf)
             & dotnet publish $proj -c Release -o $out "-p:AssemblyName=$leaf" '-p:FileVersion=1.5.0.5' '-p:Version=1.5.0.5' "-p:BaseIntermediateOutputPath=obj/$leaf/" | Out-Host
             if($LASTEXITCODE -ne 0){throw 'NativeAOT disposable apphost build failed'}
+            $assets=Get-Content -Raw -LiteralPath (Join-Path $scratch ("obj/$leaf/project.assets.json")) | ConvertFrom-Json -AsHashtable
+            $compiler=@($assets.libraries.Keys | Where-Object { $_ -match '(?i)^Microsoft\.DotNet\.ILCompiler/' })
+            if($compiler.Count -ne 1 -or $compiler[0] -cne 'Microsoft.DotNet.ILCompiler/10.0.16'){
+                throw 'Fixture apphost did not restore the reviewed ILCompiler'
+            }
             $exe=Get-Item -LiteralPath (Join-Path $out ($leaf+'.exe'))
             if($exe.Length -le 0 -or $exe.Length -gt 32MB -or
                $exe.VersionInfo.FileVersion -cne '1.5.0.5'){throw 'Invalid disposable apphost artifact'}

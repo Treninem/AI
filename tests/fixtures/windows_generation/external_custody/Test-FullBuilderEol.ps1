@@ -16,6 +16,11 @@ try{
     $SourceRoot=Join-Path $temp 'pristine-source'
     $source=Join-Path $SourceRoot 'update/native'
     [void][IO.Directory]::CreateDirectory($source)
+    [void][IO.Directory]::CreateDirectory((Join-Path $source 'dispatcher'))
+    $pinPath=Join-Path $source 'dispatcher/global.json'
+    [IO.File]::Copy((Join-Path $root 'update/native/dispatcher/global.json'),$pinPath)
+    $exactPin=[IO.File]::ReadAllText($pinPath)
+    [IO.File]::WriteAllText((Join-Path $temp 'global.json'),'{"sdk":{"version":"10.0.900","rollForward":"disable"}}')
     Copy-Item -LiteralPath @(Get-ChildItem (Join-Path $root 'update/native/*.cs') | Select-Object -ExpandProperty FullName) -Destination $source
     Copy-Item -LiteralPath @(Get-ChildItem $dir -Filter 'External*.cs' | Select-Object -ExpandProperty FullName) -Destination $temp
     $baseline=Join-Path $source 'windows_generation_signed_inventory.cs'
@@ -40,10 +45,32 @@ try{
     $global:TqFixtureNativeCallCount=0
     $global:TqFixtureExpectedBody=''
     $global:TqFixtureStubbedNames=[Collections.Generic.List[string]]::new()
+    $global:TqFixtureInstalled=@('10.0.405','10.0.900')
+    $global:TqFixtureCompiler='10.0.16'
     function dotnet {
         $global:LASTEXITCODE=0
-        if($args.Count -eq 1 -and $args[0] -ceq '--version'){
-            return '10.0.405'
+        $probe=[IO.DirectoryInfo]::new($PWD.Path)
+        $selected=$null
+        while($null -ne $probe){
+            $config=Join-Path $probe.FullName 'global.json'
+            if(Test-Path -LiteralPath $config -PathType Leaf){
+                $pin=[IO.File]::ReadAllText($config)|ConvertFrom-Json
+                if($pin.sdk.rollForward -cne 'disable'){throw 'Stub refuses unpinned SDK resolution'}
+                $selected=$pin.sdk.version
+                break
+            }
+            $probe=$probe.Parent
+        }
+        if($null -eq $selected){$selected=($global:TqFixtureInstalled | Sort-Object -Descending)[0]}
+        if($global:TqFixtureInstalled -cnotcontains $selected){
+            $global:LASTEXITCODE=145
+            return 'The specified SDK is not installed'
+        }
+        if($args.Count -eq 1 -and $args[0] -ceq '--version'){return $selected}
+        if($selected -cne '10.0.405' -or
+           (Split-Path -Parent $args[1]) -cne $PWD.Path -or
+           ![IO.File]::Exists((Join-Path $PWD.Path 'global.json'))){
+            throw 'Apphost publish selected wrong SDK/project working dir'
         }
         if($args.Count -ne 10 -or $args[0] -cne 'publish' -or
            $args[2] -cne '-c' -or $args[3] -cne 'Release' -or $args[4] -cne '-o' -or
@@ -56,6 +83,9 @@ try{
         $project=[xml][IO.File]::ReadAllText([string]$args[1])
         if($project.Project.PropertyGroup.RuntimeIdentifier -cne 'win-x64' -or
            $project.Project.PropertyGroup.PublishAot -cne 'true' -or
+           $project.Project.PropertyGroup.RuntimeFrameworkVersion -cne '10.0.16' -or
+           $project.Project.PropertyGroup.NuGetAudit -cne 'true' -or
+           $project.Project.PropertyGroup.TreatWarningsAsErrors -cne 'true' -or
            $project.Project.PropertyGroup.TargetFramework -cne 'net10.0-windows10.0.17763.0'){
             throw 'Unexpected exact generated NativeAOT project'
         }
@@ -63,6 +93,10 @@ try{
         if($actualPub -cne $global:TqFixtureExpectedBody){throw 'Token transform altered content or EOL'}
         [void][IO.Directory]::CreateDirectory([string]$args[5])
         [IO.File]::WriteAllText((Join-Path $args[5] ($leaf+'.exe')),'AOT test-only stand-in '+$leaf)
+        $obj=Join-Path $PWD.Path ("obj/$leaf")
+        [void][IO.Directory]::CreateDirectory($obj)
+        $restored=@{libraries=@{("Microsoft.DotNet.ILCompiler/"+$global:TqFixtureCompiler)=@{}}}
+        [IO.File]::WriteAllText((Join-Path $obj 'project.assets.json'),($restored|ConvertTo-Json -Compress))
         [void]$global:TqFixtureStubbedNames.Add($leaf)
         $global:TqFixtureNativeCallCount++
     }
@@ -76,7 +110,7 @@ try{
         }
         $item
     }
-    function Run([string]$scriptPath,[string]$inputText,[string]$key,[string]$expectFailure){
+    function Run([string]$scriptPath,[string]$inputText,[string]$key,[string]$expectFailure,[int]$expectedFailedCalls=0){
         [IO.File]::WriteAllText($baseline,$inputText,[Text.UTF8Encoding]::new($false))
         $global:TqFixtureExpectedBody=$inputText.Replace($oldKey,$Ephemeral)
         $count=$global:TqFixtureNativeCallCount
@@ -91,13 +125,22 @@ try{
                $actual[0].Sha256 -ceq $actual[1].Sha256){
                 throw ('Actual builder did not prepare both apphosts: '+$failed)
             }
-        } elseif($failed -cnotlike $expectFailure -or $global:TqFixtureNativeCallCount -ne $count -or (Test-Path -LiteralPath $buildRoot)){
+        } elseif($failed -cnotlike $expectFailure -or ($global:TqFixtureNativeCallCount-$count) -ne $expectedFailedCalls -or (Test-Path -LiteralPath $buildRoot)){
             throw ("Wrong rejection/cleanup: expected $expectFailure got "+$failed)
         }
     }
 
     $crlf=$gitRaw.Replace("`n","`r`n")
-    Run $oldPortable $crlf $Ephemeral 'Missing unique official constant or fixture attempted official key'
+    Run $oldPortable $crlf $Ephemeral 'Pinned fixture SDK mismatch'
+    $global:TqFixtureInstalled=@('10.0.900')
+    Run $portable $crlf $Ephemeral 'Pinned fixture SDK mismatch (selected unavailable)'
+    $global:TqFixtureInstalled=@('10.0.405','10.0.900')
+    [IO.File]::WriteAllText($pinPath,$exactPin.Replace('10.0.405','10.0.900'))
+    Run $portable $crlf $Ephemeral 'Fixture SDK source is not exact reviewed dispatcher pin'
+    [IO.File]::WriteAllText($pinPath,$exactPin)
+    $global:TqFixtureCompiler='10.0.900'
+    Run $portable $crlf $Ephemeral 'Fixture apphost did not restore the reviewed ILCompiler' 1
+    $global:TqFixtureCompiler='10.0.16'
     Run $portable $gitRaw $Ephemeral ''
     Run $portable $crlf $Ephemeral ''
     Run $portable $gitRaw $oldKey 'Unapproved official source key or fixture attempted official key'
@@ -105,7 +148,7 @@ try{
     $line=[regex]::Match($gitRaw,'(?m)^\s*private const string ReleaseDerBase64 = "[^"]+";').Value
     Run $portable ($gitRaw+"`n"+$line+"`n") $Ephemeral 'Missing unique official constant'
     Run $portable ($gitRaw.Replace('ReleaseDerBase64 =','UnknownFixtureConstant =')) $Ephemeral 'Missing unique official constant'
-    'FULL_ACTUAL_BUILDER_KEY_EOL_OK old_crlf_failed=true lf=true crlf=true exact_two_argv=true old_and_bad_keys_denied=true cleanup=true windows_aot_stubbed=true'
+    'FULL_ACTUAL_BUILDER_SDK_EOL_OK old_unpinned_denied=true multiple_sdk=true missing_sdk_denied=true altered_pin_denied=true wrong_ilcompiler_denied=true lf=true crlf=true exact_two_argv=true old_and_bad_keys_denied=true cleanup=true windows_aot_stubbed=true'
 } finally{
     $keys.Dispose()
     $env:GITHUB_ACTIONS=$oldCi

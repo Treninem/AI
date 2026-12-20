@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '8c6be454cda02bed8bc4f779b96ab5af3d77e39b' && github.event.head_commit.message == 'Verify Windows custody with CRLF-safe fixture keys once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '28354ee0a2b6e328bfd1a66c190278c14270d6df' && github.event.head_commit.message == 'Verify Windows custody with exact dispatcher SDK once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -34,7 +34,7 @@ jobs:
             $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root $n),[ref]$ts,[ref]$errs)
             if ($errs.Count) { throw ('External custody fixture AST rejected: '+$n) }
           }
-      - name: Exercise exact custody builder LF and CRLF plus AOT argv
+      - name: Exercise exact custody builder SDK selection, LF and CRLF, and AOT argv
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
