@@ -6,8 +6,8 @@ function Assert-TqExactCustodyReview {
           [Parameter(Mandatory)][string]$EventPath,
           [Parameter(Mandatory)][string]$ExpectedHead)
     Set-StrictMode -Version Latest
-    $expectedParent='a648e117566c49c9c06e63b3e61c5e6d87ec5981'
-    $expectedMessage='Verify exact Windows custody and existing rollback once'
+    $expectedParent='8c6be454cda02bed8bc4f779b96ab5af3d77e39b'
+    $expectedMessage='Verify Windows custody with CRLF-safe fixture keys once'
     $expectedRef='refs/heads/review/trenvoq-original-lease-native-proof'
     if($ExpectedHead -cnotmatch '^[0-9a-f]{40}$') {throw 'Exact one-shot review head syntax required'}
     $head=@(& git -C $SourceRoot rev-parse --verify HEAD)

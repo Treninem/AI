@@ -1,0 +1,114 @@
+param([Parameter(Mandatory)][string]$Base)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$root=(Resolve-Path -LiteralPath $Base).Path
+$dir=Join-Path $root 'tests/fixtures/windows_generation/external_custody'
+$builder=Join-Path $dir 'Build-ExternalCustodyApphosts.ps1'
+$temp=Join-Path ([IO.Path]::GetTempPath()) ('tq-key-eol-'+[Guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($temp)
+$oldCi=$env:GITHUB_ACTIONS
+$oldRunner=$env:RUNNER_TEMP
+$env:GITHUB_ACTIONS='true'
+$env:RUNNER_TEMP=$temp
+$keys=[Security.Cryptography.RSA]::Create(4096)
+try{
+    $Ephemeral=[Convert]::ToBase64String($keys.ExportSubjectPublicKeyInfo())
+    $SourceRoot=Join-Path $temp 'pristine-source'
+    $source=Join-Path $SourceRoot 'update/native'
+    [void][IO.Directory]::CreateDirectory($source)
+    Copy-Item -LiteralPath @(Get-ChildItem (Join-Path $root 'update/native/*.cs') | Select-Object -ExpandProperty FullName) -Destination $source
+    Copy-Item -LiteralPath @(Get-ChildItem $dir -Filter 'External*.cs' | Select-Object -ExpandProperty FullName) -Destination $temp
+    $baseline=Join-Path $source 'windows_generation_signed_inventory.cs'
+    $gitRaw=[IO.File]::ReadAllText($baseline).Replace("`r`n","`n")
+    $oldKey=[regex]::Match($gitRaw,'ReleaseDerBase64 = "([A-Za-z0-9+/=]+)"').Groups[1].Value
+    $raw=[IO.File]::ReadAllText($builder)
+    $legacy=((& git -C $root show 'HEAD^:tests/fixtures/windows_generation/external_custody/Build-ExternalCustodyApphosts.ps1') -join "`n")+"`n"
+    if($LASTEXITCODE -ne 0){throw 'Cannot read original exact build script'}
+    # Linux cannot emulate a Windows native launcher; this test substitutes
+    # only the one OS predicate and AOT publish/metadata in disposable test
+    # copies. The full actual builder performs all other guards and transforms.
+    $anchor='if(!$IsWindows -or $env:GITHUB_ACTIONS'
+    $mock='if(!$true -or $env:GITHUB_ACTIONS'
+    if($IsWindows){$mock=$anchor}
+    $portable=Join-Path $temp 'Actual-builder-under-test.ps1'
+    $oldPortable=Join-Path $temp 'Old-builder-reproduction.ps1'
+    foreach($s in @($raw,$legacy)){
+        if(([regex]::Matches($s,[regex]::Escape($anchor))).Count -ne 1){throw 'Unrecognized host guard'}
+    }
+    [IO.File]::WriteAllText($portable,$raw.Replace($anchor,$mock))
+    [IO.File]::WriteAllText($oldPortable,$legacy.Replace($anchor,$mock))
+    $global:TqFixtureNativeCallCount=0
+    $global:TqFixtureExpectedBody=''
+    $global:TqFixtureStubbedNames=[Collections.Generic.List[string]]::new()
+    function dotnet {
+        $global:LASTEXITCODE=0
+        if($args.Count -eq 1 -and $args[0] -ceq '--version'){
+            return '10.0.405'
+        }
+        if($args.Count -ne 10 -or $args[0] -cne 'publish' -or
+           $args[2] -cne '-c' -or $args[3] -cne 'Release' -or $args[4] -cne '-o' -or
+           $args[6] -cnotmatch '^-p:AssemblyName=(AuroraFox|TrenvoqManagedDispatcher)$' -or
+           $args[7] -cne '-p:FileVersion=1.5.0.5' -or $args[8] -cne '-p:Version=1.5.0.5'){
+            throw ('Unexpected native build arguments: '+($args -join '|'))
+        }
+        $leaf=$Matches[1]
+        if($args[9] -cne "-p:BaseIntermediateOutputPath=obj/$leaf/"){throw 'Wrong PE-specific obj path'}
+        $project=[xml][IO.File]::ReadAllText([string]$args[1])
+        if($project.Project.PropertyGroup.RuntimeIdentifier -cne 'win-x64' -or
+           $project.Project.PropertyGroup.PublishAot -cne 'true' -or
+           $project.Project.PropertyGroup.TargetFramework -cne 'net10.0-windows10.0.17763.0'){
+            throw 'Unexpected exact generated NativeAOT project'
+        }
+        $actualPub=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $args[1]) 'source/windows_generation_signed_inventory.cs'))
+        if($actualPub -cne $global:TqFixtureExpectedBody){throw 'Token transform altered content or EOL'}
+        [void][IO.Directory]::CreateDirectory([string]$args[5])
+        [IO.File]::WriteAllText((Join-Path $args[5] ($leaf+'.exe')),'AOT test-only stand-in '+$leaf)
+        [void]$global:TqFixtureStubbedNames.Add($leaf)
+        $global:TqFixtureNativeCallCount++
+    }
+    function Get-Item {
+        param([string]$LiteralPath)
+        $item=Microsoft.PowerShell.Management\Get-Item -LiteralPath $LiteralPath
+        if($LiteralPath.StartsWith($temp,[StringComparison]::Ordinal) -and
+           $item.Name -cin @('AuroraFox.exe','TrenvoqManagedDispatcher.exe') -and
+           [IO.File]::ReadAllText($item.FullName) -ceq ('AOT test-only stand-in '+[IO.Path]::GetFileNameWithoutExtension($item.Name))){
+            return [pscustomobject]@{Name=$item.Name;FullName=$item.FullName;Length=$item.Length;VersionInfo=@{FileVersion='1.5.0.5'}}
+        }
+        $item
+    }
+    function Run([string]$scriptPath,[string]$inputText,[string]$key,[string]$expectFailure){
+        [IO.File]::WriteAllText($baseline,$inputText,[Text.UTF8Encoding]::new($false))
+        $global:TqFixtureExpectedBody=$inputText.Replace($oldKey,$Ephemeral)
+        $count=$global:TqFixtureNativeCallCount
+        $buildRoot=Join-Path $temp ('tq-custody-build-'+[Guid]::NewGuid().ToString('N'))
+        $actual=@();$failed=''
+        try {
+            $actual=@(& $scriptPath -SourceRoot $SourceRoot -BuildRoot $buildRoot -FixturePublicSpkiBase64 $key -ExpectedSdk '10.0.405')
+        } catch { $failed=$_.Exception.Message }
+        if([string]::IsNullOrEmpty($expectFailure)){
+            if($failed -or ($global:TqFixtureNativeCallCount-$count) -ne 2 -or $actual.Count -ne 2 -or
+               $actual[0].Leaf -cne 'AuroraFox.exe' -or $actual[1].Leaf -cne 'TrenvoqManagedDispatcher.exe' -or
+               $actual[0].Sha256 -ceq $actual[1].Sha256){
+                throw ('Actual builder did not prepare both apphosts: '+$failed)
+            }
+        } elseif($failed -cnotlike $expectFailure -or $global:TqFixtureNativeCallCount -ne $count -or (Test-Path -LiteralPath $buildRoot)){
+            throw ("Wrong rejection/cleanup: expected $expectFailure got "+$failed)
+        }
+    }
+
+    $crlf=$gitRaw.Replace("`n","`r`n")
+    Run $oldPortable $crlf $Ephemeral 'Missing unique official constant or fixture attempted official key'
+    Run $portable $gitRaw $Ephemeral ''
+    Run $portable $crlf $Ephemeral ''
+    Run $portable $gitRaw $oldKey 'Unapproved official source key or fixture attempted official key'
+    Run $portable ($gitRaw.Replace($oldKey,$Ephemeral)) $Ephemeral 'Unapproved official source key or fixture attempted official key'
+    $line=[regex]::Match($gitRaw,'(?m)^\s*private const string ReleaseDerBase64 = "[^"]+";').Value
+    Run $portable ($gitRaw+"`n"+$line+"`n") $Ephemeral 'Missing unique official constant'
+    Run $portable ($gitRaw.Replace('ReleaseDerBase64 =','UnknownFixtureConstant =')) $Ephemeral 'Missing unique official constant'
+    'FULL_ACTUAL_BUILDER_KEY_EOL_OK old_crlf_failed=true lf=true crlf=true exact_two_argv=true old_and_bad_keys_denied=true cleanup=true windows_aot_stubbed=true'
+} finally{
+    $keys.Dispose()
+    $env:GITHUB_ACTIONS=$oldCi
+    $env:RUNNER_TEMP=$oldRunner
+    Remove-Item -LiteralPath $temp -Recurse -Force
+}

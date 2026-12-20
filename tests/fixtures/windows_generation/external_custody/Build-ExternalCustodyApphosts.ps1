@@ -51,12 +51,18 @@ try{
     foreach($path in $paths){ [IO.File]::Copy($path,(Join-Path $src ([IO.Path]::GetFileName($path)))) }
     $inv=Join-Path $src 'windows_generation_signed_inventory.cs'
     $raw=[IO.File]::ReadAllText($inv)
-    $pattern='(?m)(private const string ReleaseDerBase64 = ")([A-Za-z0-9+/=]+)(";)$'
+    # Git checkout on Windows can leave CRLF. Anchor at the logical EOL
+    # without consuming the newline so only the public-key token is replaced.
+    $pattern='(?m)(private const string ReleaseDerBase64 = ")([A-Za-z0-9+/=]+)(";)(?=\r?$)'
     $hits=[regex]::Matches($raw,$pattern)
-    if($hits.Count -ne 1 -or $hits[0].Groups[2].Value -ceq $FixturePublicSpkiBase64){
-        throw 'Missing unique official constant or fixture attempted official key'
-    }
+    if($hits.Count -ne 1){throw 'Missing unique official constant'}
     $old=$hits[0].Groups[2]
+    $officialDer=[Convert]::FromBase64String($old.Value)
+    $officialPin=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($officialDer)).ToLowerInvariant()
+    if($officialPin -cne 'c56aeaf050bec45fe6d6133c9d3384207a3eb07b221c4957c640e9fa7fca27b3' -or
+       $old.Value -ceq $FixturePublicSpkiBase64){
+        throw 'Unapproved official source key or fixture attempted official key'
+    }
     $updated=$raw.Substring(0,$old.Index)+$FixturePublicSpkiBase64+$raw.Substring($old.Index+$old.Length)
     [IO.File]::WriteAllText($inv,$updated,[Text.UTF8Encoding]::new($false))
     $proj=Join-Path $scratch 'ExternalCustodyFixture.csproj'

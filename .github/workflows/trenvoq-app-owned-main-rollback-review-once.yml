@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   combined-owned-native:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == 'a648e117566c49c9c06e63b3e61c5e6d87ec5981' && github.event.head_commit.message == 'Verify exact Windows custody and existing rollback once'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/review/trenvoq-original-lease-native-proof' && github.event.before == '8c6be454cda02bed8bc4f779b96ab5af3d77e39b' && github.event.head_commit.message == 'Verify Windows custody with CRLF-safe fixture keys once'
     runs-on: windows-latest
     timeout-minutes: 85
     steps:
@@ -29,11 +29,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $PWD 'tests/fixtures/windows_generation/external_custody'
-          foreach ($n in @('Assert-TqExactCustodyReview.ps1','Build-ExternalCustodyApphosts.ps1','Invoke-ExternalCustodyFixture.ps1')) {
+          foreach ($n in @('Assert-TqExactCustodyReview.ps1','Build-ExternalCustodyApphosts.ps1','Invoke-ExternalCustodyFixture.ps1','Test-FullBuilderEol.ps1')) {
             $ts=$null; $errs=$null
             $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root $n),[ref]$ts,[ref]$errs)
             if ($errs.Count) { throw ('External custody fixture AST rejected: '+$n) }
           }
+      - name: Exercise exact custody builder LF and CRLF plus AOT argv
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path $PWD 'tests/fixtures/windows_generation/external_custody/Test-FullBuilderEol.ps1') -Base $PWD.Path
       - name: Check exact workflow and fixture ref contract before tool setup
         shell: pwsh
         run: |
