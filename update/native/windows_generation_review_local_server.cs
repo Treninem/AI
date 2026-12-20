@@ -17,10 +17,13 @@ namespace Trenvoq.Update.Native {
         // symbol does NOT enable any activation or product availability.
         internal static int ServeOwnedReviewLease(Stream control,Stream report,bool canonicalMaterialization=false) {
             if(!OperatingSystem.IsWindows()) return 1;
+            int phase=10;
+            int Denied()=>canonicalMaterialization?phase:1;
             try {
                 // Initial stdin framing only selects this ephemeral review server.
                 // No handle/file authority can enter from stdin or a command line.
-                if(control.ReadByte()!=-1) return 1;
+                if(control.ReadByte()!=-1) return Denied();
+                phase=11;
                 byte[] nonce=RandomNumberGenerator.GetBytes(16);
                 string name=Convert.ToHexString(nonce).ToLowerInvariant();
                 using var server=CreateReviewServer(name);
@@ -36,52 +39,67 @@ namespace Trenvoq.Update.Native {
 
                 // Private server's kernel peer is pinned before any numerical
                 // capability values are wrapped or any path is chosen by input.
+                phase=12;
                 using var client=ReviewPipeClientProbe.Open(server.SafePipeHandle);
+                phase=13;
                 byte[] intro=ReadReviewMessage(server,28,time.Token);
-                if(!intro.AsSpan(0,4).SequenceEqual("TQLP"u8))return 1;
+                if(!intro.AsSpan(0,4).SequenceEqual("TQLP"u8))return Denied();
                 int priorLength=ManifestLength(intro,4),nextLength=ManifestLength(intro,8);
                 var version=new Version(Part(intro,12),Part(intro,16),Part(intro,20),Part(intro,24));
                 byte[] prior=ReadReviewMessage(server,priorLength,time.Token);
                 byte[] priorSig=ReadReviewMessage(server,512,time.Token);
+                phase=14;
                 client.VerifySignedMappedPredecessor(prior,priorSig);
+                phase=15;
                 byte[] successor=ReadReviewMessage(server,nextLength,time.Token);
                 byte[] nextSig=ReadReviewMessage(server,512,time.Token);
                 _=Inventory.ReadSignedManagedTransferCatalog(successor,nextSig,version);
 
+                phase=16;
                 byte[] claim=ReadReviewMessage(server,96,time.Token);
                 if(!claim.AsSpan(0,4).SequenceEqual("TQL1"u8)||
                    BinaryPrimitives.ReadUInt32LittleEndian(claim.AsSpan(4,4))!=client.Pid)
-                    return 1;
+                    return Denied();
+                phase=17;
                 client.RequireStillAlive();
                 using var fixedCaps=ReviewFixedReceivedHandles.TakeFromVerifiedPeer(claim);
+                phase=18;
                 using(var stage=AcceptReviewOwnerLeaseForStage(server.SafePipeHandle,claim,
                         fixedCaps.All[0],fixedCaps.All[1],fixedCaps.All[2],fixedCaps.All[3],
                         prior,priorSig,successor,nextSig,version,canonicalMaterialization)) {
+                    phase=19;
                     stage.CheckLiveOwnerForNextPhase();
                     using var boundedClose=canonicalMaterialization?new CancellationTokenSource(33000):null;
                     if(canonicalMaterialization) {
+                        phase=20;
                         var command=ReadReviewMessage(server,37,time.Token);
-                        if(!command.AsSpan(0,4).SequenceEqual("TQCN"u8)||command[36]>1)return 1;
+                        if(!command.AsSpan(0,4).SequenceEqual("TQCN"u8)||command[36]>1)return Denied();
                         var nativeNonce=command.AsSpan(4,32).ToArray();
+                        phase=21;
                         var offer=stage.MaterializeCanonical(successor,nextSig,nativeNonce,
                             (digest,index,offset,count)=>RequestCanonicalPart(report,server,digest,index,offset,count,time.Token),
                             time.Token);
-                        if(offer.Length!=96||!offer.AsSpan(0,4).SequenceEqual("TQSO"u8))return 1;
+                        if(offer.Length!=96||!offer.AsSpan(0,4).SequenceEqual("TQSO"u8))return Denied();
                         // Initial original-pointer snapshot before native parent
                         // resumes the separately owned actual Main candidate.
+                        phase=22;
                         using var pointer=command[36]==1?stage.OpenPrivatePointer(nativeNonce):null;
+                        phase=23;
                         report.Write(offer);report.Flush();
                         if(pointer!=null) {
+                            phase=24;
                             pointer.CommitAfterNativeObservedMain(ReadReviewMessage(server,88,boundedClose.Token));
                             report.Write("TQMP"u8);report.Flush();
+                            phase=25;
                             pointer.RestoreAfterOwnedProcessStopped(ReadReviewMessage(server,88,boundedClose.Token));
                             report.Write("TQMD"u8);report.Flush();
                         }
                     } else {
                         report.Write("TQLA"u8);report.Flush(); // empty quarantine only.
                     }
+                    phase=26;
                     var closeToken=boundedClose==null?time.Token:boundedClose.Token;
-                    if(!ReadReviewMessage(server,4,closeToken).AsSpan().SequenceEqual("TQLC"u8)) return 1;
+                    if(!ReadReviewMessage(server,4,closeToken).AsSpan().SequenceEqual("TQLC"u8)) return Denied();
                     stage.CheckLiveOwnerForNextPhase();
                 } // owner pins and stage capability end before the final ACK
                 fixedCaps.Dispose();
@@ -89,7 +107,7 @@ namespace Trenvoq.Update.Native {
                 return 0;
             } catch(Exception error) when(error is IOException||error is OperationCanceledException||
                     error is ArgumentException||error is FormatException||error is System.ComponentModel.Win32Exception||
-                    error is UnauthorizedAccessException) { return 1; }
+                    error is UnauthorizedAccessException) { return Denied(); }
         }
 
         private static byte[] RequestCanonicalPart(Stream report,NamedPipeServerStream server,string digest,
