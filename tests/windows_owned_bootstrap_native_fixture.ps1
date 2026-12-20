@@ -774,8 +774,9 @@ application/modify_resources=false
             ,([IO.File]::ReadAllBytes((Join-Path $retained.Wire $name)))
         })
         Require ($data.Count -eq 6) 'Expected exact setup envelope slots'
-        $joinedWorkspace=[TrenvoqExternalDispatcherFixture]::PrepareExactOwnedAppForResume(
+        $reservation=[TrenvoqExternalDispatcherFixture]::PrepareExactOwnedRetainedReservation(
             $install,$peer,$data[0],$data[1],$data[2],$data[3],$data[4],$data[5])
+        $joinedWorkspace=$reservation.Workspace
         Require ((Split-Path -Parent $joinedWorkspace) -ceq $peer -and
             (Split-Path -Leaf $joinedWorkspace) -cmatch '^tq-prep-[0-9a-f]{64}$' -and
             $joinedWorkspace -cne $priorWorkspace) 'Proof reused a historical workspace'
@@ -784,11 +785,25 @@ application/modify_resources=false
         $scratchDir=Join-Path $joinedWorkspace '.tq-dispatcher-scratch'
         $generationStore=Join-Path $joinedWorkspace '.tq-generations'
         $checkRetained={
-            Require ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $retained.BridgeSha -and
-                (Get-FileHash -LiteralPath $retainedHelper -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $retained.HelperSha -and
-                !(Test-Path -LiteralPath (Join-Path $joinedWorkspace 'active')) -and
-                @(Get-ChildItem -LiteralPath $scratchDir -Force).Count -eq 0 -and
-                @(Get-ChildItem -LiteralPath $generationStore -Force).Count -eq 0) 'Proof modified installed image or staging contents'
+            $expected=@('.tq-dispatcher','.tq-dispatcher-scratch','.tq-generations','managed-cache','owner.lease')
+            $rootRows=@(Get-ChildItem -LiteralPath $joinedWorkspace -Force)
+            Require ($rootRows.Count -eq $expected.Count -and @($rootRows | Where-Object {
+                $_.Name -cnotin $expected -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    ($_.PSIsContainer -eq ($_.Name -ceq 'owner.lease'))
+            }).Count -eq 0) 'Retained setup root shape changed (active/foreign objects prohibited)'
+            $generationRows=@(Get-ChildItem -LiteralPath $generationStore -Force)
+            Require ($generationRows.Count -eq 1 -and $generationRows[0].Name -ceq $reservation.Name -and
+                $generationRows[0].PSIsContainer -and -not ($generationRows[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Unexpected generation entries or pending record'
+            $reservation.VerifyExactEmptySlot()
+            Require (@(Get-ChildItem -LiteralPath $scratchDir -Force).Count -eq 0) 'Retained dispatcher scratch is not empty'
+            Require (@(Get-ChildItem -LiteralPath (Join-Path $joinedWorkspace 'managed-cache') -Force).Count -eq 0) 'Retained managed cache is not empty'
+            $helpers=@(Get-ChildItem -LiteralPath (Join-Path $joinedWorkspace '.tq-dispatcher') -Force)
+            Require ($helpers.Count -eq 1 -and $helpers[0].Name -ceq 'TrenvoqManagedDispatcher.exe' -and !$helpers[0].PSIsContainer -and
+                !($helpers[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Retained helper directory shape changed'
+            $bridgeItem=Get-Item -LiteralPath $installed
+            Require (!$bridgeItem.PSIsContainer -and !($bridgeItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Retained installed bridge path changed'
+            Require ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $retained.BridgeSha) 'Retained installed bridge hash changed'
+            Require ((Get-FileHash -LiteralPath $retainedHelper -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $retained.HelperSha) 'Retained helper hash changed'
         }
         & $checkRetained
         foreach($mode in @('busy','success')) {
