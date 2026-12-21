@@ -45,6 +45,26 @@ static TrenvoqWindowsManagedNative \*managed_native = nullptr;)')
 function Get-FixedOrdinaryVersion([Diagnostics.FileVersionInfo]$Info) {
     return [Version]::new($Info.FileMajorPart,$Info.FileMinorPart,$Info.FileBuildPart,$Info.FilePrivatePart)
 }
+function Write-CompilerFailure([string]$Stdout,[string]$Stderr) {
+    $rows=@(($Stdout+[Environment]::NewLine+$Stderr) -split '\r?\n')
+    $primary='(?i)(?:\b(?:fatal\s+)?error\s+(?:C|LNK|D|RC|MSB)[0-9]+\b|(?:^|\s)(?:fatal\s+)?error\s*:|\b(?:AccessDenied|ModuleNotFoundError)\b)'
+    $indexes=@(for ($i=0;$i -lt $rows.Count;$i++) {if($rows[$i] -match $primary){$i}})
+    if ($indexes.Count -gt 0) {
+        $first=[int]$indexes[0]
+        $begin=[Math]::Max(0,$first-2)
+        $end=[Math]::Min($rows.Count-1,$first+7)
+    } else {
+        $begin=[Math]::Max(0,$rows.Count-20)
+        $end=$rows.Count-1
+    }
+    Write-Host 'Bounded diagnostic excerpt from the failed SCons invocation:'
+    for ($i=$begin;$i -le $end;$i++){
+        $line=[regex]::Replace($rows[$i],'[\x00-\x1f\x7f-\x9f]',' ')
+        if($line -match '(?i)authorization|password|private[_ -]?key|gh[pousr]_|github_pat_|access[_ -]?token'){$line='[credential-like line withheld]'}
+        if($line.Length -gt 600){$line=$line.Substring(0,600)+'...'}
+        Write-Host ('[compiler] '+$line)
+    }
+}
 function Invoke-Bounded([string]$Exe,[string[]]$Arguments,[string]$Cwd,[string]$Log,[int]$seconds,[string]$Profile='', [int]$ExpectedExit=0) {
     $psi=[Diagnostics.ProcessStartInfo]::new()
     $psi.FileName=$Exe; $psi.WorkingDirectory=$Cwd; $psi.UseShellExecute=$false
@@ -64,6 +84,9 @@ function Invoke-Bounded([string]$Exe,[string[]]$Arguments,[string]$Cwd,[string]$
         $stdout=$o.GetAwaiter().GetResult()
         $stderr=$e.GetAwaiter().GetResult()
         [IO.File]::WriteAllText($Log,$stdout+[Environment]::NewLine+$stderr)
+        if ($p.ExitCode -ne $ExpectedExit -and [IO.Path]::GetFileName($Log) -ceq 'scons-release.log') {
+            Write-CompilerFailure $stdout $stderr
+        }
         Need ($p.ExitCode -eq $ExpectedExit) "Exit $($p.ExitCode): $Log"
         return @{pid=$p.Id;stdout=$stdout;stderr=$stderr}
     } finally { $p.Dispose() }
