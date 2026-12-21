@@ -29,13 +29,7 @@ function RequireHostedBuild {
     }
 }
 function Get-ExactOrdinaryMethods([string]$Source,[string[]]$Expected) {
-    $ordinary=[regex]::Matches($Source,'(?ms)^class TrenvoqWindowsManagedNative : public Object \{
-?
-(.*?)^\};
-?
-(?=
-?
-static TrenvoqWindowsManagedNative \*managed_native = nullptr;)')
+    $ordinary=[regex]::Matches($Source,'(?ms)^class TrenvoqWindowsManagedNative : public Object \{\r?\n(.*?)^\};\r?\n(?=\r?\nstatic TrenvoqWindowsManagedNative \*managed_native = nullptr;)')
     Need ($ordinary.Count -eq 1) 'Missing unique ordinary native registration class.'
     $actual=@([regex]::Matches($ordinary[0].Groups[1].Value,'ClassDB::bind_method\(\s*D_METHOD\(\s*"([a-z0-9_]+)"') |
         ForEach-Object {$_.Groups[1].Value})
