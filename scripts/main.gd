@@ -218,6 +218,13 @@ func _ready() -> void:
 		available
 	)
 
+	# Main's actual services, composer and initial history have been built.
+	# This operation only writes on an existing, native-armed private session.
+	if OS.has_feature("windows") and not OS.has_feature("editor") and Engine.has_singleton("TrenvoqWindowsManagedNative"):
+		var h := Engine.get_singleton("TrenvoqWindowsManagedNative")
+		if h != null and h.get_script() == null and h.get_class() == "TrenvoqWindowsManagedNative" and h.has_method(&"report_owned_generation_main_health"):
+			h.call(&"report_owned_generation_main_health")
+
 func _restore_recent_then_backfill(chat_id: String, messages: Array) -> void:
 	# Leave the OS a render opportunity with a real composer first.
 	await get_tree().process_frame

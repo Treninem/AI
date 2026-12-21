@@ -41,6 +41,26 @@ namespace Trenvoq.Update.Native {
                     }
                 }
 
+#if TRENVOQ_NATIVE_ORDINARY_CACHE
+                private OrdinaryStagedLaunchWitness MaterializeAndPinOrdinaryClose(CancellationToken stop) {
+                    lock(phaseGate) {
+                        stop.ThrowIfCancellationRequested();
+                        if(cacheEndpoint==null||cachePort==null||!cachePort.VerifiedClosed)
+                            throw new IOException("Ordinary stage requires an exact completed cache");
+                        cacheWireSettled=true;
+                        try {
+                            var manifest=Catalog.Target.ManifestSha256;
+                            MaterializeSealed(manifest);
+                            stop.ThrowIfCancellationRequested();
+                            return OrdinaryStagedLaunchWitness.Pin(this);
+                        } catch {
+                            cacheWireSettled=false;
+                            throw;
+                        }
+                    }
+                }
+#endif
+
                 internal sealed class RetainedCacheEndpoint : IDisposable {
                     readonly PreparedLayout owner;
                     readonly RetainedCachePort port;
@@ -95,13 +115,24 @@ namespace Trenvoq.Update.Native {
                                         case 4:
                                             if(!port.FinishManagedPart(f.Digest,f.Index)) return false;
                                             break;
-                                        case 5:
+                                        case 5: {
                                             // EOF after Close is mandatory. Early EOF, trailing
                                             // bytes or cancellation cannot confer verified closure.
                                             if(!await CacheWireFrame.AtEofAsync(request,stop).ConfigureAwait(false))
                                                 return false;
                                             var verified=port.CloseManagedCache(f.Body[0]==1);
+#if TRENVOQ_NATIVE_ORDINARY_CACHE
+                                            if(Volatile.Read(ref disposed)!=0)return false;
+                                            using var launchWitness=owner.ordinaryPeer!=null&&verified
+                                                ? owner.MaterializeAndPinOrdinaryClose(stop) : null;
+#endif
                                             await CacheWireFrame.ReplyAsync(reply,nonce,sequence,f.Operation,verified?0:1,0,stop).ConfigureAwait(false);
+#if TRENVOQ_NATIVE_ORDINARY_CACHE
+                                            if(launchWitness!=null) {
+                                                await reply.WriteAsync(launchWitness.CopyParentOffer(),stop).ConfigureAwait(false);
+                                                await reply.FlushAsync(stop).ConfigureAwait(false);
+                                            }
+#endif
                                             lock(owner.phaseGate) {
                                                 stop.ThrowIfCancellationRequested();
                                                 if(Volatile.Read(ref disposed)!=0 || !verified || !port.VerifiedClosed)
@@ -110,6 +141,7 @@ namespace Trenvoq.Update.Native {
                                                 clean=true;
                                             }
                                             return true;
+                                        }
                                         default: return false;
                                     }
                                     await CacheWireFrame.ReplyAsync(reply,nonce,sequence,f.Operation,0,value,stop).ConfigureAwait(false);
@@ -118,7 +150,7 @@ namespace Trenvoq.Update.Native {
                             } catch(Exception error) when(error is IOException || error is Win32Exception ||
                                     error is UnauthorizedAccessException || error is ObjectDisposedException ||
                                     error is CryptographicException || error is JsonException || error is OperationCanceledException) {
-                                return false; // no peer/manifest/path text across transport
+                                return false;
                             } finally {
                                 if(!clean) Dispose();
                             }
@@ -233,6 +265,7 @@ namespace Trenvoq.Update.Native {
                     }
 
                     private ManagedCacheSession Current() {
+                        owner.RequireOrdinaryPeerLive();
                         if(closed || session==null || owner.exclusiveLease.IsClosed || owner.workspace.IsClosed ||
                                 owner.installRoot.IsClosed || owner.installedImage.IsClosed || owner.slot.IsClosed ||
                                 Environment.TickCount64-started>=TimeoutMs)

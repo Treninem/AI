@@ -341,6 +341,20 @@ func _install_managed_sidebar() -> Dictionary:
 	var valid := func() -> bool:
 		return _sidebar_update_busy and is_instance_valid(service) and service == _managed_native() \
 			and _managed_lease == lease and _managed_feed != null and _managed_feed.is_current(lease)
+	if not ClassDB.class_has_method(MANAGED_NATIVE_CLASS, &"confirm_ordinary_offer_custody", true):
+		return _managed_refusal("Защищённое хранилище обновлений недоступно.", true)
+	var verify := func(raw: PackedByteArray, signature: PackedByteArray) -> bool:
+		return _managed_verify_signature(service, raw, signature)
+	var metadata := await _managed_feed.load_ordinary_metadata(lease, current_version, authorization["latest"], verify)
+	if metadata.is_empty() or not valid.call():
+		return _managed_refusal("Не удалось подтвердить подписанные файлы обновления.", true)
+	var consent: Variant = service.call(&"confirm_ordinary_offer_custody", metadata["bridge"], metadata["bridge_signature"],
+		authorization["raw"], authorization["signature"], metadata["role"], metadata["role_signature"], authorization["latest"])
+	if not consent is bool or not consent:
+		return _fail("Загрузка отменена или недоступна.", true)
+	if not valid.call():
+		service.call(&"close_managed_cache", false)
+		return _managed_refusal("Данные обновления изменились. Проверьте ещё раз.", true)
 	var transfer := ManagedTransfer.new()
 	add_child(transfer)
 	var cached := await transfer.obtain(authorization, service, valid)

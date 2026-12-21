@@ -111,6 +111,10 @@ namespace Trenvoq.Update.Native {
                     }
 #endif
 
+                    internal SafeFileHandle RetainForVerifiedOrdinaryPeer(List<SafeFileHandle> pins,
+                            SiblingPreparation parent,SafeFileHandle workspace,string target) =>
+                        new CustodyHandoff(this,target).Consume(pins,parent,workspace,target);
+
                     // No raw-handle export and no PreparedLayout constructors
                     // accessible through this object.
                     internal void RequireStillHeld() {

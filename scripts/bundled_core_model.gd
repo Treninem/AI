@@ -9,6 +9,7 @@ const BUNDLED_WINDOWS_RELATIVE := "core_runtime/engine/aurorafox-core.gguf"
 const EXPECTED_BYTES := 1282439264
 const EXPECTED_SHA256 := "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5"
 const METADATA_PATH := "user://models/bundled_core.json"
+const OwnedCore = preload("res://scripts/windows_owned_core_assets.gd")
 
 static func runtime_candidate() -> String:
 	# Windows release packages always prefer the byte-pinned shipped Core. A
@@ -18,6 +19,8 @@ static func runtime_candidate() -> String:
 		var packaged := windows_packaged_path()
 		if _valid_bundled_file(packaged):
 			return packaged
+		if OwnedCore.needs_managed_resolution():
+			return ""
 	if OS.get_name() == "Linux":
 		var packaged := linux_packaged_path()
 		if _valid_bundled_file(packaged):
@@ -33,6 +36,8 @@ static func runtime_candidate() -> String:
 static func windows_packaged_path() -> String:
 	if OS.get_name() != "Windows":
 		return ""
+	if OwnedCore.needs_managed_resolution():
+		return OwnedCore.path_for(OwnedCore.MODEL)
 	return OS.get_executable_path().get_base_dir().path_join(BUNDLED_WINDOWS_RELATIVE)
 
 static func linux_packaged_path() -> String:

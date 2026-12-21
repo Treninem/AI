@@ -10,6 +10,11 @@ func _ready() -> void:
 func _start() -> void:
 	var tree := get_tree()
 	if not Entry.allows_product_services():
+		# Inert receipt only; this does not change the HOLD decision.
+		if OS.has_feature("windows") and not OS.has_feature("editor") and Engine.has_singleton("TrenvoqWindowsManagedNative"):
+			var n := Engine.get_singleton("TrenvoqWindowsManagedNative")
+			if n != null and n.get_script() == null and n.get_class() == "TrenvoqWindowsManagedNative" and n.has_method(&"run_owned_candidate_probation"):
+				n.call(&"run_owned_candidate_probation")
 		await InertPreflight.report_if_requested(tree)
 		push_warning("TRENVOQ_WINDOWS_STARTUP_HELD: unsupported or unverified generation state.")
 		tree.quit(Entry.HOLD_EXIT)

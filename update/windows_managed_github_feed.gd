@@ -10,6 +10,10 @@ const CDN := "https://release-assets.githubusercontent.com/"
 const PAGE := "https://github.com/Treninem/AI/releases/"
 const META_LIMIT := 2 * 1024 * 1024
 const ASSET_NAMES := ["update.json", "update.sig"]
+const BRIDGE_VERSION := "1.5.0.5"
+const ROLE_BODY := "windows-retained-cache.v3.json"
+const ROLE_SIGNATURE := "windows-retained-cache.v3.sig"
+const ROLE_ASSETS := [ROLE_BODY, ROLE_SIGNATURE]
 var _intake := Intake.new()
 var _busy := false
 
@@ -52,6 +56,51 @@ func is_current(lease: String) -> bool:
 func reauthorize_for_stage(lease: String, fresh_proof: Dictionary, verify: Callable) -> Dictionary:
 	return _intake.reauthorize_for_stage(lease, fresh_proof, verify)
 
+# User-confirmed transfer lane only. Does not publish or select an update.
+# The freshly signed target bytes are kept from the existing /latest intent;
+# separately pinned tag assets only supply its helper role and the installed bridge.
+func load_ordinary_metadata(lease: String, installed: String, target: String, verify: Callable) -> Dictionary:
+	if not _windows() or _busy or installed != BRIDGE_VERSION or target == installed or Plan._version(target).is_empty() \
+			or not verify.is_valid() or not is_current(lease):
+		return {}
+	_busy = true
+	var result := await _load_ordinary_metadata_once(lease, target, verify)
+	_busy = false
+	return result
+
+func _load_ordinary_metadata_once(lease: String, target: String, verify: Callable) -> Dictionary:
+	var bridge_release := _read_latest(await _request(API + "tags/v" + BRIDGE_VERSION, "application/vnd.github+json", META_LIMIT),
+		ASSET_NAMES, BRIDGE_VERSION, true)
+	if not is_current(lease) or bridge_release.is_empty():
+		return {}
+	var bridge := await _fetch_pinned_asset(bridge_release["assets"]["update.json"])
+	if not is_current(lease) or bridge.is_empty():
+		return {}
+	var bridge_sig := await _fetch_pinned_asset(bridge_release["assets"]["update.sig"])
+	if not is_current(lease) or bridge_sig.is_empty() or not verify.call(bridge, bridge_sig):
+		return {}
+	var target_release := _read_latest(await _request(API + "tags/v" + target, "application/vnd.github+json", META_LIMIT),
+		ROLE_ASSETS, target, true)
+	if not is_current(lease) or target_release.is_empty():
+		return {}
+	var role := await _fetch_pinned_asset(target_release["assets"][ROLE_BODY])
+	if not is_current(lease) or role.is_empty():
+		return {}
+	var role_sig := await _fetch_pinned_asset(target_release["assets"][ROLE_SIGNATURE])
+	if not is_current(lease) or role_sig.is_empty() or not verify.call(role, role_sig):
+		return {}
+	# The native caller independently checks all three detached signatures,
+	# the signed target/bridge/helper digest bindings, current image and consent.
+	return {"bridge": bridge, "bridge_signature": bridge_sig, "role": role, "role_signature": role_sig}
+
+func _fetch_pinned_asset(asset: Dictionary) -> PackedByteArray:
+	var raw := await _fetch_asset(asset)
+	var hash := HashingContext.new()
+	if raw.is_empty() or hash.start(HashingContext.HASH_SHA256) != OK or hash.update(raw) != OK \
+			or "sha256:" + hash.finish().hex_encode() != asset.get("digest"):
+		return PackedByteArray()
+	return raw
+
 func _refuse(attempt: int, reason: String) -> Dictionary:
 	_intake.fail_authoritative_check(attempt)
 	return {"ok": false, "reason": reason}
@@ -64,7 +113,8 @@ func _github_id(value: Variant) -> String:
 		return ""
 	return str(int(value))
 
-func _read_latest(response: Dictionary) -> Dictionary:
+func _read_latest(response: Dictionary, wanted: Array = ASSET_NAMES, exact_version: String = "",
+		require_digest: bool = false) -> Dictionary:
 	var raw: PackedByteArray = response.get("body", PackedByteArray())
 	if response.get("code", 0) != 200 or raw.is_empty() or raw.size() > META_LIMIT:
 		return {}
@@ -78,7 +128,8 @@ func _read_latest(response: Dictionary) -> Dictionary:
 	var tag: Variant = item.get("tag_name")
 	if release_id.is_empty() or not tag is String or not tag.begins_with("v") or Plan._version(tag.substr(1)).is_empty():
 		return {}
-	if item.get("url") != API + release_id or item.get("html_url") != PAGE + "tag/" + tag:
+	if (not exact_version.is_empty() and tag != "v" + exact_version) or item.get("url") != API + release_id \
+			or item.get("html_url") != PAGE + "tag/" + tag:
 		return {}
 	if not item.get("published_at") is String or str(item["published_at"]).is_empty():
 		return {}
@@ -91,21 +142,37 @@ func _read_latest(response: Dictionary) -> Dictionary:
 		if not asset is Dictionary:
 			return {}
 		var name: Variant = asset.get("name")
-		if not name in ASSET_NAMES:
+		if not name in wanted:
 			continue
 		var asset_id := _github_id(asset.get("id"))
 		var size := _github_id(asset.get("size"))
-		var limit: int = Previous.MAX_MANIFEST if name == "update.json" else Previous.MAX_SIGNATURE
+		var limit: int = Previous.MAX_MANIFEST if name == "update.json" else (16384 if name == ROLE_BODY else Previous.MAX_SIGNATURE)
 		if selected.has(name) or ids.has(asset_id) or asset_id.is_empty() or size.is_empty() or size.to_int() > limit:
 			return {}
 		if name == "update.sig" and size.to_int() < Previous.MIN_SIGNATURE:
+			return {}
+		if (name == ROLE_SIGNATURE or (require_digest and name == "update.sig")) and size.to_int() != 512:
+			return {}
+		var asset_digest: Variant = asset.get("digest")
+		if require_digest and (not asset_digest is String or not asset_digest.begins_with("sha256:") \
+				or not _lower_sha256(asset_digest.substr(7))):
 			return {}
 		if asset.get("state") != "uploaded" or asset.get("url") != API + "assets/" + asset_id \
 				or asset.get("browser_download_url") != PAGE + "download/" + tag + "/" + name:
 			return {}
 		ids[asset_id] = true
 		selected[name] = {"url": API + "assets/" + asset_id, "size": size.to_int()}
-	return {"version": tag.substr(1), "assets": selected} if selected.size() == 2 else {}
+		if require_digest:
+			selected[name]["digest"] = asset_digest
+	return {"version": tag.substr(1), "assets": selected} if selected.size() == wanted.size() else {}
+
+func _lower_sha256(value: String) -> bool:
+	if value.length() != 64:
+		return false
+	for i in range(64):
+		if not "0123456789abcdef".contains(value[i]):
+			return false
+	return true
 
 func _fetch_asset(asset: Dictionary) -> PackedByteArray:
 	var reply := await _request(asset["url"], "application/octet-stream", asset["size"])
@@ -144,7 +211,9 @@ func _request(url: String, mime: String, cap: int) -> Dictionary:
 	var host := "api.github.com"
 	var path := ""
 	var asset_suffix := url.substr((API + "assets/").length()) if url.begins_with(API + "assets/") else ""
-	if url == LATEST or (not asset_suffix.is_empty() and _github_id(asset_suffix.to_int()) == asset_suffix):
+	var tag_prefix := API + "tags/v"
+	var exact_tag := url.begins_with(tag_prefix) and not Plan._version(url.substr(tag_prefix.length())).is_empty()
+	if url == LATEST or exact_tag or (not asset_suffix.is_empty() and _github_id(asset_suffix.to_int()) == asset_suffix):
 		path = url.substr("https://api.github.com".length())
 	else:
 		host = "release-assets.githubusercontent.com"

@@ -1,6 +1,8 @@
 class_name DesktopLocalRuntime
 extends Node
 
+const OwnedCore = preload("res://scripts/windows_owned_core_assets.gd")
+
 const HOST := "127.0.0.1"
 const PORT := 8766
 const BASE_URL := "http://127.0.0.1:8766"
@@ -164,6 +166,8 @@ func is_available() -> bool:
 func engine_path() -> String:
 	var platform := OS.get_name()
 	if platform != "Windows" and platform != "Linux": return ""
+	if platform == "Windows" and OwnedCore.needs_managed_resolution():
+		return OwnedCore.path_for(OwnedCore.ENGINE)
 	var executable := "llama-server.exe" if platform == "Windows" else "llama-server"
 	for root in _candidate_roots():
 		var direct := root.path_join("engine").path_join(executable)
@@ -173,7 +177,7 @@ func engine_path() -> String:
 	return ""
 
 func installer_path() -> String:
-	if OS.get_name() != "Windows": return ""
+	if OS.get_name() != "Windows" or OwnedCore.needs_managed_resolution(): return ""
 	for root in _candidate_roots():
 		var path := root.path_join("install_core.ps1")
 		if FileAccess.file_exists(path): return path

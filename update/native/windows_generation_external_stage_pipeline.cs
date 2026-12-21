@@ -13,6 +13,7 @@ namespace Trenvoq.Update.Native {
                 FileIdentity[] materializedBinding;
 
                 private void CheckExternalPhase(string expectedManifest) {
+                    RequireOrdinaryPeerLive();
                     if(expectedManifest!=Catalog.Target.ManifestSha256 || exclusiveLease.IsClosed || slot.IsClosed ||
                             workspace.IsClosed || installRoot.IsClosed || installedImage.IsClosed)
                         throw new IOException("Current authenticated sibling layout is not held");
@@ -124,6 +125,101 @@ namespace Trenvoq.Update.Native {
                         } finally { Close(all); }
                     }
                 }
+
+#if TRENVOQ_NATIVE_ORDINARY_CACHE
+                // A launch *input*, never a Main grant or durable selector.
+                // All records come from the already materialized, same-lease
+                // stage. None of its handles or identity fields are exported.
+                private sealed class OrdinaryStagedLaunchWitness : IDisposable {
+                    private readonly PreparedLayout owner;
+                    private readonly List<SafeFileHandle> pins;
+                    private readonly SafeFileHandle writer, generation;
+                    private readonly SafeFileHandle[] rows;
+                    private readonly string manifest;
+                    private readonly FileIdentity directoryId;
+                    private readonly long birth;
+                    private bool disposed;
+
+                    private OrdinaryStagedLaunchWitness(PreparedLayout owner,List<SafeFileHandle> pins,
+                            SafeFileHandle writer,SafeFileHandle generation,SafeFileHandle[] rows) {
+                        this.owner=owner;this.pins=pins;this.writer=writer;this.generation=generation;this.rows=rows;
+                        manifest=owner.Catalog.Target.ManifestSha256;
+                        directoryId=Inspect(generation,true);
+                        birth=ReceivedCreation(generation);
+                    }
+
+                    internal static OrdinaryStagedLaunchWitness Pin(PreparedLayout owner) {
+                        lock(owner.phaseGate) {
+                            if(owner.ordinaryPeer==null||owner.materializedBinding==null||
+                                    owner.materializedBinding.Length!=3||!owner.cacheWireSettled)
+                                throw new IOException("No ordinary verified stage to pin for native launch");
+                            owner.CheckExternalPhase(owner.Catalog.Target.ManifestSha256);
+                            var handles=new List<SafeFileHandle>();
+                            try {
+                                var lease=Retain(handles,owner.exclusiveLease);
+                                var generation=Retain(handles,owner.slot);
+                                var anchor=Inspect(generation,true);
+                                KeepAt(handles,anchor.Path+@"\api",true);
+                                KeepAt(handles,anchor.Path+@"\computer",true);
+                                var rows=new SafeFileHandle[3];
+                                for(int i=0;i<rows.Length;i++)
+                                    rows[i]=KeepAt(handles,PathFor(anchor.Path,owner.Catalog.Target.At(i).Path),false);
+                                var witness=new OrdinaryStagedLaunchWitness(owner,handles,lease,generation,rows);
+                                witness.Verify();
+                                handles=null;
+                                return witness;
+                            } finally { if(handles!=null)Close(handles); }
+                        }
+                    }
+
+                    internal void Verify() {
+                        lock(owner.phaseGate) {
+                            if(disposed)throw new IOException("Ordinary stage witness is closed");
+                            owner.CheckExternalPhase(manifest);
+                            if(!CompareObjectHandles(writer,owner.exclusiveLease)||
+                                    !directoryId.SameDirectoryAnchor(Inspect(generation,true))||
+                                    !directoryId.SameDirectoryAnchor(Inspect(owner.slot,true))||
+                                    birth!=ReceivedCreation(generation))
+                                throw new IOException("Ordinary stage anchor or original lease changed");
+                            VerifyEntrySet(directoryId.Path);
+                            for(int i=0;i<rows.Length;i++) {
+                                var exact=Inspect(rows[i],false);
+                                if(exact.Volume!=directoryId.Volume||!owner.materializedBinding[i].Same(exact))
+                                    throw new IOException("Ordinary staged launch row lost its materialized identity");
+                                RequireOnlyUnnamedSourceStream(rows[i]);
+                                RequireContent(rows[i],exact,owner.Catalog.Target.At(i));
+                            }
+                            RequirePeVersion(DosPath(rows[0]),owner.Catalog.Target.Version);
+                            VerifyEntrySet(directoryId.Path);
+                            owner.CheckExternalPhase(manifest);
+                        }
+                    }
+
+                    // This is a locator on the existing parent-owned
+                    // response stream, not authority to launch or select.
+                    internal byte[] CopyParentOffer() {
+                        lock(owner.phaseGate) {
+                            if(disposed||!ValidName(owner.GenerationName))
+                                throw new IOException("Missing exact ordinary generation offer");
+                            byte[] reply=new byte[63];
+                            "TQSO"u8.CopyTo(reply);
+                            var name=System.Text.Encoding.ASCII.GetBytes(owner.GenerationName);
+                            if(name.Length!=27)throw new IOException("Invalid ordinary generation leaf");
+                            name.CopyTo(reply,4);
+                            Convert.FromHexString(manifest).CopyTo(reply,31);
+                            return reply;
+                        }
+                    }
+
+                    public void Dispose() {
+                        lock(owner.phaseGate) {
+                            if(disposed)return;
+                            disposed=true;
+                            Close(pins);
+                        }
+                    }
+                }
+#endif
 
                 private static void CopySiblingWitness(SafeFileHandle source,FileIdentity before,long length,Stream dest) {
                     using(var borrowed=new SafeFileHandle(source.DangerousGetHandle(),false))

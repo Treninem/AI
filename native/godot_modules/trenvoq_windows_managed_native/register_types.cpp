@@ -1,6 +1,7 @@
 #include "register_types.h"
 #include "managed_inventory.h"
 #include "release_trust.h"
+#include "owned_bootstrap.h"
 #if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_ORDINARY_BOOTSTRAP_PROOF)
 #include "owned_bootstrap.h"
 #endif
@@ -15,20 +16,130 @@
 #include "core/config/engine.h"
 #include "core/object/class_db.h"
 #include "core/os/memory.h"
+#include "core/os/thread.h"
+#include "core/object/callable_method_pointer.h"
+#include "scene/main/scene_tree.h"
 #include "core/variant/dictionary.h"
 
 class TrenvoqWindowsManagedNative : public Object {
 	GDCLASS(TrenvoqWindowsManagedNative, Object);
 
+	std::unique_ptr<trenvoq_owned_bootstrap::SignedOwnerInventoryPins> cache_owner;
+	bool confirming_cache=false; // Main thread only, including nested modal messages.
+
+	void reap_closed_cache_session() {
+		if(!confirming_cache&&cache_owner&&!cache_owner->ordinary_session_live())cache_owner.reset();
+	}
+
 protected:
 	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("run_owned_candidate_probation"), &TrenvoqWindowsManagedNative::run_owned_candidate_probation);
+		ClassDB::bind_method(D_METHOD("owned_generation_startup_state"), &TrenvoqWindowsManagedNative::owned_generation_startup_state);
+		ClassDB::bind_method(D_METHOD("report_owned_generation_main_health"), &TrenvoqWindowsManagedNative::report_owned_generation_main_health);
+		ClassDB::bind_method(D_METHOD("owned_generation_core_asset_path","kind"), &TrenvoqWindowsManagedNative::owned_generation_core_asset_path);
 		ClassDB::bind_method(D_METHOD("managed_update_ready"), &TrenvoqWindowsManagedNative::managed_update_ready);
+		ClassDB::bind_method(D_METHOD("probe_ordinary_root_no_selector"), &TrenvoqWindowsManagedNative::probe_ordinary_root_no_selector);
 		ClassDB::bind_method(D_METHOD("scan_managed_install"), &TrenvoqWindowsManagedNative::scan_managed_install);
 		ClassDB::bind_method(D_METHOD("verify_release_signature", "raw", "signature"), &TrenvoqWindowsManagedNative::verify_release_signature);
+		ClassDB::bind_method(D_METHOD("preview_signed_ordinary_offer", "bridge", "bridge_signature",
+				"target", "target_signature", "role", "role_signature", "checked_latest"),
+				&TrenvoqWindowsManagedNative::preview_signed_ordinary_offer);
+		ClassDB::bind_method(D_METHOD("confirm_ordinary_offer_custody", "bridge", "bridge_signature",
+				"target", "target_signature", "role", "role_signature", "checked_latest"),
+				&TrenvoqWindowsManagedNative::confirm_ordinary_offer_custody);
+		ClassDB::bind_method(D_METHOD("begin_managed_cache","raw","signature","manifest_sha256","latest"),&TrenvoqWindowsManagedNative::begin_managed_cache);
+		ClassDB::bind_method(D_METHOD("managed_part_offset","hash","index"),&TrenvoqWindowsManagedNative::managed_part_offset);
+		ClassDB::bind_method(D_METHOD("append_managed_part","hash","index","offset","bytes"),&TrenvoqWindowsManagedNative::append_managed_part);
+		ClassDB::bind_method(D_METHOD("finish_managed_part","hash","index"),&TrenvoqWindowsManagedNative::finish_managed_part);
+		ClassDB::bind_method(D_METHOD("close_managed_cache","complete"),&TrenvoqWindowsManagedNative::close_managed_cache);
+
 	}
 
 public:
 	bool managed_update_ready() const { return false; }
+	bool probe_ordinary_root_no_selector() const {
+#ifdef WINDOWS_ENABLED
+		if (!Thread::is_main_thread()) return false;
+		using namespace trenvoq_owned_bootstrap;
+		auto facts=OrdinaryRootRecovery::probe_exact_prior_absence_under_custody();
+		return facts && facts->route()==RootRecoveryDecision::verified_no_selector;
+#else
+		return false;
+#endif
+	}
+	int owned_generation_startup_state() const {
+#ifdef WINDOWS_ENABLED
+		return trenvoq_owned_bootstrap::ordinary_committed_startup_state();
+#else
+		return 0;
+#endif
+	}
+	bool report_owned_generation_main_health() const {
+#ifdef WINDOWS_ENABLED
+		return trenvoq_owned_bootstrap::ordinary_report_initialized_main();
+#else
+		return false;
+#endif
+	}
+
+	String owned_generation_core_asset_path(int64_t kind) const {
+#ifdef WINDOWS_ENABLED
+		if(!Thread::is_main_thread())return {};
+		return trenvoq_owned_bootstrap::ordinary_committed_core_asset_path(kind);
+#else
+		return {};
+#endif
+	}
+
+	bool run_owned_candidate_probation() const {
+#ifdef WINDOWS_ENABLED
+		return trenvoq_owned_bootstrap::ordinary_candidate_probation_receipt_once();
+#else
+		return false;
+#endif
+	}
+
+	bool preview_signed_ordinary_offer(const PackedByteArray &bridge,const PackedByteArray &bridge_signature,
+			const PackedByteArray &target,const PackedByteArray &target_signature,const PackedByteArray &role,
+			const PackedByteArray &role_signature,const String &checked_latest) const {
+		return trenvoq_owned_bootstrap::SignedOwnerInventoryPins::preview_signed_ordinary_offer(
+				bridge,bridge_signature,target,target_signature,role,role_signature,checked_latest);
+	}
+	bool confirm_ordinary_offer_custody(const PackedByteArray &bridge,const PackedByteArray &bridge_signature,
+			const PackedByteArray &target,const PackedByteArray &target_signature,const PackedByteArray &role,
+			const PackedByteArray &role_signature,const String &checked_latest) {
+		if(!Thread::is_main_thread()||confirming_cache||(cache_owner&&cache_owner->ordinary_session_live()))return false;
+		auto *tree=Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+		if(!tree)return false;
+		const auto reap=callable_mp(this,&TrenvoqWindowsManagedNative::reap_closed_cache_session);
+		// Abort unopened, dead, and timed-out sessions on the existing app
+		// loop even if the script forgets to call Close after cancellation.
+		if(!tree->is_connected("process_frame",reap)&&tree->connect("process_frame",reap)!=OK)return false;
+		cache_owner.reset();
+		confirming_cache=true;
+		cache_owner=trenvoq_owned_bootstrap::SignedOwnerInventoryPins::confirm_ordinary_offer_custody(
+				bridge,bridge_signature,target,target_signature,role,role_signature,checked_latest);
+		confirming_cache=false;
+		return bool(cache_owner);
+	}
+	bool begin_managed_cache(const PackedByteArray &raw,const PackedByteArray &sig,const String &manifest,const String &latest) {
+		return Thread::is_main_thread()&&!confirming_cache&&cache_owner&&cache_owner->begin_managed_cache(raw,sig,manifest,latest);
+	}
+	int64_t managed_part_offset(const String &sha,int64_t index) {
+		return Thread::is_main_thread()&&!confirming_cache&&cache_owner?cache_owner->managed_part_offset(sha,index):-1;
+	}
+	bool append_managed_part(const String &sha,int64_t index,int64_t offset,const PackedByteArray &bytes) {
+		return Thread::is_main_thread()&&!confirming_cache&&cache_owner&&cache_owner->append_managed_part(sha,index,offset,bytes);
+	}
+	bool finish_managed_part(const String &sha,int64_t index) {
+		return Thread::is_main_thread()&&!confirming_cache&&cache_owner&&cache_owner->finish_managed_part(sha,index);
+	}
+	bool close_managed_cache(bool complete) {
+		if(!Thread::is_main_thread()||confirming_cache||!cache_owner)return false;
+		const bool cached=cache_owner->close_managed_cache(complete);
+		cache_owner.reset();
+		return cached;
+	}
 	Dictionary scan_managed_install() const { return trenvoq_managed_inventory::scan_own_install(); }
 	bool verify_release_signature(const PackedByteArray &p_raw, const PackedByteArray &p_signature) const {
 		return trenvoq_release_trust::verify_detached_signature(p_raw, p_signature);

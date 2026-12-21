@@ -87,7 +87,7 @@ class StrictJson {
 		}
 		if(c=='"'){out.kind='s';return str(out.atom,false);}
 		for(auto literal:{std::string_view("true"),std::string_view("false"),std::string_view("null")}) {
-			if(in.substr(pos,literal.size())==literal){out.kind='l';pos+=literal.size();return true;}
+			if(in.substr(pos,literal.size())==literal){out.kind='l';out.atom=in.substr(pos,literal.size());pos+=literal.size();return true;}
 		}
 		out.kind='n'; const auto begin=pos;
 		if(c=='-')++pos;
@@ -138,10 +138,94 @@ inline bool row(const Node &n,std::string_view path,uint64_t limit,Row &out) {
 	if(!n.keys(3)||!n.at("path").text(path)||hash.kind!='s'||!lower_hex(hash.atom,64)||!size)return false;
 	out={hash.atom,size}; return true;
 }
+// These expected values must come from a separately approved native
+// source. They are data, not a way to mint owner or launch authority.
+struct ApprovedOrdinaryTarget {
+	std::string version,commit,manifest,base_inventory;
+	bool valid() const {
+		return version_after_05(version)&&lower_hex(commit,40)&&lower_hex(manifest,64)&&lower_hex(base_inventory,64);
+	}
+};
+
+// These bytes are authenticated by the private native caller before
+// entering this structural re-bind. The distinct signed v3 role pins the
+// exact approved target manifest; it is not the target's self assertion.
+inline bool rebind_ordinary_approved_documents(std::string_view bridge,std::string_view target,
+		const DetachedDispatcherDescriptor &role,std::string_view exact_target_sha,
+		std::string_view checked_latest,ApprovedOrdinaryTarget &out) {
+	out={};
+	Node b,t;
+	if(!StrictJson(bridge).parse(b)||!StrictJson(target).parse(t)||
+			exact_target_sha!=role.manifest_sha256||role.target_version!=checked_latest||
+			!t.at("version").text(checked_latest))return false;
+	const auto &source=b.at("windows_components").at("descriptor").at("base_inventory_sha256");
+	const auto &commit=t.at("windows_managed").at("target_commit");
+	if(source.kind!='s'||commit.kind!='s')return false;
+	ApprovedOrdinaryTarget approved{std::string(checked_latest),std::string(commit.atom),
+			std::string(exact_target_sha),std::string(source.atom)};
+	if(!approved.valid())return false;
+	out=std::move(approved);
+	return true;
+}
+
+inline bool stock04_predecessor(const Node &root,const Node &wrapper,const Node &desc,
+		std::string_view installed_sha,uint64_t installed_size,std::string_view approved_base_inventory) {
+	constexpr std::array<std::string_view,3> stock_paths={paths[0],
+			"core_runtime/engine/llama-server.exe","core_runtime/engine/aurorafox-core.gguf"};
+	const auto &source=wrapper.at("base_files"),&dest=desc.at("files");
+	const auto &schema=root.at("schema_version"),&mandatory=root.at("mandatory");
+	const auto &base_digest=desc.at("base_inventory_sha256"),&dest_digest=desc.at("target_inventory_sha256");
+	const auto &bridge_commit=desc.at("target_commit");
+	if(!root.keys(5)||schema.kind!='n'||schema.atom!="2"||mandatory.kind!='l'||mandatory.atom!="false"||
+			!wrapper.keys(3)||!desc.keys(8)||!base_digest.text(approved_base_inventory)||
+			!lower_hex(approved_base_inventory,64)||dest_digest.kind!='s'||!lower_hex(dest_digest.atom,64)||
+			bridge_commit.kind!='s'||!lower_hex(bridge_commit.atom,40)||
+			source.kind!='['||dest.kind!='['||source.items.size()!=3||dest.items.size()!=3)return false;
+	const auto read_stock=[&](const Node &list,std::array<Row,3> &rows) {
+		for(const auto &item:list.items) {
+			bool found=false;
+			for(std::size_t i=0;i<stock_paths.size();++i) if(item.at("path").text(stock_paths[i])) {
+				if(rows[i].second||!row(item,stock_paths[i],(i==0?256ULL:4096ULL)*mib,rows[i]))return false;
+				found=true;break;
+			}
+			if(!found)return false;
+		}
+		return true;
+	};
+	std::array<Row,3> old{},current{};
+	if(!read_stock(source,old)||!read_stock(dest,current)||current[0].first!=installed_sha||
+			current[0].second!=installed_size||old[0].first==current[0].first||
+			old[1]!=current[1]||old[2]!=current[2])return false;
+	// These are descriptors, not download authority. The ordinary package
+	// preflight separately reassembles exact parts and proves EXE-only bytes.
+	const auto &asset=wrapper.at("asset"),&overlay=desc.at("overlay");
+	const auto &sum=asset.at("sha256"),&parts=asset.at("parts");
+	constexpr std::string_view url="https://github.com/Treninem/AI/releases/download/v1.5.0.5/TRENVOQ-AI-Windows-components.zip";
+	const uint64_t bytes=positive(asset.at("size"),257*mib);
+	if(!asset.keys(4)||!overlay.keys(2)||!bytes||!asset.at("url").text(url)||
+			sum.kind!='s'||!lower_hex(sum.atom,64)||!overlay.at("sha256").text(sum.atom)||
+			positive(overlay.at("size"),257*mib)!=bytes||parts.kind!='['||
+			parts.items.empty()||parts.items.size()>5)return false;
+	uint64_t total=0;
+	for(std::size_t i=0;i<parts.items.size();++i) {
+		const auto &part=parts.items[i];
+		const auto suffix=std::string(".chunk-00")+char('0'+i);
+		const auto name=std::string("TRENVOQ-AI-Windows-components.zip")+suffix;
+		const auto amount=positive(part.at("size"),64*mib);
+		const auto &hash=part.at("sha256");
+		if(!part.keys(4)||!amount||(i+1<parts.items.size()&&amount!=64*mib)||total+amount>bytes||
+				hash.kind!='s'||!lower_hex(hash.atom,64)||!part.at("name").text(name)||
+				!part.at("url").text(std::string(url)+suffix))return false;
+		total+=amount;
+	}
+	return total==bytes;
+}
+
 // Structural phase only. Digest/length values must come from the already-held
 // current PE and exact authenticated target bytes; no paths or locators escape.
 inline bool matches(std::string_view bridge,std::string_view target,const DetachedDispatcherDescriptor &bound,
-		std::string_view exact_target_sha,std::string_view installed_sha,uint64_t installed_size,CandidateRows *successor=nullptr) {
+		std::string_view exact_target_sha,std::string_view installed_sha,uint64_t installed_size,CandidateRows *successor=nullptr,
+		const ApprovedOrdinaryTarget *approved=nullptr) {
 	if(successor)*successor={};
 	Node b,t;
 	if(!StrictJson(bridge).parse(b)||!StrictJson(target).parse(t)||!b.at("channel").text("stable")||
@@ -149,20 +233,26 @@ inline bool matches(std::string_view bridge,std::string_view target,const Detach
 			t.at("schema_version").kind!='n'||t.at("schema_version").atom!="2"||
 			!version_after_05(bound.target_version)||!t.at("version").text(bound.target_version)||
 			exact_target_sha!=bound.manifest_sha256 || installed_sha!=bound.bridge_sha256) return false;
-	const auto &desc=b.at("windows_components").at("descriptor");
+	const auto &wrapper=b.at("windows_components"),&desc=wrapper.at("descriptor");
 	const auto &legacy=desc.at("files");
-	Row old;
-	// Only the approved EXE-only legacy bridge: no model/profile/helper rows.
 	if(!desc.at("schema").text("trenvoq.windows.components.v1")||!desc.at("base_version").text("1.5.0.4")||
-			!desc.at("target_version").text("1.5.0.5")||legacy.kind!='['||legacy.items.size()!=1||
-			!row(legacy.items[0],paths[0],256*mib,old)||old.first!=installed_sha||old.second!=installed_size)return false;
+			!desc.at("target_version").text("1.5.0.5"))return false;
+	if(approved) {
+		if(!approved->valid()||bound.target_version!=approved->version||exact_target_sha!=approved->manifest||
+				!stock04_predecessor(b,wrapper,desc,installed_sha,installed_size,approved->base_inventory))return false;
+	} else {
+		// Diagnostic and review admission keep their historical one-row shape.
+		Row old;
+		if(legacy.kind!='['||legacy.items.size()!=1||
+				!row(legacy.items[0],paths[0],256*mib,old)||old.first!=installed_sha||old.second!=installed_size)return false;
+	}
 	const auto &m=t.at("windows_managed");
 	const auto &files=m.at("managed_files");
 	const auto &commit=m.at("target_commit");
 	if(!m.keys(7)||!m.at("schema").text("trenvoq.windows.managed.v2")||
 			!m.at("layout").text("trenvoq.windows.managed-core.v1")||!m.at("target_version").text(bound.target_version)||
 			!m.at("min_compatible_version").text("1.5.0.5")||commit.kind!='s'||!lower_hex(commit.atom,40)||
-			files.kind!='['||files.items.size()!=3)return false;
+			files.kind!='['||files.items.size()!=3||(approved&&commit.atom!=approved->commit))return false;
 	std::array<Row,3> seen{};
 	for(const auto &item:files.items){
 		const auto &key=item.at("path");bool accepted=false;
@@ -172,7 +262,7 @@ inline bool matches(std::string_view bridge,std::string_view target,const Detach
 		}
 		if(!accepted)return false;
 	}
-	if(seen[0].first==old.first)return false;
+	if(seen[0].first==installed_sha)return false;
 	std::map<std::string_view,uint64_t> expected;
 	for(const auto &r:seen){
 		const auto put=expected.emplace(r.first,r.second);

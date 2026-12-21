@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>TrenvoqManagedDispatcher</AssemblyName>
+    <DefineConstants>$(DefineConstants);TRENVOQ_NATIVE_ORDINARY_CACHE</DefineConstants>
+    <StartupObject>Trenvoq.Update.Dispatcher.OrdinarySealedDispatcherEntry</StartupObject>
+    <Version>1.5.0.5</Version>
+    <FileVersion>1.5.0.5</FileVersion>
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <NuGetAudit>true</NuGetAudit>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="windows_generation_ordinary_sealed_dispatcher_entry.cs" />
+    <Compile Include="../windows_generation_cache_bootstrap_wire.cs" />
+    <Compile Include="../windows_generation_cache_handle_handoff.cs" />
+    <Compile Include="../windows_generation_external_inert.cs" />
+    <Compile Include="../windows_generation_external_stage_pipeline.cs" />
+    <Compile Include="../windows_generation_inert_preflight.cs" />
+    <Compile Include="../windows_generation_materialize_stage.cs" />
+    <Compile Include="../windows_generation_ordinary_approval_seal.cs" />
+    <Compile Include="../windows_generation_pending_journal.cs" />
+    <Compile Include="../windows_generation_preparation_layout.cs" />
+    <Compile Include="../windows_generation_received_lease.cs" />
+    <Compile Include="../windows_generation_retained_metadata_intake.cs" />
+    <Compile Include="../windows_generation_review_owner_pipe.cs" />
+    <Compile Include="../windows_generation_sibling_preparation.cs" />
+    <Compile Include="../windows_generation_signed_inventory.cs" />
+    <Compile Include="../windows_generation_staged_admission.cs" />
+    <Compile Include="../windows_generation_transfer_selection.cs" />
+    <Compile Include="../windows_generation_trial_containment.cs" />
+    <Compile Include="../windows_generation_verified_cache_peer.cs" />
+    <Compile Include="../windows_managed_cache_session.cs" />
+    <Compile Include="../windows_managed_cache_storage.cs" />
+    <Compile Include="../windows_managed_dispatcher_owner.cs" />
+  </ItemGroup>
+</Project>
