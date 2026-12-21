@@ -17,7 +17,7 @@
 #include "core/object/class_db.h"
 #include "core/os/memory.h"
 #include "core/os/thread.h"
-#include "core/object/callable_method_pointer.h"
+#include "core/object/callable_mp.h"
 #include "scene/main/scene_tree.h"
 #include "core/variant/dictionary.h"
 
