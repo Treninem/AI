@@ -13,7 +13,7 @@ param(
     [ValidateRange(1,12)][int]$Jobs=4
 )
 $ErrorActionPreference='Stop'
-$Exact='3f29daf80637175156284896e8a6830d7b4ebc07'
+$Exact='18fcf420aa9ec4b4c0fda1e398c9e9cf15c3145a'
 $ApprovedOrdinaryMethods=@('append_managed_part','begin_managed_cache','close_managed_cache','confirm_ordinary_offer_custody','finish_managed_part','managed_part_offset','managed_update_ready','probe_ordinary_root_no_selector','owned_generation_core_asset_path','owned_generation_startup_state','preview_signed_ordinary_offer','report_owned_generation_main_health','run_owned_candidate_probation','scan_managed_install','verify_release_signature')
 $Godot='a13da4feb8d8aefc283c3763d33a2f170a18d541'
 $EditorSha='c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1'
@@ -156,7 +156,7 @@ $editor=$editors[0].FullName
 Need ((& $editor --version) -cmatch '^4\.7\.1\.stable\.official\.a13da4feb$') 'Wrong official editor version.'
 $project=Join-Path $app 'project.godot'
 $sourceTree=(& git -C $Repo rev-parse "${Exact}^{tree}").Trim()
-Need ($LASTEXITCODE -eq 0 -and $sourceTree -ceq '6240333b4647277e214cc2fa42196499ac0d3502') 'Wrong exact composite source tree.'
+Need ($LASTEXITCODE -eq 0 -and $sourceTree -ceq '7d770acd0b93c636b4d9a670471b5edeb33a5199') 'Wrong exact composite source tree.'
 $sourceProjectSha=Sha $project
 $config=[IO.File]::ReadAllText($project)
 Need ($config -cmatch '(?m)^config/version="1\.5\.0\.5"\r?$' -and
@@ -168,7 +168,7 @@ $module=Join-Path $moduleBase 'trenvoq_windows_managed_native'
 $moduleFiles=@('SCsub','config.py','register_types.cpp','register_types.h','managed_inventory.cpp','managed_inventory.h','release_trust.cpp','release_trust.h')
 $moduleHashes=[ordered]@{}
 foreach($name in $moduleFiles) { $moduleHashes[$name]=Sha (Join-Path $module $name) }
-Need ((& git hash-object --no-filters (Join-Path $module 'register_types.cpp')).Trim() -ceq '0f0bc69f36ccb2b7e62c47c0c508e32b55bef053') 'Native registration differs from independently approved source.'
+Need ((& git hash-object --no-filters (Join-Path $module 'register_types.cpp')).Trim() -ceq 'acf8d00702170ed79d741418bc04433336ec82b1') 'Native registration differs from independently approved source.'
 $sc=[IO.File]::ReadAllText((Join-Path $module 'SCsub'))
 Need ($sc -cnotmatch 'CPPDEFINES|FIXTURE|CXXFLAGS' -and $sc -cmatch 'register_types\.cpp.*release_trust\.cpp.*managed_inventory\.cpp') 'Unexpected module compile configuration.'
 Need ([IO.File]::ReadAllText((Join-Path $module 'register_types.cpp')) -cmatch 'bool managed_update_ready\(\) const \{ return false; \}') 'Provider readiness changed.'
