@@ -4,7 +4,9 @@ $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file,[string]$algorithm='SHA256') { (Get-FileHash -LiteralPath $file -Algorithm $algorithm).Hash.ToLowerInvariant() }
 function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA256') {
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dest -TimeoutSec 300
+    Write-Host "Fetching pinned input: $url"
+    try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dest -TimeoutSec 300 }
+    catch { throw "Pinned download failed at ${url}: $($_.Exception.Message)" }
     Need ((Sha $dest $algorithm) -ceq $hash) ('Pinned dependency mismatch: '+[IO.Path]::GetFileName($dest))
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
@@ -13,8 +15,15 @@ Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='3f29daf80637175156284896e8a6830d7b4ebc07'
-$parent=(& git -C $Repo rev-parse 'HEAD^').Trim()
-Need ($LASTEXITCODE -eq 0 -and $parent -ceq $sourceCommit) 'Workflow must be the immediate child of the reviewed source.'
+& git -C $Repo merge-base --is-ancestor $sourceCommit HEAD
+Need ($LASTEXITCODE -eq 0) 'Missing reviewed source ancestor.'
+$allowed=@('.github/workflows/trenvoq-1505-windows-hosted-unsigned.yml',
+    'build/hosted-1505/.gitattributes','build/hosted-1505/build_windows_hosted_unsigned_candidate.ps1',
+    'build/hosted-1505/ordinary_bridge_resource.cs','build/hosted-1505/packages.win-x64.sha256',
+    'build/hosted-1505/provision-and-build.ps1')
+$changed=@(& git -C $Repo diff --no-renames --name-only $sourceCommit HEAD)
+Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
+    @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch changes product source or differs from the exact unsigned build footprint.'
 $scratch=Join-Path $env:RUNNER_TEMP ('tq-hosted-inputs-'+[Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($scratch)
 $source=Join-Path $scratch 'source'
@@ -54,7 +63,7 @@ Need ((Sha $ledger) -ceq $ledgerPin) 'Dependency ledger digest mismatch.'
 $rows=@(Get-Content -LiteralPath $ledger)
 Need ($rows.Count -eq 10) 'Unexpected Windows NativeAOT dependency count.'
 foreach ($row in $rows) {
-    $m=[regex]::Match($row,'^([a-f0-9]{64})  ([a-z0-9.-]+?)\.([0-9]+\.[0-9]+\.[0-9]+)\.nupkg$')
+    $m=[regex]::Match($row,'^([a-f0-9]{64})  ([a-z0-9.-]+?)\.([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)\.nupkg$')
     Need $m.Success 'Malformed pinned package line.'
     $id=$m.Groups[2].Value; $version=$m.Groups[3].Value
     $file="$id.$version.nupkg"
