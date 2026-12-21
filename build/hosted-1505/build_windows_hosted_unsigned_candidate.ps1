@@ -13,7 +13,7 @@ param(
     [ValidateRange(1,12)][int]$Jobs=4
 )
 $ErrorActionPreference='Stop'
-$Exact='18fcf420aa9ec4b4c0fda1e398c9e9cf15c3145a'
+$Exact='fc888ec824a82438eeea8b197d88ee2bb954f105'
 $ApprovedOrdinaryMethods=@('append_managed_part','begin_managed_cache','close_managed_cache','confirm_ordinary_offer_custody','finish_managed_part','managed_part_offset','managed_update_ready','probe_ordinary_root_no_selector','owned_generation_core_asset_path','owned_generation_startup_state','preview_signed_ordinary_offer','report_owned_generation_main_health','run_owned_candidate_probation','scan_managed_install','verify_release_signature')
 $Godot='a13da4feb8d8aefc283c3763d33a2f170a18d541'
 $EditorSha='c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1'
@@ -29,9 +29,12 @@ function RequireHostedBuild {
     }
 }
 function Get-ExactOrdinaryMethods([string]$Source,[string[]]$Expected) {
-    $ordinary=[regex]::Matches($Source,'(?ms)^class TrenvoqWindowsManagedNative : public Object \{?
-(.*?)^\};?
-(?=?
+    $ordinary=[regex]::Matches($Source,'(?ms)^class TrenvoqWindowsManagedNative : public Object \{
+?
+(.*?)^\};
+?
+(?=
+?
 static TrenvoqWindowsManagedNative \*managed_native = nullptr;)')
     Need ($ordinary.Count -eq 1) 'Missing unique ordinary native registration class.'
     $actual=@([regex]::Matches($ordinary[0].Groups[1].Value,'ClassDB::bind_method\(\s*D_METHOD\(\s*"([a-z0-9_]+)"') |
@@ -84,7 +87,7 @@ function Invoke-Bounded([string]$Exe,[string[]]$Arguments,[string]$Cwd,[string]$
         $stdout=$o.GetAwaiter().GetResult()
         $stderr=$e.GetAwaiter().GetResult()
         [IO.File]::WriteAllText($Log,$stdout+[Environment]::NewLine+$stderr)
-        if ($p.ExitCode -ne $ExpectedExit -and [IO.Path]::GetFileName($Log) -ceq 'scons-release.log') {
+        if ($p.ExitCode -ne $ExpectedExit -and [IO.Path]::GetFileName($Log) -cin @('scons-release.log','scons-native-preflight.log')) {
             Write-CompilerFailure $stdout $stderr
         }
         Need ($p.ExitCode -eq $ExpectedExit) "Exit $($p.ExitCode): $Log"
@@ -156,7 +159,7 @@ $editor=$editors[0].FullName
 Need ((& $editor --version) -cmatch '^4\.7\.1\.stable\.official\.a13da4feb$') 'Wrong official editor version.'
 $project=Join-Path $app 'project.godot'
 $sourceTree=(& git -C $Repo rev-parse "${Exact}^{tree}").Trim()
-Need ($LASTEXITCODE -eq 0 -and $sourceTree -ceq '7d770acd0b93c636b4d9a670471b5edeb33a5199') 'Wrong exact composite source tree.'
+Need ($LASTEXITCODE -eq 0 -and $sourceTree -ceq '17dec266ebd6a6f196379829394fb9eeaa915348') 'Wrong exact composite source tree.'
 $sourceProjectSha=Sha $project
 $config=[IO.File]::ReadAllText($project)
 Need ($config -cmatch '(?m)^config/version="1\.5\.0\.5"\r?$' -and
@@ -168,7 +171,7 @@ $module=Join-Path $moduleBase 'trenvoq_windows_managed_native'
 $moduleFiles=@('SCsub','config.py','register_types.cpp','register_types.h','managed_inventory.cpp','managed_inventory.h','release_trust.cpp','release_trust.h')
 $moduleHashes=[ordered]@{}
 foreach($name in $moduleFiles) { $moduleHashes[$name]=Sha (Join-Path $module $name) }
-Need ((& git hash-object --no-filters (Join-Path $module 'register_types.cpp')).Trim() -ceq 'acf8d00702170ed79d741418bc04433336ec82b1') 'Native registration differs from independently approved source.'
+Need ((& git hash-object --no-filters (Join-Path $module 'register_types.cpp')).Trim() -ceq '3a3385e7e1e19a95da19d916ce2f486d829f4389') 'Native registration differs from independently approved source.'
 $sc=[IO.File]::ReadAllText((Join-Path $module 'SCsub'))
 Need ($sc -cnotmatch 'CPPDEFINES|FIXTURE|CXXFLAGS' -and $sc -cmatch 'register_types\.cpp.*release_trust\.cpp.*managed_inventory\.cpp') 'Unexpected module compile configuration.'
 Need ([IO.File]::ReadAllText((Join-Path $module 'register_types.cpp')) -cmatch 'bool managed_update_ready\(\) const \{ return false; \}') 'Provider readiness changed.'
@@ -232,6 +235,14 @@ $helper=[Trenvoq.Packaging.OrdinaryBridgeResource]::ReadPinnedHelper(
 # Only start expensive native linkage after exact SDK, package audit,
 # ordinary helper AOT, resource code and helper contents have passed.
 $args=@('-I','-m','SCons','platform=windows','arch=x86_64','target=template_release','d3d12=no',"custom_modules=$moduleBase","-j$Jobs")
+# Compile the three application-specific translation units first, using
+# the exact same engine tree, target, architecture, modules and toolchain.
+# A successful preflight flows automatically into the full release link.
+$nativeTargets=@(foreach($unit in @('register_types','release_trust','managed_inventory')) {
+    "bin/obj/external/trenvoq_windows_managed_native/$unit.windows.template_release.x86_64.o"
+})
+$nativeArgs=@($args + @('-k') + $nativeTargets)
+$null=Invoke-Bounded $Python $nativeArgs $engine (Join-Path $logs 'scons-native-preflight.log') 900
 $null=Invoke-Bounded $Python $args $engine (Join-Path $logs 'scons-release.log') 7200
 $template=Join-Path $engine 'bin/godot.windows.template_release.x86_64.exe'
 Need ([IO.File]::Exists($template)) 'No real module-linked release template.'

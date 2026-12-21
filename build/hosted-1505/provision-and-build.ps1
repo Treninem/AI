@@ -14,7 +14,7 @@ Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1505-hosted-unsigned') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
-$sourceCommit='18fcf420aa9ec4b4c0fda1e398c9e9cf15c3145a'
+$sourceCommit='fc888ec824a82438eeea8b197d88ee2bb954f105'
 & git -C $Repo merge-base --is-ancestor $sourceCommit HEAD
 Need ($LASTEXITCODE -eq 0) 'Missing reviewed source ancestor.'
 $allowed=@('.github/workflows/trenvoq-1505-windows-hosted-unsigned.yml',

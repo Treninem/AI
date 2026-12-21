@@ -16,6 +16,7 @@
 #include "core/config/engine.h"
 #include "core/object/class_db.h"
 #include "core/os/memory.h"
+#include "core/os/os.h"
 #include "core/os/thread.h"
 #include "core/object/callable_mp.h"
 #include "scene/main/scene_tree.h"
@@ -109,7 +110,7 @@ public:
 			const PackedByteArray &target,const PackedByteArray &target_signature,const PackedByteArray &role,
 			const PackedByteArray &role_signature,const String &checked_latest) {
 		if(!Thread::is_main_thread()||confirming_cache||(cache_owner&&cache_owner->ordinary_session_live()))return false;
-		auto *tree=Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+		auto *tree=Object::cast_to<SceneTree>(OS::get_singleton()->get_main_loop());
 		if(!tree)return false;
 		const auto reap=callable_mp(this,&TrenvoqWindowsManagedNative::reap_closed_cache_session);
 		// Abort unopened, dead, and timed-out sessions on the existing app
