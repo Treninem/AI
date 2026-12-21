@@ -74,7 +74,8 @@ function Archive-Exact([string]$From,[string]$Sha,[string]$Zip,[string]$To) {
     Need ($env:GIT_NO_LAZY_FETCH -eq '1' -and $env:GIT_TERMINAL_PROMPT -eq '0') 'Local Git guards absent.'
     $head=(& git -C $From rev-parse HEAD).Trim()
     Need ($LASTEXITCODE -eq 0 -and $head -ceq $Sha) "Wrong source HEAD: $From"
-    & git -C $From archive --format=zip -o $Zip $Sha
+    # Do not let a Windows runner change LF source bytes during git archive.
+    & git -C $From -c core.autocrlf=false -c core.eol=lf archive --format=zip -o $Zip $Sha
     Need ($LASTEXITCODE -eq 0) "Archive failed: $From"
     Expand-Archive -LiteralPath $Zip -DestinationPath $To
 }
