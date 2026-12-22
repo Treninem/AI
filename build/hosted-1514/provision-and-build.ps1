@@ -35,39 +35,87 @@ $allowed=@('.github/workflows/trenvoq-1514-windows-hosted-unsigned.yml',
     'scripts/settings_overlay.gd',
     'scripts/trenvoq_desktop_layout.gd',
     'scripts/trenvoq_desktop_menu.gd',
+    'tests/autonomy_panel_real_input.gd',
+    'tests/chat_deadline_status_smoke.gd',
+    'tests/desktop_branding_smoke.gd',
     'tests/desktop_message_actions_smoke.gd',
+    'tests/desktop_responsive_window_smoke.gd',
+    'tests/desktop_violet_smoke.gd',
+    'tests/feedback_owner_correction_smoke.gd',
+    'tests/owner_1514_broad_edge_probe.gd',
+    'tests/owner_1514_eighth_pass_probe.gd',
+    'tests/owner_1514_eleventh_pass_probe.gd',
+    'tests/owner_1514_fifth_pass_probe.gd',
+    'tests/owner_1514_fourth_pass_probe.gd',
+    'tests/owner_1514_minimum_window_probe.gd',
+    'tests/owner_1514_ninth_pass_probe.gd',
+    'tests/owner_1514_resilience_probe.gd',
     'tests/owner_1514_second_pass_probe.gd',
+    'tests/owner_1514_seventh_pass_probe.gd',
+    'tests/owner_1514_sixth_pass_probe.gd',
+    'tests/owner_1514_storage_concurrency_probe.gd',
+    'tests/owner_1514_tenth_pass_probe.gd',
+    'tests/owner_1514_third_broad_probe.gd',
     'tests/owner_1514_third_pass_probe.gd',
     'tests/owner_1514_ui_regression.gd',
     'tests/owner_1514_visual_capture.gd',
+    'tests/trenvoq_chat_edge_scrollbar_smoke.gd',
+    'tests/trenvoq_message_text_selection_smoke.gd',
+    'tests/trenvoq_native_layout_validation_smoke.gd',
     'update/manifest.template.json',
-    'update/update_overlay.gd')
+    'update/update_manager.gd',
+    'update/update_overlay.gd',
+    'work/work_manager.gd')
 $changed=@(& git -C $Repo diff --no-renames --name-only $baseCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
     @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from the reviewed version/UI/startup/build footprint.'
 $expectedBlobs=[ordered]@{
   'api/settings_overlay.gd'='880095ba378d35d940e0df819e5c81e820c23574'
   'build/hosted-1514/.gitattributes'='c5e65396703a7c4eb6b28f8ee9e2a48e2ae19d81'
-  'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1'='98c6c4b9866973bcd2a281e61649eac16ce1e344'
+  'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1'='7ae382fdb90e214b05dbf944beaf58ab8f878916'
   'build/hosted-1514/ordinary_bridge_resource.cs'='db0f6504bab93bcd403f41db044961a89879a648'
   'build/hosted-1514/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
-  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='e02919866861776b0785a4bae58a54742c047cc0'
+  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='80979db21df6016b82a819e05fdfc67b1ea6f47b'
   'export_presets.cfg'='ed7d88ba788f3886559b24289be964ab2a709f3c'
   'project.godot'='4ced935e643a162e679cac2514bcf524f625084e'
   'project/version.json'='6ab8a2289b99d72aed1ab2a0abb3b44b0ef60462'
-  'scripts/chat_store.gd'='7ad9b628602f16a08c29202abea057327931c528'
-  'scripts/main.gd'='c92efedbaf6888e1c1afc33b9c639cfb963f745e'
-  'scripts/main_compat.gd'='87ecaff853960e0e288f7344c3fe33fb918b625b'
-  'scripts/settings_overlay.gd'='86b7096f23e49830f5b9e92b95dd7b516838fefe'
-  'scripts/trenvoq_desktop_layout.gd'='886da0ea83b13d6ff40c53a19d12e7e4a759c17c'
-  'scripts/trenvoq_desktop_menu.gd'='1da60ed82be0d284731123eb227c55312eec84f3'
+  'scripts/chat_store.gd'='d9a7277a6a879530e9f6301ffed0dc177e826b0d'
+  'scripts/main.gd'='058e035d6c83444500bc2e411d825fd905776bcd'
+  'scripts/main_compat.gd'='8acd97bf46f0d1b8429f08f4b805833b34e77dbc'
+  'scripts/settings_overlay.gd'='0d91afc155122da2366058ea855c9df760035ecc'
+  'scripts/trenvoq_desktop_layout.gd'='d4e3d99aa39a60016750307501ab7683353c9cc2'
+  'scripts/trenvoq_desktop_menu.gd'='9954e9573e3e9a64b781f057c09ad4bd94a89051'
+  'tests/autonomy_panel_real_input.gd'='00e0181e17913c2dab24baec441379ea8d8eb1ac'
+  'tests/chat_deadline_status_smoke.gd'='1b0f5295de2c3b350097f9e601460c31b45cdf45'
+  'tests/desktop_branding_smoke.gd'='bbf47b1051b9b3e613416e439770f1b163326aaa'
   'tests/desktop_message_actions_smoke.gd'='07db479f998ba9109625329b63f23631563b94c8'
-  'tests/owner_1514_second_pass_probe.gd'='650ac8da8935913c055b96a317f3bc1a9cb56cbc'
-  'tests/owner_1514_third_pass_probe.gd'='4e48ea93c33f0f43adc59f15c1d0c39a9036a19d'
-  'tests/owner_1514_ui_regression.gd'='d341b4eb59d1018c23a665ac6a594b7e54785079'
-  'tests/owner_1514_visual_capture.gd'='3fd7ccd36a47b8740a1084793126f910d8bb940b'
+  'tests/desktop_responsive_window_smoke.gd'='c9e60448a16fb2d1bc6df7a898f24def284ea9bb'
+  'tests/desktop_violet_smoke.gd'='e971eca41553cedad80b5f2dbd7fd2383013f235'
+  'tests/feedback_owner_correction_smoke.gd'='60da631f63c6a95eb5f75c0c21e2a1e73319e362'
+  'tests/owner_1514_broad_edge_probe.gd'='b5299ef8e3124e31c4c622271329e9c8c2643654'
+  'tests/owner_1514_eighth_pass_probe.gd'='d15e041373c485dba769f63d5571a165e07b4899'
+  'tests/owner_1514_eleventh_pass_probe.gd'='09aa059765dac2373ef2a90f3f485a1b8602caf7'
+  'tests/owner_1514_fifth_pass_probe.gd'='61c045fa787bc0eac04e2358db4811f77093b246'
+  'tests/owner_1514_fourth_pass_probe.gd'='bc5c2416c754cca969312660773f9a298cff8fec'
+  'tests/owner_1514_minimum_window_probe.gd'='c309ea4b71675d947bf227d2f1493aecae00c9ae'
+  'tests/owner_1514_ninth_pass_probe.gd'='5c4994f3726354a6d1a9ea66916075cb92cf68a1'
+  'tests/owner_1514_resilience_probe.gd'='0bf835623127d8cb99ba1e6ce35600a39ee2047b'
+  'tests/owner_1514_second_pass_probe.gd'='7b61fd0a98245ee0f1a755368ba9b3734c9bc9c2'
+  'tests/owner_1514_seventh_pass_probe.gd'='cfb1376c1e4cd7b8c68a883892ec49218ad2f08b'
+  'tests/owner_1514_sixth_pass_probe.gd'='44feadda03a3fe33d26ce26343bbca5fc7bfc0f9'
+  'tests/owner_1514_storage_concurrency_probe.gd'='827c0953e6c1a081ac66b33c4e3443e01c66718e'
+  'tests/owner_1514_tenth_pass_probe.gd'='b463fd99248dc90193100350499e6eeae1d8fadb'
+  'tests/owner_1514_third_broad_probe.gd'='375b14c82c773eb566b57459e2e2f268e09e18a0'
+  'tests/owner_1514_third_pass_probe.gd'='d3ef3b2d22b42796673305d103cae44698fe27c8'
+  'tests/owner_1514_ui_regression.gd'='7e81a42b1d7b936d0aa03d2fc797d919e07e9889'
+  'tests/owner_1514_visual_capture.gd'='3b1488325be817fe14bf0ed59247ef898195f248'
+  'tests/trenvoq_chat_edge_scrollbar_smoke.gd'='1bebe6ad7a19e09bd546b2fc81e8d6f4d2cd0dcf'
+  'tests/trenvoq_message_text_selection_smoke.gd'='9b77d0e19e665b9e603822a94f19b4141425565e'
+  'tests/trenvoq_native_layout_validation_smoke.gd'='bf5eabe2a714acfba00c93b3b8012aaba618fdba'
   'update/manifest.template.json'='d2839b44008bcb59adf5885c5a56d2af7f73698b'
-  'update/update_overlay.gd'='b6d77bd97c8252125ad8cb04f05cf9362428966b'
+  'update/update_manager.gd'='20c851c5430a385215d3621908ea35e5d446950a'
+  'update/update_overlay.gd'='5111063534ebdc1fc167e52d3f1a38424bbceb31'
+  'work/work_manager.gd'='d6d173c1df84d341b7d4276548178a048eb371b5'
 }
 foreach ($file in $expectedBlobs.Keys) {
     $blob=(& git -C $Repo rev-parse ('HEAD:'+$file)).Trim()

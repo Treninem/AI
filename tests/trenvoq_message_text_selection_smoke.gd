@@ -239,7 +239,7 @@ func _run() -> void:
 	if has_clipboard:
 		wide = wide.min(DisplayServer.screen_get_usable_rect(root.current_screen).size)
 	_expect(wide.x >= 861, "A wide window above sidebar collapse threshold is required.")
-	for dimensions in [wide, Vector2i(420, 340)]:
+	for dimensions in [wide, Vector2i(560, 460)]:
 		root.size = dimensions
 		await _frames(10)
 		var user := _find_bubble(main, true)

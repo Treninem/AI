@@ -54,7 +54,7 @@ func _run() -> void:
 	chats.add_message("assistant", "Это тестовый ответ для проверки кнопок, оформления и границ. Модель не запускалась.")
 	main.call("_render_active_chat")
 	var settings := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
-	for dims: Vector2i in [Vector2i(1440,900), Vector2i(420,340)]:
+	for dims: Vector2i in [Vector2i(1440,900), Vector2i(560,460)]:
 		root.content_scale_size = dims
 		root.size = dims
 		main.call("_on_viewport_resized")

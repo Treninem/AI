@@ -45,8 +45,11 @@ func run_task(project_id: String, prompt: String, output_name := "", idempotency
 # Inline Work generates a text result with local Core only. It never inherits
 # a legacy project's tools, unrequested source files, or global chat memory.
 var _inline_inference_stop: Callable
+var _inline_inference_quote := ""
 
-func run_inline_text(project_id: String, prompt: String, stop_check: Callable = Callable()) -> Dictionary:
+func run_inline_text(project_id: String, prompt: String, stop_check: Callable = Callable(), reply_quote := "") -> Dictionary:
+	if reply_quote.length() > 4000:
+		return {"ok": false, "error": "Цитата длиннее 4000 символов."}
 	if not _master_enabled():
 		return {"ok": false, "error": "Общий стоп включён. Задача не запущена."}
 	var main := get_parent()
@@ -67,7 +70,9 @@ func run_inline_text(project_id: String, prompt: String, stop_check: Callable = 
 	_update(project_id, task_id, 35, "Локальный ИИ выполняет задачу…")
 	_inline_inference_stop = func() -> bool:
 		return (stop_check.is_valid() and bool(stop_check.call())) or not _control_reason(project_id, task_id, execution_id).is_empty()
+	_inline_inference_quote = reply_quote
 	var reply: Dictionary = await _infer_inline_text(ai, prompt)
+	_inline_inference_quote = ""
 	_inline_inference_stop = Callable()
 	var stop := "cancelled" if stop_check.is_valid() and bool(stop_check.call()) else _control_reason(project_id, task_id, execution_id)
 	if not stop.is_empty():
@@ -86,10 +91,13 @@ func run_inline_text(project_id: String, prompt: String, stop_check: Callable = 
 	return {"ok": true, "result": result, "artifact_path": path, "task_id": task_id}
 
 func _infer_inline_text(ai: AIClient, prompt: String) -> Dictionary:
-	return await ai.core_runtime.chat_local_only([
+	var context: Array = [
 		{"role": "system", "content": "Режим Работа. Выполни задачу и дай готовый текстовый результат. Не утверждай, что изменял файлы, запускал программы или обращался к внешним системам."},
-		{"role": "user", "content": prompt},
-	], 0.2, _inline_inference_stop)
+	]
+	if not _inline_inference_quote.is_empty():
+		context.append({"role":"assistant", "content":"Выбранный предыдущий ответ:\n" + _inline_inference_quote})
+	context.append({"role":"user", "content":prompt})
+	return await ai.core_runtime.chat_local_only(context, 0.2, _inline_inference_stop)
 
 func execute_task(project_id: String, task_id: String) -> Dictionary:
 	var main := get_parent()

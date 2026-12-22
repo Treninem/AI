@@ -84,7 +84,7 @@ func _run() -> void:
 	main.rename_dialog.hide()
 	await _frames()
 	check(before==250 and main.message_scroll.scroll_vertical==before,"Renaming another chat moved current scroll")
-	root.size=Vector2i(420,340)
+	root.size=Vector2i(560,460)
 	root.content_scale_size=root.size
 	main.call("_on_viewport_resized")
 	await _frames()

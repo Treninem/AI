@@ -59,7 +59,7 @@ func _run() -> void:
 	await _frames()
 	var group := row.get_node_or_null("PreviewCaptionControls") as HBoxContainer
 	var layer := main.get_node_or_null("TrenvoqCaptionResizeGrips") as Control
-	if not _require((headless or root.borderless) and not root.unresizable and root.min_size == Vector2i(420, 340)
+	if not _require((headless or root.borderless) and not root.unresizable and root.min_size == Vector2i(560, 460)
 		and group != null and group.get_child_count() == 3 and layer != null and layer.get_child_count() == 8
 		and row.get_node_or_null("DesktopFileMenu") != null and not Chrome.install(main), "Exactly one caption, eight resize grips and the minimum size must remain"):
 		return
@@ -68,14 +68,14 @@ func _run() -> void:
 	var blank_caption := row.get_node("PreviewStatusTrailingGap") as Control
 	var zoom := group.get_node("PreviewCaptionZoom") as Button
 	var close := group.get_child(2) as Button
-	for dimensions in [Vector2i(1050, 620), Vector2i(420, 340)]:
+	for dimensions in [Vector2i(1050, 620), Vector2i(560, 460)]:
 		root.size = dimensions
 		await _frames()
 		var rect := root.get_visible_rect()
 		if not _require(rect.encloses(group.get_global_rect()) and group.get_global_rect().position.x > menu.get_global_rect().end.x,
 			"Caption and menus overlap or escape the window at %s" % dimensions):
 			return
-		if dimensions.x == 420:
+		if dimensions.x == 560:
 			var drag_rect := blank_caption.get_global_rect()
 			if not _require(blank_caption.is_visible_in_tree() and blank_caption.mouse_filter == Control.MOUSE_FILTER_IGNORE
 				and rect.encloses(drag_rect) and drag_rect.size.x >= 24 and drag_rect.size.y >= 24

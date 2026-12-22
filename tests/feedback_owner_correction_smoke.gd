@@ -71,7 +71,7 @@ func _run() -> void:
 		return
 	# A long real Russian review must scroll without widening the dialog or hiding consent.
 	main.get("feedback_review_text").text = "Развёрнутый тестовый разбор, который проверяет перенос и прокрутку. ".repeat(120)
-	for target in [Vector2i(1280, 820), Vector2i(420, 400)]:
+	for target in [Vector2i(1280, 820), Vector2i(560, 460)]:
 		root.size = target
 		root.content_scale_size = target
 		await process_frame

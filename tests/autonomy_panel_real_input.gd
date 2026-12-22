@@ -20,7 +20,7 @@ func _run() -> void:
 	var coordinator := main.get_node("AutonomousCoordinator") as AuroraAutonomousCoordinator
 	var curator := main.get_node("LearningCurator") as AuroraLearningCurator
 	var candidates := main.get_node("CoreImprovementPipeline") as CoreImprovementPipeline
-	if not await _real_click(main.find_child("SettingsButton", true, false), "Settings"):
+	if not await _open_settings_from_account(main):
 		return
 	if not await _real_click(panel.popup.find_child("SettingsNav_autonomy", true, false), "Autonomy"):
 		return

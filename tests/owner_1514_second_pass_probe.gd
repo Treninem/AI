@@ -57,7 +57,7 @@ func _run() -> void:
 	_row(main,first).get_node("ChatSelectButton").pressed.emit()
 	await _frames()
 	check(main.input.text=="Личный черновик первого чата" and main.pending_attachments.size()==1,"Original draft not restored")
-	root.size = Vector2i(420,340)
+	root.size = Vector2i(560,460)
 	root.content_scale_size = root.size
 	main.call("_on_viewport_resized")
 	await _frames()

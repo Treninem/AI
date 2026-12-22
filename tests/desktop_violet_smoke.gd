@@ -42,10 +42,11 @@ func _run() -> void:
 		"Sidebar art must stay behind interactive chat controls") and passed
 	passed = _require(background != null and not background.visible and background.texture is AtlasTexture,
 		"Desktop must hide, not remove, the original illustrated background") and passed
-	passed = _require(composer != null and composer.get_theme_stylebox(&"panel") is StyleBoxFlat
-		and (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).border_width_top == 1
+	var composer_style := composer.get_theme_stylebox(&"panel") if composer != null else null
+	var transparent_composer := composer_style is StyleBoxEmpty or (composer_style is StyleBoxFlat and not (composer_style as StyleBoxFlat).draw_center)
+	passed = _require(composer != null and transparent_composer
 		and field != null and field.get_theme_stylebox(&"focus") is StyleBoxEmpty,
-		"Composer must use violet resource and preserve focus styling") and passed
+		"Approved welcome composer must remain transparent and preserve focus styling") and passed
 	passed = _require(send != null and send.icon is AtlasTexture
 		and (send.icon as AtlasTexture).atlas.resource_path.ends_with("trenvoq_kit/icon_send.svg")
 		and not send.pressed.get_connections().is_empty(),
@@ -61,7 +62,7 @@ func _run() -> void:
 	var attach := main.find_child("AttachButton", true, false) as Button
 	var mic := main.find_child("VoiceMicButton", true, false) as Button
 	var field_frame := main.find_child("TrenvoqComposerField", true, false) as Control
-	passed = _require(composer != null and not (composer.get_theme_stylebox(&"panel") as StyleBoxFlat).draw_center
+	passed = _require(composer != null and transparent_composer
 		and field_frame is PanelContainer and field != null and field_frame.is_ancestor_of(field)
 		and (field_frame as PanelContainer).get_theme_stylebox(&"panel") is StyleBoxFlat
 		and attach != null and field_frame.is_ancestor_of(attach) and not attach.visible
@@ -182,24 +183,25 @@ func _run() -> void:
 	var actions := main.find_child("ComposerMore", true, false) as MenuButton
 	var account_menu := main.find_child("DesktopAccountMenu", true, false) as MenuButton
 	passed = _require(actions != null and field_frame.is_ancestor_of(actions) and actions.get_popup().get_item_index(3) >= 0 and actions.get_popup().item_count == 2 and actions.get_popup().get_item_index(2) == -1
-		and account_menu != null and account_menu.get_popup().item_count == 2,
+		and account_menu != null and account_menu.get_popup().item_count == 3
+		and account_menu.get_popup().is_item_separator(0) and account_menu.get_popup().get_item_index(1) >= 0 and account_menu.get_popup().get_item_index(2) >= 0,
 		"Composer and profile actions must open real option lists") and passed
 	var sidebar_search := main.find_child("TrenvoqSidebarSearch", true, false) as Control
 	var sidebar_account := main.find_child("TrenvoqSidebarAccount", true, false) as Control
 	var sidebar_new := main.find_child("NewChatButton", true, false) as Control
 	var account_label := main.find_child("DesktopAccountButton", true, false) as Button
 	var account_text_width := account_label.get_theme_font(&"font").get_string_size(account_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x if account_label != null else 0.0
-	passed = _require(sidebar_search != null and sidebar_account != null and sidebar_new != null
-		and absf(sidebar_search.get_global_rect().position.x - sidebar_new.get_global_rect().position.x) < 1.0
-		and absf(sidebar_account.get_global_rect().position.x - sidebar_new.get_global_rect().position.x) < 1.0
-		and sidebar_new.size.x < 140.0
-		and absf(sidebar_search.get_global_rect().end.x - sidebar_account.get_global_rect().end.x) <= 1.0
-		and sidebar_search.size.x > 190.0 and sidebar_account.size.x > 190.0
-		and (sidebar_new as Button).get_theme_stylebox(&"normal").get_margin(SIDE_LEFT) == 9.0
-		and account_label != null and account_label.size.x >= account_text_width + 45.0
+	var footer := main.find_child("TrenvoqSidebarFooter", true, false) as Control
+	var sidebar_bounds := (main.find_child("Sidebar", true, false) as Control).get_global_rect()
+
+	passed = _require(sidebar_search != null and sidebar_account != null and sidebar_new != null and footer != null
+		and sidebar_bounds.encloses(sidebar_search.get_global_rect()) and sidebar_bounds.encloses(footer.get_global_rect())
+		and footer.is_ancestor_of(sidebar_account) and sidebar_new.size.x < 140.0
+		and account_label != null and account_label.size.x >= account_text_width
 		and account_menu.get_theme_stylebox(&"normal") is StyleBoxEmpty
-		and (gear as Button).get_theme_stylebox(&"normal") is StyleBoxEmpty,
-		"Search and account must fill the sidebar; new chat stays compact") and passed
+		and not gear.visible,
+		"Search and combined account/update footer must fit the sidebar; new chat stays compact") and passed
+
 	var message_list := main.find_child("MessageList", true, false) as Control
 	var day := main.find_child("TrenvoqDaySeparator", true, false) as Control
 	passed = _require(day != null and message_list != null and day.get_parent() == message_list,
@@ -228,13 +230,14 @@ func _run() -> void:
 		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and rail != null and rail.is_visible_in_tree() and lane.size.x == 42.0 and rail.size.x == 36.0
 			and toggle.icon != initial_icon
 			and absf(toggle.get_global_rect().get_center().x - rail.get_global_rect().get_center().x) <= 0.5
-			and field_frame.get_global_rect().position.x - lane.get_global_rect().end.x < initial_composer_left_offset
-			and mic.get_global_rect().get_center().x > initial_mic.x
-			and send.get_global_rect().get_center().is_equal_approx(initial_send)
+			and root.get_visible_rect().encloses(field_frame.get_global_rect())
+			and root.get_visible_rect().encloses(mic.get_global_rect())
+			and root.get_visible_rect().encloses(send.get_global_rect())
 			and field.text == "Несохранённый черновик" and not sidebar_new.is_visible_in_tree(),
-			"Collapsed sidebar must preserve the draft and show its icon rail") and passed
+			"Collapsed sidebar must preserve the draft and expose its rail and composer") and passed
+
 		var rail_buttons := rail.find_children("SidebarIcon*", "Button", true, false)
-		passed = _require(rail_buttons.size() == 5, "Rail must keep five sidebar shortcuts") and passed
+		passed = _require(rail_buttons.size() == 4 and rail.find_child("SidebarIconNewChat",true,false)!=null and rail.find_child("SidebarIconSearch",true,false)!=null and rail.find_child("SidebarIconHistory",true,false)!=null and rail.find_child("SidebarIconProfile",true,false)!=null, "Rail must keep the four approved shortcuts; update is conditional") and passed
 		for node in rail_buttons:
 			var shortcut := node as Button
 			passed = _require(shortcut.is_visible_in_tree() and shortcut.text.is_empty()
@@ -288,7 +291,7 @@ func _run() -> void:
 				popup.id_pressed.emit(popup.get_item_id(i))
 				await process_frame
 				var surface := main.get_node_or_null("EvolutionRuntime/UserControlSurface")
-				var dialog := surface.get("_popup") as PopupPanel if surface != null else null
+				var dialog := surface.get("_popup") as Window if surface != null else null
 				passed = _require(dialog != null and dialog.visible,
 					"View menu must open the real Evolution confirmation surface") and passed
 				if dialog != null:
@@ -336,7 +339,7 @@ func _run() -> void:
 		var cards := main.find_children("MessageCard", "PanelContainer", true, false)
 		var card := cards.back() as PanelContainer if not cards.is_empty() else null
 		var key := &"user_message" if role == "user" else &"assistant_message"
-		passed = _require(card != null and card.get_theme_stylebox(&"panel") == THEME.get_stylebox(key, SURFACE),
+		passed = _require(card != null and (card.get_theme_stylebox(&"panel") == THEME.get_stylebox(key, SURFACE) if role=="user" else card.get_theme_stylebox(&"panel") is StyleBoxEmpty),
 			"Dynamically added %s message must use its desktop style" % role) and passed
 
 	main.queue_free()

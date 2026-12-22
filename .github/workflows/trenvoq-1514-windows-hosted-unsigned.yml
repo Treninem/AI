@@ -1,4 +1,4 @@
-name: TRENVOQ 1.5.1.4 Windows UI maintenance chat, storage and compact help follow-up
+name: TRENVOQ 1.5.1.4 Windows UI maintenance comprehensive desktop audit, settings recovery and 560x460 minimum
 on:
   push:
     branches: [work/trenvoq-v1514-hosted-unsigned]
@@ -123,6 +123,29 @@ jobs:
           xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/owner_1514_third_pass_probe.gd | tee artifacts/candidate/third-pass-regression.log
           grep -F TRENVOQ_THIRD_PASS_REGRESSION_OK artifacts/candidate/third-pass-regression.log
           test -s artifacts/candidate/shortcuts_compact.png
+          profile=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")
+          mkdir -p "$profile/data" "$profile/config" "$profile/cache"
+          export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+          export TRENVOQ_1514_FOURTH_PASS_CAPTURE="$GITHUB_WORKSPACE/artifacts/candidate/work_mode_restored.png"
+          xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/owner_1514_fourth_pass_probe.gd | tee artifacts/candidate/fourth-pass-regression.log
+          grep -F TRENVOQ_FOURTH_PASS_REGRESSION_OK artifacts/candidate/fourth-pass-regression.log
+          test -s artifacts/candidate/work_mode_restored.png
+          for spec in \
+            'owner_1514_fifth_pass_probe|TRENVOQ_FIFTH_PASS_REGRESSION_OK|TRENVOQ_1514_FIFTH_PASS_CAPTURE|permission_confirmation.png' \
+            'owner_1514_seventh_pass_probe|TRENVOQ_SEVENTH_PASS_REGRESSION_OK|TRENVOQ_1514_SEVENTH_PASS_CAPTURE|attachments_compact.png' \
+            'owner_1514_eighth_pass_probe|TRENVOQ_EIGHTH_PASS_REGRESSION_OK|TRENVOQ_1514_EIGHTH_PASS_CAPTURE|zoom_minimum.png' \
+            'owner_1514_minimum_window_probe|TRENVOQ_MINIMUM_WINDOW_STRESS_OK|TRENVOQ_1514_MINIMUM_CAPTURE|min_window_stress.png' \
+            'owner_1514_third_broad_probe|TRENVOQ_THIRD_BROAD_REGRESSION_OK|TRENVOQ_1514_UPDATE_POPUP_CAPTURE|update_popup_compact.png'; do
+            IFS='|' read -r script marker capture_var filename <<< "$spec"
+            profile=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")
+            mkdir -p "$profile/data" "$profile/config" "$profile/cache"
+            export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+            export "$capture_var=$GITHUB_WORKSPACE/artifacts/candidate/$filename"
+            xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path . --rendering-method gl_compatibility --audio-driver Dummy --script "tests/$script.gd" | tee "artifacts/candidate/$script.log"
+            grep -F "$marker" "artifacts/candidate/$script.log"
+            test -s "artifacts/candidate/$filename"
+            unset "$capture_var"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -15,6 +15,9 @@ class FailureAgent extends AgentCore:
 	func run_task(_task: String, _conversation_context: Array = [], _execution_guard: Callable = Callable()) -> String:
 		return outcome
 
+	func run_task_scoped(_task: String, _conversation_context: Array, _execution_guard: Callable, _stop_check: Callable) -> String:
+		return outcome
+
 class TrackingAI extends AIClient:
 	var recoveries := 0
 	var warmups := 0

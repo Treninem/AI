@@ -22,7 +22,7 @@ func _run() -> void:
 	root.add_child(main)
 	await _frames()
 	var settings := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
-	for dims: Vector2i in [Vector2i(1440,900),Vector2i(960,640),Vector2i(600,400),Vector2i(420,340)]:
+	for dims: Vector2i in [Vector2i(1440,900),Vector2i(960,640),Vector2i(600,460),Vector2i(560,460)]:
 		root.size = dims
 		root.content_scale_size = dims
 		main.call("_on_viewport_resized")

@@ -8,6 +8,9 @@ var active_chat_id := ""
 var _save_queued := false
 var _save_in_progress := false
 var _load_blocked := false
+var _known_revision := false
+var _committed_digest := ""
+var _conflict_snapshot := ""
 var storage_error := ""
 signal storage_failed(message: String)
 
@@ -16,8 +19,14 @@ func _ready() -> void:
 	if chats.is_empty():
 		create_chat()
 
+func _new_chat_id() -> String:
+	var id := ""
+	while id.is_empty() or not get_chat(id).is_empty():
+		id = "%d_%d_%s" % [Time.get_unix_time_from_system(), Time.get_ticks_usec(), Crypto.new().generate_random_bytes(8).hex_encode()]
+	return id
+
 func create_chat(title: String = "Новый чат") -> String:
-	var id := "%d_%d" % [Time.get_unix_time_from_system(), randi_range(1000, 9999)]
+	var id := _new_chat_id()
 	chats.push_front({
 		"id": id,
 		"title": title,
@@ -61,13 +70,26 @@ func add_message(role: String, content: String, attachments: Array = [], metadat
 	})
 	chat["messages"] = messages
 	chat["updated_at"] = Time.get_datetime_string_from_system()
-	if role == "user" and messages.size() == 1:
+	var position := chats.find(chat)
+	if position > 0:
+		chats.remove_at(position)
+		chats.push_front(chat)
+	if role == "user" and messages.size() == 1 and str(chat.get("title", "Новый чат")) in ["", "Новый чат"]:
 		var clean := content.strip_edges().replace("\n", " ")
 		chat["title"] = OwnerResourcePolicy.clip(clean, "chat_auto_title_chars") if clean.length() > 0 else "Новый чат"
 	# Paint the newly appended message in the same frame. Persist on the next
 	# idle turn so long Android histories cannot block live presentation.
 	queue_save()
 	return message_id
+
+func update_message_attachments(chat_id: String, message_id: String, items: Array) -> bool:
+	var chat := get_chat(chat_id)
+	for message: Dictionary in chat.get("messages", []):
+		if str(message.get("id", "")) == message_id:
+			message["attachments"] = _compact_attachments(items)
+			queue_save()
+			return true
+	return false
 
 func set_inline_work_folder(chat_id: String, path: String) -> void:
 	var chat := get_chat(chat_id)
@@ -199,21 +221,24 @@ func delete_chat(id: String) -> void:
 		active_chat_id = str(chats[0].get("id", ""))
 	save_all()
 
+func _search_normalize(value: String) -> String:
+	return value.strip_edges().to_lower().replace("ё", "е")
+
 func search(query: String) -> Array:
-	var q := query.to_lower().strip_edges()
+	var q := _search_normalize(query)
 	if q.is_empty(): return chats
 	var result: Array = []
 	for chat in chats:
-		if str(chat.get("title", "")).to_lower().contains(q):
+		if _search_normalize(str(chat.get("title", ""))).contains(q) or _search_normalize(str(chat.get("folder", ""))).contains(q):
 			result.append(chat)
 			continue
 		var matched := false
 		for message in chat.get("messages", []):
-			if str(message.get("content", "")).to_lower().contains(q):
+			if _search_normalize(str(message.get("content", ""))).contains(q):
 				matched = true
 				break
 			for attachment in message.get("attachments", []):
-				if str(attachment.get("name", "")).to_lower().contains(q) or str(attachment.get("excerpt", "")).to_lower().contains(q):
+				if _search_normalize(str(attachment.get("name", ""))).contains(q) or _search_normalize(str(attachment.get("excerpt", ""))).contains(q):
 					matched = true
 					break
 			if matched:
@@ -227,31 +252,113 @@ func _storage_failed(message: String) -> void:
 	push_warning(message)
 	storage_failed.emit(message)
 
+# Competing local writers publish distinct claims before enumeration. Two
+# simultaneous contenders may both refuse; neither may replace the other's
+# history. Stale claims from an exited PID never block a future save.
+func _history_writer_running(pid: int) -> bool:
+	if pid == OS.get_process_id():
+		return true
+	if OS.get_name() == "Linux":
+		return DirAccess.dir_exists_absolute("/proc/%d" % pid)
+	if OS.get_name() == "Windows":
+		# OS.is_process_running only covers children spawned by Godot.
+		# Ask Windows for this PID only when another claim actually exists.
+		var output: Array = []
+		var code := OS.execute("tasklist.exe", PackedStringArray(["/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"]), output, true, false)
+		if code != 0:
+			return true # Unknown is conservatively busy.
+		var rows := String("\n").join(PackedStringArray(output)).split("\n", false)
+		for row in rows:
+			var fields := row.strip_edges().split("\",\"", false)
+			if fields.size() >= 2 and fields[1].is_valid_int():
+				return int(fields[1]) == pid
+		return false
+	# Unsupported platforms retain the stale-revision check. Their normal
+	# app lifecycle is single-process; do not leave a permanent dead claim.
+	return false
+
+func _acquire_history_claim() -> String:
+	var base := ProjectSettings.globalize_path(SAVE_PATH + ".writers")
+	if DirAccess.make_dir_recursive_absolute(base) != OK and not DirAccess.dir_exists_absolute(base):
+		return ""
+	var name := "%d-%s" % [OS.get_process_id(), Crypto.new().generate_random_bytes(8).hex_encode()]
+	var own := base.path_join(name)
+	if DirAccess.make_dir_absolute(own) != OK:
+		return ""
+	var observed := DirAccess.get_directories_at(base)
+	if not name in observed:
+		DirAccess.remove_absolute(own)
+		return ""
+	for other in observed:
+		if other == name:
+			continue
+		var pid_text := other.get_slice("-", 0)
+		if pid_text.is_valid_int() and int(pid_text) > 0 and _history_writer_running(int(pid_text)):
+			DirAccess.remove_absolute(own)
+			return ""
+	return own
+
+func _release_history_claim(claim: String) -> void:
+	if not claim.is_empty():
+		DirAccess.remove_absolute(claim)
+
+func _write_history_payload(path: String, payload: String) -> Error:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return ERR_CANT_OPEN
+	file.store_string(payload)
+	file.flush()
+	var result := file.get_error()
+	file.close()
+	return result
+
+func _save_conflict_snapshot(payload: String) -> bool:
+	if _conflict_snapshot.is_empty():
+		_conflict_snapshot = SAVE_PATH + ".conflict-" + Crypto.new().generate_random_bytes(8).hex_encode() + ".json"
+	var temp := _conflict_snapshot + ".tmp"
+	if _write_history_payload(temp, payload) != OK:
+		return false
+	return DirAccess.rename_absolute(ProjectSettings.globalize_path(temp), ProjectSettings.globalize_path(_conflict_snapshot)) == OK
+
 func save_all() -> void:
 	_save_queued = false
+	var payload := JSON.stringify({"active_chat_id": active_chat_id, "chats": chats})
 	if _load_blocked:
-		_storage_failed("История повреждена. Исходные файлы сохранены; запись отключена.")
+		if chats.any(func(chat): return not chat.get("messages", []).is_empty()) and _save_conflict_snapshot(payload):
+			_storage_failed("Основная история недоступна. Изменения сохранены отдельно: " + _conflict_snapshot.get_file())
+		else:
+			_storage_failed("История повреждена. Исходные файлы сохранены; запись отключена.")
 		return
 	_save_in_progress = true
+	var claim := _acquire_history_claim()
+	if claim.is_empty():
+		var preserved := _save_conflict_snapshot(payload)
+		_save_in_progress = false
+		_storage_failed("История занята другим окном. " + ("Изменения сохранены отдельно: " + _conflict_snapshot.get_file() if preserved else "Не удалось сохранить изменения; не закрывайте приложение."))
+		return
+	var exists := FileAccess.file_exists(SAVE_PATH)
+	var current := FileAccess.get_sha256(SAVE_PATH) if exists else ""
+	if (exists and current.is_empty()) or (exists and not _known_revision) or (_known_revision and current != _committed_digest):
+		var preserved := _save_conflict_snapshot(payload)
+		_release_history_claim(claim)
+		_save_in_progress = false
+		_storage_failed("История изменилась в другом окне. " + ("Изменения сохранены отдельно: " + _conflict_snapshot.get_file() if preserved else "Не удалось сохранить изменения; не закрывайте приложение."))
+		return
 	var temporary := SAVE_PATH + ".tmp"
-	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if file == null:
+	if _write_history_payload(temporary, payload) != OK:
+		_release_history_claim(claim)
 		_save_in_progress = false
 		_storage_failed("Не удалось записать историю чатов.")
-		return
-	file.store_string(JSON.stringify({"active_chat_id": active_chat_id, "chats": chats}))
-	file.flush()
-	var write_error := file.get_error()
-	file.close()
-	if write_error != OK:
-		_save_in_progress = false
-		_storage_failed("Не удалось полностью записать историю чатов.")
 		return
 	# DirAccess.rename_absolute replaces an existing writable destination.
 	# Never remove the last committed history before attempting replacement.
 	var target := ProjectSettings.globalize_path(SAVE_PATH)
 	var source := ProjectSettings.globalize_path(temporary)
 	var result := DirAccess.rename_absolute(source, target)
+	if result == OK:
+		_known_revision = true
+		_committed_digest = payload.sha256_text()
+	_release_history_claim(claim)
 	_save_in_progress = false
 	if result != OK:
 		_storage_failed("Не удалось обновить историю чатов. Временная копия сохранена.")
@@ -288,30 +395,78 @@ func _read_history(path: String) -> Dictionary:
 	if not parsed is Dictionary or not parsed.get("chats") is Array:
 		return {}
 	for chat in parsed.chats:
-		if not chat is Dictionary or not chat.get("messages", []) is Array:
+		if not chat is Dictionary or not chat.get("id") is String or str(chat.get("id")).is_empty() or not chat.get("messages", []) is Array:
 			return {}
+		for message in chat.get("messages", []):
+			if not message is Dictionary or not message.get("metadata", {}) is Dictionary or not message.get("feedback", {}) is Dictionary or not message.get("attachments", []) is Array:
+				return {}
+			for attachment in message.get("attachments", []):
+				if not attachment is Dictionary:
+					return {}
 	return parsed
 
 func load_all() -> void:
+	var claim := _acquire_history_claim()
+	if claim.is_empty():
+		_load_blocked = true
+		_storage_failed("История занята другим окном. Откройте её позже.")
+		return
 	var temporary := SAVE_PATH + ".tmp"
 	var parsed := _read_history(SAVE_PATH)
+	var recovery_blocked := false
 	if parsed.is_empty():
 		parsed = _read_history(temporary)
 		if not parsed.is_empty():
-			if DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(SAVE_PATH)) != OK:
-				_load_blocked = true
+			var target := ProjectSettings.globalize_path(SAVE_PATH)
+			# A valid temporary snapshot does not authorize discarding the
+			# unreadable primary; it may still contain recoverable messages.
+			if FileAccess.file_exists(SAVE_PATH):
+				var damaged_copy := target + ".corrupt-" + Crypto.new().generate_random_bytes(8).hex_encode()
+				if DirAccess.copy_absolute(target, damaged_copy) != OK:
+					recovery_blocked = true
+			if not recovery_blocked and DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), target) != OK:
+				recovery_blocked = true
+			if recovery_blocked:
 				_storage_failed("История прочитана из временной копии, но восстановить файл не удалось.")
 		elif FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(temporary):
 			_load_blocked = true
+			_release_history_claim(claim)
 			_storage_failed("Не удалось прочитать историю. Исходные файлы сохранены.")
 			return
 		else:
+			_known_revision = true
+			_committed_digest = ""
+			_load_blocked = false
+			storage_error = ""
+			_release_history_claim(claim)
 			return
+	_known_revision = true
+	_committed_digest = FileAccess.get_sha256(SAVE_PATH) if FileAccess.file_exists(SAVE_PATH) else ""
+	_release_history_claim(claim)
+	_load_blocked = recovery_blocked
+	if not _load_blocked:
+		storage_error = ""
 	chats = parsed.get("chats", [])
+	_migrate_chat_identity()
 	_migrate_message_identity()
 	active_chat_id = str(parsed.get("active_chat_id", ""))
 	if get_active_chat().is_empty() and not chats.is_empty():
 		active_chat_id = str(chats[0].get("id", ""))
+
+func _migrate_chat_identity() -> void:
+	var seen: Dictionary = {}
+	var changed := false
+	for chat: Dictionary in chats:
+		var id := str(chat.get("id", ""))
+		if seen.has(id):
+			# Keep the first (newest) legacy reference and preserve the colliding
+			# conversation by assigning it a fresh independent identity.
+			id = _new_chat_id()
+			chat["id"] = id
+			changed = true
+		seen[id] = true
+	if changed:
+		queue_save()
 
 func _migrate_message_identity() -> void:
 	var changed := false

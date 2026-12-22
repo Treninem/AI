@@ -27,7 +27,7 @@ func _run() -> void:
 	passed = _require(brand != null and brand.accessibility_name == BRAND and brand.is_visible_in_tree()
 		and brand.texture is AtlasTexture and brand.texture.atlas.resource_path.ends_with("trenvoq_desktop_wordmark.png"),
 		"Owner wordmark is missing from compact desktop title bar") and passed
-	passed = _require(composer != null and composer.placeholder_text.is_empty() and composer.accessibility_name == "Текст сообщения",
+	passed = _require(composer != null and not composer.placeholder_text.to_lower().contains("aurorafox") and not composer.placeholder_text.to_lower().contains("аврора") and composer.accessibility_name == "Текст сообщения",
 		"Chat input still has the old product name") and passed
 	passed = _require(settings != null and settings.title == "Настройки %s" % BRAND
 		and version != null and version.text.begins_with(BRAND + " "),

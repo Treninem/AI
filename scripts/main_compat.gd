@@ -387,6 +387,7 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	chooser.add_child(work_mode)
 	chat_mode.pressed.connect(func():
 		_remember_welcome_work_mode(false)
+		_set_empty_chat_mode(false)
 		select.call(false)
 		_sync_inline_folder_button()
 		if is_instance_valid(input):
@@ -394,6 +395,7 @@ func _add_desktop_welcome_modes(center: VBoxContainer) -> void:
 	)
 	work_mode.pressed.connect(func():
 		_remember_welcome_work_mode(true)
+		_set_empty_chat_mode(true)
 		select.call(true)
 		_sync_inline_folder_button()
 		if is_instance_valid(input):
@@ -407,7 +409,25 @@ var _inline_folder_target := ""
 
 func _inline_work_selected(chat: Dictionary) -> bool:
 	var rows: Array = chat.get("messages", [])
-	return _load_welcome_work_mode() if rows.is_empty() else bool(rows[0].get("metadata", {}).get("inline_work", false))
+	return bool(chat.get("inline_work_mode", _load_welcome_work_mode())) if rows.is_empty() else bool(rows[0].get("metadata", {}).get("inline_work", false))
+
+func _set_empty_chat_mode(is_work: bool) -> void:
+	var chat := chats.get_active_chat()
+	if not chat.is_empty() and chat.get("messages", []).is_empty():
+		chat["inline_work_mode"] = is_work
+		chats.queue_save()
+
+func _sync_empty_chat_modes(chat: Dictionary, is_work: bool) -> void:
+	if chat.is_empty() or not chat.get("messages", []).is_empty():
+		return
+	if not chat.has("inline_work_mode"):
+		chat["inline_work_mode"] = is_work
+		chats.queue_save()
+	var chat_mode := find_child("WelcomeChatButton", true, false) as Button
+	var work_mode := find_child("WelcomeWorkButton", true, false) as Button
+	if chat_mode != null and work_mode != null:
+		chat_mode.icon = preload("res://assets/ui/capsule/chat-off.png") if is_work else preload("res://assets/ui/capsule/chat-on.png")
+		work_mode.icon = preload("res://assets/ui/capsule/work-on.png") if is_work else preload("res://assets/ui/capsule/work-off.png")
 
 func _inline_folder(chat: Dictionary) -> String:
 	if chat.has("inline_work_folder"):
@@ -427,6 +447,7 @@ func _sync_inline_folder_button() -> void:
 		return
 	var chat := chats.get_active_chat()
 	var is_work := _inline_work_selected(chat)
+	_sync_empty_chat_modes(chat, is_work)
 	var folder := _inline_folder(chat)
 	var popup := more.get_popup()
 	if not popup.has_meta(&"inline_folder_action"):
@@ -551,6 +572,12 @@ func _set_inline_work_folder(chat_id: String, path: String) -> void:
 		chats.set_inline_work_folder(chat_id, path.simplify_path().trim_suffix("/"))
 		_sync_inline_folder_button()
 
+func submit_voice_text(text: String) -> void:
+	if not _desktop_reply_quote.is_empty():
+		_set_status("Голосовая реплика не отправлена. Цитата в черновике сохранена.")
+		return
+	super.submit_voice_text(text)
+
 func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if not _uses_violet_desktop() or chats == null or not _inline_work_selected(chats.get_active_chat()):
 		await super._submit_current(authorized_voice_text, voice_origin)
@@ -581,14 +608,19 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	_begin_composer_request(true)
 	var stop_check := Callable(self, "_composer_cancel_check").bind(_composer_request_cancel)
 	AuroraVoice.stop()
-	chats.add_message("user", prompt, [], {"inline_work": true, "work_folder": folder}, origin)
+	var reply_context := _take_desktop_reply_context()
+	var work_metadata := {"inline_work": true, "work_folder": folder}
+	if not reply_context.is_empty():
+		work_metadata["reply_quote"] = reply_context
+	chats.add_message("user", prompt, [], work_metadata, origin)
 	var status_id := chats.add_message("assistant", "Выполняю задачу локально…", [], {"work_pending": true}, origin)
 	if authorized_voice_text.is_empty():
 		input.clear()
 	_refresh_chat_list()
 	_render_active_chat()
+	_scroll_messages_to_bottom.call_deferred()
 	ai_working_started.emit("AI_WORKING")
-	var result: Dictionary = await manager.run_inline_text(str(project.get("id", "")), prompt, stop_check)
+	var result: Dictionary = await manager.run_inline_text(str(project.get("id", "")), prompt, stop_check, reply_context)
 	var body := str(result.get("result", "")) if result.get("ok", false) else str(result.get("error", "Не удалось выполнить задачу."))
 	var exported := ""
 	if result.get("ok", false) and not chats.get_chat(origin).is_empty():
@@ -803,6 +835,21 @@ var _desktop_selection_chat_id := ""
 var _desktop_selection_text := ""
 var _desktop_selection_start := Vector2.INF
 var _desktop_selection_epoch := 0
+
+func _remember_chat_draft() -> void:
+	super._remember_chat_draft()
+	if not _desktop_reply_quote.is_empty() and _desktop_reply_chat_id == chats.active_chat_id:
+		var draft: Dictionary = _chat_drafts.get(chats.active_chat_id, {})
+		draft["reply_quote"] = _desktop_reply_quote
+		_chat_drafts[chats.active_chat_id] = draft
+
+func _restore_chat_draft() -> void:
+	var draft: Dictionary = _chat_drafts.get(chats.active_chat_id, {})
+	var quote := str(draft.get("reply_quote", ""))
+	super._restore_chat_draft()
+	_clear_desktop_reply()
+	if not quote.is_empty():
+		_set_desktop_reply(quote)
 
 func _render_active_chat() -> void:
 	_hide_desktop_selection_action()
@@ -1331,7 +1378,12 @@ func _set_desktop_pointer_actions(actions: Array, shown: bool) -> void:
 func can_auto_apply_update() -> bool:
 	if not is_node_ready() or input == null:
 		return false
-	if not input.text.is_empty() or not pending_attachments.is_empty() or not _desktop_reply_quote.is_empty():
+	if not chats.storage_error.is_empty() or not pending_feedback_context.is_empty():
+		return false
+	for window in [rename_dialog, feedback_dialog, security_review_dialog, file_dialog, _inline_folder_dialog]:
+		if is_instance_valid(window) and window.visible:
+			return false
+	if not input.text.is_empty() or not pending_attachments.is_empty() or not _desktop_reply_quote.is_empty() or not _chat_drafts.is_empty():
 		return false
 	if request_busy or file_processing_busy or core_recovery_busy or feedback_review_busy:
 		return false
@@ -1363,6 +1415,9 @@ func _desktop_can_forward(source_chat_id: String) -> bool:
 
 func _stage_desktop_forward(source_chat_id: String, destination: String, source_text: String) -> void:
 	if not _desktop_can_forward(source_chat_id) or destination == source_chat_id or chats.get_chat(destination).is_empty():
+		return
+	if source_text.length() > MAX_REPLY_QUOTE:
+		_set_status("Ответ длиннее 4000 символов. Выделите нужный фрагмент для цитаты.", false, true)
 		return
 	# Do not overwrite a destination draft while forwarding.
 	if not (_chat_drafts.get(destination, {}) as Dictionary).is_empty():
@@ -1523,6 +1578,9 @@ func _install_desktop_thinking() -> void:
 func _set_desktop_reply(text: String) -> void:
 	if not _uses_violet_desktop() or input == null:
 		return
+	if text.length() > MAX_REPLY_QUOTE:
+		_set_status("Цитата длиннее 4000 символов. Выделите нужный фрагмент.", false, true)
+		return
 	var composer_row := find_child("InputRow", true, false) as HBoxContainer
 	if composer_row == null or not composer_row.get_parent() is VBoxContainer:
 		return
@@ -1547,7 +1605,7 @@ func _set_desktop_reply(text: String) -> void:
 		dismiss.pressed.connect(_clear_desktop_reply)
 		_desktop_reply_preview.add_child(dismiss)
 
-	_desktop_reply_quote = text.left(MAX_REPLY_QUOTE)
+	_desktop_reply_quote = text
 	_desktop_reply_chat_id = chats.active_chat_id
 	var one_line := _desktop_reply_quote.replace("\r", " ").replace("\n", " ")
 	_desktop_reply_label.text = "Ответ на: %s" % (one_line.left(180) + ("…" if one_line.length() > 180 else ""))

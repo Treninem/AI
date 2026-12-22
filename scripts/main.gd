@@ -33,6 +33,7 @@ var file_dialog: FileDialog
 var pending_attachments: Array = []
 var _chat_drafts: Dictionary = {}
 var attachment_bar: HFlowContainer
+var attachment_scroll: ScrollContainer
 signal composer_request_state
 signal composer_activity_changed
 
@@ -105,6 +106,8 @@ var rename_input: LineEdit
 var rename_target_id := ""
 var security_review_dialog: ConfirmationDialog
 var security_scope_view: TextEdit
+var security_scope_summary: Label
+var security_review_content: Control
 var feedback_dialog: ConfirmationDialog
 var feedback_review_text: Label
 var feedback_owner_correction: LineEdit
@@ -229,10 +232,12 @@ func _ready() -> void:
 		if h != null and h.get_script() == null and h.get_class() == "TrenvoqWindowsManagedNative" and h.has_method(&"report_owned_generation_main_health"):
 			h.call(&"report_owned_generation_main_health")
 
-func _restore_recent_then_backfill(chat_id: String, messages: Array) -> void:
-	# Leave the OS a render opportunity with a real composer first.
-	await get_tree().process_frame
-	await get_tree().process_frame
+func _restore_recent_then_backfill(chat_id: String, messages: Array, delay_first_frames := true) -> void:
+	# Startup gets a render opportunity; a chat switch paints the recent
+	# suffix immediately and then builds older cards in bounded batches.
+	if delay_first_frames:
+		await get_tree().process_frame
+		await get_tree().process_frame
 	if chats.active_chat_id != chat_id or not _rendered_chat_id.is_empty():
 		return
 	var live := message_list
@@ -640,7 +645,20 @@ func _build_ui() -> void:
 	attachment_bar.name = "AttachmentBar"
 	attachment_bar.add_theme_constant_override("h_separation", 6)
 	attachment_bar.add_theme_constant_override("v_separation", 6)
-	composer.add_child(attachment_bar)
+	if has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop")):
+		attachment_scroll = ScrollContainer.new()
+		attachment_scroll.name = "AttachmentScroll"
+		attachment_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		attachment_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		attachment_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		attachment_scroll.hide()
+		composer.add_child(attachment_scroll)
+		attachment_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		attachment_scroll.add_child(attachment_bar)
+		attachment_bar.minimum_size_changed.connect(_fit_attachment_scroll, CONNECT_DEFERRED)
+		attachment_bar.resized.connect(_fit_attachment_scroll, CONNECT_DEFERRED)
+	else:
+		composer.add_child(attachment_bar)
 
 	var input_row := HBoxContainer.new()
 	input_row.name = "InputRow"
@@ -665,6 +683,9 @@ func _build_ui() -> void:
 	input.add_theme_font_size_override("font_size", 16)
 	_apply_input_style(input)
 	input_row.add_child(input)
+	if is_instance_valid(attachment_scroll):
+		input.resized.connect(_fit_attachment_scroll, CONNECT_DEFERRED)
+		input.text_changed.connect(_fit_attachment_scroll, CONNECT_DEFERRED)
 
 	var voice_dock := HBoxContainer.new()
 	voice_dock.name = "VoiceDock"
@@ -735,6 +756,7 @@ func _build_ui() -> void:
 	feedback_dialog.dialog_hide_on_ok = false
 	feedback_dialog.confirmed.connect(_confirm_feedback_learning)
 	feedback_dialog.canceled.connect(_decline_feedback_learning)
+	feedback_dialog.close_requested.connect(_decline_feedback_learning)
 	add_child(feedback_dialog)
 	feedback_dialog.get_label().hide()
 	_apply_button(feedback_dialog.get_ok_button(), true, false, true)
@@ -812,22 +834,55 @@ func _build_ui() -> void:
 	security_review_dialog = ConfirmationDialog.new()
 	security_review_dialog.name = "SecurityOwnerReviewDialog"
 	security_review_dialog.title = "Разрешить проверку ваших систем?"
-	security_review_dialog.ok_button_text = "Разрешить этот scope один раз"
+	security_review_dialog.ok_button_text = "Разрешить один раз"
 	security_review_dialog.cancel_button_text = "Отказать"
-	security_review_dialog.min_size = Vector2i(600, 500)
+	security_review_dialog.min_size = Vector2i(280, 190)
+	security_review_dialog.wrap_controls = false
 	security_review_dialog.confirmed.connect(func(): security_review_decided.emit(true))
 	security_review_dialog.canceled.connect(func(): security_review_decided.emit(false))
+	security_review_content = Control.new()
+	security_review_content.name = "SecurityReviewContent"
+	security_review_content.clip_contents = true
+	security_scope_summary = Label.new()
+	security_scope_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	security_review_content.add_child(security_scope_summary)
+	security_scope_summary.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	security_scope_view = TextEdit.new()
 	security_scope_view.editable = false
-	security_scope_view.custom_minimum_size = Vector2(560, 340)
-	security_review_dialog.add_child(security_scope_view)
+	security_scope_view.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	security_scope_view.scroll_fit_content_height = false
+	security_scope_view.scroll_fit_content_width = false
+	security_scope_view.custom_minimum_size.y = 76
+	security_review_content.add_child(security_scope_view)
+	security_scope_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var fit_security_content := func():
+		var header_height := security_scope_summary.get_combined_minimum_size().y
+		security_scope_summary.offset_bottom = header_height
+		security_scope_view.offset_top = header_height + 8.0
+	security_review_content.resized.connect(fit_security_content, CONNECT_DEFERRED)
+	security_scope_summary.minimum_size_changed.connect(fit_security_content, CONNECT_DEFERRED)
+	security_review_dialog.add_child(security_review_content)
 	add_child(security_review_dialog)
+	security_review_dialog.get_label().hide()
+
+func _security_review_bounds() -> Rect2i:
+	var viewport := Rect2i(get_window().get_visible_rect())
+	var dimensions := Vector2i(mini(600, maxi(280, viewport.size.x - 24)), mini(500, maxi(190, viewport.size.y - 24)))
+	return Rect2i(viewport.position + (viewport.size - dimensions) / 2, dimensions)
+
+func _fit_security_review_dialog() -> void:
+	var desired := _security_review_bounds()
+	security_review_content.custom_minimum_size = Vector2(maxi(220, desired.size.x - 42), maxi(130, desired.size.y - 95))
+	security_review_dialog.size = desired.size
+	security_review_dialog.position = desired.position
 
 func _review_security_scope(scope_text: String, baseline_hash: String) -> bool:
 	# Only this local UI event can approve a tool request; imported/model text cannot.
-	security_review_dialog.dialog_text = "Подтвердите право тестировать все URL из scope. Будут выполнены ограниченные GET-запросы. Проверьте адреса, срок, private-lab и лимиты ниже."
+	security_scope_summary.text = "Подтвердите право тестировать все URL из scope. Будут выполнены ограниченные GET-запросы. Проверьте адреса, срок, private-lab и лимиты ниже."
 	security_scope_view.text = scope_text + ("\nBaseline SHA-256: " + baseline_hash if not baseline_hash.is_empty() else "")
-	security_review_dialog.popup_centered()
+	_fit_security_review_dialog()
+	security_review_dialog.popup(_security_review_bounds())
+	_fit_security_review_dialog.call_deferred()
 	return bool(await security_review_decided)
 
 func _current_version() -> String:
@@ -848,8 +903,11 @@ func _set_status(text: String, good := false, error := false) -> void:
 
 func _on_viewport_resized() -> void:
 	call_deferred("_fit_message_widths")
+	_fit_attachment_scroll.call_deferred()
 	if is_instance_valid(feedback_dialog) and feedback_dialog.visible:
 		_fit_feedback_review_dialog.call_deferred()
+	if is_instance_valid(security_review_dialog) and security_review_dialog.visible:
+		_fit_security_review_dialog.call_deferred()
 
 func _new_chat() -> void:
 	if request_busy or file_processing_busy:
@@ -885,10 +943,18 @@ func _select_chat(id: String, query: String) -> void:
 		return
 	_remember_chat_draft()
 	chats.active_chat_id = id
-	chats.save_all()
+	chats.queue_save()
 	_restore_chat_draft()
 	_refresh_chat_list(query)
-	_render_active_chat()
+	var messages: Array = chats.get_active_chat().get("messages", [])
+	if has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop")) and messages.size() > STARTUP_HISTORY_THRESHOLD:
+		for child in message_list.get_children():
+			child.queue_free()
+		_rendered_chat_id = ""
+		_rendered_message_count = 0
+		_restore_recent_then_backfill(id, messages, false)
+	else:
+		_render_active_chat()
 
 func _confirm_delete_chat(id: String, query: String, title_text: String) -> void:
 	if request_busy or file_processing_busy or chats.get_chat(id).is_empty():
@@ -1008,6 +1074,7 @@ func _render_active_chat() -> void:
 	active_title.text = str(chat.get("title", "Новый чат")) if active_title != null else "Новый чат"
 	var messages: Array = chat.get("messages", [])
 	var changed_chat := _rendered_chat_id != chats.active_chat_id or messages.size() < _rendered_message_count
+	var follow_tail := changed_chat or _rendered_message_count == 0 or _chat_near_bottom()
 	if changed_chat:
 		for child in message_list.get_children():
 			child.queue_free()
@@ -1025,7 +1092,14 @@ func _render_active_chat() -> void:
 			if message is Dictionary:
 				_add_message_card(message)
 	_rendered_message_count = messages.size()
-	call_deferred("_scroll_messages_to_bottom")
+	if follow_tail:
+		_scroll_messages_to_bottom.call_deferred()
+
+func _chat_near_bottom() -> bool:
+	if message_scroll == null:
+		return true
+	var bar := message_scroll.get_v_scroll_bar()
+	return bar.max_value - bar.page - bar.value <= 24.0
 
 func _fit_message_widths() -> void:
 	if message_list == null:
@@ -1385,6 +1459,8 @@ func _confirm_feedback_learning() -> void:
 	_set_status("Разбор сохранён только как личный опыт; веса и Core не изменялись", true)
 
 func _decline_feedback_learning() -> void:
+	if pending_feedback_context.is_empty() and not feedback_dialog.visible:
+		return
 	if not pending_feedback_context.is_empty() and (feedback_review_busy or not pending_feedback_analysis.is_empty() or not pending_feedback_error.is_empty()):
 		chats.set_message_feedback(str(pending_feedback_context.get("message_id", "")), pending_feedback_score, {}, "declined")
 	feedback_dialog.hide()
@@ -1402,9 +1478,21 @@ func _clear_pending_feedback() -> void:
 		feedback_owner_correction.clear()
 
 func _force_chat_rerender() -> void:
+	var chat_id := chats.active_chat_id
+	var previous_scroll := message_scroll.scroll_vertical if message_scroll != null else 0
+	var follow_tail := _chat_near_bottom()
 	_rendered_chat_id = ""
 	_rendered_message_count = 0
 	_render_active_chat()
+	if not follow_tail:
+		_restore_feedback_scroll.call_deferred(chat_id, previous_scroll)
+
+func _restore_feedback_scroll(chat_id: String, position: int) -> void:
+	# Allow the replacement cards and deferred tail scroll to settle first.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if chats.active_chat_id == chat_id and is_instance_valid(message_scroll):
+		message_scroll.scroll_vertical = position
 
 func _scroll_messages_to_bottom() -> void:
 	if message_scroll == null:
@@ -1423,6 +1511,10 @@ func _on_files_selected(paths: PackedStringArray) -> void:
 func _on_files_dropped(paths: PackedStringArray) -> void:
 	await _ingest_files(paths)
 
+func _attachment_path_key(path: String) -> String:
+	var normalized := ProjectSettings.globalize_path(path).simplify_path()
+	return normalized.to_lower() if OS.get_name() == "Windows" else normalized
+
 func _ingest_files(paths: PackedStringArray) -> void:
 	if request_busy or file_processing_busy or paths.is_empty():
 		return
@@ -1431,7 +1523,7 @@ func _ingest_files(paths: PackedStringArray) -> void:
 	for path in paths:
 		var duplicate := false
 		for existing in pending_attachments:
-			if str(existing.get("path", "")) == path:
+			if _attachment_path_key(str(existing.get("path", ""))) == _attachment_path_key(path):
 				duplicate = true
 				break
 		if duplicate:
@@ -1447,7 +1539,8 @@ func _ingest_files(paths: PackedStringArray) -> void:
 	_refresh_attachment_bar()
 	file_processing_busy = false
 	if failures.is_empty():
-		_set_status("Файлы готовы • %d вложений" % pending_attachments.size(), true)
+		var waiting := pending_attachments.any(func(item): return not bool(item.get("analyzed", false)))
+		_set_status(("Добавлено вложений: %d • анализ при отправке" if waiting else "Файлы готовы • %d вложений") % pending_attachments.size(), true)
 	else:
 		_set_status("Не удалось разобрать %d файл(а/ов): %s" % [failures.size(), failures[0]], false, true)
 
@@ -1456,10 +1549,29 @@ func _short_file_name(value: String) -> String:
 		return value
 	return value.substr(0, 19) + "…" + value.substr(value.length() - 12)
 
+func _fit_attachment_scroll() -> void:
+	if not is_instance_valid(attachment_scroll) or not is_instance_valid(attachment_bar):
+		return
+	attachment_scroll.visible = not pending_attachments.is_empty()
+	if not attachment_scroll.visible:
+		attachment_scroll.custom_minimum_size.y = 0
+		return
+	var viewport_height := get_viewport_rect().size.y
+	var cap := clampf(viewport_height * 0.22, 38.0, 120.0)
+	# On short windows keep a usable transcript even with six lines of
+	# draft text and many attachments. All chips remain reachable by scroll.
+	if viewport_height < 500.0 and is_instance_valid(input) and input.size.y >= 90.0:
+		cap = minf(cap, 42.0)
+	var natural_height := maxf(36.0, attachment_bar.get_combined_minimum_size().y)
+	var desired := minf(cap, natural_height)
+	if absf(attachment_scroll.custom_minimum_size.y - desired) > 0.5:
+		attachment_scroll.custom_minimum_size.y = desired
+
 func _refresh_attachment_bar() -> void:
 	if attachment_bar == null:
 		return
 	for child in attachment_bar.get_children():
+		attachment_bar.remove_child(child)
 		child.queue_free()
 	for item in pending_attachments:
 		var chip := Button.new()
@@ -1467,7 +1579,7 @@ func _refresh_attachment_bar() -> void:
 		chip.text = _short_file_name(full_name)
 		chip.tooltip_text = "%s\n%s • %s B%s\nНажмите, чтобы убрать вложение" % [
 			full_name, item.get("kind", ""), item.get("size", 0),
-			" • анализ готов" if bool(item.get("analyzed", false)) else " • анализ ограничен"
+			" • анализ готов" if bool(item.get("analyzed", false)) else " • ожидает анализа"
 		]
 		chip.icon = ICON_ATTACH
 		chip.custom_minimum_size.y = 36
@@ -1475,6 +1587,8 @@ func _refresh_attachment_bar() -> void:
 		var target = item
 		chip.pressed.connect(func(): pending_attachments.erase(target); _refresh_attachment_bar())
 		attachment_bar.add_child(chip)
+	_fit_attachment_scroll()
+	_fit_attachment_scroll.call_deferred()
 
 func _on_input_gui(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ENTER and not event.shift_pressed:
@@ -1504,6 +1618,14 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	var text := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else input.text.strip_edges()
 	if text.is_empty() and pending_attachments.is_empty():
 		return
+	# Validate local file availability before clearing the unsent draft.
+	for item: Dictionary in pending_attachments:
+		var path := str(item.get("path", ""))
+		var probe := FileAccess.open(path, FileAccess.READ) if not path.is_empty() else null
+		if probe == null:
+			_set_status("Файл недоступен: %s. Уберите или прикрепите заново. Черновик сохранён." % str(item.get("name", path.get_file())), false, true)
+			return
+		probe.close()
 	var scoped_chat := not authorized_voice_text.is_empty() or not (text == "/ollama" or text.begins_with("/ollama "))
 	var desktop := has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop"))
 	_begin_composer_request(desktop and scoped_chat)
@@ -1523,12 +1645,14 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	var explicit_helper := authorized_voice_text.is_empty() and (shown == "/ollama" or shown.begins_with("/ollama "))
 	if explicit_helper:
 		submitted_metadata["response_origin"] = "optional_local_ollama_prompt"
-	chats.add_message("user", shown, attachment_copy, submitted_metadata)
+	var submitted_chat_id := chats.active_chat_id
+	var submitted_message_id := chats.add_message("user", shown, attachment_copy, submitted_metadata, submitted_chat_id)
 	user_message_submitted.emit(shown)
 	pending_attachments.clear()
 	_refresh_attachment_bar()
 	_refresh_chat_list()
 	_render_active_chat()
+	_scroll_messages_to_bottom.call_deferred()
 	# An explicit text command does not pass through web, agents or memory.
 	if explicit_helper:
 		await _submit_explicit_ollama(shown.trim_prefix("/ollama").strip_edges(), not attachment_copy.is_empty() or not reply_context.is_empty())
@@ -1538,6 +1662,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	AuroraVoice.set_ai_working(true, work_state)
 	if not attachment_copy.is_empty():
 		_set_status("Локально разбираю вложения по вашей команде…")
+		var failed_files: Array[String] = []
 		for i in range(attachment_copy.size()):
 			var path := str(attachment_copy[i].get("path", ""))
 			if path.is_empty():
@@ -1549,6 +1674,25 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 				return
 			if bool(analyzed.get("ok", false)):
 				attachment_copy[i] = analyzed
+			else:
+				# The file may have vanished between preflight and analysis.
+				# Never substitute a previously captured stale excerpt.
+				attachment_copy[i]["content"] = ""
+				attachment_copy[i]["analyzed"] = false
+				attachment_copy[i]["warnings"] = [str(analyzed.get("error", "Файл недоступен"))]
+				failed_files.append(path.get_file())
+		chats.update_message_attachments(submitted_chat_id, submitted_message_id, attachment_copy)
+		if not failed_files.is_empty():
+			var failure := "Не удалось прочитать вложения: %s. Прикрепите их заново и повторите запрос." % ", ".join(failed_files)
+			chats.add_message("assistant", failure, [], {"response_origin":"attachment_error"}, submitted_chat_id)
+			if chats.active_chat_id == submitted_chat_id:
+				_render_active_chat()
+				_refresh_chat_list()
+			AuroraVoice.set_ai_working(false)
+			ai_working_finished.emit()
+			request_busy = false
+			_set_status(failure, false, true)
+			return
 	_set_status("%s думает…" % Brand.DISPLAY_NAME)
 	var web_result: Dictionary
 	if public_web.has_method("process_user_message_tracked"):

@@ -39,8 +39,9 @@ static func install(row: HBoxContainer, main: Control) -> void:
 	file.add_item("Работа", Action.WORK)
 	file.add_item("Настройки…", Action.SETTINGS, KEY_MASK_CTRL | KEY_COMMA)
 	file.about_to_popup.connect(func() -> void:
-		file.set_item_disabled(file.get_item_index(Action.NEW_CHAT), not main.has_method(&"_new_chat"))
-		file.set_item_disabled(file.get_item_index(Action.ATTACH), not main.has_method(&"_open_file_dialog"))
+		var busy := bool(main.get("request_busy")) or bool(main.get("file_processing_busy"))
+		file.set_item_disabled(file.get_item_index(Action.NEW_CHAT), busy or not main.has_method(&"_new_chat"))
+		file.set_item_disabled(file.get_item_index(Action.ATTACH), busy or not main.has_method(&"_open_file_dialog"))
 		file.set_item_disabled(file.get_item_index(Action.WORK), _launcher(main, "WorkButton") == null)
 		file.set_item_disabled(file.get_item_index(Action.SETTINGS), not main.has_method(&"_show_tools_info"))
 	)
@@ -72,7 +73,10 @@ static func install(row: HBoxContainer, main: Control) -> void:
 	var on_focus_changed := func(control: Control) -> void:
 		if not is_instance_valid(main) or not is_instance_valid(row):
 			return
-		if (control is TextEdit or control is LineEdit) and main.is_ancestor_of(control):
+		var previous = context.get("editor")
+		if control != null and control != previous and not row.is_ancestor_of(control) and is_instance_valid(previous) and previous is RichTextLabel:
+			previous.deselect()
+		if (control is TextEdit or control is LineEdit or (control is RichTextLabel and control.selection_enabled)) and main.is_ancestor_of(control):
 			context.editor = control
 			# Switching focus from text to the title menu must not erase the selection.
 			control.deselect_on_focus_loss_enabled = false
@@ -155,6 +159,11 @@ static func _editor(main: Control, context: Dictionary) -> Control:
 
 
 static func _can_edit(editor: Control, id: int) -> bool:
+	if editor is RichTextLabel:
+		match id:
+			Action.COPY: return not editor.get_selected_text().is_empty()
+			Action.SELECT_ALL: return editor.selection_enabled and not editor.get_parsed_text().is_empty()
+		return false
 	if not (editor is TextEdit or editor is LineEdit):
 		return false
 	if id == Action.COPY:
@@ -174,7 +183,12 @@ static func _can_edit(editor: Control, id: int) -> bool:
 static func _run_edit(editor: Control, id: int) -> void:
 	if not _can_edit(editor, id):
 		return
-	if editor is LineEdit:
+	if editor is RichTextLabel:
+		if id == Action.COPY:
+			DisplayServer.clipboard_set(editor.get_selected_text())
+		elif id == Action.SELECT_ALL:
+			editor.select_all()
+	elif editor is LineEdit:
 		if id == Action.DELETE_SELECTION:
 			editor.delete_text(editor.get_selection_from_column(), editor.get_selection_to_column())
 		else:
@@ -196,6 +210,11 @@ static func _scale_window(main: Control, id: int) -> void:
 	else:
 		var step := ZOOM_STEP if id == Action.ZOOM_IN else -ZOOM_STEP
 		window.content_scale_factor = clampf(snappedf(window.content_scale_factor + step, 0.01), ZOOM_MIN, ZOOM_MAX)
+	# Preserve the minimum logical client area at the chosen zoom.
+	var floor_size := Vector2(DesktopLayout.MIN_DESKTOP_WINDOW) * window.content_scale_factor
+	window.min_size = Vector2i(ceili(floor_size.x), ceili(floor_size.y))
+	if window.mode == Window.MODE_WINDOWED:
+		window.size = window.size.max(window.min_size)
 	main.call_deferred("_on_viewport_resized")
 
 

@@ -631,11 +631,14 @@ func _arm_windows_auto_apply() -> void:
 		and _has_matching_download() and str(settings.get("last_windows_auto_attempt", "")) != _downloaded_identity)
 	_windows_auto_apply_poll = 0.0
 
-func _windows_auto_apply_allowed_now() -> bool:
-	if OS.has_feature("editor") or not is_inside_tree():
+func _owner_restart_allowed_now() -> bool:
+	if not is_inside_tree():
 		return false
 	var scene := get_tree().current_scene
 	return scene != null and scene.has_method("can_auto_apply_update") and bool(scene.call("can_auto_apply_update"))
+
+func _windows_auto_apply_allowed_now() -> bool:
+	return not OS.has_feature("editor") and _owner_restart_allowed_now()
 
 func _try_windows_auto_apply() -> void:
 	if not _windows_auto_apply_pending:
@@ -966,6 +969,9 @@ func _safe_component(value: String) -> String:
 	return out if not out.is_empty() else "update"
 
 func apply_downloaded_update(manual := true) -> Dictionary:
+	# The click's initial idle check can go stale while downloading.
+	if OS.get_name() == "Windows" and not OS.has_feature("editor") and not _owner_restart_allowed_now():
+		return _fail("Пакет сохранён. Завершите текущие действия и черновики, затем повторите установку.", manual)
 	if _managed_claimed() or latest_info.has("windows_managed_identity"):
 		return _fail("Установка нового формата требует отдельной проверки.", manual)
 	# Overlay activation is a separate cycle; never use full directory replace.
@@ -1008,11 +1014,21 @@ func _start_component_activation(manual: bool) -> Dictionary:
 func _wait_component_owner_handoff(job: Dictionary, manual: bool) -> void:
 	var deadline := Time.get_ticks_msec() + 180000
 	var pid := int(job.get("pid", -1))
+	var notified_busy := false
 	while is_inside_tree() and pid > 0 and OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
 		if ComponentHandoff.ready(job) and OS.is_process_running(pid):
-			_log("windows component owner handed off after signed staging and scoped lease")
-			get_tree().quit()
-			return
+			if _owner_restart_allowed_now():
+				_log("windows component owner handed off after signed staging and scoped lease")
+				get_tree().quit()
+				return
+			# The helper cannot replace files until its owner quits. Keep the
+			# existing bounded wait and do not discard work started meanwhile.
+			if not notified_busy:
+				notified_busy = true
+				_log("component activation waits for owner to finish local work")
+				var scene := get_tree().current_scene
+				if scene != null and scene.has_method("_set_status"):
+					scene.call("_set_status", "Установка готова. Завершите текущие действия для перезапуска.", false, true)
 		await get_tree().create_timer(0.10).timeout
 	# A helper never begins mutation until this application exits. Don't exit
 	# if readiness was not confirmed, and don't permit repeated active requests.
@@ -1022,26 +1038,37 @@ func _wait_component_owner_handoff(job: Dictionary, manual: bool) -> void:
 	sidebar_update_busy_changed.emit(false)
 	_fail("Установка маленького обновления не началась. Текущая версия не заменялась.", manual)
 
+var _settings_storage_warning := ""
+
+func _set_user_update_option(key: String, value: Variant) -> bool:
+	var previous = settings.get(key)
+	settings[key] = value
+	if _save_settings():
+		return true
+	settings[key] = previous
+	_settings_storage_warning = "Не удалось сохранить настройку обновления. Изменение отменено."
+	settings_changed.emit(get_settings())
+	_fail(_settings_storage_warning, true)
+	return false
+
 func set_auto_check(value: bool) -> void:
-	settings["auto_check"] = value
-	_save_settings()
+	_set_user_update_option("auto_check", value)
 
 func set_auto_download(value: bool) -> void:
-	settings["auto_download"] = value
-	_save_settings()
+	_set_user_update_option("auto_download", value)
 
 func set_auto_apply(value: bool) -> void:
-	settings["auto_apply"] = value
-	if _uses_windows_update_button():
+	if _set_user_update_option("auto_apply", value) and _uses_windows_update_button():
 		_arm_windows_auto_apply()
-	_save_settings()
 
 func set_check_interval_hours(value: int) -> void:
-	settings["check_interval_hours"] = clampi(value, 1, 168)
-	_save_settings()
+	_set_user_update_option("check_interval_hours", clampi(value, 1, 168))
 
 func get_settings() -> Dictionary:
-	return settings.duplicate(true)
+	var current := settings.duplicate(true)
+	if not _settings_storage_warning.is_empty():
+		current["_storage_warning"] = _settings_storage_warning
+	return current
 
 func _platform_asset(info: Dictionary) -> Dictionary:
 	var assets = info.get("assets", {})
@@ -1372,23 +1399,62 @@ func _ensure_dirs() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(UPDATES_DIR))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(LOG_PATH.get_base_dir()))
 
+func _read_update_settings(path: String) -> Dictionary:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var parser := JSON.new()
+	var result := parser.parse(f.get_as_text())
+	f.close()
+	if result != OK or not parser.data is Dictionary:
+		return {}
+	var parsed: Dictionary = parser.data
+	for key in ["auto_check", "auto_download", "auto_apply"]:
+		if parsed.has(key) and not parsed[key] is bool:
+			return {}
+	return parsed
+
 func _load_settings() -> void:
-	var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
-	if f == null: return
-	var parsed = JSON.parse_string(f.get_as_text())
-	if parsed is Dictionary:
-		for key in DEFAULT_SETTINGS.keys():
-			if parsed.has(key): settings[key] = parsed[key]
+	var temp := SETTINGS_PATH + ".tmp"
+	var parsed := _read_update_settings(SETTINGS_PATH)
+	if parsed.is_empty() and FileAccess.file_exists(temp):
+		parsed = _read_update_settings(temp)
+		if not parsed.is_empty():
+			var target := ProjectSettings.globalize_path(SETTINGS_PATH)
+			var safe_to_replace := not FileAccess.file_exists(SETTINGS_PATH) or DirAccess.copy_absolute(target,target+".corrupt-"+Crypto.new().generate_random_bytes(8).hex_encode())==OK
+			if not safe_to_replace or DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),target)!=OK:
+				parsed={}
+	if parsed.is_empty():
+		if FileAccess.file_exists(SETTINGS_PATH) or FileAccess.file_exists(temp):
+			# Corruption must not silently opt the owner back into automatic
+			# downloads or installations.
+			settings["auto_check"]=false
+			settings["auto_download"]=false
+			settings["auto_apply"]=false
+			_settings_storage_warning="Настройки обновлений повреждены. Автоматические действия отключены."
+			_log(_settings_storage_warning)
+		return
+	for key in DEFAULT_SETTINGS.keys():
+		if parsed.has(key): settings[key] = parsed[key]
 
 func _save_settings() -> bool:
-	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	var temp := SETTINGS_PATH + ".tmp"
+	var f := FileAccess.open(temp, FileAccess.WRITE)
 	var ok := false
 	if f != null:
 		ok = f.store_string(JSON.stringify(settings, "  "))
 		f.flush()
 		ok = ok and f.get_error() == OK
 		f.close()
-	settings_changed.emit(settings.duplicate(true))
+	if ok:
+		if FileAccess.file_exists(SETTINGS_PATH) and _read_update_settings(SETTINGS_PATH).is_empty():
+			var target := ProjectSettings.globalize_path(SETTINGS_PATH)
+			ok = DirAccess.copy_absolute(target,target+".corrupt-"+Crypto.new().generate_random_bytes(8).hex_encode())==OK
+		if ok:
+			ok = DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(SETTINGS_PATH))==OK
+	if ok:
+		_settings_storage_warning = ""
+		settings_changed.emit(get_settings())
 	return ok
 
 func _fail(message: String, visible: bool) -> Dictionary:

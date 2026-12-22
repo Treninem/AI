@@ -115,7 +115,7 @@ func _run() -> void:
 		"Introducing overflow must not move the conversation or composer: expected=%s actual=%s window=%s." % [composer_before, field.get_global_rect(), root.size])
 	var min_user_gap := INF
 	var toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
-	for dimensions in [wide, Vector2i(861, 540), Vector2i(860, 540), Vector2i(859, 540), Vector2i(420, 340), wide]:
+	for dimensions in [wide, Vector2i(861, 540), Vector2i(860, 540), Vector2i(859, 540), Vector2i(560, 460), wide]:
 		if not await _resize_exact(dimensions):
 			quit(1)
 			return
@@ -183,7 +183,7 @@ func _run() -> void:
 	_expect(composer_after.is_equal_approx(composer_before),
 		"Composer geometry must survive overflow and width changes: expected=%s actual=%s window=%s." % [composer_before, composer_after, root.size])
 	if not _failed:
-		print("TRENVOQ_CHAT_EDGE_SCROLLBAR_OK widths=%s,861,860,859,420 min_window=420x340 inset=2 min_user_frame_glow_gap=%s overflow=true wheel=true drag=true" % [wide.x, min_user_gap])
+		print("TRENVOQ_CHAT_EDGE_SCROLLBAR_OK widths=%s,861,860,859,560 min_window=560x460 inset=2 min_user_frame_glow_gap=%s overflow=true wheel=true drag=true" % [wide.x, min_user_gap])
 	main.queue_free()
 	await _frames()
 	quit(1 if _failed else 0)

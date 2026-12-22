@@ -23,7 +23,7 @@ const KIT_GEAR: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_settings_c
 const KIT_PROFILE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_profile.png")
 const DATE_DIVIDER: Texture2D = preload("res://assets/ui/trenvoq_kit/date_divider.svg")
 
-const MIN_DESKTOP_WINDOW := Vector2i(420, 340)
+const MIN_DESKTOP_WINDOW := Vector2i(560, 460)
 const AUTO_COLLAPSE_WIDTH := 860.0
 const SIDEBAR_PREFERENCE := &"trenvoq_sidebar_expanded"
 const SIDEBAR_PEEK := &"trenvoq_sidebar_peek"
@@ -260,6 +260,8 @@ static func _configure_desktop_window(main: Control) -> void:
 	window.unresizable = false
 	window.wrap_controls = false
 	window.min_size = MIN_DESKTOP_WINDOW
+	if window.mode == Window.MODE_WINDOWED:
+		window.size = window.size.max(window.min_size)
 	# A fixed logical canvas scales the entire interface down rather than
 	# reflowing it. Use the actual window extent, keeping menu zoom separate.
 	if DisplayServer.get_name() != "headless":
@@ -362,8 +364,17 @@ static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control
 	history.pressed.connect(func():
 		if not sidebar.visible:
 			toggle_sidebar(main, sidebar)
-		var first := main.find_child("ChatSelectButton", true, false) as Button
-		if first == null or not first.is_visible_in_tree():
+		var first: Button = null
+		for item in main.find_children("ChatSelectButton", "Button", true, false):
+			if item.is_visible_in_tree() and not item.is_queued_for_deletion() and not item.get_parent().is_queued_for_deletion():
+				first = item as Button
+				break
+		if first == null:
+			for item in main.find_children("ChatFolderHeading", "Button", true, false):
+				if item.is_visible_in_tree() and not item.is_queued_for_deletion():
+					first = item as Button
+					break
+		if first == null:
 			first = main.find_child("NewChatButton", true, false) as Button
 		if first != null:
 			first.call_deferred("grab_focus")
@@ -607,6 +618,10 @@ static func _make_update_button(main: Control, updater: Node, stable_name: Strin
 	button.pressed.connect(func():
 		if bool(updater.call("is_sidebar_update_busy")):
 			return
+		var info: Dictionary = updater.get("latest_info")
+		if info.get("manual_windows_release") != true and main.has_method("can_auto_apply_update") and not bool(main.call("can_auto_apply_update")):
+			main.call("_set_status", "Завершите текущие действия и черновики перед обновлением.", false, true)
+			return
 		_show_sidebar_update_activity(main, true)
 		var result: Dictionary = await updater.call("install_sidebar_update")
 		if not is_instance_valid(main):
@@ -616,6 +631,13 @@ static func _make_update_button(main: Control, updater: Node, stable_name: Strin
 			_show_sidebar_update_activity(main, false)
 		if not bool(result.get("ok", false)):
 			main.call("_set_status", "Обновление не установлено: " + str(result.get("error", "")), false, true)
+		elif not bool(result.get("applying", false)):
+			if bool(result.get("manual_required", false)):
+				main.call("_set_status", "Открыта страница ручной установки.", true)
+			elif bool(result.get("cached", false)):
+				main.call("_set_status", "Обновление загружено и проверено; установка ещё не началась.", true)
+			else:
+				main.call("_set_status", "Обновление подготовлено; перезапуск ещё не начался.", true)
 	)
 	refresh.call()
 	# The desktop installs its containers by reparenting the sidebar. Wait

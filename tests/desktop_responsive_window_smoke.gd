@@ -80,11 +80,11 @@ func _run() -> void:
 	for i in range(7):
 		main.call("_add_message_card", {"role": "assistant", "content": ("Длинный ответ с кнопками рядом. " + "На другой строке есть текст. ").repeat(12)})
 	main.call("_add_message_card", {"role": "user", "content": "Как дела?"})
-	for width: int in [420, 480, 600, 960, 1440, 420]:
-		var dims := Vector2i(width, 400)
+	for width: int in [560, 600, 960, 1440, 560]:
+		var dims := Vector2i(width, 460)
 		await _size(main, dims)
 		if not _assert_message_and_composer_edge(main, composer, dims, "populated"):
 			return
 	print("TRENVOQ_POPULATED_WINDOW_RIGHT_GAP_OK")
-	print("TRENVOQ_RESPONSIVE_WINDOW_SMOKE_OK min=420x340 compact_click_targets=true wide_preference_restored=true")
+	print("TRENVOQ_RESPONSIVE_WINDOW_SMOKE_OK min=560x460 compact_click_targets=true wide_preference_restored=true")
 	quit(0)

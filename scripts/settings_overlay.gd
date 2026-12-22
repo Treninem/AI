@@ -52,6 +52,10 @@ var mobile_nav: OptionButton
 
 var core_status: Label
 var update_status: Label
+var update_auto_check: CheckButton
+var update_auto_download: CheckButton
+var update_auto_apply: CheckButton
+var _last_update_settings_warning := ""
 var file_status: Label
 var voice_status: Label
 var project_status: Label
@@ -75,6 +79,8 @@ func _bind_runtime_signals() -> void:
 			updater.connect("no_update", Callable(self, "_on_no_update"))
 		if updater.has_signal("update_error"):
 			updater.connect("update_error", Callable(self, "_on_update_error"))
+		if updater.has_signal("settings_changed"):
+			updater.connect("settings_changed", Callable(self, "_sync_update_switches"))
 	var voice := _voice_manager()
 	if voice != null and voice.has_signal("backend_status"):
 		voice.connect("backend_status", Callable(self, "_on_voice_backend_status"))
@@ -151,7 +157,13 @@ func _set_mic_mode(value: String) -> void:
 		voice.call("set_mic_mode", value)
 
 func show_settings(initial_page := "general") -> void:
+	if not _is_mobile_layout() and is_instance_valid(_settings_search) and not _settings_search.text.is_empty():
+		_settings_search.text = ""
+		_refresh_settings_search("")
 	_select_page(initial_page)
+	var updater := _update_manager()
+	if updater != null and updater.has_method("get_settings"):
+		_sync_update_switches(updater.call("get_settings"))
 	_fit_popup()
 	if _is_mobile_layout():
 		popup.popup_centered()
@@ -1426,12 +1438,14 @@ func _build_updates_page(page: VBoxContainer) -> void:
 		card.add_child(unavailable)
 
 	var auto_check := CheckButton.new()
+	update_auto_check = auto_check
 	auto_check.text = "Автоматически проверять обновления"
 	auto_check.button_pressed = bool(update_settings.get("auto_check", true))
 	auto_check.disabled = updater == null
 	auto_check.toggled.connect(func(v): _set_update_option("set_auto_check", v))
 	card.add_child(auto_check)
 	var auto_download := CheckButton.new()
+	update_auto_download = auto_download
 	auto_download.text = "Автоматически скачивать проверенные обновления"
 	auto_download.button_pressed = bool(update_settings.get("auto_download", true))
 	auto_download.disabled = updater == null
@@ -1439,6 +1453,7 @@ func _build_updates_page(page: VBoxContainer) -> void:
 	card.add_child(auto_download)
 	auto_download.visible = not manual_component
 	var auto_apply := CheckButton.new()
+	update_auto_apply = auto_apply
 	auto_apply.text = "Автоматически применять проверенные обновления"
 	auto_apply.button_pressed = bool(update_settings.get("auto_apply", true))
 	auto_apply.disabled = updater == null
@@ -1460,6 +1475,23 @@ func _build_updates_page(page: VBoxContainer) -> void:
 	update_button.disabled = updater == null
 	update_button.pressed.connect(_check_updates)
 	card.add_child(update_button)
+
+func _sync_update_switches(value: Dictionary) -> void:
+	if is_instance_valid(update_auto_check):
+		update_auto_check.set_pressed_no_signal(bool(value.get("auto_check", false)))
+	if is_instance_valid(update_auto_download):
+		update_auto_download.set_pressed_no_signal(bool(value.get("auto_download", false)))
+	if is_instance_valid(update_auto_apply):
+		update_auto_apply.set_pressed_no_signal(bool(value.get("auto_apply", false)))
+	var warning := str(value.get("_storage_warning", ""))
+	if is_instance_valid(update_status):
+		if not warning.is_empty():
+			update_status.text = warning
+			update_status.add_theme_color_override("font_color", WARNING)
+		elif not _last_update_settings_warning.is_empty() and update_status.text == _last_update_settings_warning:
+			update_status.text = "Канал: stable"
+			update_status.add_theme_color_override("font_color", MUTED)
+	_last_update_settings_warning = warning
 
 func _set_update_option(method_name: String, value: bool) -> void:
 	var updater := _update_manager()
