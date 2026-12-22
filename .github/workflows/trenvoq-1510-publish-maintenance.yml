@@ -1,0 +1,76 @@
+name: Publish verified TRENVOQ 1.5.1.0 manual Windows installer
+on:
+  push:
+    branches: [work/trenvoq-v1510-publish-maintenance]
+    paths: [.github/workflows/trenvoq-1510-publish-maintenance.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: trenvoq-1510-manual-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1510-publish-maintenance'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: Treninem/AI
+      SOURCE: 19686fb6bf651012e0c75ec91bd28daf1e3c2cb0
+      SOURCE_TREE: 26d399c57887e72c860622175603e2f29688aa38
+      QUALIFIED_RUN: '50999287006'
+      QUALIFIED_ARTIFACT: '17525802072'
+      SETUP_NAME: TRENVOQ-1.5.1.0-Windows-Maintenance.exe
+      SETUP_SHA: a67fa59882d9f742b64131460120a7111432da48410d83df9733f3538442bafb
+      SETUP_SIZE: '37953404'
+    steps:
+      - name: Download exact qualified small installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50999287006
+          name: TRENVOQ-1.5.1.0-Windows-Small-Maintenance-Qualification
+          path: qualified
+      - name: Verify and publish manual release without changing the latest feed
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$REPO"
+          test "$GITHUB_REF" = refs/heads/work/trenvoq-v1510-publish-maintenance
+          gh api "repos/$REPO/actions/runs/$QUALIFIED_RUN" | jq -e --arg sha "$SOURCE" '.conclusion=="success" and .head_sha==$sha' >/dev/null
+          gh api "repos/$REPO/git/commits/$SOURCE" | jq -e --arg tree "$SOURCE_TREE" '.tree.sha==$tree' >/dev/null
+          gh api "repos/$REPO/actions/artifacts/$QUALIFIED_ARTIFACT" | jq -e --arg sha "$SOURCE" '.expired==false and .digest=="sha256:7c0c1cd7d58f68c1549afd54e8758d06990c4dd04fbd176dee66c551a81e3e23" and .workflow_run.head_sha==$sha' >/dev/null
+          cd qualified
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 2
+          test "$(stat -c '%s' "$SETUP_NAME")" = "$SETUP_SIZE"
+          test "$(sha256sum "$SETUP_NAME" | cut -d' ' -f1)" = "$SETUP_SHA"
+          test "$(cat "$SETUP_NAME.sha256" | tr -d '\r\n')" = "$SETUP_SHA  $SETUP_NAME"
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name)" = v1.5.0.5
+          if gh release view v1.5.1.0 -R "$REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refuse overwrite"
+            exit 1
+          fi
+          cat > notes.txt <<'EOF'
+          Малое ручное обновление TRENVOQ AI для Windows с установленной версии 1.5.0.5. Не содержит модель и не скачивает её заново. Проверены установка, первый запуск, сохранность модели и чатов, резервная копия предыдущего EXE. Исправлен путь подготовки компонентного обновления при перенаправленном профиле и проверка номера при запуске. Полоска активности обновления без выдуманного процента.
+
+          Установщик предназначен для точной 1.5.0.5 в стандартной папке. Это ручное обновление, не публикация подписанного автоматического канала. Существующий полный установщик v1.5.0.5 остаётся резервом. Проверка: https://github.com/Treninem/AI/actions/runs/50999287006
+          EOF
+          gh release create v1.5.1.0 "$SETUP_NAME" "$SETUP_NAME.sha256" -R "$REPO" --target "$SOURCE" --title 'TRENVOQ AI 1.5.1.0 — малое обновление Windows' --notes-file notes.txt --draft --latest=false
+          rid="$(gh api "repos/$REPO/releases?per_page=100" --paginate --jq ' .[] | select(.tag_name=="v1.5.1.0") | .id')"
+          [[ "$rid" =~ ^[0-9]+$ ]]
+          shasum_file="$(sha256sum "$SETUP_NAME.sha256" | cut -d' ' -f1)"
+          export shasum_file
+          validate_assets() {
+            gh api "repos/$REPO/releases/$rid" | jq -e --arg n "$SETUP_NAME" --arg h "sha256:$SETUP_SHA" --arg s "sha256:$shasum_file" --argjson size "$SETUP_SIZE" '
+              .tag_name=="v1.5.1.0" and (.assets | length)==2 and
+              any(.assets[]; .name==$n and .size==$size and .digest==$h) and
+              any(.assets[]; .name==($n+".sha256") and .digest==$s)' >/dev/null
+          }
+          validate_assets
+          gh release edit v1.5.1.0 -R "$REPO" --draft=false --latest=false
+          validate_assets
+          test "$(gh api "repos/$REPO/releases/$rid" --jq .draft)" = false
+          test "$(gh api "repos/$REPO/git/ref/tags/v1.5.1.0" --jq .object.sha)" = "$SOURCE"
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name)" = v1.5.0.5
+          echo TRENVOQ_1510_DIRECT_MAINTENANCE_RELEASE_VERIFIED
