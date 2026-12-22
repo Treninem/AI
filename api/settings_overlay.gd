@@ -108,7 +108,7 @@ func _inject_personal_settings_page() -> void:
 		"_page",
 		"account",
 		"Аккаунт и память",
-		"Личная сессия и синхронизация памяти между твоими устройствами. Локальный AuroraFox Core продолжает работать без входа и без сети."
+		"Личная сессия и синхронизация памяти между твоими устройствами. Локальный ИИ TRENVOQ продолжает работать без входа и без сети."
 	)
 	if not page is VBoxContainer:
 		return
@@ -258,7 +258,7 @@ func _refresh_personal_ui() -> void:
 		personal_status_label.text = "Гостевая личная сессия • %s" % (guest_id.substr(0, 8) if not guest_id.is_empty() else "активна")
 		personal_status_label.add_theme_color_override("font_color", CYAN)
 	else:
-		personal_status_label.text = "Вход не выполнен. Локальные функции AuroraFox доступны без аккаунта."
+		personal_status_label.text = "Вход не выполнен. Локальные функции TRENVOQ AI доступны без аккаунта."
 		personal_status_label.add_theme_color_override("font_color", MUTED)
 	var last_error := str(state.get("last_error", "")).strip_edges()
 	if not last_error.is_empty():

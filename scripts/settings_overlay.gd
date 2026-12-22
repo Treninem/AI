@@ -192,6 +192,10 @@ func _fit_popup() -> void:
 		var nav_panel := popup.find_child("SettingsNavigationPanel", true, false) as Control
 		if nav_panel != null:
 			nav_panel.custom_minimum_size.x = 112.0 if bounds.size.x < 500 else (166.0 if bounds.size.x < 660 else 212.0)
+			# A 112px navigation lane must preserve complete words; the familiar
+			# icons return when space is available instead of wrapping a word by one letter.
+			for i in range(nav_buttons.size()):
+				nav_buttons[i].icon = null if bounds.size.x < 500 else DESKTOP_NAV_ICONS.get(nav_keys[i])
 
 
 func _desktop_visibility_changed() -> void:
@@ -529,7 +533,10 @@ func _build_pages() -> void:
 	_build_developer_page(_page("developer", "Для разработчика", "Служебные параметры тестовой сборки. Для обычной работы менять их не нужно."))
 	if not _is_mobile_layout():
 		for node in page_stack.find_children("*", "Button", true, false):
-			if not node is OptionButton and not node is MenuButton:
+			# Wrap full-width controls, not the compact buttons in Flow/HBox rows.
+			# Godot's flow minimum size for a wrapping button can turn it into a
+			# very tall, nearly zero-width strip even on a wide window.
+			if node is CheckButton or (node.get_parent() is VBoxContainer and not node is OptionButton and not node is MenuButton):
 				(node as Button).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 func _scroll_style(fill: Color, radius: int) -> StyleBoxFlat:

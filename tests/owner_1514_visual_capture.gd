@@ -75,6 +75,21 @@ func _run() -> void:
 	field.text = "Громкость"
 	field.text_changed.emit(field.text)
 	await _capture("settings_search_volume")
-	if capture_count != 19: failed = true
+	# Show where search lands; baseline has no result and is intentionally captured unchanged.
+	var results := settings.popup.find_child("SettingsSearchResults",true,false) as VBoxContainer
+	for child in results.get_children():
+		if child is Button and child.text == "Громкость":
+			child.pressed.emit()
+			break
+	await _capture("settings_search_volume_target")
+	field.text = "Перенаправлений"
+	field.text_changed.emit(field.text)
+	await _settle()
+	for child in results.get_children():
+		if child is Button and child.text == "Перенаправлений":
+			child.pressed.emit()
+			break
+	await _capture("settings_search_folded_target")
+	if capture_count != 21: failed = true
 	if not failed: print("TRENVOQ_1514_RENDERED_SURFACES_OK count=",capture_count)
 	quit(1 if failed else 0)

@@ -36,6 +36,23 @@ func _run() -> void:
 			var content := page.get_child(0) as Control
 			_check(bounds.grow(0.5).encloses(page_rect), "%s %s settings page clipped: %s vs %s" % [dims,key,page_rect,bounds])
 			_check(content.get_global_rect().end.x <= page_rect.end.x + 1.0 or page.get_h_scroll_bar().visible, "%s %s unreachable content" % [dims,key])
+			if dims.x >= 960 and key == "files":
+				for node in page.find_children("*", "Button", true, false):
+					var btn := node as Button
+					if btn.is_visible_in_tree() and btn.get_parent() is HFlowContainer and not btn.text.is_empty():
+						_check(btn.size.y <= 60 and btn.size.x >= 50, "Wide file action stretched: %s %s" % [btn.text, btn.size])
+			if dims.x < 500:
+				for btn in settings.nav_buttons:
+					_check(btn.icon == null, "Compact navigation must reserve width for titles")
+					var font := btn.get_theme_font(&"font")
+					var font_size := btn.get_theme_font_size(&"font_size")
+					var style := btn.get_theme_stylebox(&"normal")
+					var text_width := btn.size.x - style.get_margin(SIDE_LEFT) - style.get_margin(SIDE_RIGHT)
+					for word in btn.text.split(" ", false):
+						_check(font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= text_width + 1.0, "Compact navigation word would break: " + word)
+			else:
+				for btn in settings.nav_buttons:
+					_check(btn.icon != null, "Wide navigation icons must stay visible")
 		settings.popup.hide()
 		await _frames()
 		main.call("_set_status", "Ошибка тестовой операции", false, true)

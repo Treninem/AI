@@ -19,43 +19,45 @@ $baseCommit='b90093b4a0d9baf1948f8118933c06842e2ff5ea'
 & git -C $Repo merge-base --is-ancestor $baseCommit HEAD
 Need ($LASTEXITCODE -eq 0) 'Missing reviewed source ancestor.'
 $allowed=@('.github/workflows/trenvoq-1514-windows-hosted-unsigned.yml',
+    'api/settings_overlay.gd',
     'build/hosted-1514/.gitattributes',
     'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1',
     'build/hosted-1514/ordinary_bridge_resource.cs',
     'build/hosted-1514/packages.win-x64.sha256',
     'build/hosted-1514/provision-and-build.ps1',
+    'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md',
     'export_presets.cfg',
     'project.godot',
     'project/version.json',
-    'update/manifest.template.json',
+    'scripts/main_compat.gd',
     'scripts/settings_overlay.gd',
     'scripts/trenvoq_desktop_layout.gd',
-    'scripts/main_compat.gd',
-    'update/update_overlay.gd',
+    'tests/desktop_message_actions_smoke.gd',
     'tests/owner_1514_ui_regression.gd',
     'tests/owner_1514_visual_capture.gd',
-    'tests/desktop_message_actions_smoke.gd',
-    'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md')
+    'update/manifest.template.json',
+    'update/update_overlay.gd')
 $changed=@(& git -C $Repo diff --no-renames --name-only $baseCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
     @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from the reviewed version/UI/startup/build footprint.'
 $expectedBlobs=[ordered]@{
+  'api/settings_overlay.gd'='880095ba378d35d940e0df819e5c81e820c23574'
   'build/hosted-1514/.gitattributes'='c5e65396703a7c4eb6b28f8ee9e2a48e2ae19d81'
   'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1'='6493d3f2d9b682e0e5c524d83fd6dbf542f6bef9'
   'build/hosted-1514/ordinary_bridge_resource.cs'='db0f6504bab93bcd403f41db044961a89879a648'
   'build/hosted-1514/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
+  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='9d96715fecfb4faa490e95b3485f1f92a80c592a'
   'export_presets.cfg'='ed7d88ba788f3886559b24289be964ab2a709f3c'
   'project.godot'='4ced935e643a162e679cac2514bcf524f625084e'
-  'project/version.json'='d5b1f5a63b6632b6bd42971d9ea0a32837d784fb'
-  'update/manifest.template.json'='d2839b44008bcb59adf5885c5a56d2af7f73698b'
-  'scripts/settings_overlay.gd'='b36ac5e1fc2b27ae2a870af43cefaadd205b1460'
-  'scripts/trenvoq_desktop_layout.gd'='886da0ea83b13d6ff40c53a19d12e7e4a759c17c'
+  'project/version.json'='6ab8a2289b99d72aed1ab2a0abb3b44b0ef60462'
   'scripts/main_compat.gd'='e9f6c905fde76378b2bba1586c89a1ec5be910cf'
-  'update/update_overlay.gd'='b6d77bd97c8252125ad8cb04f05cf9362428966b'
-  'tests/owner_1514_ui_regression.gd'='bb2beb7cd285f4600d392df63fb64d31765bc7a2'
-  'tests/owner_1514_visual_capture.gd'='07ff5f5b4c85b62621b8cd34b90cb5f1fa7ba9dd'
+  'scripts/settings_overlay.gd'='86b7096f23e49830f5b9e92b95dd7b516838fefe'
+  'scripts/trenvoq_desktop_layout.gd'='886da0ea83b13d6ff40c53a19d12e7e4a759c17c'
   'tests/desktop_message_actions_smoke.gd'='07db479f998ba9109625329b63f23631563b94c8'
-  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='5c35cfd578c08a6e44588cabce27dd99de9a2a82'
+  'tests/owner_1514_ui_regression.gd'='d341b4eb59d1018c23a665ac6a594b7e54785079'
+  'tests/owner_1514_visual_capture.gd'='3fd7ccd36a47b8740a1084793126f910d8bb940b'
+  'update/manifest.template.json'='d2839b44008bcb59adf5885c5a56d2af7f73698b'
+  'update/update_overlay.gd'='b6d77bd97c8252125ad8cb04f05cf9362428966b'
 }
 foreach ($file in $expectedBlobs.Keys) {
     $blob=(& git -C $Repo rev-parse ('HEAD:'+$file)).Trim()

@@ -1,4 +1,4 @@
-name: TRENVOQ 1.5.1.4 Windows UI maintenance candidate
+name: TRENVOQ 1.5.1.4 Windows UI maintenance refined after visual review
 on:
   push:
     branches: [work/trenvoq-v1514-hosted-unsigned]
@@ -8,7 +8,7 @@ permissions:
   actions: read
 concurrency:
   group: trenvoq-1514-hosted-unsigned
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   compile:
     if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-hosted-unsigned'
@@ -97,8 +97,8 @@ jobs:
             export TRENVOQ_1514_CAPTURE_DIR="$GITHUB_WORKSPACE/artifacts/$kind"
             timeout 100s "$GODOT_EDITOR" --headless --editor --path "$src" --import --quit > "$GITHUB_WORKSPACE/artifacts/$kind/import.log" 2>&1
             xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path "$src" --rendering-method gl_compatibility --audio-driver Dummy --script tests/owner_1514_visual_capture.gd | tee "$GITHUB_WORKSPACE/artifacts/$kind/render.log"
-            test "$(find "$GITHUB_WORKSPACE/artifacts/$kind" -maxdepth 1 -type f -name '*.png' | wc -l)" = 19
-            grep -F 'TRENVOQ_1514_RENDERED_SURFACES_OK count=19' "$GITHUB_WORKSPACE/artifacts/$kind/render.log"
+            test "$(find "$GITHUB_WORKSPACE/artifacts/$kind" -maxdepth 1 -type f -name '*.png' | wc -l)" = 21
+            grep -F 'TRENVOQ_1514_RENDERED_SURFACES_OK count=21' "$GITHUB_WORKSPACE/artifacts/$kind/render.log"
           done
       - name: Exercise candidate settings and chat interaction contracts with rendering
         shell: bash
