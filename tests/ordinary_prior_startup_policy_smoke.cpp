@@ -16,6 +16,14 @@ int main() {
 	assert(!allow(same,true,false,false));
 	assert(!allow(same,false,false,true));
 	assert(!allow(same,false,true,true));
+	for(bool read:{false,true})for(bool owner:{false,true}) {
+		assert(version_scope("1.5.0.5",read,owner)==VersionScope::original_1505);
+		assert(version_scope("1.5.1.0",read,owner)==(read&&!owner?VersionScope::clean_legacy_1510:VersionScope::denied));
+		for(auto v:{"","1.5.0.4","1.5.1.1","9.9.9.9"})assert(version_scope(v,read,owner)==VersionScope::denied);
+	}
+	assert(permits_private_workspace(VersionScope::original_1505));
+	assert(!permits_private_workspace(VersionScope::clean_legacy_1510));
+	assert(!permits_private_workspace(VersionScope::denied));
 	using namespace trenvoq_ordinary_selector;
 	Record r;r.previous[0]=1;r.next[0]=2;
 	std::string leaf="generation-0000000000000003";std::copy(leaf.begin(),leaf.end(),r.slot.begin());
@@ -23,5 +31,5 @@ int main() {
 	RecoveryFileStamp snap{1,2,3,4,5,encode(r).size()};
 	assert(matches_interrupted_first_trial(r,snap,encode(r),snap));
 	assert(!matches_interrupted_first_trial(r,snap,encode(stable),snap));
-	std::cout<<"TYPED_PRIOR_POLICY_PASS 15 cases\n";
+	std::cout<<"TYPED_PRIOR_POLICY_PASS original and maintenance version scopes\n";
 }

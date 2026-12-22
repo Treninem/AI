@@ -37,7 +37,10 @@ std::unique_ptr<OrdinaryRootRecovery> OrdinaryRootRecovery::read_bound(const Exi
 	const bool probing=presence_only||intent==ReadIntent::prior_startup_only;
 	const bool recovering=intent!=ReadIntent::full_selection;
 	using namespace trenvoq_ordinary_selector;
-	if(own_version()!="1.5.0.5")return {};
+	const auto current=own_version().ascii();
+	const auto version_scope=trenvoq_ordinary_prior::version_scope(
+		std::string_view(current.get_data(),current.length()),presence_only,source!=nullptr);
+	if(version_scope==trenvoq_ordinary_prior::VersionScope::denied)return {};
 	// Same KnownFolder source as ordinary native parent, not environment.
 	PWSTR local_name=nullptr;
 	const HRESULT folder=SHGetKnownFolderPath(trenvoq_ordinary_known_folder::local_app_data<GUID>(),KF_FLAG_DONT_VERIFY,nullptr,&local_name);
@@ -89,6 +92,9 @@ std::unique_ptr<OrdinaryRootRecovery> OrdinaryRootRecovery::read_bound(const Exi
 		before.dwVolumeSerialNumber!=root_id.dwVolumeSerialNumber)return {};
 	const DWORD volume=root_id.dwVolumeSerialNumber;
 	if(probing&&!source&&absent(peer))return clean(true,false);
+	// Never infer absence from a different EXE-hash namespace in an existing
+	// managed workspace. Maintenance startup requires the entire peer absent.
+	if(!trenvoq_ordinary_prior::permits_private_workspace(version_scope))return {};
 	const auto private_dir=[&](Pin &item,const std::wstring &name){
 		return hold_directory(item,name,volume)&&private_owner_acl(item,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE);
 	};

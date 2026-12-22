@@ -11,7 +11,7 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1510-hosted-unsigned') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1510-hosted-unsigned-startup') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit=$head
@@ -22,16 +22,21 @@ $allowed=@('.github/workflows/trenvoq-1510-windows-hosted-unsigned.yml',
     'build/hosted-1510/.gitattributes','build/hosted-1510/build_windows_hosted_unsigned_candidate.ps1',
     'build/hosted-1510/ordinary_bridge_resource.cs','build/hosted-1510/packages.win-x64.sha256',
     'build/hosted-1510/provision-and-build.ps1',
-    'project.godot','export_presets.cfg','project/version.json','update/manifest.template.json','scripts/trenvoq_desktop_layout.gd')
+    'project.godot','export_presets.cfg','project/version.json','update/manifest.template.json','scripts/trenvoq_desktop_layout.gd',
+    'native/godot_modules/trenvoq_windows_managed_native/ordinary_selector_root_read.inc','native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h','tests/ordinary_prior_startup_policy_smoke.cpp','build/maintenance1510/maintenance.iss')
 $changed=@(& git -C $Repo diff --no-renames --name-only $baseCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
-    @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from the reviewed version/UI/build footprint.'
+    @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from the reviewed version/UI/startup/build footprint.'
 $expectedBlobs=[ordered]@{
   'project.godot'='8eb36281bc69d4b616c7efec63c0a5238cdf98de'
   'export_presets.cfg'='766849816b8f5efcdcb2c1a01c1b276e6279e2f4'
   'project/version.json'='e15eb9082b111526d22ffd0b9e1078536af8df86'
   'update/manifest.template.json'='3a9399e28e065b809b1c56b354677f190e673ecb'
   'scripts/trenvoq_desktop_layout.gd'='563d3d25a236fb4733a73a01efbf050a1e1e08f4'
+  'native/godot_modules/trenvoq_windows_managed_native/ordinary_selector_root_read.inc'='5890d6b922fc44e6fb173e687b63091dcd78c630'
+  'native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h'='f81152b81ec9954dc0db901985dec7cd965fd668'
+  'tests/ordinary_prior_startup_policy_smoke.cpp'='5b095b5d80b64f4469ff412da30c87bcb7df66aa'
+  'build/maintenance1510/maintenance.iss'='7ff3f04da7792a8208653d5fc43139a088f9b279'
 }
 foreach ($file in $expectedBlobs.Keys) {
     $blob=(& git -C $Repo rev-parse ('HEAD:'+$file)).Trim()
@@ -99,3 +104,5 @@ $out=Join-Path $scratch 'unsigned-exe-only'
 [IO.File]::Copy($exe,(Join-Path $out 'AuroraFox.exe'),$false)
 [IO.File]::Copy($proof,(Join-Path $out 'provenance.json'),$false)
 "artifact_dir=$out" >> $env:GITHUB_OUTPUT
+
+"candidate_sha256=$($details.executable_sha256)" >> $env:GITHUB_OUTPUT
