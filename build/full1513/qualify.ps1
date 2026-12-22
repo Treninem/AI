@@ -47,7 +47,13 @@ function CheckPayload {
     foreach ($rel in @('core_runtime/engine/llama-server.exe','runtime/windows/uv/uv.exe','computer/python/python.exe','file_intelligence/python/python.exe','file_intelligence/ocr_runtime/tesseract.exe','update/windows_updater.ps1','update/release_public.pub')) {
         if (-not (Test-Path -LiteralPath (Join-Path $dest $rel) -PathType Leaf)) { throw "Incomplete payload: $rel" }
     }
-    AssertHash (Join-Path $dest 'update/release_public.pub') '32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+    # The exact public PEM may be packaged from Git's Windows CRLF checkout.
+    # Accept only the two byte-exact representations of the same pinned key.
+    $keyPath=Join-Path $dest 'update/release_public.pub'
+    $keyHash=(Get-FileHash -LiteralPath $keyPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $approvedKeyBytes=@('32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36','84808e1a36c162a1bdd562e7fa666b3bd8ef372dda4187a39684f67677908fa5')
+    if ($keyHash -cnotin $approvedKeyBytes) { throw "Public key SHA256 mismatch: $keyHash" }
+    Write-Host "FULL_1513_RELEASE_PUBLIC_KEY_EXACT_REPRESENTATION_OK sha256=$keyHash"
 }
 if ((Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath $profile)) { throw 'Disposable runner must start clean' }
 if ($Mode -eq 'Package') {
