@@ -1,4 +1,4 @@
-name: Diagnose exact signed TRENVOQ 1.5.1.4 commit acceptance
+name: Diagnose signed TRENVOQ 1.5.1.4 commit acceptance (Windows API path corrected)
 on:
   push:
     branches: [work/trenvoq-v1514-signed-qualification]
@@ -37,7 +37,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          api="/repos/$REPO"
+          api="repos/$REPO"
           gh api "$api/actions/runs/51188350047/jobs" | jq -e 'any(.jobs[]; .name=="prepare" and .conclusion=="success") and any(.jobs[]; .name=="qualify (Rollback)" and .conclusion=="success")' >/dev/null
           gh api "$api/actions/artifacts/17600629367" | jq -e '.expired==false and .digest=="sha256:ddbe2941f2537c8afadebd40cbe926229a16193453f79022c51907c2c42027fa" and .workflow_run.head_sha=="06d409a37c65d6a9133760aa5859b735bc90373f"' >/dev/null
           gh api "$api/actions/artifacts/$FULL1513_ARTIFACT" | jq -e --arg sha "$FULL1513_COMMIT" --arg digest "sha256:$FULL1513_ZIP_SHA" '.expired==false and .digest==$digest and .workflow_run.head_sha==$sha' >/dev/null
