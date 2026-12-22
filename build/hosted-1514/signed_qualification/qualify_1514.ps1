@@ -1,0 +1,102 @@
+param([Parameter(Mandatory)][ValidateSet('Commit','Rollback')][string]$Mode,[Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$TargetSha,[Parameter(Mandatory)][long]$TargetBytes)
+$ErrorActionPreference='Stop'
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Disposable hosted Windows only' }
+. ./tests/windows_bounded_process.ps1
+function Need([bool]$Condition,[string]$Why){if(-not $Condition){throw $Why}}
+function Hash([string]$Path){(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
+function Pin([string]$Path,[string]$Sha,[long]$Bytes){Need ((Get-Item -LiteralPath $Path).Length -eq $Bytes -and (Hash $Path) -ceq $Sha) "Exact input mismatch: $Path"}
+function WaitLeaf([string]$Path,[int]$Milliseconds,$Process){$sw=[Diagnostics.Stopwatch]::StartNew();while($sw.ElapsedMilliseconds -lt $Milliseconds -and -not $Process.HasExited){if(Test-Path -LiteralPath $Path -PathType Leaf){return $true};Start-Sleep -Milliseconds 100};return (Test-Path -LiteralPath $Path -PathType Leaf)}
+$baseSha='a5f794803da67573b140c465d359739094ae2e11ba96ffc293fc89a89b338ad0';$baseBytes=107738080
+$modelSha='d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5'
+$engineSha='489ac235aecb3e3778bc2d42dec27d9eb06079cffbd9471a3d20dc97dd68fae2'
+$setup=(Resolve-Path '.ci/full1513/TRENVOQ-1.5.1.3-Windows-Full-Setup.exe').Path
+Pin $setup '6f7c5233ff413278135ad4b97b8d53ad70ada794d5a75d9a8a91e45b33af0b1b' 2755305091
+$manifestPath=(Resolve-Path '.ci/offer/update.json').Path
+$sigPath=(Resolve-Path '.ci/offer/update.sig').Path
+$package=(Resolve-Path '.ci/offer/TRENVOQ-AI-Windows-components.zip').Path
+$body=[IO.File]::ReadAllBytes($manifestPath);$signature=[IO.File]::ReadAllBytes($sigPath)
+$offer=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$variants=@($offer.windows_components)+@($offer.windows_component_variants)
+$selected=@($variants|Where-Object {$_.descriptor.base_version -ceq "1.5.1.3"})
+Need ($selected.Count -eq 1) "Expected exactly one 1513 base"
+$descriptor=$selected[0].descriptor;$asset=$selected[0].asset
+Need ($offer.version -ceq '1.5.1.4' -and $descriptor.base_version -ceq '1.5.1.3' -and $descriptor.target_version -ceq '1.5.1.4' -and $descriptor.target_commit -ceq '886f9801b076e2444bed53d8c4795063b446bc0b') 'Offer identity wrong'
+$old=@($selected[0].base_files|Where-Object {$_.path -ceq 'AuroraFox.exe'});$next=@($descriptor.files|Where-Object {$_.path -ceq 'AuroraFox.exe'})
+Need ($old.Count -eq 1 -and $next.Count -eq 1 -and $old[0].sha256 -ceq $baseSha -and $old[0].size -eq $baseBytes -and $next[0].sha256 -ceq $TargetSha -and $next[0].size -eq $TargetBytes) 'Manifest EXE pins mismatch'
+Pin $package $asset.sha256 $asset.size
+$dest=Join-Path $env:LOCALAPPDATA 'Programs/AuroraFox'
+$alt=Join-Path $env:LOCALAPPDATA 'Programs/TRENVOQ AI'
+$profile=Join-Path $env:APPDATA 'Godot/app_userdata/AuroraFox'
+Need (-not(Test-Path -LiteralPath $dest) -and -not(Test-Path -LiteralPath $alt) -and -not(Test-Path -LiteralPath $profile)) 'Expected clean disposable runner'
+$rc=Invoke-AuroraBoundedProcess -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS') -Phase 'install-exact-1513-base' -TimeoutSeconds 1200
+Need ($rc -eq 0) '1513 setup failed'
+# Model/test profile isolated; alternate installed root fixture has the same directory name as the owner's recovered install.
+# Registered location is set inside the disposable runner only; not a claim that the whole old recovery was exercised again.
+Move-Item -LiteralPath $dest -Destination $alt
+$registeredPath='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE-4FA3-A150-78C80829B6BF}_is1'
+$reg=Get-ItemProperty -LiteralPath $registeredPath
+Need ($reg.InstallLocation.TrimEnd('\') -ceq $dest) 'Unexpected base registration'
+Set-ItemProperty -LiteralPath $registeredPath -Name InstallLocation -Value ($alt+'\')
+$app=Join-Path $alt 'AuroraFox.exe';$model=Join-Path $alt 'core_runtime/engine/aurorafox-core.gguf';$engine=Join-Path $alt 'core_runtime/engine/llama-server.exe'
+Pin $app $baseSha $baseBytes;Pin $model $modelSha 1282439264;Pin $engine $engineSha 10240
+$uninstaller=(Get-ChildItem -LiteralPath $alt -File -Filter 'unins*.exe'|Select-Object -First 1).FullName;$uninstallSha=Hash $uninstaller
+$key=Join-Path $alt 'update/release_public.pub';$keyHash=Hash $key
+Need ($keyHash -cin @('32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36','84808e1a36c162a1bdd562e7fa666b3bd8ef372dda4187a39684f67677908fa5')) 'Unexpected stock public key'
+$openssl=(Get-Command openssl.exe -ErrorAction SilentlyContinue).Source
+if(-not $openssl){$openssl='C:\Program Files\Git\usr\bin\openssl.exe'}
+Need (Test-Path -LiteralPath $openssl) 'OpenSSL missing'
+& $openssl dgst -sha256 -verify $key -signature $sigPath $manifestPath
+Need ($LASTEXITCODE -eq 0) 'Production signed bytes failed installed public key verification'
+New-Item -ItemType Directory -Path $profile -Force|Out-Null
+$chat=Join-Path $profile 'aurorafox_chats.json'
+$fixture=@{active_chat_id='ui-1514-sentinel';chats=@(@{id='ui-1514-sentinel';title='UI 1514 synthetic profile';created_at='2026-01-01T00:00:00';updated_at='2026-01-01T00:00:00';messages=@();attachments=@()})}
+Set-Content -LiteralPath $chat -Value ($fixture|ConvertTo-Json -Compress -Depth 8) -Encoding utf8NoBOM
+Set-Content -LiteralPath (Join-Path $profile 'aurora_update_settings.json') -Value '{"auto_check":false,"auto_download":false,"auto_apply":false}' -Encoding utf8NoBOM
+$job=Join-Path $env:RUNNER_TEMP ('tq1514-'+[Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $job|Out-Null
+Copy-Item -LiteralPath $package -Destination (Join-Path $job 'overlay.zip')
+$nonce=([Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N'))
+[byte[]]$envelope=[BitConverter]::GetBytes([uint32]$body.Length)+[BitConverter]::GetBytes([uint32]$signature.Length)+$body+$signature
+[IO.File]::WriteAllBytes((Join-Path $job 'signed-input.bin'),$envelope)
+$spec=@{manifest_sha256=(Hash $manifestPath);old_sha256=$baseSha;new_sha256=$TargetSha;nonce=$nonce;old_bytes=$baseBytes;new_bytes=$TargetBytes;base_version='1.5.1.3';target_version='1.5.1.4'}
+$request=@{job_nonce=$nonce;package_sha256=$asset.sha256;package_bytes=[long]$asset.size;spec=$spec}
+[IO.File]::WriteAllText((Join-Path $job 'activate.json'),(ConvertTo-Json -Compress -Depth 4 -InputObject $request))
+foreach($n in @('windows_component_apply_job.ps1','windows_component_inventory.ps1','windows_component_stage.ps1','windows_component_replace.ps1')){Copy-Item -LiteralPath (Join-Path './update' $n) -Destination $job}
+$helper=Join-Path $job 'windows_component_apply_job.ps1'
+$helperText=[IO.File]::ReadAllText($helper)
+# The disposable runner uses headless startup, not an ordinary GUI-button proof. Only this fixture copy is altered.
+$anchor='$childArgs = @(''--'',''--trenvoq-component-ready'',';Need ($helperText.Contains($anchor)) 'Launch anchor missing'
+$helperText=$helperText.Replace($anchor,'$childArgs = @(''--headless'',''--'',''--trenvoq-component-ready'',')
+$oldLaunch='Start-Process -FilePath $restored.executable -WorkingDirectory $install';Need ($helperText.Contains($oldLaunch)) 'Restore launch anchor missing'
+$helperText=$helperText.Replace($oldLaunch,$oldLaunch+' -ArgumentList @(''--headless'')')
+if($Mode -ceq 'Rollback'){
+ $launch='Start-Process -FilePath $activation.executable -WorkingDirectory $install -PassThru -ArgumentList $childArgs';Need ($helperText.Contains($launch)) 'Negative control anchor missing';$helperText=$helperText.Replace($launch,$launch.Replace('$childArgs',"@('--headless')"))
+}
+[IO.File]::WriteAllText($helper,$helperText,[Text.UTF8Encoding]::new($false))
+$oldProc=$null;$helperProc=$null;$live=$null
+try {
+ $oldProc=Start-Process -FilePath $app -WorkingDirectory $alt -ArgumentList @('--headless') -PassThru -RedirectStandardOutput (Join-Path $job 'old.stdout') -RedirectStandardError (Join-Path $job 'old.stderr');$null=$oldProc.Handle
+ $native=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe';$nativeArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"'),'-InstallRoot',('"'+$alt+'"'),'-ParentPid',[string]$oldProc.Id,'-JobNonce',$nonce)
+ $modulePath=$env:PSModulePath
+ try{$env:PSModulePath=Join-Path (Split-Path -Parent $native) 'Modules';$helperProc=Start-Process -FilePath $native -ArgumentList $nativeArgs -PassThru -RedirectStandardOutput (Join-Path $job 'helper.stdout') -RedirectStandardError (Join-Path $job 'helper.stderr')}finally{$env:PSModulePath=$modulePath}
+ $null=$helperProc.Handle
+ Need ((WaitLeaf (Join-Path $job 'ready-to-quit.json') 60000 $helperProc) -and -not $oldProc.HasExited -and (Hash $app) -ceq $baseSha) 'No verified staging before stopping owned prior process'
+ $oldProc.Kill();Need ($oldProc.WaitForExit(10000)) 'Old process did not quit'
+ Need ($helperProc.WaitForExit(145000)) 'Handoff timeout'
+ $status=Get-Content -LiteralPath (Join-Path $job 'status.json') -Raw|ConvertFrom-Json
+ Need ($status.nonce -ceq $nonce) 'Activation nonce mismatch'
+ if($Mode -ceq 'Commit'){
+   Need ($helperProc.ExitCode -eq 0 -and $status.state -ceq 'updated') 'Expected actual candidate acceptance'
+   $live=[Diagnostics.Process]::GetProcessById([int]$status.process_id)
+   Need (-not $live.HasExited -and $live.MainModule.FileName -ieq $app) 'Readiness receipt process mismatch'
+   Pin $app $TargetSha $TargetBytes
+ }else{
+   Need ($helperProc.ExitCode -ne 0 -and $status.state -ceq 'failed') 'Expected deliberate no-receipt rollback'
+   Pin $app $baseSha $baseBytes
+   $found=@(Get-Process -Name AuroraFox -ErrorAction SilentlyContinue|Where-Object {try{$_.MainModule.FileName -ieq $app}catch{$false}})
+   Need ($found.Count -eq 1) 'Exact prior image was not relaunched';$live=$found[0]
+ }
+ Pin $model $modelSha 1282439264;Pin $engine $engineSha 10240;Need ((Hash $uninstaller) -ceq $uninstallSha) 'Unrelated uninstaller modified'
+ $saved=Get-Content -LiteralPath $chat -Raw|ConvertFrom-Json
+ Need (@($saved.chats|Where-Object {$_.id -ceq 'ui-1514-sentinel' -and $_.title -ceq 'UI 1514 synthetic profile'}).Count -eq 1) 'Synthetic profile lost'
+ Write-Host "TRENVOQ_1513_1514_SIGNED_HEADLESS_HANDOFF_OK mode=$Mode exact_model_unchanged=true root_with_space=true actual_button=false production_feed=false"
+}finally{foreach($p in @($live,$helperProc,$oldProc)){if($p){try{if(-not $p.HasExited){$p.Kill();$null=$p.WaitForExit(5000)}}catch{};$p.Dispose()}}}
