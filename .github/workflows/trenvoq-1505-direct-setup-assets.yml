@@ -1,0 +1,50 @@
+name: Attach verified Windows 1.5.0.5 installer to release
+on:
+  push:
+    branches: [release/trenvoq-v1505-direct-setup-assets]
+    paths: [.github/workflows/trenvoq-1505-direct-setup-assets.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/release/trenvoq-v1505-direct-setup-assets'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50931655721
+          name: TRENVOQ-1.5.0.5-Windows-Direct-Setup-Qualification
+          path: .ci/checked05
+      - name: Verify the full installer and attach split download without touching update assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v1.5.0.5
+          api="/repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = "$tag"
+          test "$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)" = fc888ec824a82438eeea8b197d88ee2bb954f105
+          read -r sha name < <(tr -d '\r' < ".ci/checked05/AuroraFox_Setup_Windows.sha256")
+          test "$name" = AuroraFox_Setup_Windows.exe
+          test "${#sha}" -eq 64
+          printf '%s  %s\n' "$sha" ".ci/checked05/$name" | sha256sum --strict -c -
+          mkdir -p .ci/release-files
+          cd .ci/release-files
+          split -b 1500M -d -a 2 "../checked05/$name" TRENVOQ-1.5.0.5-Windows-Setup.exe.part-
+          test -f TRENVOQ-1.5.0.5-Windows-Setup.exe.part-00 && test -f TRENVOQ-1.5.0.5-Windows-Setup.exe.part-01 && test ! -e TRENVOQ-1.5.0.5-Windows-Setup.exe.part-02
+          test "$(cat TRENVOQ-1.5.0.5-Windows-Setup.exe.part-0{0,1} | sha256sum | cut -d' ' -f1)" = "$sha"
+          printf '%s  TRENVOQ-1.5.0.5-Windows-Setup.exe\n' "$sha" > TRENVOQ-1.5.0.5-Windows-Setup.sha256
+          sha256sum TRENVOQ-1.5.0.5-Windows-Setup.exe.part-0{0,1} >> TRENVOQ-1.5.0.5-Windows-Setup.sha256
+          cp ../../build/hosted-1505/scoped_public/Join-TRENVOQ-Setup.ps1 .
+          assets=(TRENVOQ-1.5.0.5-Windows-Setup.exe.part-00 TRENVOQ-1.5.0.5-Windows-Setup.exe.part-01 TRENVOQ-1.5.0.5-Windows-Setup.sha256 Join-TRENVOQ-Setup.ps1)
+          gh release upload "$tag" -R "$GITHUB_REPOSITORY" "${assets[@]}"
+          gh api "$api/releases/tags/$tag" > .actual-release.json
+          python3 -c 'import json,sys,hashlib; from pathlib import Path; a={x["name"]:x for x in json.load(open(".actual-release.json"))["assets"]}; assert all(a[n]["size"]==Path(n).stat().st_size and a[n]["digest"]=="sha256:"+hashlib.file_digest(open(n,"rb"),"sha256").hexdigest() for n in sys.argv[1:]); print("DIRECT_INSTALLER_RELEASE_ASSETS_VERIFIED")' "${assets[@]}"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = "$tag"
