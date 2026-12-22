@@ -1,0 +1,148 @@
+name: TRENVOQ 1.5.1.1 Windows measured progress and direct fallback qualification
+on:
+  push:
+    branches: [work/trenvoq-v1511-hosted-unsigned]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1511-hosted-unsigned
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1511-hosted-unsigned'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    outputs:
+      candidate_sha256: ${{ steps.compile.outputs.candidate_sha256 }}
+    steps:
+      - name: Checkout the exact read-only build input
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Compile a pinned unsigned EXE without models, signing, or installs
+        id: compile
+        shell: pwsh
+        run: ./build/hosted-1511/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Retain the unsigned EXE and its provenance together
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.5.1.1-Windows-Unsigned-Not-For-Release
+          path: |
+            ${{ steps.compile.outputs.artifact_dir }}/AuroraFox.exe
+            ${{ steps.compile.outputs.artifact_dir }}/provenance.json
+          if-no-files-found: error
+          retention-days: 7
+  qualify:
+    needs: compile
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      NEW_SHA: ${{ needs.compile.outputs.candidate_sha256 }}
+      BASE_SHA: 8c0d6ab1e11a6740219d0f5291a9df181f0a7b5ede60e600f03224a18e1c2185
+      ORIGINAL_05_SHA: 3bb536dc6be8c0544b371221fee59edbc6fe19fcf9ebe8c36371b3bbe8ec8ebe
+      MODEL_SHA: d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: TRENVOQ-1.5.1.1-Windows-Unsigned-Not-For-Release
+          path: build/maintenance1511/payload
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50931655721
+          name: TRENVOQ-1.5.0.5-Windows-Direct-Setup-Qualification
+          path: .ci/golden05
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50999287006
+          name: TRENVOQ-1.5.1.0-Windows-Small-Maintenance-Qualification
+          path: .ci/golden1510
+      - name: Build exact EXE-only fallback and verify update over 1.5.1.0 with redirected profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Disposable Windows required' }
+          if ($env:NEW_SHA -cnotmatch '^[a-f0-9]{64}$') { throw 'Expected independently verified EXE hash' }
+          $root=Resolve-Path -LiteralPath 'build/maintenance1511'
+          $candidate=Join-Path $root 'payload/AuroraFox.exe'
+          $sourceTree=(& git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0 -or (& git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Wrong qualification checkout' }
+          $provenance=Get-Content -LiteralPath (Join-Path $root 'payload/provenance.json') -Raw | ConvertFrom-Json
+          if ($provenance.schema -cne 'trenvoq.windows.unsigned.hosted-review.v1' -or $provenance.win32_file_version -cne '1.5.1.1' -or $provenance.signed -ne $false -or $provenance.weights_bundled -ne $false -or $provenance.maintenance_revision -cne '1.5.1.1' -or $provenance.source_commit -cne $env:GITHUB_SHA -or $provenance.source_tree -cne $sourceTree -or $provenance.windows_custom_features -cne 'trenvoq_component_candidate' -or $provenance.executable_sha256 -cne $env:NEW_SHA -or (Get-FileHash -LiteralPath $candidate).Hash -ne $env:NEW_SHA -or (Get-Item -LiteralPath $candidate).Length -ne $provenance.executable_bytes) { throw 'Prebuilt hotfix provenance mismatch' }
+          $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)
+          $numeric='{0}.{1}.{2}.{3}' -f $v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart
+          if ($numeric -cne '1.5.1.1') { throw 'Unexpected candidate PE version' }
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' }
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' ("/DNewHash=" + $env:NEW_SHA) (Join-Path $root 'maintenance.iss')
+          if ($LASTEXITCODE -ne 0) { throw 'Maintenance setup compilation failed' }
+          $patch=Join-Path $root 'out/TRENVOQ-1.5.1.1-Windows-Maintenance.exe'
+          if ((Get-Item -LiteralPath $patch).Length -gt 70000000) { throw 'Maintenance payload must remain small' }
+          $baseline=Resolve-Path -LiteralPath '.ci/golden05/AuroraFox_Setup_Windows.exe'
+          if ((Get-FileHash -LiteralPath $baseline).Hash -ne 'e7bf6d262aab6ad72765df5a7bf30fea5631a160419a31f966cecaa062fa193e') { throw 'Wrong exact 05 setup' }
+          . .\tests\windows_bounded_process.ps1
+          $dest=Join-Path $env:LOCALAPPDATA 'Programs/AuroraFox'
+          $profile=Join-Path $env:APPDATA 'Godot/app_userdata/AuroraFox'
+          if ((Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath $profile)) { throw 'Expected clean install and profile' }
+          $args=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS')
+          $exit=Invoke-AuroraBoundedProcess -FilePath $baseline -ArgumentList $args -Phase 'baseline-05-install' -TimeoutSeconds 900
+          if ($exit -ne 0) { throw "Baseline failed $exit" }
+          $exe=Join-Path $dest 'AuroraFox.exe'; $model=Join-Path $dest 'core_runtime/engine/aurorafox-core.gguf'
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne $env:ORIGINAL_05_SHA -or (Get-FileHash -LiteralPath $model).Hash -ne $env:MODEL_SHA) { throw 'Unexpected installed 05 baseline' }
+          $exit=Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'baseline-05-launch' -TimeoutSeconds 120
+          if ($exit -ne 0) { throw 'Baseline failed to launch' }
+          $maintenance=Resolve-Path -LiteralPath '.ci/golden1510/TRENVOQ-1.5.1.0-Windows-Maintenance.exe'
+          if ((Get-FileHash -LiteralPath $maintenance).Hash -ne 'a67fa59882d9f742b64131460120a7111432da48410d83df9733f3538442bafb') { throw 'Wrong exact 1510 setup' }
+          $exit=Invoke-AuroraBoundedProcess -FilePath $maintenance -ArgumentList $args -Phase 'baseline-1510-install' -TimeoutSeconds 600
+          if ($exit -ne 0 -or (Get-FileHash -LiteralPath $exe).Hash -ne $env:BASE_SHA) { throw 'Wrong exact 1510 install' }
+          # Reproduce the owner's redirected Godot profile inside this disposable runner.
+          $junctionTarget=Join-Path $env:RUNNER_TEMP 'trenvoq-1511-redirected-profile'
+          if (Test-Path -LiteralPath $junctionTarget) { throw 'Unexpected prior fixture' }
+          if ((Get-Item -LiteralPath $profile).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected existing link' }
+          Move-Item -LiteralPath $profile -Destination $junctionTarget
+          [void](New-Item -ItemType Junction -Path $profile -Target $junctionTarget -ErrorAction Stop)
+          if ((Get-Item -LiteralPath $profile).LinkType -ne 'Junction') { throw 'Profile fixture not redirected' }
+          $exit=Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'baseline-1510-redirected-launch' -TimeoutSeconds 120
+          if ($exit -ne 0) { throw '1510 redirected profile launch failed' }
+          $chat=Join-Path $profile 'aurorafox_chats.json'
+          $fixture=@{active_chat_id='upgrade-smoke-01';chats=@(@{id='upgrade-smoke-01';title='Maintenance synthetic sentinel';created_at='2026-01-01T00:00:00';updated_at='2026-01-01T00:00:00';messages=@();attachments=@()})}
+          Set-Content -LiteralPath $chat -Value ($fixture | ConvertTo-Json -Compress -Depth 8) -Encoding utf8NoBOM
+          $before=(Get-FileHash -LiteralPath $chat).Hash
+          $exit=Invoke-AuroraBoundedProcess -FilePath $patch -ArgumentList $args -Phase 'hotfix-1511-install' -TimeoutSeconds 600
+          if ($exit -ne 0) { throw "Maintenance setup failed $exit" }
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne $env:NEW_SHA -or (Get-FileHash -LiteralPath $model).Hash -ne $env:MODEL_SHA -or (Get-FileHash -LiteralPath $chat).Hash -ne $before) { throw 'Maintenance changed wrong file' }
+          $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+          $numeric='{0}.{1}.{2}.{3}' -f $v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart
+          if ($numeric -cne '1.5.1.1') { throw 'Unexpected installed PE version' }
+          $backup=Join-Path $env:LOCALAPPDATA 'TRENVOQ-1.5.1.0-before-1.5.1.1.exe'
+          if ((Get-FileHash -LiteralPath $backup).Hash -ne $env:BASE_SHA) { throw 'No exact backup' }
+          $exit=Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'hotfix-1511-launch' -TimeoutSeconds 120
+          if ($exit -ne 0) { throw "Maintenance launch failed $exit" }
+          if ((Get-Item -LiteralPath $profile).LinkType -ne 'Junction') { throw 'Redirected profile replaced' }
+          $saved=Get-Content -LiteralPath $chat -Raw | ConvertFrom-Json
+          if (@($saved.chats | Where-Object { $_.id -eq 'upgrade-smoke-01' -and $_.title -eq 'Maintenance synthetic sentinel' }).Count -ne 1) { throw 'Synthetic chat lost after launch' }
+          $peer=Join-Path $env:LOCALAPPDATA 'TRENVOQ.ManagedUpdate'
+          if (Test-Path -LiteralPath $peer) { throw 'Expected no managed workspace for the isolated negative test' }
+          [void](New-Item -ItemType Directory -Path $peer -ErrorAction Stop)
+          try {
+            $held=Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'maintenance-existing-workspace-held' -TimeoutSeconds 120
+            if ($held -ne 78) { throw "Managed workspace must remain held, got $held" }
+          } finally { [IO.Directory]::Delete($peer,$false) }
+          Write-Host 'HOTFIX_1511_EXISTING_MANAGED_WORKSPACE_HELD'
+          $hash=(Get-FileHash -LiteralPath $patch).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath ($patch + '.sha256') -Value "$hash  TRENVOQ-1.5.1.1-Windows-Maintenance.exe" -Encoding ascii
+          Write-Host 'HOTFIX_1511_REDIRECTED_SMALL_INSTALL_MODEL_AND_CHAT_OK'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.5.1.1-Windows-Small-Maintenance-Qualification
+          path: |
+            build/maintenance1511/out/TRENVOQ-1.5.1.1-Windows-Maintenance.exe
+            build/maintenance1511/out/TRENVOQ-1.5.1.1-Windows-Maintenance.exe.sha256
+          if-no-files-found: error
+          retention-days: 7

@@ -5,6 +5,7 @@ signal update_check_started
 signal update_available(info: Dictionary)
 signal update_offer_changed
 signal sidebar_update_busy_changed(busy: bool)
+signal sidebar_update_progress_changed(progress: Dictionary)
 signal no_update(version: String)
 signal download_started(info: Dictionary)
 signal update_ready(info: Dictionary, package_path: String)
@@ -65,6 +66,9 @@ var latest_info: Dictionary = {}
 var downloaded_path := ""
 var _downloaded_identity := ""
 var _sidebar_update_busy := false
+var _sidebar_progress := {"stage": "checking", "received": 0, "total": 0}
+var _sidebar_legacy_request: HTTPRequest
+var _sidebar_legacy_total := 0
 var _component_signed_envelope := PackedByteArray()
 var _windows_auto_apply_pending := false
 var _windows_auto_apply_poll := 0.0
@@ -86,6 +90,8 @@ func _ready() -> void:
 	call_deferred("_initial_check")
 
 func _process(delta: float) -> void:
+	if _sidebar_update_busy and is_instance_valid(_sidebar_legacy_request):
+		_set_sidebar_progress("downloading", _sidebar_legacy_request.get_downloaded_bytes(), _sidebar_legacy_total)
 	if _windows_auto_apply_pending:
 		_windows_auto_apply_poll += delta
 		if _windows_auto_apply_poll >= 1.0:
@@ -469,6 +475,23 @@ func is_sidebar_update_busy() -> bool:
 	return _sidebar_update_busy
 
 
+# Presentation only: progress never participates in download authorization or integrity.
+# received is the verified earlier parts plus currently accepted/stored bytes;
+# it can legitimately decrease if a corrupt part is discarded or Range is ignored.
+func get_sidebar_update_progress() -> Dictionary:
+	return _sidebar_progress.duplicate()
+
+
+func _set_sidebar_progress(stage: String, received := 0, total := 0) -> void:
+	if not _sidebar_update_busy:
+		return
+	var bounded_total := maxi(0, total)
+	var snapshot := {"stage": stage, "received": clampi(received, 0, bounded_total), "total": bounded_total}
+	if snapshot != _sidebar_progress:
+		_sidebar_progress = snapshot
+		sidebar_update_progress_changed.emit(snapshot.duplicate())
+
+
 func _has_matching_download() -> bool:
 	return (has_sidebar_update_offer() and not downloaded_path.is_empty()
 		and _downloaded_identity == _update_identity(latest_info) and FileAccess.file_exists(downloaded_path))
@@ -480,6 +503,7 @@ func install_sidebar_update() -> Dictionary:
 	if checking or downloading or _sidebar_update_busy:
 		return _fail("Проверка или загрузка обновления уже выполняется", true)
 	_sidebar_update_busy = true
+	_set_sidebar_progress("checking")
 	sidebar_update_busy_changed.emit(true)
 	if _managed_claimed():
 		var managed_result := await _install_managed_sidebar()
@@ -533,6 +557,7 @@ func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 	if component and mkdir != OK:
 		return _fail("Не удалось подготовить папку маленького обновления.", manual)
 	downloading = true
+	_set_sidebar_progress("downloading", 0, int(asset.get("size", 0)))
 	if manual:
 		download_started.emit(latest_info)
 	_log("download started url=%s manual=%s size=%d" % [url, manual, int(asset.get("size", 0))])
@@ -555,6 +580,7 @@ func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 		return _fail(str(transfer.get("error", "Не удалось загрузить обновление")), manual)
 	if identity != _update_identity(latest_info):
 		return _fail("Выбранное обновление изменилось во время скачивания.", manual)
+	_set_sidebar_progress("verifying")
 	var actual := _sha256_file(absolute)
 	if actual.is_empty() or actual != expected or (component and not _verified_file(absolute, int(asset.get("size", 0)), expected)):
 		DirAccess.remove_absolute(absolute)
@@ -630,7 +656,11 @@ func _download_legacy_asset(url: String, size_bytes: int, absolute: String) -> D
 	if err != OK:
 		req.queue_free()
 		return {"ok": false, "error": "Не удалось начать загрузку обновления: %s" % error_string(err)}
+	_sidebar_legacy_request = req
+	_sidebar_legacy_total = size_bytes
 	var result: Array = await req.request_completed
+	_sidebar_legacy_request = null
+	_sidebar_legacy_total = 0
 	req.queue_free()
 	var code := int(result[1])
 	var transport := int(result[0])
@@ -653,6 +683,8 @@ func _download_chunked_asset(asset: Dictionary, version: String, absolute: Strin
 	if not component_key.is_empty() and mkdir != OK:
 		return {"ok": false, "error": "Не удалось подготовить папку частей обновления."}
 	var resumed := 0
+	var committed := 0
+	var total := int(validation.get("size", 0))
 	for index in range(parts.size()):
 		var part: Dictionary = parts[index]
 		var name := str(part.get("name", ""))
@@ -662,6 +694,8 @@ func _download_chunked_asset(asset: Dictionary, version: String, absolute: Strin
 		var expected_sha := str(part.get("sha256", "")).to_lower()
 		if _verified_file(final_path, expected_size, expected_sha):
 			resumed += 1
+			committed += expected_size
+			_set_sidebar_progress("downloading", committed, total)
 			_log("update part resumed index=%d/%d name=%s" % [index + 1, parts.size(), name])
 			continue
 		if FileAccess.file_exists(final_path):
@@ -669,17 +703,22 @@ func _download_chunked_asset(asset: Dictionary, version: String, absolute: Strin
 		var retry_delay := PART_RETRY_MIN_SECONDS
 		while true:
 			_log("update part transfer index=%d/%d name=%s bytes=%d" % [index + 1, parts.size(), name, expected_size])
-			var result := await _download_part_once(str(part.get("url", "")), expected_size, partial_path)
+			var on_bytes := func(accepted: int):
+				_set_sidebar_progress("downloading", committed + accepted, total)
+			var result := await _download_part_once(str(part.get("url", "")), expected_size, partial_path, on_bytes)
 			if bool(result.get("ok", false)) and _verified_file(partial_path, expected_size, expected_sha):
 				if FileAccess.file_exists(final_path):
 					DirAccess.remove_absolute(final_path)
 				var rename_error := DirAccess.rename_absolute(partial_path, final_path)
 				if rename_error == OK:
+					committed += expected_size
+					_set_sidebar_progress("downloading", committed, total)
 					_log("update part verified index=%d/%d name=%s sha256=%s" % [index + 1, parts.size(), name, expected_sha])
 					break
 				result = {"ok": false, "error": "не удалось зафиксировать проверенную часть: %s" % error_string(rename_error)}
 			# Keep a short partial file for the next HTTP Range request. A complete
 			# but hash-invalid part cannot be trusted and is restarted from zero.
+			var retained := 0
 			if FileAccess.file_exists(partial_path):
 				var partial := FileAccess.open(partial_path, FileAccess.READ)
 				var partial_size := int(partial.get_length()) if partial != null else -1
@@ -687,9 +726,13 @@ func _download_chunked_asset(asset: Dictionary, version: String, absolute: Strin
 					partial.close()
 				if partial_size < 0 or partial_size >= expected_size:
 					DirAccess.remove_absolute(partial_path)
+				else:
+					retained = partial_size
+			_set_sidebar_progress("retrying", committed + retained, total)
 			_log("update part retry index=%d/%d delay=%.0f error=%s" % [index + 1, parts.size(), retry_delay, str(result.get("error", "ошибка проверки"))])
 			await get_tree().create_timer(retry_delay).timeout
 			retry_delay = minf(PART_RETRY_MAX_SECONDS, retry_delay * 2.0)
+	_set_sidebar_progress("verifying")
 	var assembled := _assemble_verified_parts(parts, part_dir, absolute)
 	if not bool(assembled.get("ok", false)):
 		return assembled
@@ -719,7 +762,7 @@ func _validate_part_plan(asset: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "Суммарный размер частей не совпадает с подписанным размером пакета"}
 	return {"ok": true, "parts": parts.size(), "size": total}
 
-func _download_part_once(url: String, size_bytes: int, target: String) -> Dictionary:
+func _download_part_once(url: String, size_bytes: int, target: String, on_bytes := Callable()) -> Dictionary:
 	var offset := 0
 	if FileAccess.file_exists(target):
 		var existing := FileAccess.open(target, FileAccess.READ)
@@ -800,6 +843,8 @@ func _download_part_once(url: String, size_bytes: int, target: String) -> Dictio
 		if append:
 			file.seek_end()
 		var received := 0
+		if on_bytes.is_valid():
+			on_bytes.call(start)
 		deadline = Time.get_ticks_msec() + timeout_ms
 		while client.get_status() == HTTPClient.STATUS_BODY and Time.get_ticks_msec() < deadline:
 			var progressed := false
@@ -819,6 +864,8 @@ func _download_part_once(url: String, size_bytes: int, target: String) -> Dictio
 				received += chunk.size()
 			if progressed:
 				deadline = Time.get_ticks_msec() + timeout_ms
+				if on_bytes.is_valid():
+					on_bytes.call(start + received)
 			if client.get_status() != HTTPClient.STATUS_BODY:
 				break
 			if client.poll() != OK:
@@ -898,9 +945,11 @@ func apply_downloaded_update(manual := true) -> Dictionary:
 	if _component_profile() or latest_info.has("windows_component_key"):
 		if not (WINDOWS_COMPONENT_APPLY_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE)) or not _component_profile() or not _has_matching_download():
 			return _fail("Маленький пакет проверен, но его установка пока отключена.", manual)
+		_set_sidebar_progress("applying")
 		return _start_component_activation(manual)
 	if not _has_matching_download():
 		return _fail("Нет файла, соответствующего выбранному подписанному обновлению", manual)
+	_set_sidebar_progress("applying")
 	update_applying.emit(latest_info)
 	if OS.get_name() == "Windows":
 		return _apply_windows_update(manual)

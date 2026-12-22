@@ -24,15 +24,24 @@ func _run() -> void:
 	var url := "http://127.0.0.1:%s/part" % OS.get_environment("TRENVOQ_UPDATE_FIXTURE_PORT")
 	var digest := OS.get_environment("TRENVOQ_UPDATE_FIXTURE_SHA256")
 	var path := ProjectSettings.globalize_path("user://fixture.part")
-	var first := await manager._download_part_once(url, SIZE, path)
+	var received: Array[int] = []
+	var on_bytes := func(bytes: int): received.append(bytes)
+	var first := await manager._download_part_once(url, SIZE, path, on_bytes)
+	var first_progress_ok: bool = not received.is_empty() and received.front() == 0 and received.back() == CUT
+	received.clear()
 	var first_size := FileAccess.get_file_as_bytes(path).size()
-	var interrupted_range := await manager._download_part_once(url, SIZE, path)
+	var interrupted_range := await manager._download_part_once(url, SIZE, path, on_bytes)
+	var second_progress_ok: bool = not received.is_empty() and received.front() == CUT and received.back() == SECOND_CUT
+	received.clear()
 	var second_size := FileAccess.get_file_as_bytes(path).size()
-	var rejected := await manager._download_part_once(url, SIZE, path)
+	var rejected := await manager._download_part_once(url, SIZE, path, on_bytes)
+	var reject_progress_ok := received.is_empty()
 	var unchanged_size := FileAccess.get_file_as_bytes(path).size()
-	var finished := await manager._download_part_once(url, SIZE, path)
+	var finished := await manager._download_part_once(url, SIZE, path, on_bytes)
+	var final_progress_ok: bool = not received.is_empty() and received.front() == SECOND_CUT and received.back() == SIZE
 	var verified := manager._verified_file(path, SIZE, digest)
 	var ok: bool = not first.ok and first_size == CUT and not interrupted_range.ok and second_size == SECOND_CUT
+	ok = ok and first_progress_ok and second_progress_ok and reject_progress_ok and final_progress_ok
 	ok = ok and not rejected.ok and unchanged_size == SECOND_CUT and finished.ok and finished.get("resumed_from", -1) == SECOND_CUT and verified
 	for percent in range(1, 100):
 		var sweep_url := "http://127.0.0.1:%s/sweep/%d" % [OS.get_environment("TRENVOQ_UPDATE_FIXTURE_PORT"), percent]

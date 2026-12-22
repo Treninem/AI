@@ -35,12 +35,13 @@ const SIDEBAR_EXPAND_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/side
 const SIDEBAR_SEARCH_ICON: Texture2D = preload("res://assets/ui/icon_search.svg")
 const SIDEBAR_HISTORY_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_history.svg")
 
-# Unknown total: show activity, not a fictional percentage.
+# Accepted bytes when total is known; activity only for unmeasured stages.
 class SidebarUpdateActivity extends Control:
 	const LINE_HEIGHT := 3.0
 	const SIDE_INSET := 6.0
 	const CYCLE_SECONDS := 1.15
 	var phase := 0.0
+	var fraction := -1.0
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -49,8 +50,24 @@ class SidebarUpdateActivity extends Control:
 		visibility_changed.connect(_refresh_animation)
 		_refresh_animation()
 
+	func set_update_progress(progress: Dictionary) -> void:
+		var stage := str(progress.get("stage", "checking"))
+		var total := int(progress.get("total", 0))
+		var received := int(progress.get("received", 0))
+		fraction = clampf(float(received) / float(total), 0.0, 1.0) if total > 0 and stage in ["downloading", "retrying"] else -1.0
+		# Full bytes mean verification, not that installation has completed.
+		if fraction >= 1.0 and stage == "downloading":
+			fraction = -1.0
+		match stage:
+			"downloading": accessibility_name = "Загрузка обновления"
+			"retrying": accessibility_name = "Ожидание повторной загрузки"
+			"verifying": accessibility_name = "Проверка обновления"
+			"applying": accessibility_name = "Установка обновления"
+			_: accessibility_name = "Проверка наличия обновления"
+		_refresh_animation()
+
 	func _refresh_animation() -> void:
-		set_process(is_visible_in_tree())
+		set_process(is_visible_in_tree() and fraction < 0.0)
 		phase = 0.0
 		queue_redraw()
 
@@ -60,6 +77,10 @@ class SidebarUpdateActivity extends Control:
 
 	func _draw() -> void:
 		var width := maxf(0.0, size.x - SIDE_INSET * 2.0)
+		if fraction >= 0.0:
+			if fraction > 0.0:
+				draw_rect(Rect2(SIDE_INSET, 0.0, width * fraction, LINE_HEIGHT), Color("#C7FF2E"))
+			return
 		var pulse := width * 0.32
 		var head := phase * (width + pulse)
 		var left := clampf(head - pulse, 0.0, width)
@@ -535,6 +556,11 @@ static func _show_sidebar_update_activity(main: Control, active: bool) -> void:
 		(indicator as Control).visible = active
 
 
+static func _sidebar_update_progress(main: Control, progress: Dictionary) -> void:
+	for indicator in main.find_children("TrenvoqSidebarUpdateActivity", "", true, false):
+		indicator.call("set_update_progress", progress)
+
+
 static func _sidebar_updater(main: Control) -> Node:
 	if OS.get_name() != "Windows" and not bool(ProjectSettings.get_setting("aurorafox/testing/desktop_preview", false)):
 		return null
@@ -556,9 +582,14 @@ static func _make_update_button(main: Control, updater: Node, stable_name: Strin
 			var info: Dictionary = updater.get("latest_info")
 			button.tooltip_text = "Установить обновление %s и перезапустить" % str(info.get("version", ""))
 		button.accessibility_name = button.tooltip_text
+	var refresh_progress := func(progress: Dictionary):
+		_sidebar_update_progress(main, progress)
 	var refresh_busy := func(busy: bool):
 		refresh.call()
 		if busy:
+			_show_sidebar_update_activity(main, true)
+			if updater.has_method("get_sidebar_update_progress"):
+				refresh_progress.call(updater.call("get_sidebar_update_progress"))
 			main.call("_set_status", "Загружаю и проверяю обновление…")
 		else:
 			_show_sidebar_update_activity(main, false)
@@ -583,12 +614,16 @@ static func _make_update_button(main: Control, updater: Node, stable_name: Strin
 			return
 		updater.connect("update_offer_changed", refresh)
 		updater.connect("sidebar_update_busy_changed", refresh_busy)
+		if updater.has_signal("sidebar_update_progress_changed"):
+			updater.connect("sidebar_update_progress_changed", refresh_progress)
 		button.tree_exiting.connect(func():
 			if is_instance_valid(updater):
 				updater.disconnect("update_offer_changed", refresh)
 				updater.disconnect("sidebar_update_busy_changed", refresh_busy)
+				if updater.has_signal("sidebar_update_progress_changed"):
+					updater.disconnect("sidebar_update_progress_changed", refresh_progress)
 		, CONNECT_ONE_SHOT)
-		refresh.call()
+		refresh_busy.call(bool(updater.call("is_sidebar_update_busy")))
 	subscribe.call_deferred()
 	return button
 
