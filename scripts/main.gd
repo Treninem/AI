@@ -913,7 +913,14 @@ func _current_version() -> String:
 		value = "V" + value
 	return value.to_upper()
 
+var _status_scope_chat := ""
+var _setting_local_status := false
+var _last_global_status := {"text": "Чат готов", "good": false, "error": false}
+
 func _set_status(text: String, good := false, error := false) -> void:
+	if not _setting_local_status:
+		_status_scope_chat = ""
+		_last_global_status = {"text": text, "good": good, "error": error}
 	if status == null:
 		return
 	if not chats.storage_error.is_empty():
@@ -922,6 +929,16 @@ func _set_status(text: String, good := false, error := false) -> void:
 		error = true
 	status.text = text
 	status.add_theme_color_override("font_color", DANGER if error else (GREEN if good else MUTED))
+
+func _set_chat_status(text: String, good := false, error := false) -> void:
+	_setting_local_status = true
+	_set_status(text, good, error)
+	_setting_local_status = false
+	_status_scope_chat = chats.active_chat_id
+
+func _restore_global_status_for_chat() -> void:
+	if not _status_scope_chat.is_empty() and _status_scope_chat != chats.active_chat_id:
+		_set_status(str(_last_global_status.text), bool(_last_global_status.good), bool(_last_global_status.error))
 
 func _on_viewport_resized() -> void:
 	call_deferred("_fit_message_widths")
@@ -957,6 +974,7 @@ func _new_chat() -> void:
 	AuroraVoice.stop()
 	_remember_chat_draft()
 	chats.create_chat()
+	_restore_global_status_for_chat()
 	_restore_chat_draft()
 	var search_field := find_child("ChatSearch", true, false) as LineEdit
 	if search_field != null:
@@ -986,6 +1004,7 @@ func _select_chat(id: String, query: String) -> void:
 	_remember_chat_draft()
 	chats.active_chat_id = id
 	chats.queue_save()
+	_restore_global_status_for_chat()
 	_restore_chat_draft()
 	_refresh_chat_list(query)
 	var messages: Array = chats.get_active_chat().get("messages", [])
@@ -1017,6 +1036,7 @@ func _confirm_delete_chat(id: String, query: String, title_text: String) -> void
 			_chat_drafts.erase(id)
 			chats.delete_chat(id)
 			if was_current:
+				_restore_global_status_for_chat()
 				_restore_chat_draft()
 			_refresh_chat_list(query)
 			if was_current:
@@ -1572,7 +1592,7 @@ func _ingest_files(paths: PackedStringArray) -> void:
 				break
 		if duplicate:
 			continue
-		_set_status("Добавляю файл: %s…" % path.get_file())
+		_set_chat_status("Добавляю файл: %s…" % path.get_file())
 		# Keep file selection instant. The actual instruction-aware analysis starts
 		# only after Send, when words such as "изучи" are available.
 		var item := attachments.describe(path)
@@ -1584,9 +1604,9 @@ func _ingest_files(paths: PackedStringArray) -> void:
 	file_processing_busy = false
 	if failures.is_empty():
 		var waiting := pending_attachments.any(func(item): return not bool(item.get("analyzed", false)))
-		_set_status(("Добавлено вложений: %d • анализ при отправке" if waiting else "Файлы готовы • %d вложений") % pending_attachments.size(), true)
+		_set_chat_status(("Добавлено вложений: %d • анализ при отправке" if waiting else "Файлы готовы • %d вложений") % pending_attachments.size(), true)
 	else:
-		_set_status("Не удалось разобрать %d файл(а/ов): %s" % [failures.size(), failures[0]], false, true)
+		_set_chat_status("Не удалось разобрать %d файл(а/ов): %s" % [failures.size(), failures[0]], false, true)
 
 func _short_file_name(value: String) -> String:
 	if value.length() <= 34:
@@ -1652,7 +1672,7 @@ func submit_voice_text(text: String) -> void:
 	# A transcript never replaces an existing draft or becomes a later
 	# user turn after the chat, voice session, or request has changed.
 	if request_busy or file_processing_busy or not input.text.strip_edges().is_empty() or not pending_attachments.is_empty():
-		_set_status("Голосовая реплика не отправлена. Черновик не изменён.")
+		_set_chat_status("Голосовая реплика не отправлена. Черновик не изменён.")
 		return
 	_submit_current(clean, "voice_mic")
 
@@ -1673,7 +1693,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		var path := str(item.get("path", ""))
 		var probe := FileAccess.open(path, FileAccess.READ) if not path.is_empty() else null
 		if probe == null:
-			_set_status("Файл недоступен: %s. Уберите или прикрепите заново. Черновик сохранён." % str(item.get("name", path.get_file())), false, true)
+			_set_chat_status("Файл недоступен: %s. Уберите или прикрепите заново. Черновик сохранён." % str(item.get("name", path.get_file())), false, true)
 			return
 		probe.close()
 	var scoped_chat := not authorized_voice_text.is_empty() or not (text == "/ollama" or text.begins_with("/ollama "))

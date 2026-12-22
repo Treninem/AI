@@ -574,7 +574,7 @@ func _set_inline_work_folder(chat_id: String, path: String) -> void:
 
 func submit_voice_text(text: String) -> void:
 	if not _desktop_reply_quote.is_empty():
-		_set_status("Голосовая реплика не отправлена. Цитата в черновике сохранена.")
+		_set_chat_status("Голосовая реплика не отправлена. Цитата в черновике сохранена.")
 		return
 	super.submit_voice_text(text)
 
@@ -586,7 +586,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		_set_status("Дождитесь окончания текущей обработки.")
 		return
 	if not pending_attachments.is_empty():
-		_set_status("В этом варианте «Работы» отправляется только текст. Черновик сохранён.")
+		_set_chat_status("В этом варианте «Работы» отправляется только текст. Черновик сохранён.")
 		return
 	var prompt := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else input.text.strip_edges()
 	if prompt.is_empty():
@@ -594,16 +594,16 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	var chat := chats.get_active_chat()
 	var folder := _inline_folder(chat)
 	if folder.is_empty() or not DirAccess.dir_exists_absolute(folder):
-		_set_status("Сначала выберите рабочую папку. Черновик сохранён.")
+		_set_chat_status("Сначала выберите рабочую папку. Черновик сохранён.")
 		return
 	var manager := get_node_or_null("WorkManager") as AuroraWorkManager
 	if not ComputerClient.master_enabled_from(self) or manager == null or manager.running:
-		_set_status("«Работа» остановлена или занята. Черновик сохранён.")
+		_set_chat_status("«Работа» остановлена или занята. Черновик сохранён.")
 		return
 	var origin := str(chat.get("id", ""))
 	var project := manager.store.create_project("Задачи чата", "", "inline-" + origin, false)
 	if project.is_empty():
-		_set_status("Не удалось сохранить задачу. Черновик сохранён.")
+		_set_chat_status("Не удалось сохранить задачу. Черновик сохранён.")
 		return
 	_begin_composer_request(true)
 	var stop_check := Callable(self, "_composer_cancel_check").bind(_composer_request_cancel)
@@ -1053,7 +1053,7 @@ func _stage_desktop_user_edit(chat_id: String, source_text: String) -> void:
 		_set_status("Дождись завершения текущего запроса")
 		return
 	if not input.text.is_empty() or not pending_attachments.is_empty() or not _desktop_reply_quote.is_empty():
-		_set_status("Черновик не заменён. Сначала закончи текущее сообщение.")
+		_set_chat_status("Черновик не заменён. Сначала закончи текущее сообщение.")
 		input.grab_focus()
 		return
 	input.text = source_text
@@ -1062,7 +1062,7 @@ func _stage_desktop_user_edit(chat_id: String, source_text: String) -> void:
 	input.set_caret_line(line)
 	input.set_caret_column(input.get_line(line).length())
 	input.grab_focus()
-	_set_status("Текст в черновике. Исходное сообщение не изменено.")
+	_set_chat_status("Текст в черновике. Исходное сообщение не изменено.")
 
 func _add_desktop_message_actions(row: HBoxContainer, card: PanelContainer, message: Dictionary) -> void:
 	var source_text := str(message.get("content", ""))
@@ -1417,11 +1417,11 @@ func _stage_desktop_forward(source_chat_id: String, destination: String, source_
 	if not _desktop_can_forward(source_chat_id) or destination == source_chat_id or chats.get_chat(destination).is_empty():
 		return
 	if source_text.length() > MAX_REPLY_QUOTE:
-		_set_status("Ответ длиннее 4000 символов. Выделите нужный фрагмент для цитаты.", false, true)
+		_set_chat_status("Ответ длиннее 4000 символов. Выделите нужный фрагмент для цитаты.", false, true)
 		return
 	# Do not overwrite a destination draft while forwarding.
 	if not (_chat_drafts.get(destination, {}) as Dictionary).is_empty():
-		_set_status("В выбранном чате есть черновик. Пересылка отменена.")
+		_set_chat_status("В выбранном чате есть черновик. Пересылка отменена.")
 		return
 	_select_chat(destination, "")
 	# Place the source in quote context, not into the user's task text. No auto-send.
@@ -1579,7 +1579,7 @@ func _set_desktop_reply(text: String) -> void:
 	if not _uses_violet_desktop() or input == null:
 		return
 	if text.length() > MAX_REPLY_QUOTE:
-		_set_status("Цитата длиннее 4000 символов. Выделите нужный фрагмент.", false, true)
+		_set_chat_status("Цитата длиннее 4000 символов. Выделите нужный фрагмент.", false, true)
 		return
 	var composer_row := find_child("InputRow", true, false) as HBoxContainer
 	if composer_row == null or not composer_row.get_parent() is VBoxContainer:

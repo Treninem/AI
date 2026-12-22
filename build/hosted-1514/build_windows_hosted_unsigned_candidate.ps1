@@ -197,6 +197,7 @@ $gates=[ordered]@{
   'tests/owner_1514_resilience_probe.gd'='TRENVOQ_RESILIENCE_REGRESSION_OK'
   'tests/owner_1514_visual_review_probe.gd'='TRENVOQ_VISUAL_REVIEW_REGRESSION_OK'
   'tests/owner_1514_request_lifecycle_probe.gd'='TRENVOQ_REQUEST_LIFECYCLE_OK'
+  'tests/owner_1514_status_scope_probe.gd'='TRENVOQ_STATUS_SCOPE_REGRESSION_OK'
   'tests/desktop_branding_smoke.gd'='DESKTOP_BRANDING_SMOKE_OK'
   'tests/desktop_violet_smoke.gd'='TRENVOQ_DESKTOP_VIOLET_SMOKE_OK'
   'tests/desktop_responsive_window_smoke.gd'='TRENVOQ_RESPONSIVE_WINDOW_SMOKE_OK'
