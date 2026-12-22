@@ -1,0 +1,33 @@
+name: TRENVOQ 1.5.0.5.1 Windows unsigned maintenance candidate
+on:
+  push:
+    branches: [work/trenvoq-v15051-hosted-unsigned]
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-15051-hosted-unsigned
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v15051-hosted-unsigned'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - name: Checkout the exact read-only build input
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Compile a pinned unsigned EXE without models, signing, or installs
+        id: compile
+        shell: pwsh
+        run: ./build/hosted-1505/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Retain the unsigned EXE and its provenance together
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.5.0.5.1-Windows-Unsigned-Not-For-Release
+          path: |
+            ${{ steps.compile.outputs.artifact_dir }}/AuroraFox.exe
+            ${{ steps.compile.outputs.artifact_dir }}/provenance.json
+          if-no-files-found: error
+          retention-days: 7
