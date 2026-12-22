@@ -154,8 +154,8 @@ begin
   StageName := Copy(Body, Posn, 32);
   if not IsLowerHex(StageName, 32) then Exit;
   Posn := Posn + 32;
-  if CompareText(Copy(Body, Posn, Length(StageSuffix)), StageSuffix) <> 0 or
-     (Length(Body) <> Posn + Length(StageSuffix) - 1) then Exit;
+  if CompareText(Copy(Body, Posn, Length(StageSuffix)), StageSuffix) <> 0 then Exit;
+  if Length(Body) <> (Posn + Length(StageSuffix) - 1) then Exit;
   Result := GetFileAttributesW(ExtractFileDir(OldRoot()) + '\.trenvoq-staging-' + StageName + '\AuroraFox.exe') = $FFFFFFFF;
 end;
 
