@@ -1,0 +1,134 @@
+name: Publish qualified 1.5.1.2 Windows 1.5.1.0 offer
+on:
+  push:
+    branches: [release/trenvoq-v1512-windows-1510-only]
+    paths: [.github/workflows/trenvoq-1512-windows-1510-only.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: trenvoq-public-stable-promotion
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/release/trenvoq-v1512-windows-1510-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      REPO: Treninem/AI
+      SOURCE: 0ac4a2dfbad091c3357abe7515a7dc7429b5c437
+      SOURCE_TREE: 5e760b32f5ac9161229e4fc5b0797333defaf23a
+      RUN: '51100370864'
+      EXE_ARTIFACT: '17566994266'
+      SETUP_ARTIFACT: '17568302040'
+      EXE_SHA: afbb033d4847c752dff70f3266a321d683aa3ad2872bfad0eb49261bf7d37254
+      EXE_SIZE: '107724088'
+      SETUP_NAME: TRENVOQ-1.5.1.2-Windows-Maintenance.exe
+      SETUP_SHA: 69a3127ad06f0936637fd5fa2ff0917a15b8f4f9a8bd595427d0733ecc3ba3ef
+      SETUP_SIZE: '37960049'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require exact green compile and installation qualification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$REPO"
+          test "$GITHUB_REF" = refs/heads/release/trenvoq-v1512-windows-1510-only
+          api="/repos/$REPO"
+          gh api "$api/actions/runs/$RUN" | jq -e --arg sha "$SOURCE" '.conclusion=="success" and .head_sha==$sha' >/dev/null
+          gh api "$api/actions/runs/$RUN/jobs" | jq -e 'any(.jobs[]; .id==157793631757 and .name=="compile" and .conclusion=="success") and any(.jobs[]; .id==157816271938 and .name=="qualify" and .conclusion=="success")' >/dev/null
+          gh api "$api/git/commits/$SOURCE" | jq -e --arg tree "$SOURCE_TREE" '.tree.sha==$tree' >/dev/null
+          gh api "$api/actions/artifacts/$EXE_ARTIFACT" | jq -e --arg sha "$SOURCE" '.expired==false and .digest=="sha256:d3ea55c2f58e2cb5b1d634636e5777588548eaa053f069dedd9a2c42263588f3" and .workflow_run.head_sha==$sha' >/dev/null
+          gh api "$api/actions/artifacts/$SETUP_ARTIFACT" | jq -e --arg sha "$SOURCE" '.expired==false and .digest=="sha256:31311808ac916571e701c1ca43c69dccedf70da3b47df0aa170f594a5a2df566" and .workflow_run.head_sha==$sha' >/dev/null
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.1
+          gh api "$api/releases/tags/v1.5.1.0" | jq -e 'any(.assets[]; .name=="TRENVOQ-1.5.1.0-Windows-Maintenance.exe" and .digest=="sha256:a67fa59882d9f742b64131460120a7111432da48410d83df9733f3538442bafb")' >/dev/null
+          gh api "$api/releases/tags/v1.5.1.1" | jq -e ' .draft==false and any(.assets[]; .name=="TRENVOQ-1.5.1.1-Windows-Maintenance.exe" and .digest=="sha256:d7dd9d69ea7a1ed1fdcbc761a198dcfb1815381e29781810f0db86b4e1ef306a")' >/dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51100370864
+          name: TRENVOQ-1.5.1.2-Windows-Unsigned-Not-For-Release
+          path: .ci/pinned-windows-exe
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51100370864
+          name: TRENVOQ-1.5.1.2-Windows-Small-Maintenance-Qualification
+          path: .ci/pinned-setup
+      - name: Generate only the approved EXE component and qualified fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find .ci/pinned-setup -maxdepth 1 -type f | wc -l)" = 2
+          test "$(stat -c '%s' ".ci/pinned-setup/$SETUP_NAME")" = "$SETUP_SIZE"
+          test "$(sha256sum ".ci/pinned-setup/$SETUP_NAME" | cut -d' ' -f1)" = "$SETUP_SHA"
+          test "$(tr -d '\r\n' < ".ci/pinned-setup/$SETUP_NAME.sha256")" = "$SETUP_SHA  $SETUP_NAME"
+          python3 build/hosted-1512/scoped_public/prepare.py .ci/pinned-windows-exe/AuroraFox.exe .ci/pinned-windows-exe/provenance.json "$EXE_SHA" "$EXE_SIZE" .ci/final
+          cp ".ci/pinned-setup/$SETUP_NAME" ".ci/pinned-setup/$SETUP_NAME.sha256" .ci/final/
+          jq -e --arg sha "$EXE_SHA" --arg commit "$SOURCE" '.version=="1.5.1.2" and .channel=="stable" and (has("assets")|not) and (.windows_components.descriptor | .base_version=="1.5.1.0" and .target_version=="1.5.1.2" and .target_commit==$commit and any(.files[]; .path=="AuroraFox.exe" and .sha256==$sha))' .ci/final/update.json >/dev/null
+      - name: Sign only the exact manifest with the existing release key
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$UPDATE_KEY_B64" || { echo 'Existing release signing secret is unavailable'; exit 2; }
+          key="$(mktemp "$RUNNER_TEMP/trenvoq-release-key.XXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$UPDATE_KEY_B64" | base64 --decode > "$key"
+          unset UPDATE_KEY_B64
+          expected=c56aeaf050bec45fe6d6133c9d3384207a3eb07b221c4957c640e9fa7fca27b3
+          committed="$(openssl pkey -pubin -in update/release_public.pub -outform DER | sha256sum | cut -d' ' -f1)"
+          derived="$(openssl pkey -in "$key" -pubout -outform DER | sha256sum | cut -d' ' -f1)"
+          test "$committed" = "$expected"
+          test "$derived" = "$expected"
+          openssl dgst -sha256 -sign "$key" -out .ci/final/update.sig .ci/final/update.json
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci/final/update.sig .ci/final/update.json
+      - name: Stage exact six assets, verify draft, publish stable Windows offer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v1.5.1.2
+          api="/repos/$REPO"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.1
+          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite"
+            exit 2
+          fi
+          if git ls-remote --exit-code origin "refs/tags/$tag"; then
+            echo "Tag already exists; refusing overwrite"
+            exit 2
+          else
+            rc=$?
+            test "$rc" = 2
+          fi
+          cat > .ci/final/release-notes.md <<'NOTES'
+          Тестовое предложение Windows 1.5.1.0 → 1.5.1.2 в общем канале по поручению владельца для проверки появления правильного номера обновления на кнопке. Меняется только EXE, модель не скачивается повторно. В сборке новый значок скачивания. Проверены Windows компиляция, докачка, интерфейсная иконка и отдельная установка на точную 1.5.1.1. Штатный переход с 1.5.1.0 не квалифицирован; выявлен откат 1.5.1.1 при запуске и блокировка повторной установки. Эти дефекты будут исправлены в 1.5.1.3. Не повторять установку через кнопку на пользовательском ПК до фикса, если цель — лишь проверить надпись.
+
+          Резервный TRENVOQ-1.5.1.2-Windows-Maintenance.exe предназначен только для точной 1.5.1.1. Для исходной 1.5.1.0 доступен [ручной установщик 1.5.1.1](https://github.com/Treninem/AI/releases/download/v1.5.1.1/TRENVOQ-1.5.1.1-Windows-Maintenance.exe), прежний [1.5.0.5](https://github.com/Treninem/AI/releases/tag/v1.5.0.5) оставлен для восстановления. Android и другие версии не обновляются этим предложением.
+          NOTES
+          gh release create "$tag" -R "$REPO" --target "$SOURCE" --title "TRENVOQ AI 1.5.1.2 — Windows" --notes-file .ci/final/release-notes.md --draft --latest=false
+          assets=(update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000 "$SETUP_NAME" "$SETUP_NAME.sha256")
+          mapped=()
+          for asset in "${assets[@]}"; do mapped+=(".ci/final/$asset"); done
+          gh release upload "$tag" -R "$REPO" "${mapped[@]}"
+          gh release view "$tag" -R "$REPO" --json isDraft,assets,targetCommitish > .ci/final/draft.json
+          test "$(jq -r .isDraft .ci/final/draft.json)" = true
+          test "$(jq -r .targetCommitish .ci/final/draft.json)" = "$SOURCE"
+          test "$(jq '.assets | length' .ci/final/draft.json)" = 6
+          mkdir .ci/draft-roundtrip
+          gh release download "$tag" -R "$REPO" --pattern '*' --dir .ci/draft-roundtrip
+          for asset in "${assets[@]}"; do cmp -- ".ci/final/$asset" ".ci/draft-roundtrip/$asset"; done
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci/draft-roundtrip/update.sig .ci/draft-roundtrip/update.json
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.1
+          gh release edit "$tag" -R "$REPO" --draft=false --latest
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = "$tag"
+          test "$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE"
+          echo "PUBLIC_STABLE_WINDOWS_1510_OFFER_PUBLISHED https://github.com/$REPO/releases/tag/$tag"
