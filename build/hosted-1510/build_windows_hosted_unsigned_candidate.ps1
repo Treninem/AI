@@ -22,7 +22,7 @@ function Sha([string]$p) { return (Get-FileHash -LiteralPath $p -Algorithm SHA25
 function RequireHostedBuild {
     Need ($env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -and
           $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
-          $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1510-hosted-unsigned' -and
+          $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1510-hosted-unsigned-startup' -and
           $env:GITHUB_EVENT_NAME -ceq 'push') 'Requires exact unsigned hosted Windows build job.'
     foreach ($secretName in @('AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64','GH_TOKEN','GITHUB_TOKEN')) {
         Need (![Environment]::GetEnvironmentVariable($secretName,'Process')) 'Credentials prohibited in hosted compiler process.'
