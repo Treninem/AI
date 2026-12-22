@@ -51,19 +51,31 @@ static func append_execution_header(headers: PackedStringArray, payload: Diction
 		captured.append("X-AuroraFox-GUI-Limits: " + JSON.stringify(payload["_gui_limits"]))
 	return captured
 
+static func _owner_available(request: HTTPRequest, owner: Node) -> bool:
+	return is_instance_valid(request) and not request.is_queued_for_deletion() and is_instance_valid(owner) and owner.is_inside_tree() and not owner.is_queued_for_deletion()
+
+static func _owner_lost_result() -> Dictionary:
+	return {"cancelled": true, "termination_confirmed": false, "uncertain_external_state": true, "retryable": false}
+
 static func wait(request: HTTPRequest, owner: Node, allowed: Callable, service_url: String, token: String, payload: Dictionary) -> Dictionary:
+	if not _owner_available(request, owner):
+		return _owner_lost_result()
 	var state := {"done": false, "completed": []}
 	request.request_completed.connect(func(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
 		state.completed = [result, response_code, headers, body]
 		state.done = true
 	, CONNECT_ONE_SHOT)
 	while not state.done:
-		if not bool(allowed.call()):
+		if not _owner_available(request, owner):
+			return _owner_lost_result()
+		if not allowed.is_valid() or not bool(allowed.call()):
 			request.cancel_request()
 			var cancellation := await _cancel_execution(owner, service_url, token, str(payload.get("execution_id", "")))
 			return {"cancelled": true, "termination_confirmed": cancellation, "uncertain_external_state": not cancellation or bool(payload.get("_unsafe_gui", false)), "retryable": false}
 		await owner.get_tree().create_timer(0.05).timeout
-	if not bool(allowed.call()):
+	if not _owner_available(request, owner):
+		return _owner_lost_result()
+	if not allowed.is_valid() or not bool(allowed.call()):
 		var cancellation := await _cancel_execution(owner, service_url, token, str(payload.get("execution_id", "")))
 		return {"cancelled": true, "termination_confirmed": cancellation, "uncertain_external_state": not cancellation or bool(payload.get("_unsafe_gui", false)), "retryable": false}
 	var completed: Array = state.completed
@@ -73,6 +85,8 @@ static func wait(request: HTTPRequest, owner: Node, allowed: Callable, service_u
 	return {"cancelled": false, "completed": completed}
 
 static func _cancel_execution(owner: Node, service_url: String, token: String, execution_id: String) -> bool:
+	if not is_instance_valid(owner) or not owner.is_inside_tree() or owner.is_queued_for_deletion():
+		return false
 	if execution_id.is_empty():
 		return false # No identity means no proven owned stop; no stop reverses an effect.
 	var cancel := HTTPRequest.new()
@@ -84,7 +98,8 @@ static func _cancel_execution(owner: Node, service_url: String, token: String, e
 		cancel.queue_free()
 		return false
 	var completed: Array = await cancel.request_completed
-	cancel.queue_free()
+	if is_instance_valid(cancel):
+		cancel.queue_free()
 	if completed.size() < 4 or int(completed[0]) != HTTPRequest.RESULT_SUCCESS or int(completed[1]) != 200:
 		return false
 	var body = JSON.parse_string((completed[3] as PackedByteArray).get_string_from_utf8())

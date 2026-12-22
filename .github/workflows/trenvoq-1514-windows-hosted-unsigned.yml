@@ -1,4 +1,4 @@
-name: TRENVOQ 1.5.1.4 Windows UI maintenance comprehensive desktop audit, settings recovery and 560x460 minimum
+name: TRENVOQ 1.5.1.4 Windows UI maintenance comprehensive desktop audit, visual review and 560x460 minimum
 on:
   push:
     branches: [work/trenvoq-v1514-hosted-unsigned]
@@ -135,7 +135,8 @@ jobs:
             'owner_1514_seventh_pass_probe|TRENVOQ_SEVENTH_PASS_REGRESSION_OK|TRENVOQ_1514_SEVENTH_PASS_CAPTURE|attachments_compact.png' \
             'owner_1514_eighth_pass_probe|TRENVOQ_EIGHTH_PASS_REGRESSION_OK|TRENVOQ_1514_EIGHTH_PASS_CAPTURE|zoom_minimum.png' \
             'owner_1514_minimum_window_probe|TRENVOQ_MINIMUM_WINDOW_STRESS_OK|TRENVOQ_1514_MINIMUM_CAPTURE|min_window_stress.png' \
-            'owner_1514_third_broad_probe|TRENVOQ_THIRD_BROAD_REGRESSION_OK|TRENVOQ_1514_UPDATE_POPUP_CAPTURE|update_popup_compact.png'; do
+            'owner_1514_third_broad_probe|TRENVOQ_THIRD_BROAD_REGRESSION_OK|TRENVOQ_1514_UPDATE_POPUP_CAPTURE|update_popup_compact.png' \
+            'owner_1514_visual_review_probe|TRENVOQ_VISUAL_REVIEW_REGRESSION_OK|TRENVOQ_1514_VISUAL_REVIEW_CAPTURE|close_draft_confirmation.png'; do
             IFS='|' read -r script marker capture_var filename <<< "$spec"
             profile=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")
             mkdir -p "$profile/data" "$profile/config" "$profile/cache"

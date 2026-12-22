@@ -176,7 +176,8 @@ func _json_request(path: String, method: HTTPClient.Method, payload: Dictionary 
 	var allowed := func() -> bool: return (not require_autonomy or _master_enabled()) and (not require_computer_permission or computer_control_enabled())
 	var guarded: Dictionary = await ComputerRequestGuard.wait(req, self, allowed, base_url, _service_token, payload)
 	if guarded.cancelled:
-		req.queue_free()
+		if is_instance_valid(req):
+			req.queue_free()
 		return {"ok": false, "error": "response_budget" if int(guarded.get("transport_result", -1)) == HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED else ("transport_failure" if guarded.has("transport_result") else "cancelled"), "retryable": false, "limit_reached": int(guarded.get("transport_result", -1)) == HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED, "termination_confirmed": guarded.termination_confirmed, "uncertain_external_state": guarded.uncertain_external_state}
 	var completed: Array = guarded.completed
 	req.queue_free()

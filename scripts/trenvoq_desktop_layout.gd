@@ -783,6 +783,42 @@ static func message_card_room(main: Control, viewport: Vector2, card: PanelConta
 				available -= sibling.get_combined_minimum_size().x + row.get_theme_constant("separation")
 	return maxf(0.0, floorf(available))
 
+static func style_desktop_dialog(dialog: AcceptDialog) -> void:
+	# User-approved near-black violet desktop style; content supplies its
+	# own title so it never lives in an off-screen native caption strip.
+	dialog.force_native = false
+	dialog.borderless = true
+	var local_theme := Theme.new()
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = Color("#171024")
+	panel.border_color = Color("#8961b4")
+	panel.set_border_width_all(1)
+	panel.set_corner_radius_all(14)
+	panel.set_content_margin_all(12.0)
+	local_theme.set_stylebox(&"panel", &"AcceptDialog", panel)
+	local_theme.set_constant(&"margin", &"AcceptDialog", 12)
+	local_theme.set_constant(&"buttons_separation", &"AcceptDialog", 8)
+	local_theme.set_color(&"font_color", &"Label", Color("#eee7f6"))
+	local_theme.set_color(&"font_color", &"Button", Color("#eee7f6"))
+	local_theme.set_color(&"font_hover_color", &"Button", Color.WHITE)
+	local_theme.set_color(&"font_pressed_color", &"Button", Color.WHITE)
+	local_theme.set_color(&"font_readonly_color", &"TextEdit", Color("#eee7f6"))
+	local_theme.set_color(&"font_color", &"TextEdit", Color("#eee7f6"))
+	var editor_panel := panel.duplicate() as StyleBoxFlat
+	editor_panel.bg_color = Color("#21152e")
+	editor_panel.set_corner_radius_all(7)
+	editor_panel.set_content_margin_all(6)
+	local_theme.set_stylebox(&"normal", &"TextEdit", editor_panel)
+	local_theme.set_stylebox(&"read_only", &"TextEdit", editor_panel)
+	var button_panel := editor_panel.duplicate() as StyleBoxFlat
+	button_panel.bg_color = Color("#2d1b40")
+	var button_hover := button_panel.duplicate() as StyleBoxFlat
+	button_hover.bg_color = Color("#49305f")
+	local_theme.set_stylebox(&"normal", &"Button", button_panel)
+	local_theme.set_stylebox(&"hover", &"Button", button_hover)
+	local_theme.set_stylebox(&"pressed", &"Button", button_hover)
+	dialog.theme = local_theme
+
 static func apply_kit_button(button: Button, icon: Texture2D, min_size: Vector2, primary := false) -> void:
 	button.icon = icon
 	button.expand_icon = true

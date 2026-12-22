@@ -107,7 +107,9 @@ var rename_target_id := ""
 var security_review_dialog: ConfirmationDialog
 var security_scope_view: TextEdit
 var security_scope_summary: Label
+var security_scope_heading: Label
 var security_review_content: Control
+var _desktop_close_dialog: ConfirmationDialog
 var feedback_dialog: ConfirmationDialog
 var feedback_review_text: Label
 var feedback_owner_correction: LineEdit
@@ -202,6 +204,9 @@ func _ready() -> void:
 	tools.security_owner_review = Callable(self, "_review_security_scope")
 	improver.setup(tools, ai)
 	_build_ui()
+	if has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop")):
+		get_tree().auto_accept_quit = false
+		get_window().close_requested.connect(_request_desktop_close)
 	if not chats.storage_error.is_empty():
 		_set_status(chats.storage_error, false, true)
 	if not get_window().files_dropped.is_connected(_on_files_dropped):
@@ -834,15 +839,28 @@ func _build_ui() -> void:
 	security_review_dialog = ConfirmationDialog.new()
 	security_review_dialog.name = "SecurityOwnerReviewDialog"
 	security_review_dialog.title = "Разрешить проверку ваших систем?"
+	if has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop")):
+		preload("res://scripts/trenvoq_desktop_layout.gd").style_desktop_dialog(security_review_dialog)
 	security_review_dialog.ok_button_text = "Разрешить один раз"
 	security_review_dialog.cancel_button_text = "Отказать"
 	security_review_dialog.min_size = Vector2i(280, 190)
 	security_review_dialog.wrap_controls = false
 	security_review_dialog.confirmed.connect(func(): security_review_decided.emit(true))
 	security_review_dialog.canceled.connect(func(): security_review_decided.emit(false))
+	security_review_dialog.close_requested.connect(func():
+		security_review_dialog.hide()
+		security_review_decided.emit(false)
+	)
 	security_review_content = Control.new()
 	security_review_content.name = "SecurityReviewContent"
 	security_review_content.clip_contents = true
+	security_scope_heading = Label.new()
+	security_scope_heading.text = "Разрешить проверку ваших систем?"
+	security_scope_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	security_scope_heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	security_scope_heading.add_theme_font_size_override(&"font_size", 17)
+	security_review_content.add_child(security_scope_heading)
+	security_scope_heading.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	security_scope_summary = Label.new()
 	security_scope_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	security_review_content.add_child(security_scope_summary)
@@ -856,11 +874,15 @@ func _build_ui() -> void:
 	security_review_content.add_child(security_scope_view)
 	security_scope_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var fit_security_content := func():
+		var heading_height := security_scope_heading.get_combined_minimum_size().y
+		security_scope_heading.offset_bottom = heading_height
+		security_scope_summary.offset_top = heading_height + 6.0
 		var header_height := security_scope_summary.get_combined_minimum_size().y
-		security_scope_summary.offset_bottom = header_height
-		security_scope_view.offset_top = header_height + 8.0
+		security_scope_summary.offset_bottom = heading_height + 6.0 + header_height
+		security_scope_view.offset_top = heading_height + header_height + 14.0
 	security_review_content.resized.connect(fit_security_content, CONNECT_DEFERRED)
 	security_scope_summary.minimum_size_changed.connect(fit_security_content, CONNECT_DEFERRED)
+	security_scope_heading.minimum_size_changed.connect(fit_security_content, CONNECT_DEFERRED)
 	security_review_dialog.add_child(security_review_content)
 	add_child(security_review_dialog)
 	security_review_dialog.get_label().hide()
@@ -908,6 +930,26 @@ func _on_viewport_resized() -> void:
 		_fit_feedback_review_dialog.call_deferred()
 	if is_instance_valid(security_review_dialog) and security_review_dialog.visible:
 		_fit_security_review_dialog.call_deferred()
+
+func _request_desktop_close() -> void:
+	if not has_method("can_auto_apply_update") or bool(call("can_auto_apply_update")):
+		get_tree().quit()
+		return
+	if is_instance_valid(_desktop_close_dialog):
+		if _desktop_close_dialog.visible:
+			return
+	else:
+		_desktop_close_dialog = ConfirmationDialog.new()
+		_desktop_close_dialog.name = "DesktopCloseConfirmation"
+		_desktop_close_dialog.title = "Закрыть TRENVOQ AI?"
+		_desktop_close_dialog.dialog_text = "Есть незавершённые действия или несохранённые данные. Закрыть приложение?"
+		_desktop_close_dialog.dialog_autowrap = true
+		_desktop_close_dialog.ok_button_text = "Закрыть"
+		_desktop_close_dialog.cancel_button_text = "Остаться"
+		preload("res://scripts/trenvoq_desktop_layout.gd").style_desktop_dialog(_desktop_close_dialog)
+		add_child(_desktop_close_dialog)
+		_desktop_close_dialog.confirmed.connect(func(): get_tree().quit())
+	_desktop_close_dialog.popup_centered(Vector2i(mini(420, int(get_viewport_rect().size.x)-24), 160))
 
 func _new_chat() -> void:
 	if request_busy or file_processing_busy:
@@ -962,6 +1004,8 @@ func _confirm_delete_chat(id: String, query: String, title_text: String) -> void
 	var dialog := ConfirmationDialog.new()
 	dialog.name = "ChatDeleteConfirmation"
 	dialog.title = "Удалить чат?"
+	if has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop")):
+		preload("res://scripts/trenvoq_desktop_layout.gd").style_desktop_dialog(dialog)
 	dialog.dialog_text = "Удалить чат «%s» и его историю?" % title_text
 	dialog.dialog_autowrap = true
 	dialog.ok_button_text = "Удалить"
@@ -1584,6 +1628,12 @@ func _refresh_attachment_bar() -> void:
 		chip.icon = ICON_ATTACH
 		chip.custom_minimum_size.y = 36
 		_apply_button(chip, false, false, true)
+		if is_instance_valid(attachment_scroll):
+			chip.custom_minimum_size = Vector2(140, 36)
+			chip.add_theme_font_size_override(&"font_size", 12)
+			chip.add_theme_constant_override(&"icon_max_width", 18)
+			chip.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			chip.accessibility_name = full_name
 		var target = item
 		chip.pressed.connect(func(): pending_attachments.erase(target); _refresh_attachment_bar())
 		attachment_bar.add_child(chip)

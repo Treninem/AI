@@ -224,6 +224,7 @@ static func _open_shortcuts(main: Control) -> void:
 		dialog = AcceptDialog.new()
 		dialog.name = "TrenvoqShortcutsDialog"
 		dialog.title = "Сочетания клавиш"
+		DesktopLayout.style_desktop_dialog(dialog)
 		dialog.ok_button_text = "Закрыть"
 		var scroll := ScrollContainer.new()
 		scroll.name = "ShortcutHelpScroll"
@@ -234,6 +235,7 @@ static func _open_shortcuts(main: Control) -> void:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.text = "\n".join(PackedStringArray([
+			"Сочетания клавиш", "",
 			"Ctrl+N  Новый чат",
 			"Enter  Отправить • Shift+Enter  Новая строка",
 			"Ctrl+Z / Ctrl+Y  Отменить / повторить",

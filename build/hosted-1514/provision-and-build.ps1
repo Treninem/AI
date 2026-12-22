@@ -30,6 +30,8 @@ $allowed=@('.github/workflows/trenvoq-1514-windows-hosted-unsigned.yml',
     'project.godot',
     'project/version.json',
     'scripts/chat_store.gd',
+    'scripts/computer_client.gd',
+    'scripts/computer_request_guard.gd',
     'scripts/main.gd',
     'scripts/main_compat.gd',
     'scripts/settings_overlay.gd',
@@ -49,6 +51,7 @@ $allowed=@('.github/workflows/trenvoq-1514-windows-hosted-unsigned.yml',
     'tests/owner_1514_fourth_pass_probe.gd',
     'tests/owner_1514_minimum_window_probe.gd',
     'tests/owner_1514_ninth_pass_probe.gd',
+    'tests/owner_1514_request_lifecycle_probe.gd',
     'tests/owner_1514_resilience_probe.gd',
     'tests/owner_1514_second_pass_probe.gd',
     'tests/owner_1514_seventh_pass_probe.gd',
@@ -59,6 +62,7 @@ $allowed=@('.github/workflows/trenvoq-1514-windows-hosted-unsigned.yml',
     'tests/owner_1514_third_pass_probe.gd',
     'tests/owner_1514_ui_regression.gd',
     'tests/owner_1514_visual_capture.gd',
+    'tests/owner_1514_visual_review_probe.gd',
     'tests/trenvoq_chat_edge_scrollbar_smoke.gd',
     'tests/trenvoq_message_text_selection_smoke.gd',
     'tests/trenvoq_native_layout_validation_smoke.gd',
@@ -72,25 +76,27 @@ Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
 $expectedBlobs=[ordered]@{
   'api/settings_overlay.gd'='880095ba378d35d940e0df819e5c81e820c23574'
   'build/hosted-1514/.gitattributes'='c5e65396703a7c4eb6b28f8ee9e2a48e2ae19d81'
-  'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1'='7ae382fdb90e214b05dbf944beaf58ab8f878916'
+  'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1'='9345f015d044aca15a3bbb5c1ab5da09a2f0bfb6'
   'build/hosted-1514/ordinary_bridge_resource.cs'='db0f6504bab93bcd403f41db044961a89879a648'
   'build/hosted-1514/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
-  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='80979db21df6016b82a819e05fdfc67b1ea6f47b'
+  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='9c40e2de4b65a3cbf93b0fe3fca1bd824bb4754b'
   'export_presets.cfg'='ed7d88ba788f3886559b24289be964ab2a709f3c'
   'project.godot'='4ced935e643a162e679cac2514bcf524f625084e'
   'project/version.json'='6ab8a2289b99d72aed1ab2a0abb3b44b0ef60462'
   'scripts/chat_store.gd'='d9a7277a6a879530e9f6301ffed0dc177e826b0d'
-  'scripts/main.gd'='058e035d6c83444500bc2e411d825fd905776bcd'
+  'scripts/computer_client.gd'='8fa1f38e52ee3ec6831c8bc2fcb4dca1e0968fe1'
+  'scripts/computer_request_guard.gd'='6e1be7fae85a97db6214d6285ecc0f4c69f7a80b'
+  'scripts/main.gd'='a71e849162a1b26285b8900035b081dfca800dd8'
   'scripts/main_compat.gd'='8acd97bf46f0d1b8429f08f4b805833b34e77dbc'
   'scripts/settings_overlay.gd'='0d91afc155122da2366058ea855c9df760035ecc'
-  'scripts/trenvoq_desktop_layout.gd'='d4e3d99aa39a60016750307501ab7683353c9cc2'
-  'scripts/trenvoq_desktop_menu.gd'='9954e9573e3e9a64b781f057c09ad4bd94a89051'
+  'scripts/trenvoq_desktop_layout.gd'='cd481d0ca022dce49294a68acb9f985a3a657f67'
+  'scripts/trenvoq_desktop_menu.gd'='590b3e2a77d8d6331efa99b9263e286c9157d2e2'
   'tests/autonomy_panel_real_input.gd'='00e0181e17913c2dab24baec441379ea8d8eb1ac'
   'tests/chat_deadline_status_smoke.gd'='1b0f5295de2c3b350097f9e601460c31b45cdf45'
   'tests/desktop_branding_smoke.gd'='bbf47b1051b9b3e613416e439770f1b163326aaa'
   'tests/desktop_message_actions_smoke.gd'='07db479f998ba9109625329b63f23631563b94c8'
   'tests/desktop_responsive_window_smoke.gd'='c9e60448a16fb2d1bc6df7a898f24def284ea9bb'
-  'tests/desktop_violet_smoke.gd'='e971eca41553cedad80b5f2dbd7fd2383013f235'
+  'tests/desktop_violet_smoke.gd'='4564a5b586c2f492d15ee2707553bef9b390b076'
   'tests/feedback_owner_correction_smoke.gd'='60da631f63c6a95eb5f75c0c21e2a1e73319e362'
   'tests/owner_1514_broad_edge_probe.gd'='b5299ef8e3124e31c4c622271329e9c8c2643654'
   'tests/owner_1514_eighth_pass_probe.gd'='d15e041373c485dba769f63d5571a165e07b4899'
@@ -99,6 +105,7 @@ $expectedBlobs=[ordered]@{
   'tests/owner_1514_fourth_pass_probe.gd'='bc5c2416c754cca969312660773f9a298cff8fec'
   'tests/owner_1514_minimum_window_probe.gd'='c309ea4b71675d947bf227d2f1493aecae00c9ae'
   'tests/owner_1514_ninth_pass_probe.gd'='5c4994f3726354a6d1a9ea66916075cb92cf68a1'
+  'tests/owner_1514_request_lifecycle_probe.gd'='75b011a2ea174e3f06a1a0cb61cbe83b36b48e38'
   'tests/owner_1514_resilience_probe.gd'='0bf835623127d8cb99ba1e6ce35600a39ee2047b'
   'tests/owner_1514_second_pass_probe.gd'='7b61fd0a98245ee0f1a755368ba9b3734c9bc9c2'
   'tests/owner_1514_seventh_pass_probe.gd'='cfb1376c1e4cd7b8c68a883892ec49218ad2f08b'
@@ -109,6 +116,7 @@ $expectedBlobs=[ordered]@{
   'tests/owner_1514_third_pass_probe.gd'='d3ef3b2d22b42796673305d103cae44698fe27c8'
   'tests/owner_1514_ui_regression.gd'='7e81a42b1d7b936d0aa03d2fc797d919e07e9889'
   'tests/owner_1514_visual_capture.gd'='3b1488325be817fe14bf0ed59247ef898195f248'
+  'tests/owner_1514_visual_review_probe.gd'='b668b4f1d21f29ac826f8c0f7be72e9ae8cbe551'
   'tests/trenvoq_chat_edge_scrollbar_smoke.gd'='1bebe6ad7a19e09bd546b2fc81e8d6f4d2cd0dcf'
   'tests/trenvoq_message_text_selection_smoke.gd'='9b77d0e19e665b9e603822a94f19b4141425565e'
   'tests/trenvoq_native_layout_validation_smoke.gd'='bf5eabe2a714acfba00c93b3b8012aaba618fdba'

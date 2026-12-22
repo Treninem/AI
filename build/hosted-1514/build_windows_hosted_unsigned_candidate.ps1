@@ -54,7 +54,7 @@ function Write-CompilerFailure([string]$Stdout,[string]$Stderr) {
         $begin=[Math]::Max(0,$rows.Count-20)
         $end=$rows.Count-1
     }
-    Write-Host 'Bounded diagnostic excerpt from the failed SCons invocation:'
+    Write-Host 'Bounded diagnostic excerpt from the failed test or compiler invocation:'
     for ($i=$begin;$i -le $end;$i++){
         $line=[regex]::Replace($rows[$i],'[\x00-\x1f\x7f-\x9f]',' ')
         if($line -match '(?i)authorization|password|private[_ -]?key|gh[pousr]_|github_pat_|access[_ -]?token'){$line='[credential-like line withheld]'}
@@ -81,7 +81,7 @@ function Invoke-Bounded([string]$Exe,[string[]]$Arguments,[string]$Cwd,[string]$
         $stdout=$o.GetAwaiter().GetResult()
         $stderr=$e.GetAwaiter().GetResult()
         [IO.File]::WriteAllText($Log,$stdout+[Environment]::NewLine+$stderr)
-        if ($p.ExitCode -ne $ExpectedExit -and [IO.Path]::GetFileName($Log) -cin @('scons-release.log','scons-native-preflight.log')) {
+        if ($p.ExitCode -ne $ExpectedExit) {
             Write-CompilerFailure $stdout $stderr
         }
         Need ($p.ExitCode -eq $ExpectedExit) "Exit $($p.ExitCode): $Log"
@@ -195,6 +195,8 @@ $gates=[ordered]@{
   'tests/owner_1514_storage_concurrency_probe.gd'='TRENVOQ_STORAGE_CONCURRENCY_REGRESSION_OK'
   'tests/owner_1514_third_broad_probe.gd'='TRENVOQ_THIRD_BROAD_REGRESSION_OK'
   'tests/owner_1514_resilience_probe.gd'='TRENVOQ_RESILIENCE_REGRESSION_OK'
+  'tests/owner_1514_visual_review_probe.gd'='TRENVOQ_VISUAL_REVIEW_REGRESSION_OK'
+  'tests/owner_1514_request_lifecycle_probe.gd'='TRENVOQ_REQUEST_LIFECYCLE_OK'
   'tests/desktop_branding_smoke.gd'='DESKTOP_BRANDING_SMOKE_OK'
   'tests/desktop_violet_smoke.gd'='TRENVOQ_DESKTOP_VIOLET_SMOKE_OK'
   'tests/desktop_responsive_window_smoke.gd'='TRENVOQ_RESPONSIVE_WINDOW_SMOKE_OK'

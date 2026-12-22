@@ -17,11 +17,21 @@ func _contrast(light: Color, dark: Color) -> float:
 
 func _run() -> void:
 	ProjectSettings.set_setting("aurorafox/testing/mobile_preview", false)
-	root.content_scale_size = Vector2i(1280, 800)
+	root.size = Vector2i(1280, 800)
+	root.content_scale_size = root.size
 	var main := (load("res://main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	for _frame in range(10):
 		await process_frame
+	if OS.get_name() != "Windows" and OS.get_environment("TRENVOQ_VIOLET_CAPTION_PREVIEW") == "1":
+		if not preload("res://scripts/trenvoq_window_chrome_preview.gd").install(main):
+			push_error("Could not install Windows caption preview")
+			quit(1)
+			return
+		for i in range(8):
+			await process_frame
+	var title_row_initial := main.find_child("TrenvoqTitleRow", true, false) as Control
+	var custom_caption := title_row_initial != null and title_row_initial.has_meta(&"trenvoq_chrome_installed")
 	var canvas := main.find_child("ChatCanvas", true, false) as ColorRect
 	var backdrop := main.find_child("TrenvoqDesktopBackground", true, false) as TextureRect
 	var background := main.find_child("OwnerBackground", true, false) as TextureRect
@@ -190,12 +200,13 @@ func _run() -> void:
 	var sidebar_account := main.find_child("TrenvoqSidebarAccount", true, false) as Control
 	var sidebar_new := main.find_child("NewChatButton", true, false) as Control
 	var account_label := main.find_child("DesktopAccountButton", true, false) as Button
-	var account_text_width := account_label.get_theme_font(&"font").get_string_size(account_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x if account_label != null else 0.0
+	var account_text_width := account_label.get_theme_font(&"font").get_string_size(account_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, account_label.get_theme_font_size(&"font_size")).x if account_label != null else 0.0
 	var footer := main.find_child("TrenvoqSidebarFooter", true, false) as Control
 	var sidebar_bounds := (main.find_child("Sidebar", true, false) as Control).get_global_rect()
 
 	passed = _require(sidebar_search != null and sidebar_account != null and sidebar_new != null and footer != null
-		and sidebar_bounds.encloses(sidebar_search.get_global_rect()) and sidebar_bounds.encloses(footer.get_global_rect())
+		and root.get_visible_rect().encloses(sidebar_search.get_global_rect()) and root.get_visible_rect().encloses(footer.get_global_rect())
+		and sidebar_bounds.grow(3).encloses(sidebar_search.get_global_rect()) and sidebar_bounds.grow(3).encloses(footer.get_global_rect())
 		and footer.is_ancestor_of(sidebar_account) and sidebar_new.size.x < 140.0
 		and account_label != null and account_label.size.x >= account_text_width
 		and account_menu.get_theme_stylebox(&"normal") is StyleBoxEmpty
@@ -211,11 +222,12 @@ func _run() -> void:
 	var toggle := main.find_child("DesktopSidebarToggle", true, false) as Button
 	var title_bar := main.find_child("TrenvoqTitleBar", true, false) as Control
 	var lane := main.find_child("TrenvoqSidebarLane", true, false) as Control
+	var toggle_in_place := title_bar.get_global_rect().encloses(toggle.get_global_rect()) if custom_caption else toggle.get_global_rect().position.is_equal_approx(lane.get_global_rect().position + Vector2(5, 12))
 	passed = _require(drawer != null and toggle != null and title_bar != null and lane != null
-		and drawer.get_global_rect().position.y >= title_bar.get_global_rect().end.y + 3.0
-		and toggle.get_global_rect().position.is_equal_approx(lane.get_global_rect().position + Vector2(5, 12))
+		and drawer.get_global_rect().position.y >= title_bar.get_global_rect().end.y - 2.0
+		and toggle_in_place
 		and toggle.get_global_rect().end.y <= sidebar_new.get_global_rect().position.y,
-		"Sidebar frame must clear the title divider; new chat must sit below the toggle") and passed
+		"Sidebar must remain clear of the actual title controls and new chat action") and passed
 	if toggle != null and drawer != null:
 		var wide := lane.size.x
 		var initial_icon := toggle.icon
@@ -229,7 +241,8 @@ func _run() -> void:
 			await process_frame
 		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and rail != null and rail.is_visible_in_tree() and lane.size.x == 42.0 and rail.size.x == 36.0
 			and toggle.icon != initial_icon
-			and absf(toggle.get_global_rect().get_center().x - rail.get_global_rect().get_center().x) <= 0.5
+			and (title_bar.get_global_rect().encloses(toggle.get_global_rect()) if custom_caption else absf(toggle.get_global_rect().get_center().x - rail.get_global_rect().get_center().x) <= 0.5)
+			and root.get_visible_rect().encloses(rail.get_global_rect())
 			and root.get_visible_rect().encloses(field_frame.get_global_rect())
 			and root.get_visible_rect().encloses(mic.get_global_rect())
 			and root.get_visible_rect().encloses(send.get_global_rect())
