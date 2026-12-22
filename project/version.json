@@ -1,13 +1,13 @@
 {
-  "version": "V1.5.1.1",
-  "numeric": "1.5.1.1",
+  "version": "V1.5.1.2",
+  "numeric": "1.5.1.2",
   "major": 1,
   "minor": 5,
   "patch": 1,
-  "build": 1,
-  "android_version_code": 100013,
+  "build": 2,
+  "android_version_code": 100014,
   "status": "evolving",
   "auto_increment": true,
-  "updated_at": "2026-12-22T12:53:00Z",
-  "reason": "Windows maintenance fix: measured update transfer progress and clean legacy startup scope; Android not released."
+  "updated_at": "2026-12-22T15:12:00Z",
+  "reason": "Windows maintenance: download arrow icon; Android not released."
 }

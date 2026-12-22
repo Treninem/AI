@@ -4,7 +4,7 @@ const WORDMARK: Texture2D = preload("res://assets/ui/trenvoq_desktop_wordmark.pn
 const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
 
-const KIT_UPDATE: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_update.png")
+const KIT_UPDATE: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_update_download.svg")
 const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.svg")
 const KIT_LIVE_VOICE: Texture2D = preload("res://assets/ui/trenvoq_kit/voice_assistant.png")
 const KIT_SEND: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_send.svg")
