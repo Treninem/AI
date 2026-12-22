@@ -191,7 +191,7 @@ func _fit_popup() -> void:
 		popup.position = bounds.position
 		var nav_panel := popup.find_child("SettingsNavigationPanel", true, false) as Control
 		if nav_panel != null:
-			nav_panel.custom_minimum_size.x = 166.0 if bounds.size.x < 660 else 212.0
+			nav_panel.custom_minimum_size.x = 112.0 if bounds.size.x < 500 else (166.0 if bounds.size.x < 660 else 212.0)
 
 
 func _desktop_visibility_changed() -> void:
@@ -527,6 +527,10 @@ func _build_pages() -> void:
 	_build_tools_page(_page("tools", "Инструменты", "Отдельные рабочие поверхности %s без лишних кнопок в чате." % Brand.DISPLAY_NAME))
 	_build_updates_page(_page("updates", "Обновления", "Проверенные stable-обновления и безопасное применение пакетов."))
 	_build_developer_page(_page("developer", "Для разработчика", "Служебные параметры тестовой сборки. Для обычной работы менять их не нужно."))
+	if not _is_mobile_layout():
+		for node in page_stack.find_children("*", "Button", true, false):
+			if not node is OptionButton and not node is MenuButton:
+				(node as Button).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 func _scroll_style(fill: Color, radius: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -539,7 +543,7 @@ func _scroll_style(fill: Color, radius: int) -> StyleBoxFlat:
 func _page(key: String, title_text: String, subtitle_text: String) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
 	scroll.name = "SettingsPage_" + key
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED if _is_mobile_layout() else ScrollContainer.SCROLL_MODE_AUTO
 	if not _is_mobile_layout():
 		var bar := scroll.get_v_scroll_bar()
 		bar.add_theme_stylebox_override(&"scroll", _scroll_style(Color("#1a112b"), 2))
@@ -628,7 +632,11 @@ func _settings_search_indexable(target: Control, scroller: ScrollContainer) -> b
 	var ancestor: Node = target
 	while ancestor != null and ancestor != scroller:
 		if ancestor is Control and not (ancestor as Control).visible:
-			return false
+			if not ancestor.has_meta(&"settings_search_fold_toggle"):
+				return false
+			var toggle := ancestor.get_meta(&"settings_search_fold_toggle") as Button
+			if not is_instance_valid(toggle) or not toggle.visible:
+				return false
 		ancestor = ancestor.get_parent()
 	return ancestor == scroller
 
@@ -636,6 +644,14 @@ func _open_settings_search_hit(key: String, scroller: ScrollContainer, target: C
 	_settings_search_epoch += 1
 	var epoch := _settings_search_epoch
 	_select_page(key)
+	# Open only the intentionally folded ancestor containing the chosen search hit.
+	var ancestor: Node = target
+	while ancestor != null and ancestor != scroller:
+		if ancestor.has_meta(&"settings_search_fold_toggle"):
+			var toggle := ancestor.get_meta(&"settings_search_fold_toggle") as Button
+			if is_instance_valid(toggle) and not toggle.button_pressed:
+				toggle.button_pressed = true
+		ancestor = ancestor.get_parent()
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if not popup.visible or epoch != _settings_search_epoch or not is_instance_valid(target) or not target.is_visible_in_tree():
@@ -733,6 +749,7 @@ func _fold_section(parent: VBoxContainer, title: String, subtitle: String, butto
 	toggle.name = button_id
 	toggle.text = "Показать параметры"
 	toggle.toggle_mode = true
+	details.set_meta(&"settings_search_fold_toggle", toggle)
 	toggle.toggled.connect(func(expanded: bool) -> void:
 		details.visible = expanded
 		toggle.text = "Скрыть параметры" if expanded else "Показать параметры"
@@ -831,11 +848,12 @@ func _build_voice_page(page: VBoxContainer) -> void:
 	basic.add_child(_slider_row("Механический оттенок", float(_voice_value("mechanical_amount", 0.035)), 0.0, 0.10, 0.005, func(v): _set_voice_setting("mechanical_amount", v), not voice_supported))
 
 	var mic := _add_card(page, "Микрофон")
-	var mic_row := HBoxContainer.new()
+	var mic_row: Container = HBoxContainer.new() if _is_mobile_layout() else HFlowContainer.new()
 	mic_row.add_theme_constant_override("separation", 10)
 	mic.add_child(mic_row)
 	var mic_label := Label.new()
 	mic_label.text = "Режим"
+	mic_label.set_meta(&"settings_search_caption", "Режим микрофона")
 	mic_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mic_row.add_child(mic_label)
 	var mic_mode := OptionButton.new()
@@ -1354,11 +1372,13 @@ func _build_web_policy_card(page: VBoxContainer) -> void:
 	actions.add_child(reset)
 
 func _owner_number_row(parent: VBoxContainer, label_text: String, value: float, minimum: float, step: float) -> SpinBox:
-	var row := HBoxContainer.new()
+	var row: Container = HBoxContainer.new() if _is_mobile_layout() else HFlowContainer.new()
 	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("h_separation", 10)
 	parent.add_child(row)
 	var label := Label.new()
 	label.text = label_text
+	label.set_meta(&"settings_search_caption", label_text)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(label)
@@ -1446,6 +1466,7 @@ func _slider_row(label_text: String, initial: float, minimum: float, maximum: fl
 	root.add_child(top)
 	var label := Label.new()
 	label.text = label_text
+	label.set_meta(&"settings_search_caption", label_text)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(label)
 	var value_label := Label.new()

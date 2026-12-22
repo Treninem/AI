@@ -59,7 +59,7 @@ func _build_ui() -> void:
 	margin.add_child(box)
 
 	var title := Label.new()
-	title.text = "Обновления AuroraFox"
+	title.text = "Обновления TRENVOQ AI"
 	title.add_theme_font_size_override("font_size", 24)
 	box.add_child(title)
 
@@ -113,7 +113,7 @@ func _build_ui() -> void:
 	if OS.get_name() == "Android":
 		hint.text = "Android показывает системное подтверждение установки APK. AuroraFox проверяет пакет, но не обходит подтверждение ОС."
 	else:
-		hint.text = "Windows устанавливает обновление отдельным helper после закрытия AuroraFox и сохраняет возможность возврата при неудачном старте."
+		hint.text = "Windows устанавливает обновление отдельной программой после закрытия TRENVOQ AI и сохраняет возможность возврата при неудачном старте."
 	box.add_child(hint)
 
 	var actions := HFlowContainer.new()
@@ -170,7 +170,7 @@ func _on_no_update(version: String) -> void:
 	apply_button.disabled = true
 
 func _on_download_started(info: Dictionary) -> void:
-	status_label.text = "Загружаю AuroraFox %s…" % str(info.get("version", ""))
+	status_label.text = "Загружаю TRENVOQ AI %s…" % str(info.get("version", ""))
 	details_label.text = "После загрузки пакет будет проверен перед установкой."
 	apply_button.disabled = true
 
@@ -193,7 +193,7 @@ func _on_update_error(message: String) -> void:
 	apply_button.disabled = AuroraUpdate.latest_info.is_empty()
 
 func _on_update_applying(info: Dictionary) -> void:
-	status_label.text = "Устанавливаю AuroraFox %s…" % str(info.get("version", ""))
+	status_label.text = "Устанавливаю TRENVOQ AI %s…" % str(info.get("version", ""))
 	apply_button.disabled = true
 
 func _apply_or_download() -> void:

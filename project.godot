@@ -5,7 +5,7 @@ config_version=5
 
 [application]
 config/name="AuroraFox"
-config/version="1.5.1.3"
+config/version="1.5.1.4"
 run/main_scene="res://main.tscn"
 run/main_scene.windows="res://startup/windows_generation_boot.tscn"
 config/features=PackedStringArray("4.7")

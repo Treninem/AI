@@ -50,6 +50,7 @@ func _set_status(text: String, good := false, error := false) -> void:
 		status.text = "ИИ недоступен"
 	elif text.begins_with("Локальное ядро готово") or text.begins_with("Локальное ядро установлено"):
 		status.text = "Локальный ИИ готов"
+	DesktopLayout.sync_compact_status(self)
 
 func _apply_violet_button(button: Button, accent: bool, danger: bool) -> void:
 	var kind := &"Button"

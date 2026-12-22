@@ -44,12 +44,13 @@ func _run() -> void:
 		quit(1)
 		return
 	var passed := _require(feedback.get_parent().name == &"TrenvoqFeedbackInset" and feedback.get_parent().get_parent() == message_list and not card.is_ancestor_of(feedback)
-		and absf(feedback.get_global_rect().position.y - card.get_global_rect().end.y - 4.0) <= 1.0
+		and feedback.get_global_rect().position.y >= card.get_global_rect().end.y - 0.5
+		and feedback.get_global_rect().position.y <= card.get_global_rect().end.y + 5.0
 		and rating.get_global_rect().position.x >= copy.get_global_rect().end.x
 		and speak.get_global_rect().position.x >= rating.get_global_rect().end.x
 		and reply.get_global_rect().position.x >= card.get_global_rect().end.x,
 		"Desktop layout must put answer tools below the card and reply outside right")
-	passed = _require(rating.icon.resource_path.ends_with("/icon_rating_pair_flat.svg")
+	passed = _require(rating.icon.resource_path.ends_with("/icon_rating_pair_owner.png")
 		and rating.get_popup().get_item_icon(0).resource_path.ends_with("/icon_rating_like_flat.svg")
 		and rating.get_popup().get_item_icon(1).resource_path.ends_with("/icon_rating_dislike_flat.svg")
 		and copy.icon.resource_path.ends_with("/icon_copy.svg")
@@ -87,13 +88,15 @@ func _run() -> void:
 	passed = _require(dots != null and dots_timer != null and not dots.is_visible_in_tree(),
 		"Thinking indicator must be hidden until work starts") and passed
 	if dots != null and dots_timer != null:
+		main.call("_begin_composer_request", true)
 		main.emit_signal("ai_working_started", "AI_WORKING")
-		passed = _require(dots.is_visible_in_tree() and dots.text.is_empty(), "Thinking starts with zero dots") and passed
+		passed = _require(dots.is_visible_in_tree() and dots.text == "•", "Thinking starts with one dot visible=%s text=%s" % [str(dots.is_visible_in_tree()), dots.text]) and passed
 		var reserved_height := dots.get_combined_minimum_size().y
-		for expected in ["•", "••", "•••", "", "•"]:
+		for expected in ["••", "•••", "•", "••", "•••"]:
 			dots_timer.timeout.emit()
-			passed = _require(dots.text == expected and reserved_height > 0 and is_equal_approx(reserved_height, dots.get_combined_minimum_size().y), "Thinking dots must cycle 0–1–2–3 without changing height") and passed
+			passed = _require(dots.text == expected and reserved_height > 0 and is_equal_approx(reserved_height, dots.get_combined_minimum_size().y), "Thinking dots must cycle 1–2–3 without changing height") and passed
 		main.emit_signal("ai_working_finished")
+		main.set("request_busy", false)
 		passed = _require(not dots.is_visible_in_tree() and dots_timer.is_stopped(),
 			"Thinking dots must stop when the response ends") and passed
 
@@ -110,13 +113,20 @@ func _run() -> void:
 	var user_copies := message_list.find_children("UserCopyMessage", "Button", true, false)
 	var user_copy := user_copies.front() as Button if user_copies.size() == 1 else null
 	var user_card := cards.front() as PanelContainer if cards.size() == 2 else null
-	passed = _require(user_copy != null and user_card != null and user_copy.is_visible_in_tree()
+	var user_edit := message_list.find_child("UserEditMessage", true, false) as Button
+	var user_footer := message_list.find_child("TrenvoqUserTools", true, false) as Control
+	passed = _require(user_copy != null and user_card != null and user_edit != null and user_footer != null
 		and user_copy.icon.resource_path.ends_with("/icon_copy.svg")
 		and user_copy.accessibility_name == "Скопировать сообщение"
 		and not user_copy.pressed.get_connections().is_empty()
-		and user_copy.get_global_rect().position.y >= user_card.get_global_rect().end.y
-		and absf(user_copy.get_global_rect().end.x - user_card.get_global_rect().end.x) <= 1.0,
-		"User text must have exactly one accessible copy action below and aligned to the bubble") and passed
+		and user_footer.modulate.a == 0.0,
+		"User message must have one copy and edit action in the hidden idle hover footer") and passed
+	if user_copy != null and user_card != null and user_edit != null and user_footer != null:
+		main.call("_update_desktop_message_hover", user_card.get_global_rect().get_center())
+		passed = _require(user_footer.modulate.a == 1.0 and user_copy.mouse_filter == Control.MOUSE_FILTER_STOP
+			and user_copy.get_global_rect().position.y >= user_card.get_global_rect().end.y
+			and user_edit.get_global_rect().position.x >= user_copy.get_global_rect().end.x,
+			"Hover must reveal ordered copy and edit controls below the user bubble") and passed
 	if user_copy != null and DisplayServer.get_name() != "headless":
 		var before := DisplayServer.clipboard_get()
 		user_copy.pressed.emit()

@@ -1,0 +1,118 @@
+name: TRENVOQ 1.5.1.4 Windows UI maintenance candidate
+on:
+  push:
+    branches: [work/trenvoq-v1514-hosted-unsigned]
+    paths: [.github/workflows/trenvoq-1514-windows-hosted-unsigned.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1514-hosted-unsigned
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-hosted-unsigned'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    outputs:
+      candidate_sha256: ${{ steps.compile.outputs.candidate_sha256 }}
+    steps:
+      - name: Checkout the exact read-only build input
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Compile a pinned unsigned EXE without models, signing, or installs
+        id: compile
+        shell: pwsh
+        run: ./build/hosted-1514/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Retain the unsigned EXE and its provenance together
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.5.1.4-Windows-Unsigned-Not-For-Release
+          path: |
+            ${{ steps.compile.outputs.artifact_dir }}/AuroraFox.exe
+            ${{ steps.compile.outputs.artifact_dir }}/provenance.json
+          if-no-files-found: error
+          retention-days: 7
+  retry-contract:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-hosted-unsigned'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate native-independent restoration guards and disposable process fixture
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {throw 'Disposable Windows required'}
+          .\tests\windows_component_retry_guard_smoke.ps1
+          .\tests\windows_component_apply_job_smoke.ps1
+
+  ui-render:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-hosted-unsigned'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b90093b4a0d9baf1948f8118933c06842e2ff5ea
+          path: baseline-src
+          persist-credentials: false
+      - name: Verify source pins and official Linux editor
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C baseline-src rev-parse HEAD)" = b90093b4a0d9baf1948f8118933c06842e2ff5ea
+          test "$(git -C baseline-src rev-parse HEAD^{tree})" = b465023da0d55e1c61105946b69b455d9d042e53
+          command -v xvfb-run
+          mkdir -p "$RUNNER_TEMP/godot-editor"
+          curl -fL --retry 4 --max-time 180 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$RUNNER_TEMP/godot.zip"
+          echo "c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba  $RUNNER_TEMP/godot.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot-editor"
+          editor="$RUNNER_TEMP/godot-editor/Godot_v4.7.1-stable_linux.x86_64"
+          chmod +x "$editor"
+          test "$($editor --version)" = 4.7.1.stable.official.a13da4feb
+          echo "GODOT_EDITOR=$editor" >> "$GITHUB_ENV"
+      - name: Render baseline and candidate on disposable Linux window with Windows caption preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A test harness only; installed production scene and scripts are unchanged in the baseline checkout.
+          cp tests/owner_1514_visual_capture.gd baseline-src/tests/owner_1514_visual_capture.gd
+          # Keep baseline checkout outside the candidate Godot project so its files cannot affect imports.
+          mv baseline-src "$RUNNER_TEMP/baseline-src"
+          for kind in baseline candidate; do
+            src="$GITHUB_WORKSPACE"
+            if [ "$kind" = baseline ]; then src="$RUNNER_TEMP/baseline-src"; fi
+            profile=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")
+            mkdir -p "$profile/data" "$profile/config" "$profile/cache" "$GITHUB_WORKSPACE/artifacts/$kind"
+            export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+            export TRENVOQ_1514_CAPTURE_DIR="$GITHUB_WORKSPACE/artifacts/$kind"
+            timeout 100s "$GODOT_EDITOR" --headless --editor --path "$src" --import --quit > "$GITHUB_WORKSPACE/artifacts/$kind/import.log" 2>&1
+            xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path "$src" --rendering-method gl_compatibility --audio-driver Dummy --script tests/owner_1514_visual_capture.gd | tee "$GITHUB_WORKSPACE/artifacts/$kind/render.log"
+            test "$(find "$GITHUB_WORKSPACE/artifacts/$kind" -maxdepth 1 -type f -name '*.png' | wc -l)" = 19
+            grep -F 'TRENVOQ_1514_RENDERED_SURFACES_OK count=19' "$GITHUB_WORKSPACE/artifacts/$kind/render.log"
+          done
+      - name: Exercise candidate settings and chat interaction contracts with rendering
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")
+          mkdir -p "$profile/data" "$profile/config" "$profile/cache"
+          export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+          xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/owner_1514_ui_regression.gd | tee artifacts/candidate/regression.log
+          grep -F TRENVOQ_1514_OWNER_UI_REGRESSION_OK artifacts/candidate/regression.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: TRENVOQ-1514-rendered-before-after
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7

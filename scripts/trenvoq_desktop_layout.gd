@@ -165,6 +165,16 @@ static func install(main: Control) -> HBoxContainer:
 		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		status.add_theme_font_size_override(&"font_size", 11)
+		var compact_status := Label.new()
+		compact_status.name = "TrenvoqCompactStatus"
+		compact_status.clip_text = true
+		compact_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		compact_status.add_theme_font_size_override(&"font_size", 11)
+		compact_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		compact_status.mouse_filter = Control.MOUSE_FILTER_STOP
+		compact_status.hide()
+		stack.add_child(compact_status)
+		stack.move_child(compact_status, bar.get_index() + 1)
 	var sidebar := main.find_child("SidebarContent", true, false) as VBoxContainer
 	if sidebar != null:
 		sidebar.add_theme_constant_override(&"separation", 7)
@@ -676,6 +686,18 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		if status != null:
 			status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			status.visible = not tiny
+	sync_compact_status(main)
+
+static func sync_compact_status(main: Control) -> void:
+	var status := main.find_child("MainStatus", true, false) as Label
+	var compact := main.find_child("TrenvoqCompactStatus", true, false) as Label
+	if status == null or compact == null:
+		return
+	compact.text = status.text
+	compact.tooltip_text = status.tooltip_text if not status.tooltip_text.is_empty() else status.text
+	compact.accessibility_name = compact.tooltip_text
+	compact.add_theme_color_override(&"font_color", status.get_theme_color(&"font_color"))
+	compact.visible = not status.visible and not status.text.is_empty()
 
 static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
 	var side_width := _occupied_sidebar_width(main, viewport.x)
