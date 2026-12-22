@@ -1,0 +1,112 @@
+name: Qualify exact signed TRENVOQ 1.5.1.4 component privately
+on:
+  push:
+    branches: [work/trenvoq-v1514-signed-qualification-r2]
+    paths: [.github/workflows/trenvoq-1514-signed-qualification.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-private-1514-sign-and-qualify-r2
+  cancel-in-progress: false
+env:
+  REPO: Treninem/AI
+  SOURCE: 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
+  SOURCE_TREE: 5efccf75ff66912e2c2436692ded8e557e226fcc
+  RAW_RUN: '51193074027'
+  RAW_ARTIFACT: '17606327369'
+  RAW_ZIP_SHA: 073b356a570020d01783075670ec703241ed7593fa9aba9cf74bc5182f533094
+  TARGET_SHA: 5322d31fdd42d59ca190013aa40f0dbde40b3acfcfb97a63a8b5595355d5b99a
+  TARGET_BYTES: '107835512'
+  FULL1513_RUN: '51134262064'
+  FULL1513_ARTIFACT: '17580644621'
+  FULL1513_COMMIT: 6f37507d8084e2128bfbfed347c46d369a85a3d2
+  FULL1513_ZIP_SHA: c3ce93dd963f00e24018f827ddd449dc447d45f7d5b7c1b3e9f8786136f9d80a
+jobs:
+  prepare:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-signed-qualification-r2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require verified source and full Windows baseline artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$REPO"
+          test "$GITHUB_REF" = refs/heads/work/trenvoq-v1514-signed-qualification-r2
+          api="/repos/$REPO"
+          gh api "$api/actions/runs/$RAW_RUN" | jq -e --arg sha "$SOURCE" '.conclusion=="success" and .head_sha==$sha' >/dev/null
+          gh api "$api/actions/runs/$RAW_RUN/jobs" | jq -e '([.jobs[]|select(.name=="compile" or .name=="retry-contract" or .name=="ui-render" or .name=="native-startup")]|length)==4 and all(.jobs[]; .conclusion=="success")' >/dev/null
+          gh api "$api/git/commits/$SOURCE" | jq -e --arg tree "$SOURCE_TREE" '.tree.sha==$tree' >/dev/null
+          gh api "$api/actions/artifacts/$RAW_ARTIFACT" | jq -e --arg sha "$SOURCE" --arg digest "sha256:$RAW_ZIP_SHA" '.expired==false and .digest==$digest and .workflow_run.head_sha==$sha' >/dev/null
+          gh api "$api/actions/runs/$FULL1513_RUN" | jq -e --arg sha "$FULL1513_COMMIT" '.conclusion=="success" and .head_sha==$sha' >/dev/null
+          gh api "$api/actions/artifacts/$FULL1513_ARTIFACT" | jq -e --arg sha "$FULL1513_COMMIT" --arg digest "sha256:$FULL1513_ZIP_SHA" '.expired==false and .digest==$digest and .workflow_run.head_sha==$sha' >/dev/null
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51193074027
+          name: TRENVOQ-1.5.1.4-Windows-Unsigned-Not-For-Release
+          path: .ci/candidate
+      - name: Prepare exact EXE-only cumulative manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 build/hosted-1514/signed_qualification/prepare_1514.py .ci/candidate/AuroraFox.exe .ci/candidate/provenance.json "$TARGET_SHA" "$TARGET_BYTES" .ci/offer
+          jq -e --arg sha "$TARGET_SHA" --arg commit "$SOURCE" '.version=="1.5.1.4" and .channel=="stable" and (([.windows_components]+.windows_component_variants)|length==4 and ([.[].descriptor.base_version]==["1.5.1.0","1.5.1.1","1.5.1.2","1.5.1.3"]) and all(.[]; .descriptor.target_version=="1.5.1.4" and .descriptor.target_commit==$commit and any(.descriptor.files[]; .path=="AuroraFox.exe" and .sha256==$sha)))' .ci/offer/update.json >/dev/null
+      - name: Sign exact manifest with the existing release key, no publish
+        shell: bash
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$UPDATE_KEY_B64"
+          key="$(mktemp "$RUNNER_TEMP/trenvoq-release-key.XXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$UPDATE_KEY_B64" | base64 --decode > "$key"
+          unset UPDATE_KEY_B64
+          expected=c56aeaf050bec45fe6d6133c9d3384207a3eb07b221c4957c640e9fa7fca27b3
+          test "$(openssl pkey -pubin -in update/release_public.pub -outform DER | sha256sum | cut -d' ' -f1)" = "$expected"
+          test "$(openssl pkey -in "$key" -pubout -outform DER | sha256sum | cut -d' ' -f1)" = "$expected"
+          openssl dgst -sha256 -sign "$key" -out .ci/offer/update.sig .ci/offer/update.json
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci/offer/update.sig .ci/offer/update.json
+          sha256sum .ci/offer/*
+          echo 'TRENVOQ_1514_SIGNED_PRIVATE_OFFER_READY'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1514-Private-Signed-Offer-Not-Published
+          path: .ci/offer/*
+          if-no-files-found: error
+          retention-days: 7
+  qualify:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-signed-qualification-r2'
+    needs: prepare
+    runs-on: windows-2025
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Commit, Rollback]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51134262064
+          name: TRENVOQ-1.5.1.3-Windows-Full-Setup-Qualification
+          path: .ci/full1513
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: TRENVOQ-1514-Private-Signed-Offer-Not-Published
+          path: .ci/offer
+      - name: Exact real installed 1513 to 1514 signed component and bounded startup/rollback fixture
+        shell: pwsh
+        run: ./build/hosted-1514/signed_qualification/qualify_1514.ps1 -Mode '${{ matrix.mode }}' -TargetSha $env:TARGET_SHA -TargetBytes ([long]$env:TARGET_BYTES)
