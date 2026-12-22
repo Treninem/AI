@@ -55,14 +55,15 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Запустить {#MyAppName}
 
 [Code]
 var
-  JournalLease: THandle;
-  OldExeLease: THandle;
+  JournalLease: LongWord;
+  OldExeLease: LongWord;
 
 function GetFileAttributesW(lpFileName: String): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall';
-function CreateFileW(lpFileName: String; DesiredAccess, ShareMode: LongWord; Security: NativeUInt; CreationDisposition, Flags: LongWord; Template: THandle): THandle;
+{ Inno Setup 6 is a 32-bit installer even in 64-bit install mode. The security pointer is always NULL. }
+function CreateFileW(lpFileName: String; DesiredAccess, ShareMode: LongWord; Security: LongWord; CreationDisposition, Flags: LongWord; Template: LongWord): LongWord;
   external 'CreateFileW@kernel32.dll stdcall';
-function CloseHandle(Handle: THandle): BOOL;
+function CloseHandle(Handle: LongWord): LongWord;
   external 'CloseHandle@kernel32.dll stdcall';
 
 function OldRoot(): String;
@@ -211,8 +212,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Dest, Tx: String;
 begin
-  if OldExeLease <> THandle(-1) then begin CloseHandle(OldExeLease); OldExeLease := THandle(-1); end;
-  if JournalLease <> THandle(-1) then begin CloseHandle(JournalLease); JournalLease := THandle(-1); end;
+  if OldExeLease <> $FFFFFFFF then begin CloseHandle(OldExeLease); OldExeLease := $FFFFFFFF; end;
+  if JournalLease <> $FFFFFFFF then begin CloseHandle(JournalLease); JournalLease := $FFFFFFFF; end;
   Result := 'Установка остановлена: состояние старого обновления не подтверждено. Исходные файлы и журнал сохранены.';
   Dest := ExpandConstant('{app}');
   Tx := JournalRoot();
@@ -231,11 +232,11 @@ begin
     if not IsExactTerminal() then Exit;
     if not PlainPath(Tx + '\lease') then Exit;
     JournalLease := CreateFileW(Tx + '\lease', $C0000000, 0, 0, 3, $00200000, 0);
-    if JournalLease = THandle(-1) then Exit;
+    if JournalLease = $FFFFFFFF then Exit;
     if not IsExactTerminal() then Exit;
     { Open the old executable exclusively so it cannot be started during installation. }
     OldExeLease := CreateFileW(OldRoot() + '\AuroraFox.exe', $80000000, 0, 0, 3, $00200000, 0);
-    if OldExeLease = THandle(-1) then Exit;
+    if OldExeLease = $FFFFFFFF then Exit;
     Log('Full recovery installs to a separate registered path; original install and update journal untouched.');
   end else begin
     if GetFileAttributesW(Tx) <> $FFFFFFFF then Exit;
@@ -246,13 +247,13 @@ end;
 
 procedure DeinitializeSetup();
 begin
-  if OldExeLease <> THandle(-1) then CloseHandle(OldExeLease);
-  if JournalLease <> THandle(-1) then CloseHandle(JournalLease);
+  if OldExeLease <> $FFFFFFFF then CloseHandle(OldExeLease);
+  if JournalLease <> $FFFFFFFF then CloseHandle(JournalLease);
 end;
 
 function InitializeSetup(): Boolean;
 begin
-  OldExeLease := THandle(-1);
-  JournalLease := THandle(-1);
+  OldExeLease := $FFFFFFFF;
+  JournalLease := $FFFFFFFF;
   Result := True;
 end;

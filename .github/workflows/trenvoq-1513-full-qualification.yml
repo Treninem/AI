@@ -26,6 +26,24 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Compile the exact Inno script with throwaway payload before large downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $iscc='C:/Program Files (x86)/Inno Setup 6/ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' }
+          }
+          $fixture=Join-Path $env:RUNNER_TEMP 'tq1513-inno-compile-only'
+          $payload=Join-Path $fixture 'payload'
+          $out=Join-Path $fixture 'out'
+          [void](New-Item -ItemType Directory -Path $payload,$out -Force)
+          Set-Content -LiteralPath (Join-Path $payload 'AuroraFox.exe') -Value 'COMPILE ONLY; NEVER RUN' -Encoding ascii
+          & $iscc ("/DPayloadRoot="+$payload) ("/DCandidateHash="+$env:CANDIDATE_SHA) ("/O"+$out) '/FCompile-Only-Not-For-Release' './build/full1513/full.iss'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $out 'Compile-Only-Not-For-Release.exe'))) { throw 'Inno source preflight failed' }
+          Write-Host 'FULL_1513_INNO_SCRIPT_COMPILE_ONLY_OK'
+          Remove-Item -LiteralPath $fixture -Recurse -Force
       - name: Fetch and hash exact qualified candidate ZIP
         shell: pwsh
         env:
