@@ -26,6 +26,8 @@ $allowed=@('.github/workflows/trenvoq-1514-windows-hosted-unsigned.yml',
     'build/hosted-1514/packages.win-x64.sha256',
     'build/hosted-1514/provision-and-build.ps1',
     'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md',
+    'native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h',
+    'tests/ordinary_prior_startup_policy_smoke.cpp',
     'export_presets.cfg',
     'project.godot',
     'project/version.json',
@@ -75,12 +77,14 @@ $changed=@(& git -C $Repo diff --no-renames --name-only $baseCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
     @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from the reviewed version/UI/startup/build footprint.'
 $expectedBlobs=[ordered]@{
+  'native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h'='8b4240f3684763703f4d6426eb4da5f1f1a2dd9d'
+  'tests/ordinary_prior_startup_policy_smoke.cpp'='64ade008ffd9607d48499231c09fc821ad073289'
   'api/settings_overlay.gd'='880095ba378d35d940e0df819e5c81e820c23574'
   'build/hosted-1514/.gitattributes'='c5e65396703a7c4eb6b28f8ee9e2a48e2ae19d81'
   'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1'='e6608599915a8e335512c44ff9cb8e8b5f962082'
   'build/hosted-1514/ordinary_bridge_resource.cs'='db0f6504bab93bcd403f41db044961a89879a648'
   'build/hosted-1514/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
-  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='121f755af69d5869dfd73cac78e895d2208c9b67'
+  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='9fbae9d3ef13b19b487465f7ea6d1c9df1731458'
   'export_presets.cfg'='ed7d88ba788f3886559b24289be964ab2a709f3c'
   'project.godot'='4ced935e643a162e679cac2514bcf524f625084e'
   'project/version.json'='6ab8a2289b99d72aed1ab2a0abb3b44b0ef60462'
@@ -137,6 +141,13 @@ $source=Join-Path $scratch 'source'
 & git -C $Repo worktree add --detach $source $sourceCommit
 Need ($LASTEXITCODE -eq 0) 'Could not materialize reviewed source.'
 & (Join-Path $source 'tests/version_sync_test.ps1')
+$numeric=(Get-Content -LiteralPath (Join-Path $source 'project/version.json') -Raw|ConvertFrom-Json).numeric
+Need ($numeric -ceq '1.5.1.4') 'Unexpected canonical current release version.'
+$policy=[IO.File]::ReadAllText((Join-Path $source 'native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h'))
+$expectedAdmission='if(version=="'+$numeric+'"&&presence_only&&!supplied_owner)return VersionScope::clean_legacy_1514;'
+Need ($policy.Contains($expectedAdmission)) 'Native version startup admission missing; refuse native compilation.'
+Write-Host 'TRENVOQ_CANONICAL_NATIVE_ADMISSION_PREFLIGHT_OK'
+
 
 $godot=Join-Path $scratch 'godot-source'
 $godotPin='a13da4feb8d8aefc283c3763d33a2f170a18d541'

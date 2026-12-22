@@ -1,4 +1,4 @@
-name: TRENVOQ 1.5.1.4 Windows UI maintenance comprehensive desktop audit, visual review, verified close lifecycle and 560x460 minimum
+name: TRENVOQ 1.5.1.4 Windows UI maintenance comprehensive desktop audit, visual review, verified close lifecycle, native version admission and 560x460 minimum
 on:
   push:
     branches: [work/trenvoq-v1514-hosted-unsigned]
@@ -35,6 +35,50 @@ jobs:
             ${{ steps.compile.outputs.artifact_dir }}/provenance.json
           if-no-files-found: error
           retention-days: 7
+  native-startup:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-hosted-unsigned'
+    needs: compile
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: TRENVOQ-1.5.1.4-Windows-Unsigned-Not-For-Release
+          path: .ci/native-startup
+      - name: Require actual exported Windows native root startup and reject unregistered copy
+        shell: pwsh
+        env:
+          CANDIDATE_SHA: ${{ needs.compile.outputs.candidate_sha256 }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Disposable Windows required' }
+          . ./tests/windows_bounded_process.ps1
+          $source=(Resolve-Path '.ci/native-startup/AuroraFox.exe').Path
+          $proof=Get-Content '.ci/native-startup/provenance.json' -Raw | ConvertFrom-Json
+          $sha=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -cne $env:CANDIDATE_SHA -or $proof.executable_sha256 -cne $sha -or $proof.source_commit -cne $env:GITHUB_SHA -or $proof.win32_file_version -cne '1.5.1.4') { throw 'Exact candidate proof mismatch' }
+          $local=[Environment]::GetFolderPath('LocalApplicationData')
+          $profile=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Godot/app_userdata/AuroraFox'
+          $install=Join-Path $local 'Programs/AuroraFox'
+          $managed=Join-Path $local 'TRENVOQ.ManagedUpdate'
+          if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $profile) -or (Test-Path -LiteralPath $managed)) { throw 'Expected isolated clean runner' }
+          New-Item -ItemType Directory -Path $install,$profile -Force|Out-Null
+          $exe=Join-Path $install 'AuroraFox.exe'
+          Copy-Item -LiteralPath $source -Destination $exe
+          Set-Content -LiteralPath (Join-Path $profile 'aurora_update_settings.json') -Value '{"auto_check":false,"auto_download":false,"auto_apply":false}' -Encoding utf8NoBOM
+          $logs=Join-Path $env:RUNNER_TEMP 'native-startup-logs';New-Item -ItemType Directory -Path $logs|Out-Null
+          $rc=Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','600') -Phase 'actual-exported-default-root' -TimeoutSeconds 120 -FailureLogDirectory $logs
+          $chat=Join-Path $profile 'aurorafox_chats.json'
+          if ($rc -ne 0 -or -not(Test-Path -LiteralPath $chat -PathType Leaf)) { throw 'Actual native root did not load Main and create chat state' }
+          $state=Get-Content -LiteralPath $chat -Raw|ConvertFrom-Json
+          if (-not $state.active_chat_id -or @($state.chats).Count -lt 1) { throw 'Main-scene startup proof absent' }
+          $before=(Get-FileHash -LiteralPath $chat).Hash
+          $rc=Invoke-AuroraBoundedProcess -FilePath $source -ArgumentList @('--headless','--quit-after','600') -Phase 'unregistered-exe-copy' -TimeoutSeconds 120 -FailureLogDirectory $logs
+          if ($rc -ne 78 -or (Get-FileHash -LiteralPath $chat).Hash -cne $before) { throw 'Unregistered copy not held or profile mutated' }
+          Write-Host 'TRENVOQ_EXACT_EXPORTED_NATIVE_ROOT_BOOT_OK unregistered_copy_held=true model_not_loaded=true'
   retry-contract:
     if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-hosted-unsigned'
     runs-on: windows-latest
@@ -71,6 +115,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C baseline-src rev-parse HEAD)" = b90093b4a0d9baf1948f8118933c06842e2ff5ea
           test "$(git -C baseline-src rev-parse HEAD^{tree})" = b465023da0d55e1c61105946b69b455d9d042e53
+          current="$(jq -er .numeric project/version.json)"
+          case "$current" in 1.5.1.4) ;; *) echo "Unexpected canonical maintenance version"; exit 1 ;; esac
+          g++ -std=c++17 -Wall -Wextra -Werror -Inative/godot_modules/trenvoq_windows_managed_native "-DTRENVOQ_EXPECTED_MAINTENANCE_VERSION=\"$current\"" tests/ordinary_prior_startup_policy_smoke.cpp -o "$RUNNER_TEMP/ordinary_prior_policy"
+          "$RUNNER_TEMP/ordinary_prior_policy" | grep -F 'TYPED_PRIOR_POLICY_PASS'
           command -v xvfb-run
           mkdir -p "$RUNNER_TEMP/godot-editor"
           curl -fL --retry 4 --max-time 180 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$RUNNER_TEMP/godot.zip"
