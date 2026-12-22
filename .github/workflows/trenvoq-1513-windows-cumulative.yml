@@ -28,6 +28,7 @@ jobs:
       FULL_ZIP_SHA: c3ce93dd963f00e24018f827ddd449dc447d45f7d5b7c1b3e9f8786136f9d80a
       SETUP_NAME: TRENVOQ-1.5.1.3-Windows-Full-Setup.exe
       SETUP_SHA: 6f7c5233ff413278135ad4b97b8d53ad70ada794d5a75d9a8a91e45b33af0b1b
+      SETUP_SIZE: '2755305091'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -49,6 +50,7 @@ jobs:
           gh api "$api/actions/runs/$FULL_RUN/jobs" | jq -e '([.jobs[]|select(.name=="package" or .name=="qualify (Clean)" or .name=="qualify (Inplace)" or .name=="qualify (Terminal)")]|length)==4 and all(.jobs[]; .conclusion=="success")' >/dev/null
           gh api "$api/actions/artifacts/$FULL_ARTIFACT" | jq -e --arg sha "$FULL_COMMIT" --arg digest "sha256:$FULL_ZIP_SHA" '.expired==false and .digest==$digest and .workflow_run.head_sha==$sha' >/dev/null
           test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.2
+          gh api --paginate --slurp "$api/releases?per_page=100" | jq -e --arg tag v1.5.1.3 --arg source "$SOURCE" '([.[][] | select(.tag_name==$tag and .draft==true and .target_commitish==$source and .name=="TRENVOQ AI 1.5.1.3 — Windows")]|length)==1' >/dev/null
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           github-token: ${{ github.token }}
@@ -67,6 +69,7 @@ jobs:
           set -euo pipefail
           test "$(find .ci/pinned-setup -maxdepth 1 -type f | wc -l)" = 2
           setup_size=$(stat -c '%s' ".ci/pinned-setup/$SETUP_NAME")
+          test "$setup_size" = "$SETUP_SIZE"
           test "$setup_size" -gt 1572864000 && test "$setup_size" -le 3145728000
           echo "Exact hash-pinned installer size: $setup_size bytes"
           test "$(sha256sum ".ci/pinned-setup/$SETUP_NAME" | cut -d' ' -f1)" = "$SETUP_SHA"
@@ -110,25 +113,33 @@ jobs:
           tag=v1.5.1.3
           api="/repos/$REPO"
           test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.2
-          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then echo 'Refusing overwrite'; exit 2; fi
-          if git ls-remote --exit-code origin "refs/tags/$tag"; then echo 'Refusing tag overwrite'; exit 2; else rc=$?; test "$rc" = 2; fi
-          cat > .ci/final/release-notes.md <<'NOTES'
-          TRENVOQ AI 1.5.1.3 для Windows. Исправления верхней панели, восстановления после отката и накопительного предложения последней версии. Компонентный пакет меняет только EXE при точном совпадении модели, движка и версии 1.5.1.0/1/2. При несовместимости — полный установщик. На 1.5.1.0 ранее зафиксирован сбой штатной установки: рекомендуется ручная установка полного пакета, не повторять старую кнопку вслепую. Windows квалификация полного установщика проверяет чистую установку, существующую 1.5.1.0 с перенаправленным профилем и восстановление после принудительного отката. Это не доказательство штатного автоматического обновления на ПК владельца.
-
-          Полный установщик разделён на две части по ограничениям GitHub. Скачайте обе части, SHA256 и Join-TRENVOQ-Setup.ps1 в одну папку; скрипт собирает и проверяет EXE, не запускает его. Альтернативно используйте [единый архив полного установщика из Actions](https://github.com/Treninem/AI/actions/runs/51134262064/artifacts/17580644621). При подтверждённом прежнем откате установщик использует отдельный зарегистрированный путь, оставляя прежнюю установку и журнал нетронутыми. Профиль сохраняется. Android в этом выпуске не меняется.
-          NOTES
-          gh release create "$tag" -R "$REPO" --target "$SOURCE" --title 'TRENVOQ AI 1.5.1.3 — Windows' --notes-file .ci/final/release-notes.md --draft --latest=false
+          # The previous run created exactly one draft; the tag endpoint hides drafts.
+          # Locate it by release ID and never create, replace, or delete a release on retry.
+          gh api --paginate --slurp "$api/releases?per_page=100" > .ci/final/releases.json
+          draft_id=$(jq -er --arg tag "$tag" --arg source "$SOURCE" '[.[][] | select(.tag_name==$tag and .draft==true and .target_commitish==$source and .name=="TRENVOQ AI 1.5.1.3 — Windows")] | if length==1 then .[0].id else error("Exact existing draft not uniquely located") end' .ci/final/releases.json)
+          gh api "$api/releases/$draft_id" > .ci/final/draft.json
+          jq -e --arg tag "$tag" --arg source "$SOURCE" '.draft and .tag_name==$tag and .target_commitish==$source' .ci/final/draft.json >/dev/null
+          echo "EXACT_EXISTING_DRAFT_FOUND id=$draft_id"
           assets=(update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000 "$SETUP_NAME.part-00" "$SETUP_NAME.part-01" "$SETUP_NAME.sha256" Join-TRENVOQ-Setup.ps1)
-          mapped=(); for asset in "${assets[@]}"; do mapped+=(".ci/final/$asset"); done
-          gh release upload "$tag" -R "$REPO" "${mapped[@]}"
-          gh api "$api/releases/tags/$tag" > .ci/final/draft.json
-          python3 -c 'import json,sys,hashlib; from pathlib import Path; r=json.load(open(".ci/final/draft.json")); assert r["draft"] and r["target_commitish"]==sys.argv[1]; a={x["name"]:x for x in r["assets"]}; assert set(a)==set(sys.argv[2:]); assert all(a[n]["size"]==Path(".ci/final",n).stat().st_size and a[n]["digest"]=="sha256:"+hashlib.file_digest(open(Path(".ci/final",n),"rb"),"sha256").hexdigest() for n in sys.argv[2:]); print("DRAFT_ALL_ASSET_DIGESTS_VERIFIED")' "$SOURCE" "${assets[@]}"
+          # Existing assets are immutable: only upload missing files, refuse any mismatch.
+          python3 -c 'import json,sys,hashlib; from pathlib import Path; r=json.load(open(".ci/final/draft.json")); a={x["name"]:x for x in r["assets"]}; assert set(a)<=set(sys.argv[1:]); assert all(a[n]["state"]=="uploaded" and a[n]["size"]==Path(".ci/final",n).stat().st_size and a[n]["digest"]=="sha256:"+hashlib.file_digest(open(Path(".ci/final",n),"rb"),"sha256").hexdigest() for n in a); print("EXISTING_DRAFT_ASSETS_VERIFIED",len(a))' "${assets[@]}"
+          for asset in "${assets[@]}"; do
+            if jq -e --arg n "$asset" '.assets|any(.name==$n)' .ci/final/draft.json >/dev/null; then continue; fi
+            gh release upload "$tag" -R "$REPO" ".ci/final/$asset"
+          done
+          gh api "$api/releases/$draft_id" > .ci/final/draft.json
+          python3 -c 'import json,sys,hashlib; from pathlib import Path; r=json.load(open(".ci/final/draft.json")); assert r["draft"] and r["target_commitish"]==sys.argv[1]; a={x["name"]:x for x in r["assets"]}; assert set(a)==set(sys.argv[2:]); assert all(a[n]["state"]=="uploaded" and a[n]["size"]==Path(".ci/final",n).stat().st_size and a[n]["digest"]=="sha256:"+hashlib.file_digest(open(Path(".ci/final",n),"rb"),"sha256").hexdigest() for n in sys.argv[2:]); print("DRAFT_ALL_ASSET_DIGESTS_VERIFIED")' "$SOURCE" "${assets[@]}"
           mkdir .ci/draft-roundtrip
-          gh release download "$tag" -R "$REPO" --pattern update.json --pattern update.sig --pattern 'TRENVOQ-AI-Windows-components.zip*' --dir .ci/draft-roundtrip
-          for asset in update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000; do cmp -- ".ci/final/$asset" ".ci/draft-roundtrip/$asset"; done
+          for asset in update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000; do
+            asset_id=$(jq -er --arg n "$asset" '.assets[]|select(.name==$n)|.id' .ci/final/draft.json)
+            gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$asset_id" > ".ci/draft-roundtrip/$asset"
+            cmp -- ".ci/final/$asset" ".ci/draft-roundtrip/$asset"
+          done
           openssl dgst -sha256 -verify update/release_public.pub -signature .ci/draft-roundtrip/update.sig .ci/draft-roundtrip/update.json
           test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.2
-          gh release edit "$tag" -R "$REPO" --draft=false --latest
+          if git ls-remote --exit-code origin "refs/tags/$tag"; then echo "Refusing pre-existing tag"; exit 2; else rc=$?; test "$rc" = 2; fi
+          gh api --method PATCH "$api/releases/$draft_id" -F draft=false -f make_latest=true > .ci/final/published.json
+          jq -e --arg tag "$tag" --arg source "$SOURCE" '(.draft==false) and .tag_name==$tag and .target_commitish==$source' .ci/final/published.json >/dev/null
           test "$(gh api "$api/releases/latest" --jq .tag_name)" = "$tag"
           test "$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE"
           echo "PUBLIC_STABLE_WINDOWS_1513_CUMULATIVE_AND_FULL_SETUP_PUBLISHED"
