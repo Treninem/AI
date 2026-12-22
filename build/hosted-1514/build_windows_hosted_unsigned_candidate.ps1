@@ -180,6 +180,9 @@ $gates=[ordered]@{
   'tests/windows_latest_manual_fallback_smoke.gd'='TRENVOQ_WINDOWS_LATEST_MANUAL_FALLBACK_OK'
   'tests/desktop_caption_startup_smoke.gd'='TRENVOQ_CAPTION_STARTUP_SMOKE_OK'
   'tests/owner_1514_ui_regression.gd'='TRENVOQ_1514_OWNER_UI_REGRESSION_OK'
+  'tests/owner_1514_second_pass_probe.gd'='TRENVOQ_SECOND_PASS_REGRESSION_OK'
+  'tests/owner_1514_third_pass_probe.gd'='TRENVOQ_THIRD_PASS_REGRESSION_OK'
+  'tests/chat_store_noop_save_smoke.gd'='TRENVOQ_CHAT_STORE_NOOP_SAVE_OK'
   'tests/desktop_message_actions_smoke.gd'='TRENVOQ_DESKTOP_MESSAGE_ACTIONS_SMOKE_OK'
   'tests/main_update_idle_gate_smoke.gd'='TRENVOQ_MAIN_UPDATE_GATE_OK'
 }

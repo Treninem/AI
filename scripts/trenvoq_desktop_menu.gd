@@ -206,7 +206,15 @@ static func _open_shortcuts(main: Control) -> void:
 		dialog.name = "TrenvoqShortcutsDialog"
 		dialog.title = "Сочетания клавиш"
 		dialog.ok_button_text = "Закрыть"
-		dialog.dialog_text = "\n".join(PackedStringArray([
+		var scroll := ScrollContainer.new()
+		scroll.name = "ShortcutHelpScroll"
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		var label := Label.new()
+		label.name = "ShortcutHelpText"
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.text = "\n".join(PackedStringArray([
 			"Ctrl+N  Новый чат",
 			"Enter  Отправить • Shift+Enter  Новая строка",
 			"Ctrl+Z / Ctrl+Y  Отменить / повторить",
@@ -215,8 +223,14 @@ static func _open_shortcuts(main: Control) -> void:
 			"Ctrl+Shift+= / Ctrl+- / Ctrl+0  Масштаб",
 			"F11  Полноэкранный режим • Ctrl+/  Эта справка",
 		]))
+		scroll.add_child(label)
+		dialog.add_child(scroll)
 		main.add_child(dialog)
-	dialog.popup_centered(Vector2i(530, 265))
+	var bounds := main.get_viewport_rect().size
+	var size := Vector2i(mini(530, int(bounds.x) - 24), mini(285, int(bounds.y) - 24))
+	var area := dialog.get_node("ShortcutHelpScroll") as ScrollContainer
+	area.custom_minimum_size = Vector2(maxi(120, size.x - 40), maxi(100, size.y - 90))
+	dialog.popup_centered(size)
 
 
 static func _menu(row: HBoxContainer, stable_name: StringName, caption: String) -> PopupMenu:

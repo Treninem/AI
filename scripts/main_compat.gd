@@ -42,6 +42,10 @@ func _apply_button(button: Button, accent := false, danger := false, compact := 
 		_apply_violet_button(button, accent, danger)
 
 func _set_status(text: String, good := false, error := false) -> void:
+	if not chats.storage_error.is_empty():
+		text = chats.storage_error
+		good = false
+		error = true
 	super._set_status(text, good, error)
 	if not _uses_violet_desktop() or status == null:
 		return
@@ -630,6 +634,7 @@ func _style_welcome_mode_half(item: Button) -> void:
 var _closed_desktop_folders: Dictionary = {}
 
 func _refresh_chat_list(query: String = "") -> void:
+	query = _effective_chat_query(query)
 	super._refresh_chat_list(query)
 	if not _uses_violet_desktop() or chat_list == null:
 		return
@@ -1359,10 +1364,11 @@ func _desktop_can_forward(source_chat_id: String) -> bool:
 func _stage_desktop_forward(source_chat_id: String, destination: String, source_text: String) -> void:
 	if not _desktop_can_forward(source_chat_id) or destination == source_chat_id or chats.get_chat(destination).is_empty():
 		return
-	chats.active_chat_id = destination
-	chats.save_all()
-	_refresh_chat_list()
-	_render_active_chat()
+	# Do not overwrite a destination draft while forwarding.
+	if not (_chat_drafts.get(destination, {}) as Dictionary).is_empty():
+		_set_status("В выбранном чате есть черновик. Пересылка отменена.")
+		return
+	_select_chat(destination, "")
 	# Place the source in quote context, not into the user's task text. No auto-send.
 	input.text = "Пересылаю ответ TRENVOQ AI."
 	_set_desktop_reply(source_text)

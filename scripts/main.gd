@@ -31,6 +31,7 @@ var status: Label
 var active_title: Label
 var file_dialog: FileDialog
 var pending_attachments: Array = []
+var _chat_drafts: Dictionary = {}
 var attachment_bar: HFlowContainer
 signal composer_request_state
 signal composer_activity_changed
@@ -191,12 +192,15 @@ func _ready() -> void:
 	add_child(agent)
 	add_child(improver)
 	add_child(chats)
+	chats.storage_failed.connect(func(message: String): _set_status(message, false, true))
 	add_child(attachments)
 	add_child(public_web)
 	agent.setup(ai, memory, tools)
 	tools.security_owner_review = Callable(self, "_review_security_scope")
 	improver.setup(tools, ai)
 	_build_ui()
+	if not chats.storage_error.is_empty():
+		_set_status(chats.storage_error, false, true)
 	if not get_window().files_dropped.is_connected(_on_files_dropped):
 		get_window().files_dropped.connect(_on_files_dropped)
 	if not get_viewport().size_changed.is_connected(_on_viewport_resized):
@@ -835,6 +839,10 @@ func _current_version() -> String:
 func _set_status(text: String, good := false, error := false) -> void:
 	if status == null:
 		return
+	if not chats.storage_error.is_empty():
+		text = chats.storage_error
+		good = false
+		error = true
 	status.text = text
 	status.add_theme_color_override("font_color", DANGER if error else (GREEN if good else MUTED))
 
@@ -847,14 +855,73 @@ func _new_chat() -> void:
 	if request_busy or file_processing_busy:
 		return
 	AuroraVoice.stop()
+	_remember_chat_draft()
 	chats.create_chat()
-	pending_attachments.clear()
-	_refresh_attachment_bar()
+	_restore_chat_draft()
+	var search_field := find_child("ChatSearch", true, false) as LineEdit
+	if search_field != null:
+		search_field.clear()
 	_refresh_chat_list()
 	_render_active_chat()
 	input.grab_focus()
 
+func _remember_chat_draft() -> void:
+	if input == null or chats.active_chat_id.is_empty():
+		return
+	if input.text.is_empty() and pending_attachments.is_empty():
+		_chat_drafts.erase(chats.active_chat_id)
+	else:
+		_chat_drafts[chats.active_chat_id] = {"text": input.text, "attachments": pending_attachments.duplicate()}
+
+func _restore_chat_draft() -> void:
+	var draft: Dictionary = _chat_drafts.get(chats.active_chat_id, {})
+	input.text = str(draft.get("text", ""))
+	pending_attachments = draft.get("attachments", []).duplicate()
+	_chat_drafts.erase(chats.active_chat_id)
+	_refresh_attachment_bar()
+
+func _select_chat(id: String, query: String) -> void:
+	if id == chats.active_chat_id or chats.get_chat(id).is_empty():
+		return
+	_remember_chat_draft()
+	chats.active_chat_id = id
+	chats.save_all()
+	_restore_chat_draft()
+	_refresh_chat_list(query)
+	_render_active_chat()
+
+func _confirm_delete_chat(id: String, query: String, title_text: String) -> void:
+	if request_busy or file_processing_busy or chats.get_chat(id).is_empty():
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "ChatDeleteConfirmation"
+	dialog.title = "Удалить чат?"
+	dialog.dialog_text = "Удалить чат «%s» и его историю?" % title_text
+	dialog.dialog_autowrap = true
+	dialog.ok_button_text = "Удалить"
+	dialog.cancel_button_text = "Отмена"
+	add_child(dialog)
+	dialog.confirmed.connect(func():
+		if not request_busy and not file_processing_busy and not chats.get_chat(id).is_empty():
+			var was_current := chats.active_chat_id == id
+			_chat_drafts.erase(id)
+			chats.delete_chat(id)
+			if was_current:
+				_restore_chat_draft()
+			_refresh_chat_list(query)
+			if was_current:
+				_render_active_chat()
+		dialog.queue_free()
+	, CONNECT_ONE_SHOT)
+	dialog.canceled.connect(dialog.queue_free, CONNECT_ONE_SHOT)
+	dialog.popup_centered(Vector2i(mini(380, int(get_viewport_rect().size.x) - 16), 150))
+
+func _effective_chat_query(query: String) -> String:
+	var field := find_child("ChatSearch", true, false) as LineEdit
+	return field.text if query.is_empty() and field != null else query
+
 func _refresh_chat_list(query: String = "") -> void:
+	query = _effective_chat_query(query)
 	if chat_list == null:
 		return
 	for child in chat_list.get_children():
@@ -880,10 +947,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		select.pressed.connect(func():
 			if request_busy or file_processing_busy:
 				return
-			chats.active_chat_id = id
-			chats.save_all()
-			_refresh_chat_list(query)
-			_render_active_chat()
+			_select_chat(id, query)
 		)
 		row.add_child(select)
 
@@ -905,9 +969,7 @@ func _refresh_chat_list(query: String = "") -> void:
 		del.pressed.connect(func():
 			if request_busy or file_processing_busy:
 				return
-			chats.delete_chat(id)
-			_refresh_chat_list(query)
-			_render_active_chat()
+			_confirm_delete_chat(id, query, title_text)
 		)
 		row.add_child(del)
 		chat_list.add_child(row)
@@ -931,10 +993,13 @@ func _confirm_rename_chat() -> void:
 	var title_text := rename_input.text.strip_edges()
 	if title_text.is_empty():
 		return
+	var renamed_active := rename_target_id == chats.active_chat_id
 	chats.rename_chat(rename_target_id, title_text)
 	rename_target_id = ""
 	_refresh_chat_list()
-	_render_active_chat()
+	# Renaming does not change any rendered message or scroll anchor.
+	if renamed_active and active_title != null:
+		active_title.text = title_text
 
 func _render_active_chat() -> void:
 	if message_list == null:

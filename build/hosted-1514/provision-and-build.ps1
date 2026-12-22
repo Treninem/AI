@@ -29,10 +29,15 @@ $allowed=@('.github/workflows/trenvoq-1514-windows-hosted-unsigned.yml',
     'export_presets.cfg',
     'project.godot',
     'project/version.json',
+    'scripts/chat_store.gd',
+    'scripts/main.gd',
     'scripts/main_compat.gd',
     'scripts/settings_overlay.gd',
     'scripts/trenvoq_desktop_layout.gd',
+    'scripts/trenvoq_desktop_menu.gd',
     'tests/desktop_message_actions_smoke.gd',
+    'tests/owner_1514_second_pass_probe.gd',
+    'tests/owner_1514_third_pass_probe.gd',
     'tests/owner_1514_ui_regression.gd',
     'tests/owner_1514_visual_capture.gd',
     'update/manifest.template.json',
@@ -43,17 +48,22 @@ Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
 $expectedBlobs=[ordered]@{
   'api/settings_overlay.gd'='880095ba378d35d940e0df819e5c81e820c23574'
   'build/hosted-1514/.gitattributes'='c5e65396703a7c4eb6b28f8ee9e2a48e2ae19d81'
-  'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1'='6493d3f2d9b682e0e5c524d83fd6dbf542f6bef9'
+  'build/hosted-1514/build_windows_hosted_unsigned_candidate.ps1'='98c6c4b9866973bcd2a281e61649eac16ce1e344'
   'build/hosted-1514/ordinary_bridge_resource.cs'='db0f6504bab93bcd403f41db044961a89879a648'
   'build/hosted-1514/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
-  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='9d96715fecfb4faa490e95b3485f1f92a80c592a'
+  'docs/maintenance/TRENVOQ_1.5.1.4_UI_AUDIT.md'='e02919866861776b0785a4bae58a54742c047cc0'
   'export_presets.cfg'='ed7d88ba788f3886559b24289be964ab2a709f3c'
   'project.godot'='4ced935e643a162e679cac2514bcf524f625084e'
   'project/version.json'='6ab8a2289b99d72aed1ab2a0abb3b44b0ef60462'
-  'scripts/main_compat.gd'='e9f6c905fde76378b2bba1586c89a1ec5be910cf'
+  'scripts/chat_store.gd'='7ad9b628602f16a08c29202abea057327931c528'
+  'scripts/main.gd'='c92efedbaf6888e1c1afc33b9c639cfb963f745e'
+  'scripts/main_compat.gd'='87ecaff853960e0e288f7344c3fe33fb918b625b'
   'scripts/settings_overlay.gd'='86b7096f23e49830f5b9e92b95dd7b516838fefe'
   'scripts/trenvoq_desktop_layout.gd'='886da0ea83b13d6ff40c53a19d12e7e4a759c17c'
+  'scripts/trenvoq_desktop_menu.gd'='1da60ed82be0d284731123eb227c55312eec84f3'
   'tests/desktop_message_actions_smoke.gd'='07db479f998ba9109625329b63f23631563b94c8'
+  'tests/owner_1514_second_pass_probe.gd'='650ac8da8935913c055b96a317f3bc1a9cb56cbc'
+  'tests/owner_1514_third_pass_probe.gd'='4e48ea93c33f0f43adc59f15c1d0c39a9036a19d'
   'tests/owner_1514_ui_regression.gd'='d341b4eb59d1018c23a665ac6a594b7e54785079'
   'tests/owner_1514_visual_capture.gd'='3fd7ccd36a47b8740a1084793126f910d8bb940b'
   'update/manifest.template.json'='d2839b44008bcb59adf5885c5a56d2af7f73698b'

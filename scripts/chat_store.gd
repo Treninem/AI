@@ -7,6 +7,9 @@ var chats: Array = []
 var active_chat_id := ""
 var _save_queued := false
 var _save_in_progress := false
+var _load_blocked := false
+var storage_error := ""
+signal storage_failed(message: String)
 
 func _ready() -> void:
 	load_all()
@@ -182,13 +185,17 @@ func set_chat_folder(id: String, folder: String) -> bool:
 	return true
 
 func delete_chat(id: String) -> void:
+	var removed := false
 	for i in range(chats.size() - 1, -1, -1):
 		if str(chats[i].get("id", "")) == id:
 			chats.remove_at(i)
+			removed = true
 			break
+	if not removed:
+		return
 	if chats.is_empty():
 		create_chat()
-	else:
+	elif id == active_chat_id or get_active_chat().is_empty():
 		active_chat_id = str(chats[0].get("id", ""))
 	save_all()
 
@@ -200,30 +207,56 @@ func search(query: String) -> Array:
 		if str(chat.get("title", "")).to_lower().contains(q):
 			result.append(chat)
 			continue
+		var matched := false
 		for message in chat.get("messages", []):
 			if str(message.get("content", "")).to_lower().contains(q):
-				result.append(chat)
+				matched = true
 				break
 			for attachment in message.get("attachments", []):
 				if str(attachment.get("name", "")).to_lower().contains(q) or str(attachment.get("excerpt", "")).to_lower().contains(q):
-					result.append(chat)
+					matched = true
 					break
+			if matched:
+				break
+		if matched:
+			result.append(chat)
 	return result
+
+func _storage_failed(message: String) -> void:
+	storage_error = message
+	push_warning(message)
+	storage_failed.emit(message)
 
 func save_all() -> void:
 	_save_queued = false
+	if _load_blocked:
+		_storage_failed("История повреждена. Исходные файлы сохранены; запись отключена.")
+		return
 	_save_in_progress = true
 	var temporary := SAVE_PATH + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if file:
-		file.store_string(JSON.stringify({"active_chat_id": active_chat_id, "chats": chats}))
-		file.close()
-		var target := ProjectSettings.globalize_path(SAVE_PATH)
-		var source := ProjectSettings.globalize_path(temporary)
-		if FileAccess.file_exists(SAVE_PATH):
-			DirAccess.remove_absolute(target)
-		DirAccess.rename_absolute(source, target)
+	if file == null:
+		_save_in_progress = false
+		_storage_failed("Не удалось записать историю чатов.")
+		return
+	file.store_string(JSON.stringify({"active_chat_id": active_chat_id, "chats": chats}))
+	file.flush()
+	var write_error := file.get_error()
+	file.close()
+	if write_error != OK:
+		_save_in_progress = false
+		_storage_failed("Не удалось полностью записать историю чатов.")
+		return
+	# DirAccess.rename_absolute replaces an existing writable destination.
+	# Never remove the last committed history before attempting replacement.
+	var target := ProjectSettings.globalize_path(SAVE_PATH)
+	var source := ProjectSettings.globalize_path(temporary)
+	var result := DirAccess.rename_absolute(source, target)
 	_save_in_progress = false
+	if result != OK:
+		_storage_failed("Не удалось обновить историю чатов. Временная копия сохранена.")
+	else:
+		storage_error = ""
 
 func queue_save() -> void:
 	if _save_queued:
@@ -240,17 +273,44 @@ func _exit_tree() -> void:
 	if _save_queued and not _save_in_progress:
 		save_all()
 
-func load_all() -> void:
-	if not FileAccess.file_exists(SAVE_PATH): return
-	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if not file: return
-	var parsed = JSON.parse_string(file.get_as_text())
+func _read_history(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {}
+	var decoder := JSON.new()
+	var parse_error := decoder.parse(file.get_as_text())
 	file.close()
-	if typeof(parsed) != TYPE_DICTIONARY: return
+	if parse_error != OK:
+		return {}
+	var parsed = decoder.data
+	if not parsed is Dictionary or not parsed.get("chats") is Array:
+		return {}
+	for chat in parsed.chats:
+		if not chat is Dictionary or not chat.get("messages", []) is Array:
+			return {}
+	return parsed
+
+func load_all() -> void:
+	var temporary := SAVE_PATH + ".tmp"
+	var parsed := _read_history(SAVE_PATH)
+	if parsed.is_empty():
+		parsed = _read_history(temporary)
+		if not parsed.is_empty():
+			if DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(SAVE_PATH)) != OK:
+				_load_blocked = true
+				_storage_failed("История прочитана из временной копии, но восстановить файл не удалось.")
+		elif FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(temporary):
+			_load_blocked = true
+			_storage_failed("Не удалось прочитать историю. Исходные файлы сохранены.")
+			return
+		else:
+			return
 	chats = parsed.get("chats", [])
 	_migrate_message_identity()
 	active_chat_id = str(parsed.get("active_chat_id", ""))
-	if active_chat_id.is_empty() and not chats.is_empty():
+	if get_active_chat().is_empty() and not chats.is_empty():
 		active_chat_id = str(chats[0].get("id", ""))
 
 func _migrate_message_identity() -> void:

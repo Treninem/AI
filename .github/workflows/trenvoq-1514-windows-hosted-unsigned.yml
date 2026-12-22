@@ -1,4 +1,4 @@
-name: TRENVOQ 1.5.1.4 Windows UI maintenance refined after visual review
+name: TRENVOQ 1.5.1.4 Windows UI maintenance chat, storage and compact help follow-up
 on:
   push:
     branches: [work/trenvoq-v1514-hosted-unsigned]
@@ -109,6 +109,20 @@ jobs:
           export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
           xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/owner_1514_ui_regression.gd | tee artifacts/candidate/regression.log
           grep -F TRENVOQ_1514_OWNER_UI_REGRESSION_OK artifacts/candidate/regression.log
+          profile=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")
+          mkdir -p "$profile/data" "$profile/config" "$profile/cache"
+          export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+          export TRENVOQ_1514_SECOND_PASS_CAPTURE="$GITHUB_WORKSPACE/artifacts/candidate/chat_delete_confirmation.png"
+          xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/owner_1514_second_pass_probe.gd | tee artifacts/candidate/chat-storage-regression.log
+          grep -F TRENVOQ_SECOND_PASS_REGRESSION_OK artifacts/candidate/chat-storage-regression.log
+          test -s artifacts/candidate/chat_delete_confirmation.png
+          profile=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")
+          mkdir -p "$profile/data" "$profile/config" "$profile/cache"
+          export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+          export TRENVOQ_1514_THIRD_PASS_CAPTURE="$GITHUB_WORKSPACE/artifacts/candidate/shortcuts_compact.png"
+          xvfb-run -a -s '-screen 0 1920x1080x24' timeout 100s "$GODOT_EDITOR" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/owner_1514_third_pass_probe.gd | tee artifacts/candidate/third-pass-regression.log
+          grep -F TRENVOQ_THIRD_PASS_REGRESSION_OK artifacts/candidate/third-pass-regression.log
+          test -s artifacts/candidate/shortcuts_compact.png
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
