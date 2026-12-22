@@ -1,0 +1,91 @@
+name: Windows manual 1.5.0.4 to 1.5.0.5 acceptance
+on:
+  push:
+    branches: [work/trenvoq-v1505-manual-inplace-qualification]
+    paths: [.github/workflows/trenvoq-1505-manual-inplace-qualification.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  qualify:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      CORE_SHA: d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5
+      EXE_04_SHA: ccc4b8c8e60f37f10aa5325fd43871a0fb95cd2af8b5a034e38af6f672ef9190
+      EXE_05_SHA: 3bb536dc6be8c0544b371221fee59edbc6fe19fcf9ebe8c36371b3bbe8ec8ebe
+      SETUP_04_SHA: a851442218a0ef0aa471e7f60f5df950a8887407d0ca335ecb2c36f875fabc91
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch exact 1.5.0.4 installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50420911594
+          name: TRENVOQ-AI-Windows-Setup-Only
+          path: .ci/golden04
+      - name: Install exact baseline and create a synthetic chat
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted Windows is required' }
+          . .\tests\windows_bounded_process.ps1
+          $dest = Join-Path $env:RUNNER_TEMP 'TRENVOQ manual transition with spaces'
+          $profile = Join-Path $env:APPDATA 'Godot\app_userdata\AuroraFox'
+          if ((Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath $profile)) { throw 'Baseline must start clean' }
+          $installerMatches = @(Get-ChildItem -LiteralPath '.ci\golden04' -Recurse -File -Filter 'TRENVOQ-AI-V1.5.0.4-Setup-Windows.exe')
+          if ($installerMatches.Count -ne 1) { throw 'Expected exactly one 1.5.0.4 installer' }
+          $setup = $installerMatches[0].FullName
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $env:SETUP_04_SHA) { throw 'Baseline installer SHA mismatch' }
+          $exit = Invoke-AuroraBoundedProcess -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="{0}"' -f $dest)) -Phase 'manual-baseline-04-install' -TimeoutSeconds 900
+          if ($exit -ne 0) { throw "Baseline setup failed: $exit" }
+          $exe = Join-Path $dest 'AuroraFox.exe'
+          $model = Join-Path $dest 'core_runtime\engine\aurorafox-core.gguf'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $env:EXE_04_SHA) { throw 'Baseline installed EXE SHA mismatch' }
+          if ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -ne $env:CORE_SHA) { throw 'Baseline model SHA mismatch' }
+          $exit = Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'manual-baseline-04-launch' -TimeoutSeconds 120
+          if ($exit -ne 0) { throw "Baseline launch failed: $exit" }
+          if (-not (Test-Path -LiteralPath $profile -PathType Container)) { throw 'Baseline app did not create its expected user directory' }
+          $fixture = @{active_chat_id='upgrade-smoke-01';chats=@(@{id='upgrade-smoke-01';title='Manual upgrade synthetic sentinel';created_at='2026-01-01T00:00:00';updated_at='2026-01-01T00:00:00';messages=@();attachments=@()})}
+          $chat = Join-Path $profile 'aurorafox_chats.json'
+          Set-Content -LiteralPath $chat -Value ($fixture | ConvertTo-Json -Compress -Depth 8) -Encoding utf8NoBOM
+          if ((Get-Content -LiteralPath $chat -Raw | ConvertFrom-Json).active_chat_id -ne 'upgrade-smoke-01') { throw 'Synthetic profile fixture invalid' }
+          Remove-Item -LiteralPath $setup
+          Write-Host 'MANUAL_BASELINE_04_READY'
+      - name: Fetch exact checked 1.5.0.5 installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50931655721
+          name: TRENVOQ-1.5.0.5-Windows-Direct-Setup-Qualification
+          path: .ci/checked05
+      - name: Install over 1.5.0.4 then verify synthetic profile and model
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\tests\windows_bounded_process.ps1
+          $dest = Join-Path $env:RUNNER_TEMP 'TRENVOQ manual transition with spaces'
+          $chat = Join-Path $env:APPDATA 'Godot\app_userdata\AuroraFox\aurorafox_chats.json'
+          $setup = (Resolve-Path -LiteralPath '.ci\checked05\AuroraFox_Setup_Windows.exe').Path
+          $digestFile = Get-Content -LiteralPath '.ci\checked05\AuroraFox_Setup_Windows.sha256' -Raw
+          if ($digestFile.Trim() -notmatch '\A([a-f0-9]{64})  AuroraFox_Setup_Windows\.exe\z') { throw 'Unexpected qualified installer digest format' }
+          $expected = $Matches[1]
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) { throw 'Qualified setup SHA mismatch' }
+          $before = (Get-FileHash -LiteralPath $chat -Algorithm SHA256).Hash
+          $exe = Join-Path $dest 'AuroraFox.exe'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $env:EXE_04_SHA) { throw 'Missing original exact baseline' }
+          $exit = Invoke-AuroraBoundedProcess -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="{0}"' -f $dest)) -Phase 'manual-05-inplace' -TimeoutSeconds 900
+          if ($exit -ne 0) { throw "Upgrade installer failed: $exit" }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $env:EXE_05_SHA) { throw 'In-place EXE SHA mismatch' }
+          $model = Join-Path $dest 'core_runtime\engine\aurorafox-core.gguf'
+          if ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -ne $env:CORE_SHA) { throw 'In-place model SHA mismatch' }
+          if ((Get-FileHash -LiteralPath $chat -Algorithm SHA256).Hash -ne $before) { throw 'Setup changed synthetic profile contents' }
+          $exit = Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'manual-05-inplace-launch' -TimeoutSeconds 120
+          if ($exit -ne 0) { throw "Upgraded EXE launch failed: $exit" }
+          $saved = Get-Content -LiteralPath $chat -Raw | ConvertFrom-Json
+          $sentinel = @($saved.chats | Where-Object { $_.id -eq 'upgrade-smoke-01' -and $_.title -eq 'Manual upgrade synthetic sentinel' })
+          if ($sentinel.Count -ne 1) { throw 'Synthetic chat did not survive the first launch' }
+          Write-Host 'MANUAL_04_TO_05_MODEL_AND_SYNTHETIC_CHAT_OK'
+# No public release, no installer rebuild, no production signing, no real profile.
