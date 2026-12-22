@@ -1,13 +1,13 @@
 {
-  "version": "V1.5.0.5",
-  "numeric": "1.5.0.5",
+  "version": "V1.5.1.0",
+  "numeric": "1.5.1.0",
   "major": 1,
   "minor": 5,
-  "patch": 0,
-  "build": 5,
+  "patch": 1,
+  "build": 0,
   "android_version_code": 100013,
   "status": "evolving",
   "auto_increment": true,
-  "updated_at": "2026-12-19T03:40:00Z",
-  "reason": "Windows component-update pilot; requires native and update verification before publication"
+  "updated_at": "2026-12-22T05:37:00Z",
+  "reason": "Windows maintenance release: profile junction staging fix; four-part version scheme. Windows only candidate; Android version code unchanged, no APK release."
 }

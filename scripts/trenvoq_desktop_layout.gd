@@ -35,6 +35,39 @@ const SIDEBAR_EXPAND_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/side
 const SIDEBAR_SEARCH_ICON: Texture2D = preload("res://assets/ui/icon_search.svg")
 const SIDEBAR_HISTORY_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_history.svg")
 
+# Unknown total: show activity, not a fictional percentage.
+class SidebarUpdateActivity extends Control:
+	const LINE_HEIGHT := 3.0
+	const SIDE_INSET := 6.0
+	const CYCLE_SECONDS := 1.15
+	var phase := 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size.y = LINE_HEIGHT
+		accessibility_name = "Обновление выполняется"
+		visibility_changed.connect(_refresh_animation)
+		_refresh_animation()
+
+	func _refresh_animation() -> void:
+		set_process(is_visible_in_tree())
+		phase = 0.0
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		phase = fposmod(phase + delta / CYCLE_SECONDS, 1.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		var width := maxf(0.0, size.x - SIDE_INSET * 2.0)
+		var pulse := width * 0.32
+		var head := phase * (width + pulse)
+		var left := clampf(head - pulse, 0.0, width)
+		var right := clampf(head, 0.0, width)
+		if right > left:
+			draw_rect(Rect2(SIDE_INSET + left, 0.0, right - left, LINE_HEIGHT), Color("#C7FF2E"))
+
+
 static func install(main: Control) -> HBoxContainer:
 	var body := main.find_child("RootLayout", false, false) as HBoxContainer
 	if body == null:
@@ -278,6 +311,7 @@ static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control
 		var update := _make_update_button(main, updater, "DesktopRailUpdateButton", Vector2(32, 34))
 		tools.add_child(update)
 		tools.move_child(update, profile.get_index())
+		_add_sidebar_update_activity(tools)
 
 	_bind_rail_button(new_chat, main.find_child("NewChatButton", true, false) as Button)
 	var account_menu := main.find_child("DesktopAccountMenu", true, false) as MenuButton
@@ -482,6 +516,23 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 		var update_button := _make_update_button(main, updater, "DesktopSidebarUpdateButton", Vector2(36, 36))
 		update_slot.add_child(update_button)
 		update_button.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 1)
+		_add_sidebar_update_activity(sidebar, footer.get_index() + 1)
+
+
+static func _add_sidebar_update_activity(parent: Control, index := -1) -> void:
+	if OS.get_name() != "Windows":
+		return
+	var activity := SidebarUpdateActivity.new()
+	activity.name = "TrenvoqSidebarUpdateActivity"
+	activity.hide()
+	parent.add_child(activity)
+	if index >= 0:
+		parent.move_child(activity, index)
+
+
+static func _show_sidebar_update_activity(main: Control, active: bool) -> void:
+	for indicator in main.find_children("TrenvoqSidebarUpdateActivity", "", true, false):
+		(indicator as Control).visible = active
 
 
 static func _sidebar_updater(main: Control) -> Node:
@@ -509,9 +560,19 @@ static func _make_update_button(main: Control, updater: Node, stable_name: Strin
 		refresh.call()
 		if busy:
 			main.call("_set_status", "Загружаю и проверяю обновление…")
+		else:
+			_show_sidebar_update_activity(main, false)
 	button.pressed.connect(func():
+		if bool(updater.call("is_sidebar_update_busy")):
+			return
+		_show_sidebar_update_activity(main, true)
 		var result: Dictionary = await updater.call("install_sidebar_update")
-		if is_instance_valid(main) and not bool(result.get("ok", false)):
+		if not is_instance_valid(main):
+			return
+		# During successful handoff the restarting application owns the lifetime.
+		if not bool(result.get("applying", false)):
+			_show_sidebar_update_activity(main, false)
+		if not bool(result.get("ok", false)):
 			main.call("_set_status", "Обновление не установлено: " + str(result.get("error", "")), false, true)
 	)
 	refresh.call()
