@@ -48,9 +48,14 @@ static func install(main: Control, custom_caption := true) -> bool:
 		return false
 	row.set_meta(&"trenvoq_chrome_installed", true)
 	if custom_caption:
-		window.borderless = true
+		# Keep native caption controls available until the custom row has been
+		# built and settled in the viewport. An interrupted startup must never
+		# leave the window without either set of controls.
+		window.borderless = false
 	row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	bar.add_theme_stylebox_override(&"panel", _background(Color.TRANSPARENT))
+	# Keep the header above the compact sidebar overlay and chat backdrop.
+	bar.z_index = 4
 	var shared_wave := _use_shared_wave(main, sidebar)
 	var logo_offset := MarginContainer.new()
 	logo_offset.add_theme_constant_override(&"margin_left", 0)
@@ -214,7 +219,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 		var sync_zoom := func():
 			var maximized := is_caption_maximized(window)
 			_sync_maximize_icon(zoom, maximized)
-			var allow_resize := window.mode == Window.MODE_WINDOWED and not maximized and not window.unresizable
+			var allow_resize := window.borderless and window.mode == Window.MODE_WINDOWED and not maximized and not window.unresizable
 			if resize_edges.visible != allow_resize:
 				resize_edges.visible = allow_resize
 		var frame_tree := main.get_tree()
@@ -225,6 +230,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 		, CONNECT_ONE_SHOT)
 		sync_zoom.call()
 		group.add_child(_button(CLOSE_ICON, "Закрыть", func(): window.close_requested.emit()))
+		_guard_caption_layout(main, window, bar, row, group)
 	var bar_margin := row.get_parent() as MarginContainer
 	bar_margin.add_theme_constant_override(&"margin_left", 7)
 	bar_margin.add_theme_constant_override(&"margin_right", 9) # Move the caption group right by half a visible glyph.
@@ -236,6 +242,77 @@ static func install(main: Control, custom_caption := true) -> bool:
 			bar_margin.add_theme_constant_override(&"margin_left", 3 if settings.popup.visible else 7)
 		)
 	return true
+
+# Geometry is checked after layout frames, not after model availability.
+# The same guard detects a clipped/missing header after resize or a failed
+# custom layout. Once admitted, two bad frames allow the container to settle.
+static func _caption_layout_ready(bar: Control, row: Control, group: Control) -> bool:
+	if not is_instance_valid(bar) or not is_instance_valid(row) or not is_instance_valid(group):
+		return false
+	if not bar.is_visible_in_tree() or not row.is_visible_in_tree() or not group.is_visible_in_tree():
+		return false
+	var viewport := bar.get_viewport_rect()
+	var bar_rect := bar.get_global_rect()
+	var row_rect := row.get_global_rect()
+	# Permit small rounding differences from client scaling, but no clipping.
+	var bounds := viewport.grow(1.0)
+	if bar_rect.size.y < 30.0 or bar_rect.position.y > viewport.position.y + 16.0 or not bounds.encloses(bar_rect):
+		return false
+	if not bar_rect.grow(1.0).encloses(row_rect) or not row_rect.grow(1.0).encloses(group.get_global_rect()):
+		return false
+	var controls: Array[Control] = []
+	for menu_name in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
+		var menu := row.get_node_or_null(menu_name) as Control
+		if menu == null:
+			return false
+		controls.append(menu)
+	if group.get_child_count() != 3:
+		return false
+	for caption in group.get_children():
+		if not caption is Button:
+			return false
+		controls.append(caption)
+	for control in controls:
+		var rect := control.get_global_rect()
+		if not control.is_visible_in_tree() or rect.size.x < 20.0 or rect.size.y < 20.0 or not bounds.encloses(rect) or not row_rect.grow(1.0).encloses(rect):
+			return false
+	return true
+
+static func startup_controls_ready(main: Control) -> bool:
+	var bar := main.find_child("TrenvoqTitleBar", true, false) as Control
+	var row := main.find_child("TrenvoqTitleRow", true, false) as Control
+	var group := main.find_child("PreviewCaptionControls", true, false) as Control
+	return _caption_layout_ready(bar, row, group)
+
+static func _guard_caption_layout(main: Control, window: Window, bar: Control, row: Control, group: Control) -> void:
+	var tree := main.get_tree()
+	var state := {"good": 0, "bad": 0, "disabled": false}
+	var check := func():
+		if state.disabled or not is_instance_valid(window) or not main.is_inside_tree():
+			return
+		# A minimized/fullscreen window has no meaningful title geometry.
+		if window.mode in [Window.MODE_MINIMIZED, Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
+			state.good = 0
+			state.bad = 0
+			return
+		if _caption_layout_ready(bar, row, group):
+			state.good += 1
+			state.bad = 0
+			if state.good == 2 and not window.borderless:
+				window.borderless = true
+		else:
+			state.good = 0
+			state.bad += 1
+			if state.bad >= 3 and window.borderless:
+				# Do not flap between decorations if both geometries differ.
+				state.disabled = true
+				window.borderless = false
+				push_warning("TRENVOQ_CUSTOM_CAPTION_INCOMPLETE: restored OS frame")
+	tree.process_frame.connect(check)
+	main.tree_exiting.connect(func():
+		if is_instance_valid(tree) and tree.process_frame.is_connected(check):
+			tree.process_frame.disconnect(check)
+	, CONNECT_ONE_SHOT)
 
 static func _install_resize_grips(main: Control, window: Window) -> Control:
 	# Leave the near-edge chat scrollbar's full hit area intact. Only the two

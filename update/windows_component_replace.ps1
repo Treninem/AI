@@ -189,6 +189,47 @@ function Test-TrenvoqCommittedPredecessor(
         $ActualLive -ceq $nextBase -and $ActualBackup -ceq $previousOld -and $ActualQuarantine -ceq '')
 }
 
+# Retry is a successor, not a reuse of the failed transaction. The old
+# executable must be the exact signed base and the failed candidate must
+# remain quarantined, with the original prepared/restore records intact.
+function Test-TrenvoqRestoredPredecessor(
+    [hashtable]$Previous,[hashtable]$Next,[string]$ExpectedClaim,
+    [AllowNull()][string]$Prepared,[AllowNull()][string]$Committed,[AllowNull()][string]$Restored,
+    [string]$ActualLive,[string]$ActualBackup,[string]$ActualQuarantine,[string]$ActualPriorStage
+) {
+    Assert-TrenvoqComponentReplaceSpec $Previous
+    Assert-TrenvoqComponentReplaceSpec $Next
+    $previousOld="$($Previous.old_bytes):$($Previous.old_sha256)"
+    $previousNew="$($Previous.new_bytes):$($Previous.new_sha256)"
+    $nextBase="$($Next.old_bytes):$($Next.old_sha256)"
+    return (-not [string]::IsNullOrEmpty($ExpectedClaim) -and $Prepared -ceq $ExpectedClaim -and
+        [string]::IsNullOrEmpty($Committed) -and $Restored -ceq $ExpectedClaim -and
+        $Previous.base_version -ceq $Next.base_version -and $previousOld -ceq $nextBase -and
+        $Previous.nonce -cne $Next.nonce -and $ActualLive -ceq $nextBase -and
+        $ActualBackup -ceq '' -and $ActualQuarantine -ceq $previousNew -and $ActualPriorStage -ceq '')
+}
+
+# The app has already verified the archived publisher signature before
+# passing this descriptor. Rebind its exact manifest bytes under the lease.
+function Assert-TrenvoqArchivedManifest([string]$Path,[string]$Expected) {
+    $stream=[TrenvoqComponentReplaceIO]::Observe($Path)
+    try {
+        if ($stream.Length -lt 137 -or $stream.Length -gt 8396808) { throw 'Archived authorization size invalid.' }
+        $reader=[IO.BinaryReader]::new($stream)
+        try {
+            $body=$reader.ReadUInt32()
+            $sig=$reader.ReadUInt32()
+            if ($body -lt 1 -or $body -gt 8388608 -or $sig -lt 128 -or $sig -gt 8192 -or 8L+$body+$sig -ne $stream.Length) {
+                throw 'Archived authorization shape invalid.'
+            }
+            $sha=[Security.Cryptography.SHA256]::Create()
+            try { $actual=([BitConverter]::ToString($sha.ComputeHash($reader.ReadBytes([int]$body)))).Replace('-','').ToLowerInvariant() }
+            finally { $sha.Dispose() }
+            if ($actual -cne $Expected) { throw 'Archived authorization differs from verified manifest.' }
+        } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Resolve-TrenvoqComponentGeneration(
     [string]$Txn,[string]$Live,[string]$Stage,[hashtable]$Next,
     [AllowNull()][hashtable]$VerifiedPrevious
@@ -212,12 +253,28 @@ function Resolve-TrenvoqComponentGeneration(
             $selection=ConvertFrom-Json -InputObject $record
             $oldCommit=Read-TrenvoqComponentRecord (Join-Path $head 'committed.json')
             $oldPrepared=Read-TrenvoqComponentRecord (Join-Path $head 'prepared.json')
-            if ($selection.schema -ne 1 -or $selection.generation -ne $count -or
+            $oldRestore=Read-TrenvoqComponentRecord (Join-Path $head 'restored.json')
+            $oldTerminal=$null
+            $sealedHash=$null
+            if ($selection.schema -eq 1 -and $null -eq $oldRestore) {
+                $oldTerminal=$oldCommit
+                $sealedHash=$selection.prior_commit_sha256
+            } elseif ($selection.schema -eq 2 -and $selection.prior_terminal -ceq 'restored' -and $null -eq $oldCommit) {
+                $oldTerminal=$oldRestore
+                $sealedHash=$selection.prior_terminal_sha256
+                if (-not [string]::IsNullOrEmpty($oldRestore)) {
+                    $oldClaim=ConvertFrom-Json -InputObject $oldRestore
+                    if (([TrenvoqComponentReplaceIO]::Seen((Join-Path $head 'failed.exe'))) -cne $oldClaim.new -or
+                        ([TrenvoqComponentReplaceIO]::Seen((Join-Path $head 'previous.exe'))) -cne '') {
+                        throw 'Historical restored artifacts do not match the sealed claim.'
+                    }
+                }
+            }
+            if ($selection.generation -ne $count -or
                 $selection.claim -isnot [string] -or [string]::IsNullOrEmpty($selection.claim) -or
-                [string]::IsNullOrEmpty($oldCommit) -or $oldCommit -cne $oldPrepared -or
-                $null -ne (Read-TrenvoqComponentRecord (Join-Path $head 'restored.json')) -or
-                $selection.prior_commit_sha256 -cne (Get-TrenvoqGenerationRecordHash $oldCommit) -or
-                ($null -ne $latestSelection -and $latestSelection.claim -cne $oldCommit)) {
+                [string]::IsNullOrEmpty($oldTerminal) -or $oldTerminal -cne $oldPrepared -or
+                $sealedHash -cne (Get-TrenvoqGenerationRecordHash $oldTerminal) -or
+                ($null -ne $latestSelection -and $latestSelection.claim -cne $oldTerminal)) {
                 throw 'Generation history is incomplete or inconsistent.'
             }
             $head=$generation
@@ -237,10 +294,10 @@ function Resolve-TrenvoqComponentGeneration(
 
     # Advancing a head is explicitly requested by a trusted caller with both
     # signed descriptors. Never infer signed identity from on-disk JSON.
-    if ($null -eq $VerifiedPrevious -or $null -eq $committed -or $count -ge 8) {
-        throw 'Prior committed descriptor required, or generation storage limit reached.'
+    if ($null -eq $VerifiedPrevious -or ($null -eq $committed -and $null -eq $restored) -or $count -ge 8) {
+        throw 'Prior terminal descriptor required, or generation storage limit reached.'
     }
-    $prior=ConvertFrom-Json -InputObject $committed
+    $prior=ConvertFrom-Json -InputObject $(if ($null -ne $committed) {$committed} else {$restored})
     $priorStage=$prior.stage
     if ($priorStage -isnot [string] -or [IO.Path]::GetFileName($priorStage) -cne 'AuroraFox.exe' -or
         [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($priorStage)) -cnotmatch '^\.trenvoq-staging-[a-f0-9]{32}\z' -or
@@ -253,7 +310,17 @@ function Resolve-TrenvoqComponentGeneration(
     $actualBackup=[TrenvoqComponentReplaceIO]::Seen((Join-Path $head 'previous.exe'))
     $actualQuarantine=[TrenvoqComponentReplaceIO]::Seen((Join-Path $head 'failed.exe'))
     $approved=Test-TrenvoqCommittedPredecessor $VerifiedPrevious $Next $expected $prepared $committed $restored $actualLive $actualBackup $actualQuarantine
-    if (($null -ne $latestSelection -and $latestSelection.claim -cne $expected) -or -not $approved -or
+    $approvedRestore=$false
+    if ($null -ne $restored) {
+        Assert-TrenvoqArchivedManifest (Join-Path $head 'signed-input.bin') $VerifiedPrevious.manifest_sha256
+        $priorStageDirectory=[IO.Path]::GetDirectoryName($priorStage)
+        $priorPins=[TrenvoqComponentReplaceIO]::PinDirectories($priorStageDirectory)
+        try {
+            Assert-TrenvoqComponentReplaceAcl $priorStageDirectory $true
+            $approvedRestore=Test-TrenvoqRestoredPredecessor $VerifiedPrevious $Next $expected $prepared $committed $restored $actualLive $actualBackup $actualQuarantine ([TrenvoqComponentReplaceIO]::Seen($priorStage))
+        } finally { foreach($h in $priorPins) { $h.Dispose() } }
+    }
+    if (($null -ne $latestSelection -and $latestSelection.claim -cne $expected) -or (-not $approved -and -not $approvedRestore) -or
         ([TrenvoqComponentReplaceIO]::Seen($Stage)) -cne "$($Next.new_bytes):$($Next.new_sha256)") {
         throw 'Prior terminal, exact installed base or stage proof failed; no retirement.'
     }
@@ -266,7 +333,11 @@ function Resolve-TrenvoqComponentGeneration(
     try {
         Assert-TrenvoqComponentReplaceAcl $nextRoot $true
         if (@([IO.Directory]::EnumerateFileSystemEntries($nextRoot)).Count -ne 0) { throw 'Unrecognized existing generation.' }
-        $seal=[ordered]@{schema=1; generation=$nextNumber; prior_commit_sha256=(Get-TrenvoqGenerationRecordHash $committed); claim=$desired}
+        if ($approvedRestore) {
+            $seal=[ordered]@{schema=2; generation=$nextNumber; prior_terminal='restored'; prior_terminal_sha256=(Get-TrenvoqGenerationRecordHash $restored); claim=$desired}
+        } else {
+            $seal=[ordered]@{schema=1; generation=$nextNumber; prior_commit_sha256=(Get-TrenvoqGenerationRecordHash $committed); claim=$desired}
+        }
         Write-TrenvoqComponentRecord (Join-Path $nextRoot 'selection.json') (ConvertTo-Json -Compress -InputObject $seal)
     } finally { foreach($h in $nextPins) { $h.Dispose() } }
     return $nextRoot

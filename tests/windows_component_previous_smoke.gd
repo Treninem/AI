@@ -65,6 +65,15 @@ func _initialize() -> void:
 	f.store_string(record)
 	f.close()
 	ok = ok and Previous.find_authentic_predecessor(exe, ver, verify).is_empty()
+	# The same exact signed receipt now authorizes retry from the restored base,
+	# but never from the failed target or when archived signature is corrupt.
+	DirAccess.remove_absolute(tx.path_join("committed.json"))
+	ok = ok and Previous.find_authentic_predecessor(exe, "1.5.0.4", verify) == result
+	ok = ok and Previous.find_authentic_predecessor(exe, ver, verify).is_empty()
+	f = FileAccess.open(tx.path_join("signed-input.bin"), FileAccess.WRITE)
+	f.store_buffer(tampered)
+	f.close()
+	ok = ok and Previous.find_authentic_predecessor(exe, "1.5.0.4", verify).is_empty()
 	if ok:
 		print("WINDOWS_COMPONENT_PREVIOUS_SIGNED_INTENT_OK")
 	else:

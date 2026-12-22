@@ -96,8 +96,12 @@ try {
     if ($generation -cmatch '^generation-000[1-8]$') { $childArgs += $generation }
     $child = Start-Process -FilePath $activation.executable -WorkingDirectory $install -PassThru -ArgumentList $childArgs
     $deadline = [Diagnostics.Stopwatch]::StartNew()
-    while (-not $child.HasExited -and $deadline.Elapsed.TotalSeconds -lt 35 -and -not (Test-Path -LiteralPath $activation.receipt -PathType Leaf)) {
+    while (-not $child.HasExited -and $deadline.Elapsed.TotalSeconds -lt 90 -and -not (Test-Path -LiteralPath $activation.receipt -PathType Leaf)) {
         Start-Sleep -Milliseconds 100
+    }
+    if ($child.HasExited) { throw "Bound startup proof not verified. Candidate exited (code $($child.ExitCode))." }
+    if (-not (Test-Path -LiteralPath $activation.receipt -PathType Leaf)) {
+        throw 'Bound startup proof not verified. Deadline elapsed without readiness receipt.'
     }
     $accepted = Invoke-TrenvoqComponentReplace -Lease $lease -Action Accept -Candidate $child
     if ($accepted.state -cne 'committed') { throw 'Updater could not commit the component change.' }

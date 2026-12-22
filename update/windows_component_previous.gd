@@ -106,19 +106,26 @@ static func find_authentic_predecessor(executable: String, current: String, veri
 			break
 		var committed := _bounded_file(g.path_join("committed.json"), 8192)
 		var prepared := _bounded_file(g.path_join("prepared.json"), 8192)
-		if committed.is_empty() or committed != prepared or FileAccess.file_exists(g.path_join("restored.json")):
+		var restored := _bounded_file(g.path_join("restored.json"), 8192)
+		var terminal := committed
+		var was_restored := FileAccess.file_exists(g.path_join("restored.json"))
+		if was_restored:
+			if restored.is_empty() or FileAccess.file_exists(g.path_join("committed.json")):
+				return {}
+			terminal = restored
+		if terminal.is_empty() or terminal != prepared:
 			return {}
-		var claim: Variant = JSON.parse_string(committed.get_string_from_utf8())
+		var claim: Variant = JSON.parse_string(terminal.get_string_from_utf8())
 		if not claim is Dictionary or claim.size() != 8 or not Plan._hex(claim.get("nonce"), 64) or not Plan._hex(claim.get("manifest"), 64):
 			return {}
 		if str(claim.get("live", "")).replace("\\", "/").to_lower() != exe.to_lower():
 			return {}
 		result = {}
-		if claim.get("target") == current:
+		if (was_restored and claim.get("base") == current) or (not was_restored and claim.get("target") == current):
 			var bytes := _bounded_file(g.path_join("signed-input.bin"), MAX_RECORD)
-			if not claim.get("base") is String:
+			if not claim.get("base") is String or not claim.get("target") is String:
 				return {}
-			result = reconstruct(bytes, current, claim["nonce"], verify, claim["base"])
+			result = reconstruct(bytes, claim["target"], claim["nonce"], verify, claim["base"])
 			if result.is_empty() or result["manifest_sha256"] != claim["manifest"] or result["base_version"] != claim.get("base") or "%s:%s" % [result["old_bytes"], result["old_sha256"]] != claim.get("old") or "%s:%s" % [result["new_bytes"], result["new_sha256"]] != claim.get("new"):
 				return {}
 	return result

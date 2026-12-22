@@ -580,7 +580,8 @@ static func _make_update_button(main: Control, updater: Node, stable_name: Strin
 			button.tooltip_text = "Загружаю и устанавливаю обновление"
 		else:
 			var info: Dictionary = updater.get("latest_info")
-			button.tooltip_text = "Установить обновление %s и перезапустить" % str(info.get("version", ""))
+			var version := str(info.get("version", ""))
+			button.tooltip_text = ("Скачать полный установщик %s" if info.get("manual_windows_release") == true else "Установить обновление %s и перезапустить") % version
 		button.accessibility_name = button.tooltip_text
 	var refresh_progress := func(progress: Dictionary):
 		_sidebar_update_progress(main, progress)

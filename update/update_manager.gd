@@ -416,14 +416,30 @@ func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_
 func _scan_windows_component_inventory(recipe: Dictionary) -> Dictionary:
 	return await ComponentPreflight.new().scan(get_tree(), recipe)
 
+# Called only from the already signature-verified stable feed. Preserve the
+# newest version in the sidebar even without a matching small package. A
+# manual offer is a link to the fixed repository/tag, never an executable
+# transfer authorization or a URL supplied by the feed.
 func _component_refusal(version: String, reason: String, manual: bool) -> Dictionary:
 	checking = false
-	_set_selected_update({})
+	var page := _manual_release_page(version)
+	if page.is_empty() or _compare_versions(version, current_version) <= 0:
+		_set_selected_update({})
+		return _fail("Некорректная версия обновления.", manual)
+	_set_selected_update({"version": version, "manual_windows_release": true})
 	_windows_auto_apply_pending = false
 	_log("component update not available; explicit direct GitHub download only: " + reason)
-	if manual:
-		update_error.emit("Маленькое обновление недоступно для этой установки. Полный пакет можно скачать вручную с GitHub.")
-	return {"ok": true, "available": true, "download_allowed": false, "reason": reason, "version": version, "release_page": RELEASE_PAGE_URL}
+	update_available.emit(latest_info)
+	return {"ok": true, "available": true, "download_allowed": false, "reason": reason, "version": version, "release_page": page}
+
+func _manual_release_page(version: String) -> String:
+	if preload("res://update/windows_component_plan.gd")._version(version).is_empty():
+		return ""
+	return "https://github.com/Treninem/AI/releases/tag/v" + version
+
+func _open_manual_release_page(page: String) -> int:
+	# User initiated only; this does not execute setup or fetch code.
+	return OS.shell_open(page)
 
 func _valid_component_cache_key(key: String) -> bool:
 	if not key.begins_with(COMPONENT_CACHE_PREFIX) or key.length() != COMPONENT_CACHE_PREFIX.length() + 64:
@@ -438,6 +454,9 @@ func _uses_windows_update_button() -> bool:
 
 
 func _update_identity(info: Dictionary) -> String:
+	if info.get("manual_windows_release") == true:
+		var version := str(info.get("version", ""))
+		return "manual-release:" + version if _component_profile() and not _manual_release_page(version).is_empty() else ""
 	if info.has("windows_managed_identity"):
 		var managed_id := str(info.get("windows_managed_identity", ""))
 		return managed_id if _managed_claimed() and _valid_managed_identity(managed_id) else ""
@@ -519,6 +538,12 @@ func install_sidebar_update() -> Dictionary:
 			if not bool(refresh.get("ok", false)):
 				return refresh
 			return _fail("Нет нового проверенного обновления Windows", true)
+	if latest_info.get("manual_windows_release") == true:
+		var page := _manual_release_page(str(latest_info.get("version", "")))
+		var opened := not page.is_empty() and _open_manual_release_page(page) == OK
+		_sidebar_update_busy = false
+		sidebar_update_busy_changed.emit(false)
+		return {"ok": true, "manual_required": true, "release_page": page} if opened else _fail("Не удалось открыть страницу ручного обновления.", true)
 	var result := {"ok": true}
 	if not _has_matching_download():
 		result = await download_update(true, false)
@@ -532,6 +557,8 @@ func install_sidebar_update() -> Dictionary:
 
 
 func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
+	if latest_info.get("manual_windows_release") == true:
+		return {"ok": false, "manual_required": true, "error": "Требуется ручной установщик с GitHub."}
 	if _managed_claimed() or latest_info.has("windows_managed_identity"):
 		return _fail("Загрузка нового формата доступна только через кнопку обновления.", manual)
 	if downloading:
@@ -1230,7 +1257,11 @@ func confirm_windows_update_after_startup(main: Node) -> void:
 	var args := OS.get_cmdline_user_args()
 	var component_claim := ComponentReadiness.prepare(args, current_version, OS.get_executable_path())
 	if not component_claim.is_empty():
+		_log("bound component startup claim accepted")
 		await _publish_update_health_when_ready(main, component_claim["receipt"], component_claim["nonce"])
+		return
+	if args.has("--trenvoq-component-ready"):
+		_log("bound component startup claim rejected; no readiness proof emitted")
 		return
 	var canonical := ProjectSettings.globalize_path(UPDATES_DIR + "/health-%s.ok" % current_version)
 	var receipt := _decode_windows_update_receipt_args(args, canonical)
@@ -1269,32 +1300,62 @@ func _is_update_health_nonce(nonce: String) -> bool:
 	return true
 
 func _post_update_startup_ready(main: Node) -> bool:
+	return _post_update_startup_blocker(main).is_empty()
+
+func _post_update_startup_blocker(main: Node) -> String:
 	if not is_inside_tree() or not is_instance_valid(main) or main != get_tree().current_scene:
-		return false
-	if not main.is_node_ready() or main.get("installed_smoke_mode") != false or not (main.get("input") is TextEdit):
-		return false
+		return "main_scene_not_current"
+	if not main.is_node_ready():
+		return "main_scene_not_ready"
+	if main.get("installed_smoke_mode") != false or not (main.get("input") is TextEdit):
+		return "normal_composer_not_ready"
+	# A truly visible Windows startup must have laid out the exact controls
+	# before we confirm a normal post-update restart. Headless checks are
+	# diagnostics only, not a qualification of the user's Windows window.
+	if OS.get_name() == "Windows" and DisplayServer.get_name() != "headless":
+		if not (main is Control) or not preload("res://scripts/trenvoq_window_chrome_preview.gd").startup_controls_ready(main):
+			return "window_controls_not_ready"
 	var autonomy := main.get_node_or_null("AutonomySettings") as AutonomySettingsManager
 	var guard := main.get_node_or_null("UpdateAutonomyGuard") as UpdateAutonomyGuard
-	if autonomy == null or not autonomy.startup_preferences_applied or guard == null:
-		return false
+	if autonomy == null or guard == null:
+		return "autonomy_guard_not_present"
+	if not autonomy.startup_preferences_applied:
+		return "startup_preferences_not_applied"
+	if autonomy.coordinator == null or autonomy.core_pipeline == null or autonomy.learning_curator == null:
+		return "autonomy_services_not_bound"
 	if guard.updater != self or guard.coordinator != autonomy.coordinator or guard.core_pipeline != autonomy.core_pipeline:
-		return false
+		return "autonomy_guard_not_bound"
 	if autonomy.coordinator.autonomous_enabled:
 		var timer: Timer = autonomy.coordinator._timer
-		return timer != null and not timer.is_stopped() and not autonomy.coordinator._state_recovery_blocked
-	return true
+		if timer == null or timer.is_stopped():
+			return "autonomy_timer_not_running"
+		if autonomy.coordinator._state_recovery_blocked:
+			return "autonomy_recovery_blocked"
+	return ""
 
 func _publish_update_health_when_ready(main: Node, health: String, nonce := "") -> bool:
 	if health.is_empty() or (not nonce.is_empty() and not _is_update_health_nonce(nonce)): return false
-	var deadline := Time.get_ticks_msec() + 12000
-	while not _post_update_startup_ready(main):
+	var deadline := Time.get_ticks_msec() + (60000 if not nonce.is_empty() else 12000)
+	var last_blocker := ""
+	while true:
+		var blocker := _post_update_startup_blocker(main)
+		if blocker.is_empty():
+			break
+		if blocker != last_blocker:
+			_log("post-update startup waiting: " + blocker)
+			last_blocker = blocker
 		if not is_inside_tree() or not is_instance_valid(main) or Time.get_ticks_msec() >= deadline:
+			_log("post-update startup proof not published: " + blocker)
 			return false
 		await get_tree().process_frame
-	if FileAccess.file_exists(health): return false
+	if FileAccess.file_exists(health):
+		_log("post-update startup proof already exists; refusing overwrite")
+		return false
 	var temporary := health + ".tmp-" + str(OS.get_process_id())
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if file == null: return false
+	if file == null:
+		_log("post-update startup proof output unavailable: " + str(FileAccess.get_open_error()))
+		return false
 	var receipt := "ok|%s|%s|%d" % [current_version, nonce, OS.get_process_id()] if not nonce.is_empty() else "ok %s %s" % [current_version, Time.get_datetime_string_from_system()]
 	var written := file.store_string(receipt)
 	file.flush()
@@ -1302,6 +1363,7 @@ func _publish_update_health_when_ready(main: Node, health: String, nonce := "") 
 	file.close()
 	if not written or DirAccess.rename_absolute(temporary, health) != OK:
 		DirAccess.remove_absolute(temporary)
+		_log("post-update startup proof could not be written atomically")
 		return false
 	_log("post-update health marker written after main and autonomy startup")
 	return true
