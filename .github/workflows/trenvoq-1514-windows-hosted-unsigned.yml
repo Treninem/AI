@@ -1,4 +1,4 @@
-name: TRENVOQ 1.5.1.4 Windows UI maintenance comprehensive desktop audit, visual review and 560x460 minimum
+name: TRENVOQ 1.5.1.4 Windows UI maintenance comprehensive desktop audit, visual review, verified close lifecycle and 560x460 minimum
 on:
   push:
     branches: [work/trenvoq-v1514-hosted-unsigned]

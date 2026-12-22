@@ -213,6 +213,7 @@ $gates=[ordered]@{
 foreach($test in $gates.Keys) {
   $name=[IO.Path]::GetFileNameWithoutExtension($test)
   $gate=Invoke-Bounded $editor @('--headless','--path',$app,'--script',$test) $app (Join-Path $logs ($name+'.log')) 120 (Join-Path $root ($name+'-profile'))
+  if (-not $gate.stdout.Contains($gates[$test])) { Write-CompilerFailure $gate.stdout $gate.stderr }
   Need ($gate.stdout.Contains($gates[$test])) ('Startup/component gate failed: '+$name)
   Write-Host $gates[$test]
 }

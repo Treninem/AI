@@ -146,11 +146,28 @@ func _run() -> void:
 			return
 		root.mode = Window.MODE_WINDOWED
 		await _frames()
+	# Dirty close must first emit the signal, show confirmation and preserve the draft.
+	var input := main.get("input") as TextEdit
+	input.text = "Несохранённый черновик"
 	var close_state := {"seen": false}
 	root.close_requested.connect(func(): close_state.seen = true)
 	_click(close.get_global_rect().get_center())
 	await _frames()
-	if not _require(close_state.seen, "Clicking custom close must emit the root window close request"):
+	var dialog := main.get_node_or_null("DesktopCloseConfirmation") as ConfirmationDialog
+	if not _require(close_state.seen and dialog != null and dialog.visible and input.text == "Несохранённый черновик",
+		"Clicking custom close with a draft must emit a request and show confirmation"):
 		return
-	print("TRENVOQ_NATIVE_CLIENT_LAYOUT_PASS native_platform=", active, " desktop=", not headless, " resize_grips=8")
-	quit()
+	dialog.get_cancel_button().pressed.emit()
+	await _frames()
+	if not _require(not dialog.visible and input.text == "Несохранённый черновик", "Cancelling close must preserve the draft"):
+		return
+	input.clear()
+	if not _require(bool(main.call("can_auto_apply_update")), "Clean close fixture must be idle"):
+		return
+	# A clean close should end the process itself. The marker is emitted before
+	# the close click; if the app remains alive the explicit failure below wins.
+	print("TRENVOQ_NATIVE_CLIENT_LAYOUT_PASS native_platform=", active, " desktop=", not headless, " resize_grips=8 dirty_close=true clean_close_pending=true")
+	_click(close.get_global_rect().get_center())
+	await _frames()
+	push_error("Clean close did not terminate the application")
+	quit(1)
