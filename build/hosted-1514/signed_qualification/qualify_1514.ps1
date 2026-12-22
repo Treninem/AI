@@ -67,7 +67,12 @@ $helperText=[IO.File]::ReadAllText($helper)
 $anchor='$childArgs = @(''--'',''--trenvoq-component-ready'',';Need ($helperText.Contains($anchor)) 'Launch anchor missing'
 $helperText=$helperText.Replace($anchor,'$childArgs = @(''--headless'',''--'',''--trenvoq-component-ready'',')
 $oldLaunch='Start-Process -FilePath $restored.executable -WorkingDirectory $install';Need ($helperText.Contains($oldLaunch)) 'Restore launch anchor missing'
-$helperText=$helperText.Replace($oldLaunch,$oldLaunch+' -ArgumentList @(''--headless'')')
+$helperText=$helperText.Replace($oldLaunch,$oldLaunch+' -ArgumentList @(''--headless'')') 
+# Capture the real replacement process's streams in the disposable job directory.
+$streamAnchor='-PassThru -ArgumentList $childArgs'
+Need ($helperText.Contains($streamAnchor)) 'Candidate stream anchor missing'
+$helperText=$helperText.Replace($streamAnchor,$streamAnchor+' -RedirectStandardOutput (Join-Path $PSScriptRoot ''candidate.stdout'') -RedirectStandardError (Join-Path $PSScriptRoot ''candidate.stderr'')')
+
 if($Mode -ceq 'Rollback'){
  $launch='Start-Process -FilePath $activation.executable -WorkingDirectory $install -PassThru -ArgumentList $childArgs';Need ($helperText.Contains($launch)) 'Negative control anchor missing';$helperText=$helperText.Replace($launch,$launch.Replace('$childArgs',"@('--headless')"))
 }
@@ -83,6 +88,7 @@ try {
  $oldProc.Kill();Need ($oldProc.WaitForExit(10000)) 'Old process did not quit'
  Need ($helperProc.WaitForExit(145000)) 'Handoff timeout'
  $status=Get-Content -LiteralPath (Join-Path $job 'status.json') -Raw|ConvertFrom-Json
+ Write-Host ('Handoff status: exit='+$helperProc.ExitCode+' state='+$status.state+' reason='+$status.message)
  Need ($status.nonce -ceq $nonce) 'Activation nonce mismatch'
  if($Mode -ceq 'Commit'){
    Need ($helperProc.ExitCode -eq 0 -and $status.state -ceq 'updated') 'Expected actual candidate acceptance'
@@ -99,4 +105,20 @@ try {
  $saved=Get-Content -LiteralPath $chat -Raw|ConvertFrom-Json
  Need (@($saved.chats|Where-Object {$_.id -ceq 'ui-1514-sentinel' -and $_.title -ceq 'UI 1514 synthetic profile'}).Count -eq 1) 'Synthetic profile lost'
  Write-Host "TRENVOQ_1513_1514_SIGNED_HEADLESS_HANDOFF_OK mode=$Mode exact_model_unchanged=true root_with_space=true actual_button=false production_feed=false"
-}finally{foreach($p in @($live,$helperProc,$oldProc)){if($p){try{if(-not $p.HasExited){$p.Kill();$null=$p.WaitForExit(5000)}}catch{};$p.Dispose()}}}
+}finally{
+ foreach($p in @($live,$helperProc,$oldProc)){if($p){try{if(-not $p.HasExited){$p.Kill();$null=$p.WaitForExit(5000)}}catch{};$p.Dispose()}}
+ foreach($n in @('helper.stdout','helper.stderr','candidate.stdout','candidate.stderr','old.stdout','old.stderr','status.json')){
+  $path=Join-Path $job $n
+  if(Test-Path -LiteralPath $path -PathType Leaf){
+   Write-Host ('--- diagnostic '+$n)
+   Get-Content -LiteralPath $path -Tail 60 | ForEach-Object { Write-Host $_ }
+  }
+ }
+ $journal=Join-Path $profile 'logs/aurora_update.log'
+ if(Test-Path -LiteralPath $journal -PathType Leaf){Write-Host '--- update journal';Get-Content -LiteralPath $journal -Tail 60|ForEach-Object {Write-Host $_}}
+ foreach($d in @(Get-ChildItem -LiteralPath (Split-Path -Parent $alt) -Directory -Force -Filter '.tq-upd-*')){
+  Write-Host ('--- transaction '+$d.Name)
+  Get-ChildItem -LiteralPath $d.FullName -Recurse -File -Force|Where-Object {$_.Extension -in @('.json','.ok','.log')}|ForEach-Object {Write-Host ($_.Name+' '+$_.Length)}
+ }
+}
+
