@@ -13,14 +13,14 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 5c495b634f85ce82b4a7b6c07f4735bd095790ff
+          ref: 3aee15f17fac6bdc18dd4ea0a0136e638e14597b
           persist-credentials: false
       - name: Run exact visible-layout gate and preserve its diagnostic output
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          if ((git rev-parse HEAD).Trim() -cne '5c495b634f85ce82b4a7b6c07f4735bd095790ff') { throw 'Wrong audit source' }
-          if ((git rev-parse 'HEAD^{tree}').Trim() -cne 'ddde3ff6949fe411434e638c770cf1c95513cb8f') { throw 'Wrong audit tree' }
+          if ((git rev-parse HEAD).Trim() -cne '3aee15f17fac6bdc18dd4ea0a0136e638e14597b') { throw 'Wrong audit source' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -cne '2f0a08a4a725317cc5b51edf6e3b3989f306b4af') { throw 'Wrong audit tree' }
           $dir=Join-Path $env:RUNNER_TEMP 'violet-diagnostic'
           New-Item -ItemType Directory -Force $dir | Out-Null
           $zip=Join-Path $dir 'godot.zip'
@@ -47,13 +47,20 @@ jobs:
             $out=$o.GetAwaiter().GetResult()+[Environment]::NewLine+$e.GetAwaiter().GetResult()
             [IO.File]::WriteAllText((Join-Path $dir "$name.log"),$out)
             Write-Host "$name exit=$($p.ExitCode)"
-            if($name -eq 'violet'){Write-Host $out}
+            if($name -ne 'import'){Write-Host $out}
             return $p.ExitCode
           }
           $import=Run-Test @('--headless','--path',$env:GITHUB_WORKSPACE,'--editor','--import','--quit') 'import'
           if($import -ne 0){throw 'Import failed'}
-          $code=Run-Test @('--headless','--path',$env:GITHUB_WORKSPACE,'--script','tests/desktop_violet_smoke.gd') 'violet'
-          if($code -ne 0){throw "Exact violet test failed with $code"}
+          $failures=@()
+          foreach($test in @('desktop_violet_smoke','owner_1514_visual_review_probe','owner_1514_request_lifecycle_probe','owner_1514_fifth_pass_probe','owner_1514_seventh_pass_probe','desktop_caption_startup_smoke')){
+            $profile=Join-Path $dir $test
+            New-Item -ItemType Directory -Force $profile | Out-Null
+            foreach($key in @('APPDATA','LOCALAPPDATA','TEMP','TMP','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_CONFIG_HOME')){ [Environment]::SetEnvironmentVariable($key,$profile,'Process') }
+            $code=Run-Test @('--headless','--path',$env:GITHUB_WORKSPACE,'--script',"tests/$test.gd") $test
+            if($code -ne 0){$failures += "$test=$code"}
+          }
+          if($failures.Count){throw ("Exact review failed: "+($failures -join ', '))}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
