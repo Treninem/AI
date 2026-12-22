@@ -106,7 +106,7 @@ namespace Trenvoq.Packaging {
                 ReadResource(h,length,expectedHash);
                 var native=FileVersionInfo.GetVersionInfo(image);
                 var actual=new Version(native.FileMajorPart,native.FileMinorPart,native.FileBuildPart,native.FilePrivatePart);
-                if(actual!=new Version(1,5,1,0)) throw new IOException("Ordinary embedded image fixed FileVersion differs: "+actual);
+                if(actual!=new Version(1,5,1,1)) throw new IOException("Ordinary embedded image fixed FileVersion differs: "+actual);
             }
         }
 
