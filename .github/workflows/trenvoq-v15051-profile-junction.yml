@@ -1,0 +1,78 @@
+name: Windows component staging with a redirected profile
+on:
+  push:
+    branches: [fix/trenvoq-v15051-profile-junction]
+    paths: [.github/workflows/trenvoq-v15051-profile-junction.yml, update/windows_component_handoff.gd, tests/windows_component_junction_activation_probe.gd]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Confirm the old path is refused and the new normal staging directory works
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = (Get-Location).Path
+          $work = Join-Path $env:RUNNER_TEMP 'Trenvoq junction regression'
+          $installed = Join-Path $work 'installed'
+          $physical = Join-Path $work 'profile physical'
+          $junction = Join-Path $work 'profile junction'
+          $local = Join-Path $work 'local appdata'
+          $fixture = Join-Path $work 'godot fixture'
+          $writeSource = Join-Path $work 'payload'
+          New-Item -ItemType Directory -Path $installed,$physical,$local,$fixture,$writeSource | Out-Null
+          New-Item -ItemType Junction -Path $junction -Target $physical | Out-Null
+          if (-not ((Get-Item -LiteralPath $junction).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Fixture did not create an NTFS junction' }
+          $exe = Join-Path $writeSource 'AuroraFox.exe'
+          [IO.File]::WriteAllText($exe,'non-executable junction fixture')
+          $blob = Join-Path $junction 'overlay.zip'
+          Compress-Archive -LiteralPath $exe -DestinationPath $blob
+          $digest = (Get-FileHash -LiteralPath $blob -Algorithm SHA256).Hash.ToLowerInvariant()
+          $exeDigest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $rows = ConvertTo-Json -InputObject @(@{path='AuroraFox.exe';size=(Get-Item -LiteralPath $exe).Length;sha256=$exeDigest}) -Compress
+          $argsForStage = @{InstallRoot=$installed; Package=$blob; PackageSize=(Get-Item -LiteralPath $blob).Length; PackageSha256=$digest; VerifiedTargetJson=$rows; ChangedPathsJson='["AuroraFox.exe"]'; VerifiedAppPathsJson='["AuroraFox.exe"]'; Mode='ExecutableOnly'}
+          $rejected = $false
+          try { $null = & (Join-Path $source 'update\windows_component_stage.ps1') @argsForStage }
+          catch { if ($_.Exception.Message -like '*linked or wrong-kind path*') { $rejected = $true } else { throw } }
+          if (-not $rejected) { throw 'Old path must still be rejected by the native guard' }
+          Write-Host 'OLD_LINKED_STAGING_REFUSED'
+          $godotZip = Join-Path $work 'godot.zip'
+          $godotDir = Join-Path $work 'godot'
+          Invoke-WebRequest 'https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_win64.exe.zip' -OutFile $godotZip
+          Expand-Archive -LiteralPath $godotZip -DestinationPath $godotDir
+          $godot = (Get-ChildItem -LiteralPath $godotDir -Filter '*_console.exe' -File | Select-Object -First 1).FullName
+          if (-not $godot) { throw 'Godot console missing' }
+          $fixtureUpdate = Join-Path $fixture 'update'
+          New-Item -ItemType Directory -Path $fixtureUpdate | Out-Null
+          foreach ($n in @('windows_component_handoff.gd','windows_component_plan.gd')){ Copy-Item -LiteralPath (Join-Path $source "update\$n") -Destination $fixtureUpdate }
+          Copy-Item -LiteralPath (Join-Path $source 'tests\windows_component_junction_activation_probe.gd') -Destination (Join-Path $fixture 'probe.gd')
+          Set-Content -LiteralPath (Join-Path $fixture 'project.godot') -Value "config_version=5" -Encoding ascii
+          $savedLocal = $env:LOCALAPPDATA
+          try {
+            $env:LOCALAPPDATA = $local
+            $env:TRENVOQ_TEST_LINKED_PROFILE = $junction
+            $env:TRENVOQ_TEST_FIXTURE_ROOT = $work
+            & $godot --headless --path $fixture --script probe.gd
+            if ($LASTEXITCODE -ne 0) { throw "Patched Godot path regression failed: $LASTEXITCODE" }
+          } finally {
+            $env:LOCALAPPDATA = $savedLocal
+          }
+          $chosen = (Get-Content -LiteralPath (Join-Path $work 'chosen-stage.txt') -Raw).Trim().Replace('/','\')
+          $expected = Join-Path $local 'TRENVOQ_AI\updates\component-activation'
+          if ($chosen -cne $expected -or ((Get-Item -LiteralPath $chosen).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Activation did not select the expected regular LocalAppData path' }
+          $regularArchive = Join-Path $chosen 'overlay.zip'
+          Copy-Item -LiteralPath $blob -Destination $regularArchive
+          $argsForStage['Package'] = $regularArchive
+          $result = & (Join-Path $source 'update\windows_component_stage.ps1') @argsForStage | ConvertFrom-Json
+          if (-not $result.ok -or $result.phase -cne 'VerifyStaging' -or $result.staging_mode -cne 'ExecutableOnly') { throw 'Native stager did not accept the patched job directory' }
+          $stagedExe = Join-Path $result.staged_root 'AuroraFox.exe'
+          if ((Get-FileHash -LiteralPath $stagedExe -Algorithm SHA256).Hash -ne $exeDigest) { throw 'Staged fixture byte mismatch' }
+          if (Test-Path -LiteralPath (Join-Path $installed 'AuroraFox.exe')) { throw 'Staging modified installed fixture unexpectedly' }
+          if ((Get-FileHash -LiteralPath $blob -Algorithm SHA256).Hash -ne $digest) { throw 'Redirected profile fixture archive was changed' }
+          Write-Host 'JUNCTION_PROFILE_REGULAR_ACTIVATION_STAGING_OK'
+# No activation, replacement, publishing, signers, or user profile.

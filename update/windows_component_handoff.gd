@@ -48,9 +48,11 @@ static func start(job: Dictionary, archive: String, signed_input: PackedByteArra
 	var nonce := str(job.get("job_nonce", ""))
 	if not Plan._hex(nonce, 64):
 		return {}
-	var parent := ProjectSettings.globalize_path("user://updates/component-activation")
+	var parent := activation_parent_for_local_appdata(OS.get_environment("LOCALAPPDATA"))
+	if parent.is_empty() or not _ensure_unlinked_directory_path(parent):
+		return {}
 	var root := parent.path_join(nonce)
-	if DirAccess.make_dir_recursive_absolute(parent) != OK or DirAccess.make_dir_absolute(root) != OK:
+	if DirAccess.make_dir_absolute(root) != OK or not _ensure_unlinked_directory_path(root):
 		return {}
 	for name: String in SCRIPTS:
 		var contents := FileAccess.get_file_as_string("res://update/" + name)
@@ -75,6 +77,34 @@ static func start(job: Dictionary, archive: String, signed_input: PackedByteArra
 	if pid <= 0:
 		return {}
 	return {"pid": pid, "nonce": nonce, "job_root": root}
+
+# User preferences and caches can be redirected. Keep executable activation
+# inputs outside user://; the native helper still pins every component and
+# still rejects all reparse points, aliases, and links.
+static func activation_parent_for_local_appdata(raw: String) -> String:
+	var clean := raw.replace("\\", "/").trim_suffix("/")
+	if clean.length() < 4 or clean.substr(1, 2) != ":/":
+		return ""
+	var drive := clean.to_upper().unicode_at(0)
+	if drive < 65 or drive > 90:
+		return ""
+	for part in clean.substr(3).split("/", true):
+		if part.is_empty() or part == "." or part == ".." or part.contains(":") or part.ends_with(".") or part.ends_with(" "):
+			return ""
+	return clean.path_join("TRENVOQ_AI/updates/component-activation")
+
+static func _ensure_unlinked_directory_path(path: String) -> bool:
+	var cursor := path.substr(0, 3)
+	for piece in path.substr(3).split("/", false):
+		var parent := DirAccess.open(cursor)
+		if parent == null or parent.is_link(piece):
+			return false
+		if not parent.dir_exists(piece) and parent.make_dir(piece) != OK:
+			return false
+		if parent.is_link(piece) or not parent.dir_exists(piece):
+			return false
+		cursor = cursor.path_join(piece)
+	return true
 
 static func _write_text(path: String, value: String) -> bool:
 	if value.is_empty():
