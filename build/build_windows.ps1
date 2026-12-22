@@ -2,12 +2,35 @@ param(
     [string]$Godot = "godot",
     [switch]$SkipModelSetup,
     [switch]$SkipVoiceSetup,
-    [string]$CoreModelCacheDir = ""
+    [string]$CoreModelCacheDir = "",
+    [string]$PrebuiltExe = "",
+    [string]$PrebuiltSha256 = ""
 )
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $outDir = Join-Path $root "build\windows"
+$usePrebuilt = -not [string]::IsNullOrWhiteSpace($PrebuiltExe)
+$packagedExe = Join-Path $outDir "AuroraFox.exe"
+if ($usePrebuilt) {
+    if ($PrebuiltSha256 -notmatch '\A[0-9a-fA-F]{64}\z') { throw "Expected an exact prebuilt EXE SHA-256" }
+    $prebuiltFile = Get-Item -LiteralPath $PrebuiltExe -ErrorAction Stop
+    if ($prebuiltFile.PSIsContainer -or ($prebuiltFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a regular prebuilt EXE"
+    }
+    $PrebuiltExe = $prebuiltFile.FullName
+    if ($PrebuiltExe -eq $packagedExe) { throw "Prebuilt EXE must be outside its packaging destination" }
+    if ((Get-FileHash -LiteralPath $PrebuiltExe -Algorithm SHA256).Hash -ne $PrebuiltSha256) {
+        throw "Prebuilt EXE SHA-256 mismatch"
+    }
+    $projectVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $root "project.godot") -Raw), '(?m)^config/version="([0-9.]+)"\r?$')
+    if (-not $projectVersion.Success -or $prebuiltFile.VersionInfo.FileVersion -ne $projectVersion.Groups[1].Value) {
+        throw "Prebuilt EXE file version mismatch"
+    }
+} elseif ($PrebuiltSha256) {
+    throw "A prebuilt EXE path is required with its SHA-256"
+}
+
 $voiceSource = Join-Path $root "voice"
 $voiceOut = Join-Path $outDir "voice"
 $computerSource = Join-Path $root "computer"
@@ -134,14 +157,21 @@ foreach ($generatedRuntime in @(
     Set-GodotIgnoredDirectory $generatedRuntime
 }
 
-Push-Location $root
-try {
-    & $Godot --headless --path $root --import
-    if ($LASTEXITCODE -ne 0) { throw "Godot import failed" }
-    & $Godot --headless --path $root --export-release "Windows Desktop" (Join-Path $outDir "AuroraFox.exe")
-    if ($LASTEXITCODE -ne 0) { throw "Windows export failed" }
-} finally {
-    Pop-Location
+if ($usePrebuilt) {
+    Copy-Item -LiteralPath $PrebuiltExe -Destination $packagedExe -Force
+    if ((Get-FileHash -LiteralPath $packagedExe -Algorithm SHA256).Hash -ne $PrebuiltSha256) {
+        throw "Packaged EXE changed while copying"
+    }
+} else {
+    Push-Location $root
+    try {
+        & $Godot --headless --path $root --import
+        if ($LASTEXITCODE -ne 0) { throw "Godot import failed" }
+        & $Godot --headless --path $root --export-release "Windows Desktop" (Join-Path $outDir "AuroraFox.exe")
+        if ($LASTEXITCODE -ne 0) { throw "Windows export failed" }
+    } finally {
+        Pop-Location
+    }
 }
 
 # Managed runtime bootstrap for voice/file/computer/API services.

@@ -1,0 +1,66 @@
+name: Windows setup 1.5.0.5 (qualification only)
+on:
+  push:
+    branches: [work/trenvoq-v1505-direct-setup-qualification]
+    paths: [.github/workflows/trenvoq-1505-direct-setup-qualification.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  qualify:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      EXE_SHA: 3bb536dc6be8c0544b371221fee59edbc6fe19fcf9ebe8c36371b3bbe8ec8ebe
+      MODEL_SHA: d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50850261721
+          name: TRENVOQ-1.5.0.5-Windows-Unsigned-Not-For-Release
+          path: .ci/pinned-windows-exe
+      - name: Package exact verified EXE and qualify the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = (Resolve-Path -LiteralPath '.ci\pinned-windows-exe\AuroraFox.exe').Path
+          if ((Get-Item -LiteralPath $candidate).Length -ne 107710344) { throw 'Prebuilt EXE size mismatch' }
+          if (Test-Path -LiteralPath 'build\windows') { throw 'Packaging destination must start empty' }
+          .\build\build_windows.ps1 -PrebuiltExe $candidate -PrebuiltSha256 $env:EXE_SHA
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' '/DMyAppVersion=1.5.0.5' 'build\AuroraFox.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compile failed' }
+          $setup = (Resolve-Path -LiteralPath 'build\release\AuroraFox_Setup_Windows.exe').Path
+          $dest = Join-Path $env:RUNNER_TEMP 'TRENVOQ 1.5.0.5 clean smoke'
+          if (Test-Path -LiteralPath $dest) { throw 'Install target must start empty' }
+          . .\tests\windows_bounded_process.ps1
+          $exit = Invoke-AuroraBoundedProcess -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="{0}"' -f $dest)) -Phase 'setup-install' -TimeoutSeconds 600
+          if ($exit -ne 0) { throw "Setup failed: $exit" }
+          $exe = Join-Path $dest 'AuroraFox.exe'
+          $model = Join-Path $dest 'core_runtime\engine\aurorafox-core.gguf'
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $env:EXE_SHA) { throw 'Installed EXE hash mismatch' }
+          if ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -ne $env:MODEL_SHA) { throw 'Installed model hash mismatch' }
+          $exit = Invoke-AuroraBoundedProcess -FilePath $exe -ArgumentList @('--headless','--quit-after','3') -Phase 'setup-exe-launch' -TimeoutSeconds 120
+          if ($exit -ne 0) { throw "Installed EXE launch failed: $exit" }
+          $digest = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath 'build\release\AuroraFox_Setup_Windows.sha256' -Value "$digest  AuroraFox_Setup_Windows.exe" -Encoding ascii
+          Write-Host 'DIRECT_INSTALL_CLEAN_SMOKE_OK'
+      - name: Retain the checked installer and digest, not raw model files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.5.0.5-Windows-Direct-Setup-Qualification
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+          path: |
+            build/release/AuroraFox_Setup_Windows.exe
+            build/release/AuroraFox_Setup_Windows.sha256
+# No releases, tags, or production secrets.
