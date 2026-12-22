@@ -24,9 +24,11 @@ if ($usePrebuilt) {
         throw "Prebuilt EXE SHA-256 mismatch"
     }
     $projectVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $root "project.godot") -Raw), '(?m)^config/version="([0-9.]+)"\r?$')
-    if (-not $projectVersion.Success -or $prebuiltFile.VersionInfo.FileVersion -ne $projectVersion.Groups[1].Value) {
-        throw "Prebuilt EXE file version mismatch"
-    }
+    if (-not $projectVersion.Success) { throw "Project version is missing" }
+    $resource = [Diagnostics.FileVersionInfo]::GetVersionInfo($PrebuiltExe)
+    $prebuiltVersion = [Version]::new($resource.FileMajorPart, $resource.FileMinorPart, $resource.FileBuildPart, $resource.FilePrivatePart)
+    $expectedVersion = [Version]$projectVersion.Groups[1].Value
+    if ($prebuiltVersion -ne $expectedVersion) { throw "Prebuilt EXE file version mismatch: ${prebuiltVersion}; expected ${expectedVersion}" }
 } elseif ($PrebuiltSha256) {
     throw "A prebuilt EXE path is required with its SHA-256"
 }

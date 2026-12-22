@@ -2,7 +2,7 @@ name: Windows setup 1.5.0.5 (qualification only)
 on:
   push:
     branches: [work/trenvoq-v1505-direct-setup-qualification]
-    paths: [.github/workflows/trenvoq-1505-direct-setup-qualification.yml]
+    paths: [.github/workflows/trenvoq-1505-direct-setup-qualification.yml, build/build_windows.ps1]
 permissions:
   actions: read
   contents: read
