@@ -159,7 +159,7 @@ $sourceTree=(& git -C $Repo rev-parse "${Exact}^{tree}").Trim()
 Need ($LASTEXITCODE -eq 0 -and $sourceTree -cmatch '\A[0-9a-f]{40}\z') 'Wrong exact composite source tree.'
 $sourceProjectSha=Sha $project
 $config=[IO.File]::ReadAllText($project)
-Need ($config -cmatch '(?m)^config/version="1\.5\.1\.1"\r?$' -and
+Need ($config -cmatch '(?m)^config/version="1\.5\.1\.2"\r?$' -and
       $config -cmatch '(?m)^run/main_scene\.windows="res://startup/windows_generation_boot\.tscn"\r?$' -and
       $config -cmatch '(?m)^renderer/rendering_method="gl_compatibility"\r?$' -and
       $config -cnotmatch 'TrenvoqFixture|StaticProductProviderProbe|EmbeddedDispatcherProbe') 'Wrong or fixture-mutated application config.'

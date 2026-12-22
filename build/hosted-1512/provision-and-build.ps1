@@ -40,7 +40,7 @@ Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
 $expectedBlobs=[ordered]@{
   'assets/ui/trenvoq_kit/sidebar_update_download.svg'='3f9d4a0dbc1b82f48d4ae022379c4cfce5fa5cf0'
   'build/hosted-1512/.gitattributes'='c5e65396703a7c4eb6b28f8ee9e2a48e2ae19d81'
-  'build/hosted-1512/build_windows_hosted_unsigned_candidate.ps1'='cd3fdae5efddcd63dd4688164fad6b22170d8558'
+  'build/hosted-1512/build_windows_hosted_unsigned_candidate.ps1'='8061d9146d1c26fcccaa29f2b3bd199378824b19'
   'build/hosted-1512/ordinary_bridge_resource.cs'='bda92398a9ecb6273fd889c2b7c858b8d0a27897'
   'build/hosted-1512/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
   'build/maintenance1512/maintenance.iss'='bcbd19993f5523b9b4c84c2e4e01763186e63db6'
