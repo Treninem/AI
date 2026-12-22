@@ -1,0 +1,63 @@
+name: TRENVOQ 1.5.1.4 Windows violet gate diagnostic
+on:
+  push:
+    branches: [work/trenvoq-v1514-win-violet-diagnostic]
+    paths: [.github/workflows/trenvoq-1514-violet-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: github.repository == 'Treninem/AI'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 5c495b634f85ce82b4a7b6c07f4735bd095790ff
+          persist-credentials: false
+      - name: Run exact visible-layout gate and preserve its diagnostic output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ((git rev-parse HEAD).Trim() -cne '5c495b634f85ce82b4a7b6c07f4735bd095790ff') { throw 'Wrong audit source' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -cne 'ddde3ff6949fe411434e638c770cf1c95513cb8f') { throw 'Wrong audit tree' }
+          $dir=Join-Path $env:RUNNER_TEMP 'violet-diagnostic'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $zip=Join-Path $dir 'godot.zip'
+          Invoke-WebRequest 'https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_win64.exe.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1') { throw 'Wrong editor ZIP' }
+          Expand-Archive $zip -DestinationPath $dir
+          $exe=@(Get-ChildItem $dir -Recurse -Filter '*console.exe')
+          if ($exe.Count -ne 1) { throw 'Editor console selection ambiguous' }
+          $profile=Join-Path $dir 'profile'
+          New-Item -ItemType Directory -Force $profile | Out-Null
+          foreach($key in @('APPDATA','LOCALAPPDATA','TEMP','TMP','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_CONFIG_HOME')){ [Environment]::SetEnvironmentVariable($key,$profile,'Process') }
+          function Run-Test([string[]]$args2,[string]$name) {
+            $psi=[Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName=$exe[0].FullName
+            $psi.WorkingDirectory=$env:GITHUB_WORKSPACE
+            $psi.UseShellExecute=$false
+            $psi.RedirectStandardOutput=$true
+            $psi.RedirectStandardError=$true
+            foreach($a in $args2){$psi.ArgumentList.Add($a)}
+            $p=[Diagnostics.Process]::Start($psi)
+            $o=$p.StandardOutput.ReadToEndAsync()
+            $e=$p.StandardError.ReadToEndAsync()
+            if(-not $p.WaitForExit(120000)){$p.Kill($true);throw "Timed out: $name"}
+            $out=$o.GetAwaiter().GetResult()+[Environment]::NewLine+$e.GetAwaiter().GetResult()
+            [IO.File]::WriteAllText((Join-Path $dir "$name.log"),$out)
+            Write-Host "$name exit=$($p.ExitCode)"
+            if($name -eq 'violet'){Write-Host $out}
+            return $p.ExitCode
+          }
+          $import=Run-Test @('--headless','--path',$env:GITHUB_WORKSPACE,'--editor','--import','--quit') 'import'
+          if($import -ne 0){throw 'Import failed'}
+          $code=Run-Test @('--headless','--path',$env:GITHUB_WORKSPACE,'--script','tests/desktop_violet_smoke.gd') 'violet'
+          if($code -ne 0){throw "Exact violet test failed with $code"}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: TRENVOQ-1514-violet-diagnostic
+          path: ${{ runner.temp }}/violet-diagnostic/*.log
+          if-no-files-found: warn
+          retention-days: 7
