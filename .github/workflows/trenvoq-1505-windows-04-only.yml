@@ -1,0 +1,100 @@
+name: Publish 1.5.0.5 Windows 1.5.0.4 offer
+on:
+  push:
+    branches: [release/trenvoq-v1505-windows-04-only]
+    paths: [.github/workflows/trenvoq-1505-windows-04-only.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: trenvoq-public-stable-promotion
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/release/trenvoq-v1505-windows-04-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50850261721
+          name: TRENVOQ-1.5.0.5-Windows-Unsigned-Not-For-Release
+          path: .ci/pinned-windows-exe
+      - name: Require independent fallback installers and generate the scoped offer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for id in 17496963036 17283678682; do
+            test "$(gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id" --jq .expired)" = false
+          done
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.5.0.2
+          python3 build/hosted-1505/scoped_public/prepare.py \
+            .ci/pinned-windows-exe/AuroraFox.exe build/hosted-1505/scoped_public/offer.json .ci/final
+      - name: Sign only the exact Windows manifest using the existing release key
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$UPDATE_KEY_B64" || { echo 'Existing release signing secret is unavailable'; exit 2; }
+          key="$(mktemp "$RUNNER_TEMP/trenvoq-release-key.XXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$UPDATE_KEY_B64" | base64 --decode > "$key"
+          unset UPDATE_KEY_B64
+          expected=c56aeaf050bec45fe6d6133c9d3384207a3eb07b221c4957c640e9fa7fca27b3
+          committed="$(openssl pkey -pubin -in update/release_public.pub -outform DER | sha256sum | cut -d' ' -f1)"
+          derived="$(openssl pkey -in "$key" -pubout -outform DER | sha256sum | cut -d' ' -f1)"
+          test "$committed" = "$expected"
+          test "$derived" = "$expected"
+          openssl dgst -sha256 -sign "$key" -out .ci/final/update.sig .ci/final/update.json
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci/final/update.sig .ci/final/update.json
+      - name: Stage and publish the approved scoped stable offer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v1.5.0.5
+          target=fc888ec824a82438eeea8b197d88ee2bb954f105
+          api="/repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.0.2
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to alter it automatically."
+            exit 2
+          fi
+          if git ls-remote --exit-code origin "refs/tags/$tag"; then
+            echo "Tag already exists; refusing to use an unexpected ref."
+            exit 2
+          else
+            rc=$?
+            test "$rc" = 2
+          fi
+          cat > .ci/final/release-notes.md <<'NOTES'
+          Малое обновление только для совместимой Windows 1.5.0.4: меняется EXE, модель не скачивается повторно. Для Android и более ранних Windows используйте соответствующий предыдущий выпуск.
+
+          Отдельный [полный установщик Windows 1.5.0.5](https://github.com/Treninem/AI/actions/runs/50931655721/artifacts/17496963036). Установка с нуля и поверх 1.5.0.4 проверена на Windows. [Исходный установщик 1.5.0.4](https://github.com/Treninem/AI/actions/runs/50420911594/artifacts/17283678682) оставлен для ручного восстановления.
+          NOTES
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$target" --title "TRENVOQ AI 1.5.0.5 (Windows 1.5.0.4)" --notes-file .ci/final/release-notes.md --draft --latest=false
+          assets=(update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000)
+          mapped=()
+          for asset in "${assets[@]}"; do mapped+=(".ci/final/$asset"); done
+          gh release upload "$tag" -R "$GITHUB_REPOSITORY" "${mapped[@]}"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets,targetCommitish > .ci/final/draft.json
+          test "$(jq -r .isDraft .ci/final/draft.json)" = true
+          test "$(jq -r .targetCommitish .ci/final/draft.json)" = "$target"
+          test "$(jq '.assets | length' .ci/final/draft.json)" = 4
+          mkdir .ci/draft-roundtrip
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" --pattern '*' --dir .ci/draft-roundtrip
+          for asset in "${assets[@]}"; do cmp -- ".ci/final/$asset" ".ci/draft-roundtrip/$asset"; done
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.0.2
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = "$tag"
+          test "$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)" = "$target"
+          echo "PUBLIC_STABLE_WINDOWS_04_OFFER_PUBLISHED https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag"

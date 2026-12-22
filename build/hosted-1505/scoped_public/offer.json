@@ -1,0 +1,65 @@
+{
+  "version": "1.5.0.5",
+  "channel": "stable",
+  "windows_components": {
+    "asset": {
+      "parts": [
+        {
+          "name": "TRENVOQ-AI-Windows-components.zip.chunk-000",
+          "sha256": "eafb5c7eaaf34265f710420ada6b350d3be5a435b5bbbfb1322bb2080c498043",
+          "size": 47447813,
+          "url": "https://github.com/Treninem/AI/releases/download/v1.5.0.5/TRENVOQ-AI-Windows-components.zip.chunk-000"
+        }
+      ],
+      "sha256": "eafb5c7eaaf34265f710420ada6b350d3be5a435b5bbbfb1322bb2080c498043",
+      "size": 47447813,
+      "url": "https://github.com/Treninem/AI/releases/download/v1.5.0.5/TRENVOQ-AI-Windows-components.zip"
+    },
+    "base_files": [
+      {
+        "path": "AuroraFox.exe",
+        "sha256": "ccc4b8c8e60f37f10aa5325fd43871a0fb95cd2af8b5a034e38af6f672ef9190",
+        "size": 122074192
+      },
+      {
+        "path": "core_runtime/engine/aurorafox-core.gguf",
+        "sha256": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5",
+        "size": 1282439264
+      },
+      {
+        "path": "core_runtime/engine/llama-server.exe",
+        "sha256": "489ac235aecb3e3778bc2d42dec27d9eb06079cffbd9471a3d20dc97dd68fae2",
+        "size": 10240
+      }
+    ],
+    "descriptor": {
+      "base_inventory_sha256": "41bea26093980adc2827345778f1624a899094ed5bd96cbf9ccde6eacf9711fe",
+      "base_version": "1.5.0.4",
+      "files": [
+        {
+          "path": "AuroraFox.exe",
+          "sha256": "3bb536dc6be8c0544b371221fee59edbc6fe19fcf9ebe8c36371b3bbe8ec8ebe",
+          "size": 107710344
+        },
+        {
+          "path": "core_runtime/engine/aurorafox-core.gguf",
+          "sha256": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5",
+          "size": 1282439264
+        },
+        {
+          "path": "core_runtime/engine/llama-server.exe",
+          "sha256": "489ac235aecb3e3778bc2d42dec27d9eb06079cffbd9471a3d20dc97dd68fae2",
+          "size": 10240
+        }
+      ],
+      "overlay": {
+        "sha256": "eafb5c7eaaf34265f710420ada6b350d3be5a435b5bbbfb1322bb2080c498043",
+        "size": 47447813
+      },
+      "schema": "trenvoq.windows.components.v1",
+      "target_commit": "fc888ec824a82438eeea8b197d88ee2bb954f105",
+      "target_inventory_sha256": "1cf6abd7d8d6e86bb7689b17545a4514f5522ca7c5d15f40a77fa318f7a16230",
+      "target_version": "1.5.0.5"
+    }
+  }
+}
