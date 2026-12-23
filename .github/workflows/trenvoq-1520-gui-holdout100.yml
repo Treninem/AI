@@ -63,7 +63,7 @@ jobs:
           # Exact test-only path whitelist, and only the pinned fixture files.
           expected=$(
             printf '%s\n' .github/workflows/trenvoq-1520-gui-holdout100.yml build/hosted-1520/gui_holdout100/FIXTURE_SHA256SUMS
-            awk '{print $2}' "$h/FIXTURE_SHA256SUMS" | sed 's#^\./#build/hosted-1520/gui_holdout100/#'
+            awk '{print $2}' "$h/FIXTURE_SHA256SUMS" | sed 's#^\./##; s#^#build/hosted-1520/gui_holdout100/#'
           )
           test "$(git diff --name-only "$CANDIDATE" HEAD | LC_ALL=C sort)" = "$(printf '%s\n' "$expected" | LC_ALL=C sort)"
           command -v xvfb-run
