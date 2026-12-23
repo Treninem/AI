@@ -1,0 +1,175 @@
+name: TRENVOQ V7 native experimental wrapper binding (test only)
+on:
+  push:
+    branches:
+      - work/trenvoq-v7-native-wrapper-binding-fixture
+    paths:
+      - .github/workflows/trenvoq-v7-native-wrapper-binding-fixture.yml
+      - native/godot_modules/trenvoq_windows_managed_native/register_types.cpp
+      - native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_experimental_gate.h
+      - tests/owned_core_worker_experimental_gate_smoke.cpp
+      - tests/fixtures/native_owned_core_experimental_binding_probe.gd
+      - tests/run_native_owned_core_experimental_binding.py
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-v7-native-wrapper-binding-fixture
+  cancel-in-progress: false
+jobs:
+  windows-experimental-native-binding:
+    if: ${{ github.event_name == 'push' && github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v7-native-wrapper-binding-fixture' }}
+    runs-on: windows-2022
+    timeout-minutes: 85
+    steps:
+      - name: Configure exact text bytes on disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot configure byte-exact checkout' }
+      - name: Checkout exact experimental commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 4
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Guard exact fixture ancestry and allowed native changes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '88d4fbc1bca011ebe85aeeee7bea0af5a75357ef'
+          $worker = '5ff4d1fd81cff810c8f6b542950ea6197bcb633b'
+          $v7 = 'a54690f890e8c730c12a87a4c73b047575d6c737'
+          $branch = 'refs/heads/work/trenvoq-v7-native-wrapper-binding-fixture'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-wrapper-evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne $branch -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_EVENT_NAME -cne 'push') { throw 'Incorrect dedicated runner or branch' }
+          $autocrlf = (& git config --get core.autocrlf).Trim()
+          if ($LASTEXITCODE -ne 0 -or $autocrlf -cne 'false') { throw 'Checkout line conversion enabled' }
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid event SHA' }
+          $head = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Wrong checkout SHA' }
+          $line = (& git rev-list --parents -n 1 $head).Trim()
+          if ($LASTEXITCODE -ne 0 -or $line -cne "$head $base") { throw 'Wrong wrapper parent' }
+          $line = (& git rev-list --parents -n 1 $base).Trim()
+          if ($LASTEXITCODE -ne 0 -or $line -cne "$base $worker") { throw 'Wrong listener parent' }
+          $line = (& git rev-list --parents -n 1 $worker).Trim()
+          if ($LASTEXITCODE -ne 0 -or $line -cne "$worker $v7") { throw 'Wrong worker parent' }
+          $expected = @(
+            "A`t.github/workflows/trenvoq-v7-native-wrapper-binding-fixture.yml",
+            "M`tnative/godot_modules/trenvoq_windows_managed_native/register_types.cpp",
+            "A`tnative/godot_modules/trenvoq_windows_managed_native/owned_core_worker_experimental_gate.h",
+            "A`ttests/owned_core_worker_experimental_gate_smoke.cpp",
+            "A`ttests/fixtures/native_owned_core_experimental_binding_probe.gd",
+            "A`ttests/run_native_owned_core_experimental_binding.py"
+          )
+          $actual = @(& git diff --name-status --no-renames $base $head)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $expected.Count -or @(Compare-Object -ReferenceObject ($expected | Sort-Object -CaseSensitive) -DifferenceObject ($actual | Sort-Object -CaseSensitive) -CaseSensitive).Count -ne 0) { throw 'Unexpected native experiment diff' }
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failed' }
+          $hashes = [ordered]@{
+            'native/godot_modules/trenvoq_windows_managed_native/register_types.cpp' = '0a74ac7404dda106a888a322da61883e65b604c795fc916579d325315dac302d'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_experimental_gate.h' = '928c71336995963b688191fbf9a6e45be9a448bcfb6ec5625082be5d531d32d9'
+            'tests/owned_core_worker_experimental_gate_smoke.cpp' = 'efc699ea4941c7a9a75f25d069ac53b08f095489258fb3cb2c5305d52680c43d'
+            'tests/fixtures/native_owned_core_experimental_binding_probe.gd' = 'b315de8f807eb71e210aa9dd79c66ec7b36f0e0511edbedb0faa31cbc424199a'
+            'tests/run_native_owned_core_experimental_binding.py' = 'ba6313c76c5a254d3e7205e140a3e41300ecfbd70405d3a5708c36afc1611365'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_commandline.h' = 'dbb054cf6190a816c8f2626345cf16b2913f85a2d90cb19e6bba73e1389bf602'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_windows.h' = '60592fd21d02b2848b47d55539efae0ec55a4a712f21d4c65a21ef278c15416d'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_listener_windows.h' = 'b77d68866a7f9a7ff3e1846c4699ea5535289e7881162c10b2916ed935b840cb'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_launch_contract.h' = 'ca677f22faf23e728f95d24de5dbb2eeee893a3401873d39b5c7ca3044a77466'
+            'native/godot_modules/trenvoq_windows_managed_native/SCsub' = 'd3a0daf16ac9a83d9f3ec7bab62e1192ef7f64055e267f7446f0bbd6dde19a8b'
+          }
+          $notes = @("v7=$v7", "prior_worker=$worker", "base=$base", "head=$head", "branch=$branch", 'exact native experimental binding only; no weights, installer, signing, release or normal activation')
+          foreach ($path in $hashes.Keys) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing exact fixture $path" }
+            $computed = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($computed -cne $hashes[$path]) { throw "Fixture hash mismatch: $path" }
+            $notes += "$computed  $path"
+          }
+          $notes | Set-Content -LiteralPath (Join-Path $evidence 'preflight.log') -Encoding utf8
+          $notes | Write-Output
+      - name: Compile strict standalone experimental worker helper and benign fixture
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'Official VS toolchain selector missing' }
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($vs)) { throw 'MSVC x86-64 unavailable' }
+          $vsCommand = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          if (-not (Test-Path -LiteralPath $vsCommand -PathType Leaf)) { throw 'VS developer environment missing' }
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-wrapper-evidence'
+          $work = Join-Path $env:RUNNER_TEMP ('tq-wrapper-standalone-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $work | Out-Null
+          try {
+            $source = (Resolve-Path -LiteralPath 'tests/owned_core_worker_experimental_gate_smoke.cpp').Path
+            $bat = Join-Path $work 'compile.cmd'
+            $commands = @('@echo off',('call "' + $vsCommand + '" -no_logo -arch=x64'),'if errorlevel 1 exit /b 2',('cd /d "' + $work + '"'),('cl /nologo /std:c++17 /EHsc /W4 /WX "' + $source + '" /Fe:gate.exe /link iphlpapi.lib ws2_32.lib bcrypt.lib'),'if errorlevel 1 exit /b 3','gate.exe','exit /b %errorlevel%')
+            [IO.File]::WriteAllLines($bat,$commands,[Text.Encoding]::ASCII)
+            $log = Join-Path $evidence 'standalone.log'
+            & $env:ComSpec /d /c $bat *> $log
+            $code = $LASTEXITCODE
+            Get-Content -LiteralPath $log | Write-Output
+            if ($code -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch 'OWNED_CORE_EXPERIMENTAL_GATE_WINDOWS_PASS invalid_paths_refused=true fixed_args_private_key=true listener_owned_no_generation=true double_start_refused=true retired=true no_model=true' -Quiet)) { throw 'Standalone experimental wrapper fixture failed' }
+          } finally { Remove-Item -LiteralPath $work -Recurse -Force }
+      - name: Set up pinned Python major/minor
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Fetch exact official Godot source and editor, SCons version check
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = 'a13da4feb8d8aefc283c3763d33a2f170a18d541'
+          $work = Join-Path $env:RUNNER_TEMP ('tq-wrapper-build-' + [guid]::NewGuid().ToString('N'))
+          $src = Join-Path $work 'godot-source'
+          $zip = Join-Path $work 'godot.zip'
+          $editorDir = Join-Path $work 'editor'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          & git init $src
+          if ($LASTEXITCODE -ne 0) { throw 'Source workspace setup failed' }
+          & git -C $src fetch --no-tags --depth=1 https://github.com/godotengine/godot.git $pin
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned source fetch failed' }
+          & git -C $src checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git -C $src rev-parse HEAD).Trim() -cne $pin) { throw 'Official source pin mismatch' }
+          Invoke-WebRequest 'https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_win64.exe.zip' -OutFile $zip -TimeoutSec 240
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1') { throw 'Unexpected official editor digest' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $editorDir
+          $editor = (Get-ChildItem -LiteralPath $editorDir -Filter '*_console.exe' | Select-Object -First 1).FullName
+          if (-not $editor -or (& $editor --version) -notmatch '^4\.7\.1\.stable\.official\.a13da4feb$') { throw 'Unexpected official editor' }
+          $py = (Get-Command python.exe -ErrorAction Stop).Source
+          & $py -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --index-url https://pypi.org/simple 'SCons==4.9.1'
+          if ($LASTEXITCODE -ne 0 -or (& $py -c 'import SCons; print(SCons.__version__)').Trim() -cne '4.9.1') { throw 'SCons version mismatch' }
+          & $py -m py_compile tests/run_native_owned_core_experimental_binding.py
+          if ($LASTEXITCODE -ne 0) { throw 'Binding runner Python syntax failed' }
+          "TRENVOQ_NATIVE_PROBE_SOURCE=$src" >> $env:GITHUB_ENV
+          "TRENVOQ_NATIVE_PROBE_EDITOR=$editor" >> $env:GITHUB_ENV
+      - name: Compile and link actual experimental Godot native module, prove embedded typed binding
+        shell: pwsh
+        timeout-minutes: 65
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-wrapper-evidence'
+          $log = Join-Path $evidence 'build-binding.log'
+          $py = (Get-Command python.exe -ErrorAction Stop).Source
+          & $py tests/run_native_owned_core_experimental_binding.py --godot-source $env:TRENVOQ_NATIVE_PROBE_SOURCE --godot-editor $env:TRENVOQ_NATIVE_PROBE_EDITOR --jobs 4 --evidence $evidence *> $log
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath $log -Tail 100 | Write-Output
+          if ($code -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch 'TRENVOQ_EXPERIMENTAL_NATIVE_FULL_BINDING_PASS native_module_linked=true embedded_pck=true boot_modes=2 no_provider_no_spawn=true no_generation=true' -Quiet)) { throw 'Actual native module binding proof failed' }
+      - name: Upload diagnostic logs only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-v7-native-wrapper-binding-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/trenvoq-native-wrapper-evidence/preflight.log
+            ${{ runner.temp }}/trenvoq-native-wrapper-evidence/standalone.log
+            ${{ runner.temp }}/trenvoq-native-wrapper-evidence/build-binding.log
+            ${{ runner.temp }}/trenvoq-native-wrapper-evidence/binding-mode-0.log
+            ${{ runner.temp }}/trenvoq-native-wrapper-evidence/binding-mode-1.log
+          if-no-files-found: warn
+          retention-days: 3

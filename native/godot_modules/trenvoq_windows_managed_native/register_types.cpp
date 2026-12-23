@@ -1,3 +1,8 @@
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_EXPERIMENTAL_CORE_WORKER)
+// Winsock2 must precede any Windows headers. This experiment is not enabled
+// in existing stable builds and exports no generation or arbitrary launch.
+#include "owned_core_worker_experimental_gate.h"
+#endif
 #include "register_types.h"
 #include "managed_inventory.h"
 #include "release_trust.h"
@@ -27,6 +32,19 @@ class TrenvoqWindowsManagedNative : public Object {
 
 	std::unique_ptr<trenvoq_owned_bootstrap::SignedOwnerInventoryPins> cache_owner;
 	bool confirming_cache=false; // Main thread only, including nested modal messages.
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_EXPERIMENTAL_CORE_WORKER)
+	std::unique_ptr<trenvoq_core_worker::ExperimentalCoreWorkerGate> experimental_core;
+	static bool experimental_core_mode() {
+		wchar_t enabled[2]{};
+		return GetEnvironmentVariableW(L"TRENVOQ_NATIVE_CORE_WORKER_EXPERIMENT",enabled,2)==1&&enabled[0]==L'1';
+	}
+	const bool experimental_core_boot_locked=experimental_core_mode();
+	static std::wstring exact_wide(const String &value) {
+		const auto units=value.utf16();std::wstring out;
+		for(int i=0;i<units.length();++i)out+=wchar_t(units[i]);
+		return out;
+	}
+#endif
 
 	void reap_closed_cache_session() {
 		if(!confirming_cache&&cache_owner&&!cache_owner->ordinary_session_live())cache_owner.reset();
@@ -38,6 +56,13 @@ protected:
 		ClassDB::bind_method(D_METHOD("owned_generation_startup_state"), &TrenvoqWindowsManagedNative::owned_generation_startup_state);
 		ClassDB::bind_method(D_METHOD("report_owned_generation_main_health"), &TrenvoqWindowsManagedNative::report_owned_generation_main_health);
 		ClassDB::bind_method(D_METHOD("owned_generation_core_asset_path","kind"), &TrenvoqWindowsManagedNative::owned_generation_core_asset_path);
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_EXPERIMENTAL_CORE_WORKER)
+		ClassDB::bind_method(D_METHOD("experimental_owned_core_mode_locked"),&TrenvoqWindowsManagedNative::experimental_owned_core_mode_locked);
+		ClassDB::bind_method(D_METHOD("experimental_owned_core_supported"),&TrenvoqWindowsManagedNative::experimental_owned_core_supported);
+		ClassDB::bind_method(D_METHOD("experimental_owned_core_start","profile_id"),&TrenvoqWindowsManagedNative::experimental_owned_core_start);
+		ClassDB::bind_method(D_METHOD("experimental_owned_core_status"),&TrenvoqWindowsManagedNative::experimental_owned_core_status);
+		ClassDB::bind_method(D_METHOD("experimental_owned_core_retire"),&TrenvoqWindowsManagedNative::experimental_owned_core_retire);
+#endif
 		ClassDB::bind_method(D_METHOD("managed_update_ready"), &TrenvoqWindowsManagedNative::managed_update_ready);
 		ClassDB::bind_method(D_METHOD("probe_ordinary_root_no_selector"), &TrenvoqWindowsManagedNative::probe_ordinary_root_no_selector);
 		ClassDB::bind_method(D_METHOD("scan_managed_install"), &TrenvoqWindowsManagedNative::scan_managed_install);
@@ -57,6 +82,40 @@ protected:
 	}
 
 public:
+#if defined(WINDOWS_ENABLED) && defined(TRENVOQ_NATIVE_EXPERIMENTAL_CORE_WORKER)
+	bool experimental_owned_core_mode_locked() const { return Thread::is_main_thread()&&experimental_core_boot_locked; }
+	bool experimental_owned_core_supported() const {
+		return Thread::is_main_thread()&&experimental_core_boot_locked&&experimental_core_mode()&&trenvoq_owned_bootstrap::ordinary_committed_startup_state()==3;
+	}
+	bool experimental_owned_core_start(const String &profile_id) {
+		if(!experimental_owned_core_supported()||profile_id!="bundled_default")return false;
+		if(experimental_core&&experimental_core->active())return false;
+		// These paths are not supplied by GDScript: existing committed
+		// signed asset provider validates and keeps its exact file pins.
+		const String engine=trenvoq_owned_bootstrap::ordinary_committed_core_asset_path(2);
+		const String model=trenvoq_owned_bootstrap::ordinary_committed_core_asset_path(1);
+		if(engine.is_empty()||model.is_empty()||!experimental_owned_core_supported())return false;
+		if(!experimental_core)experimental_core=std::make_unique<trenvoq_core_worker::ExperimentalCoreWorkerGate>();
+		return experimental_core->start_signed_default(exact_wide(engine),exact_wide(model));
+	}
+	Dictionary experimental_owned_core_status() {
+		Dictionary result;result["generation_enabled"]=false;
+		if(!Thread::is_main_thread()){result["state"]="unsupported";result["active"]=false;return result;}
+		using State=trenvoq_core_worker::ExperimentalCoreWorkerGate::State;
+		const bool supported=experimental_owned_core_supported();
+		const State state=experimental_core?(supported?experimental_core->poll():experimental_core->retire()):State::inactive;
+		result["supported"]=supported;
+		result["active"]=experimental_core&&experimental_core->active();
+		result["listener_owned"]=state==State::listener_owned_no_generation;
+		result["state"]=state==State::starting?"starting":state==State::listener_owned_no_generation?"listener_owned_no_generation":state==State::retiring?"retiring":state==State::identity_failed?"identity_failed":"inactive";
+		return result;
+	}
+	bool experimental_owned_core_retire() {
+		if(!Thread::is_main_thread())return false;
+		if(!experimental_core)return true;
+		return experimental_core->retire()==trenvoq_core_worker::ExperimentalCoreWorkerGate::State::inactive;
+	}
+#endif
 	bool managed_update_ready() const { return false; }
 	bool probe_ordinary_root_no_selector() const {
 #ifdef WINDOWS_ENABLED
