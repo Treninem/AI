@@ -435,10 +435,13 @@ func all_items() -> Array:
 	return _read_jsonl(DB_PATH)
 
 func context_for(query: String, limit: int = -1, preferred_text_phrase := "") -> String:
+	return context_for_rows(search(query, limit, preferred_text_phrase))
+
+func context_for_rows(items: Array) -> String:
 	# Render an exact match once, without changing ranking or per-source ownership.
 	var by_kind: Dictionary = {}
 	var ordered: Array[Dictionary] = []
-	for item in search(query, limit, preferred_text_phrase):
+	for item in items:
 		var kind := str(item.get("kind", "knowledge"))
 		var body := str(item.get("text", ""))
 		var source := str(item.get("source", "manual"))
