@@ -1,0 +1,85 @@
+name: TRENVOQ knowledge identity capability DEV only
+on:
+  push:
+    branches: [diagnostic/trenvoq-knowledge-identity-dev]
+    paths:
+      - .github/workflows/trenvoq-knowledge-identity-dev.yml
+      - tests/dev/knowledge_identity_windows.cpp
+permissions: {contents: read}
+concurrency:
+  group: trenvoq-knowledge-identity-dev
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/diagnostic/trenvoq-knowledge-identity-dev'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      EXPECTED_PARENT: a54690f890e8c730c12a87a4c73b047575d6c737
+    steps:
+      - name: Configure exact bytes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & git config --global core.autocrlf false
+          if($LASTEXITCODE -ne 0){throw 'checkout byte guard'}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source and scope
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REF -cne 'refs/heads/diagnostic/trenvoq-knowledge-identity-dev'){throw 'branch'}
+          if($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:EXPECTED_PARENT -cnotmatch '^[0-9a-f]{40}$'){throw 'identity format'}
+          $head=(git rev-parse HEAD).Trim(); if($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA){throw 'head'}
+          $parent=(git rev-parse 'HEAD^').Trim(); if($LASTEXITCODE -ne 0 -or $parent -cne $env:EXPECTED_PARENT){throw 'parent'}
+          $tree=(git rev-parse 'HEAD^{tree}').Trim();if($LASTEXITCODE -ne 0 -or $tree -cnotmatch '^[0-9a-f]{40}$'){throw 'tree'}
+          $expected=@('.github/workflows/trenvoq-knowledge-identity-dev.yml','tests/dev/knowledge_identity_windows.cpp');$actual=@(git diff --name-only --no-renames 'HEAD^' HEAD);if($LASTEXITCODE -ne 0 -or $actual.Count -ne 2 -or @(Compare-Object $expected $actual -CaseSensitive).Count){throw 'scope'}
+          if(@(git status --porcelain).Count){throw 'dirty checkout'}
+          $hash=(Get-FileHash tests/dev/knowledge_identity_windows.cpp -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($hash -cne '7a2347d353218d2ffbfe88583c565a66015e2d281e254054e2bc0e903c845a2d'){throw 'fixture hash mismatch'}
+          $e=Join-Path $env:RUNNER_TEMP 'trenvoq-knowledge-identity-evidence';New-Item -ItemType Directory -Path $e -ErrorAction Stop|Out-Null
+          "EVIDENCE=$e"|Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "head=$head`ntree=$tree`nparent=$parent`nsource_sha256=$hash"|Set-Content (Join-Path $e 'provenance.txt') -Encoding utf8
+      - name: Compile isolated native capability fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $vswhere=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs=(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($vs)){throw 'MSVC not present'}
+          $vsCommand=Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          if(-not (Test-Path -LiteralPath $vsCommand -PathType Leaf)){throw 'VS developer environment missing'}
+          $b=Join-Path $env:RUNNER_TEMP 'trenvoq-knowledge-identity-build';New-Item -ItemType Directory -Path $b -ErrorAction Stop|Out-Null
+          $src=(Resolve-Path tests/dev/knowledge_identity_windows.cpp).Path
+          $bat=Join-Path $b 'compile.cmd'
+          $commands=@('@echo off',('call "' + $vsCommand + '" -no_logo -arch=x64'),'if errorlevel 1 exit /b 2',('cd /d "' + $b + '"'),('cl /nologo /std:c++17 /EHsc /W4 /O2 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 "'+$src+'" /Fe:fixture.exe /link advapi32.lib'),'exit /b %errorlevel%')
+          [IO.File]::WriteAllLines($bat,$commands,[Text.Encoding]::ASCII)
+          $log=Join-Path $env:EVIDENCE 'compile.txt'
+          & $env:ComSpec /d /c $bat *> $log
+          $code=$LASTEXITCODE
+          Get-Content -LiteralPath $log | Write-Output
+          if($code -ne 0 -or !(Test-Path "$b\fixture.exe")){throw 'compile failed'}
+          Get-FileHash "$b\fixture.exe" -Algorithm SHA256|Format-List|Out-File (Join-Path $env:EVIDENCE 'exe.txt')
+      - name: Run standard-token capability only (no product)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe=Join-Path $env:RUNNER_TEMP 'trenvoq-knowledge-identity-build\fixture.exe'
+          $log=Join-Path $env:EVIDENCE 'result.txt'
+          & $exe *> $log
+          $code=$LASTEXITCODE
+          Get-Content -LiteralPath $log | Write-Output
+          if($code -ne 0){throw "fixture protocol failure $code"}
+          $r=Get-Content $log -Raw
+          if($r -notmatch 'identity_enabled=0'){throw 'missing fail-closed marker'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.EVIDENCE != ''
+        with:
+          name: TRENVOQ-knowledge-identity-DEV-only-evidence
+          path: ${{ env.EVIDENCE }}/
+          if-no-files-found: warn
+          retention-days: 7
