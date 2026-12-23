@@ -38,6 +38,25 @@ Move-Item -LiteralPath $dest -Destination $alt
 Set-ItemProperty -LiteralPath $key -Name InstallLocation -Value ($alt+'\')
 $app=Join-Path $alt 'AuroraFox.exe';$model=Join-Path $alt 'core_runtime/engine/aurorafox-core.gguf';$engine=Join-Path $alt 'core_runtime/engine/llama-server.exe'
 Pin $app $baseSha 107738080;Pin $model $modelSha 1282439264;Pin $engine $engineSha 10240
+# Test harness only: give the unmodified shipping EXE a supported software renderer.
+# No system-wide DLL replacement, no registry graphics changes, no release modification.
+$mesaBin='C:\msys64\ucrt64\bin'
+$mesaPaths=@('opengl32.dll','libgallium_wgl.dll')
+$mesaHashes=@{}
+foreach($name in $mesaPaths){
+ $source=Join-Path $mesaBin $name;$target=Join-Path $alt $name
+ Need ((Test-Path -LiteralPath $source -PathType Leaf) -and -not(Test-Path -LiteralPath $target)) 'Software graphics fixture conflicts with shipped file'
+ Copy-Item -LiteralPath $source -Destination $target
+ $mesaHashes[$name]=Hash $target
+ Need ($mesaHashes[$name] -ceq (Hash $source)) 'Software graphics fixture hash mismatch'
+}
+$env:PATH=$mesaBin+';'+$env:PATH
+$env:GALLIUM_DRIVER='llvmpipe'
+$env:LIBGL_ALWAYS_SOFTWARE='true'
+$mesaHashes|ConvertTo-Json|Set-Content (Join-Path $logs 'software-graphics.json') -Encoding utf8NoBOM
+$activationParent=Join-Path $local 'TRENVOQ_AI/updates/component-activation'
+Need (-not(Test-Path -LiteralPath $activationParent)) 'Unexpected prior activation fixture'
+
 $uninstaller=(Get-ChildItem -LiteralPath $alt -File -Filter 'unins*.exe'|Select-Object -First 1).FullName
 $uninstallerHash=Hash $uninstaller
 New-Item -ItemType Directory -Path $profile -Force|Out-Null
@@ -55,12 +74,12 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $process=$null;$upgraded=$null
 $journal=Join-Path $profile 'logs/aurora_update.log'
 try {
- $process=Start-Process -FilePath $app -WorkingDirectory $alt -PassThru -RedirectStandardOutput (Join-Path $logs '1513.stdout') -RedirectStandardError (Join-Path $logs '1513.stderr')
+ $process=Start-Process -FilePath $app -WorkingDirectory $alt -ArgumentList @('--accessibility','always') -PassThru -RedirectStandardOutput (Join-Path $logs '1513.stdout') -RedirectStandardError (Join-Path $logs '1513.stderr')
  $null=$process.Handle
  $sw=[Diagnostics.Stopwatch]::StartNew()
  $button=$null
  $targetLabel='Установить обновление 1.5.1.4 и перезапустить'
- while($sw.Elapsed.TotalSeconds -lt 100 -and -not $process.HasExited){
+ while($sw.Elapsed.TotalSeconds -lt 150 -and -not $process.HasExited){
   $process.Refresh()
   if($process.MainWindowHandle -ne 0){
    $root=[Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
@@ -90,27 +109,42 @@ try {
  ([Windows.Automation.InvokePattern]$pattern).Invoke()
  Write-Host "TRENVOQ_ACTUAL_UI_BUTTON_INVOKED pid=$($process.Id) label=$targetLabel"
  $deadline=[Diagnostics.Stopwatch]::StartNew()
- while($deadline.Elapsed.TotalSeconds -lt 240){
+ $committed=$null
+ while($deadline.Elapsed.TotalSeconds -lt 300){
   $process.Refresh()
   $targetPresent=$false
   if($process.HasExited){try{$targetPresent=((Hash $app) -ceq $TargetSha)}catch{}}
   if($targetPresent){
    $found=@(Get-Process -Name AuroraFox -ErrorAction SilentlyContinue|Where-Object {try{$_.MainModule.FileName -ieq $app -and $_.Id -ne $process.Id}catch{$false}})
-   if($found.Count -eq 1 -and $found[0].MainWindowHandle -ne 0){$upgraded=$found[0];break}
+   if($found.Count -eq 1 -and $found[0].MainWindowHandle -ne 0){
+    $roots=@(Get-ChildItem -LiteralPath $activationParent -Directory -ErrorAction SilentlyContinue|Where-Object {$_.Name -cmatch '^[0-9a-f]{64}$'})
+    if($roots.Count -eq 1){
+     $file=Join-Path $roots[0].FullName 'status.json'
+     if(Test-Path -LiteralPath $file -PathType Leaf){
+      $st=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json
+      if($st.state -ceq 'updated' -and $st.nonce -ceq $roots[0].Name -and [int]$st.process_id -eq $found[0].Id){
+       $upgraded=$found[0];$committed=$st;Copy-Item -LiteralPath $file -Destination (Join-Path $logs 'activation-status.json');break
+      }
+     }
+    }
+   }
   }
   Start-Sleep -Milliseconds 500
  }
- Need ($null -ne $upgraded -and -not $upgraded.HasExited) 'Ordinary button did not produce the new running GUI'
+ Need ($null -ne $upgraded -and $null -ne $committed -and -not $upgraded.HasExited) 'Ordinary button did not produce the new running GUI'
  Pin $app $TargetSha $TargetBytes;Pin $model $modelSha 1282439264;Pin $engine $engineSha 10240
  Need ((Hash $uninstaller) -ceq $uninstallerHash -and (Get-ItemProperty -LiteralPath $key).InstallLocation.TrimEnd('\') -ceq $alt) 'Unrelated install metadata changed'
  $s=Get-Content -LiteralPath $chat -Raw|ConvertFrom-Json
  Need (@($s.chats|Where-Object {$_.id -ceq 'button-1514' -and $_.title -ceq 'Actual button synthetic profile'}).Count -eq 1) 'Synthetic profile missing'
+ foreach($name in $mesaPaths){Need ((Hash (Join-Path $alt $name)) -ceq $mesaHashes[$name]) 'Software graphics test fixture changed unexpectedly'}
+ Start-Sleep -Seconds 5
  $upgraded.Refresh();Need (-not $upgraded.HasExited -and $upgraded.MainWindowHandle -ne 0) 'New visible GUI not stable'
  Need (Test-Path -LiteralPath $journal -PathType Leaf) 'Updater journal missing'
  $journalText=Get-Content -LiteralPath $journal -Raw
  Need ($journalText.Contains('windows component owner handed off after signed staging and scoped lease')) 'Ordinary updater handoff evidence missing'
- Write-Host 'TRENVOQ_ACTUAL_1513_TO_1514_BUTTON_OK signed_live_feed=true new_gui=true model_engine_chat_preserved=true actual_button=true'
+ Write-Host 'TRENVOQ_ACTUAL_1513_TO_1514_BUTTON_OK signed_live_feed=true new_gui=true model_engine_chat_preserved=true actual_button=true software_graphics_fixture=true committed_state=true'
 }finally{
+ if(Test-Path -LiteralPath $activationParent -PathType Container){foreach($dir in @(Get-ChildItem -LiteralPath $activationParent -Directory)){foreach($name in @('status.json','ready-to-quit.json')){$f=Join-Path $dir.FullName $name;if(Test-Path -LiteralPath $f -PathType Leaf){Copy-Item -LiteralPath $f -Destination (Join-Path $logs ($dir.Name.Substring(0,8)+'-'+$name))}}}}
  if(Test-Path -LiteralPath $journal -PathType Leaf){ Copy-Item -LiteralPath $journal -Destination (Join-Path $logs 'aurora_update.log') }
  foreach($p in @($upgraded,$process)){if($p){try{if(-not $p.HasExited){$p.Kill();$null=$p.WaitForExit(5000)}}catch{};$p.Dispose()}}
 }

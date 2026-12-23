@@ -1,4 +1,4 @@
-name: Test actual ordinary update button after approved live Windows offer
+name: Test actual ordinary update button with software OpenGL on disposable Windows
 on:
   push:
     branches: [work/trenvoq-v1514-live-button]
@@ -13,7 +13,7 @@ jobs:
   qualify-button:
     if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-live-button'
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       TARGET_SHA: 5322d31fdd42d59ca190013aa40f0dbde40b3acfcfb97a63a8b5595355d5b99a
       TARGET_BYTES: '107835512'
@@ -35,6 +35,31 @@ jobs:
           test "$(gh api "$api/commits/v1.5.1.4" --jq .sha)" = 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
           gh api "$api/actions/runs/51202636884/jobs" | jq -e '(.jobs|length)==3 and all(.jobs[]; .conclusion=="success")' >/dev/null
           gh api "$api/actions/artifacts/17580644621" | jq -e '.expired==false and .digest=="sha256:c3ce93dd963f00e24018f827ddd449dc447d45f7d5b7c1b3e9f8786136f9d80a"' >/dev/null
+      - name: Prepare exact signed Mesa software graphics on disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'){throw 'Hosted Windows only'}
+          $bash='C:\msys64\usr\bin\bash.exe'
+          if(-not(Test-Path -LiteralPath $bash -PathType Leaf)){throw 'Preinstalled trusted MSYS2 unavailable'}
+          $cmd=@'
+          set -euo pipefail
+          pkg=mingw-w64-ucrt-x86_64-mesa-26.3.2-1-any.pkg.tar.zst
+          url="https://mirror.msys2.org/mingw/ucrt64/$pkg"
+          cd /tmp
+          curl -fLsS --retry 3 "$url" -o "$pkg"
+          curl -fLsS --retry 3 "$url.sig" -o "$pkg.sig"
+          printf '%s  %s\n' d92824ecf6bd8ab0e9c66b443125d7b4bd54a0a86cd66530cf9be8e46133e075 "$pkg" | sha256sum -c
+          pacman-key --verify "$pkg.sig" "$pkg"
+          pacman --noconfirm -Sy
+          pacman --noconfirm -U "$pkg"
+          pacman -Q mingw-w64-ucrt-x86_64-mesa | grep -Fx 'mingw-w64-ucrt-x86_64-mesa 26.3.2-1'
+          test -s /ucrt64/bin/opengl32.dll && test -s /ucrt64/bin/libgallium_wgl.dll
+          sha256sum /ucrt64/bin/opengl32.dll /ucrt64/bin/libgallium_wgl.dll
+          '@
+          & $bash -lc $cmd
+          if($LASTEXITCODE -ne 0){throw 'Pinned Mesa preparation failed; no alternate unverified graphics package allowed'}
+          Write-Host 'PINNED_MESA_SOFTWARE_RENDERER_READY'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           github-token: ${{ github.token }}
@@ -47,7 +72,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: TRENVOQ-1514-Live-Button-Qualification-Evidence
+          name: TRENVOQ-1514-Live-Button-SoftwareGL-Evidence
           path: .ci/live-button-evidence
           if-no-files-found: warn
           retention-days: 7
