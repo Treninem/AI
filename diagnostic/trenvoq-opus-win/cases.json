@@ -1,0 +1,122 @@
+[
+  {
+    "id": "win-01",
+    "direction": "ru-en",
+    "mode": "ordinary",
+    "text": "Мы оставили ключи у соседки, пока ходили в магазин."
+  },
+  {
+    "id": "win-02",
+    "direction": "ru-en",
+    "mode": "ordinary",
+    "text": "Не закрывай окно, пока краска не высохнет."
+  },
+  {
+    "id": "win-03",
+    "direction": "ru-en",
+    "mode": "ordinary",
+    "text": "Пожалуйста, пришлите мне расписание на следующую неделю."
+  },
+  {
+    "id": "win-04",
+    "direction": "ru-en",
+    "mode": "ordinary",
+    "text": "Поезда сегодня ходят реже из-за сильного ветра."
+  },
+  {
+    "id": "win-05",
+    "direction": "ru-en",
+    "mode": "ordinary",
+    "text": "Я собиралась позвонить, но телефон разрядился."
+  },
+  {
+    "id": "win-06",
+    "direction": "ru-en",
+    "mode": "ordinary",
+    "text": "Если хлеб ещё тёплый, не заворачивай его в пакет."
+  },
+  {
+    "id": "win-07",
+    "direction": "ru-en",
+    "mode": "ordinary",
+    "text": "Спросите у администратора, где находится детская площадка."
+  },
+  {
+    "id": "win-08",
+    "direction": "ru-en",
+    "mode": "protected",
+    "text": "Откройте настройки в profile.json и не меняйте поле user_mode."
+  },
+  {
+    "id": "win-09",
+    "direction": "ru-en",
+    "mode": "protected",
+    "text": "Сохраните отчёт по адресу /tmp/report.csv до конца смены."
+  },
+  {
+    "id": "win-10",
+    "direction": "ru-en",
+    "mode": "protected",
+    "text": "Замените значение {item_count} только после проверки."
+  },
+  {
+    "id": "win-11",
+    "direction": "en-ru",
+    "mode": "ordinary",
+    "text": "The parcel arrived yesterday, but the glass inside was broken."
+  },
+  {
+    "id": "win-12",
+    "direction": "en-ru",
+    "mode": "ordinary",
+    "text": "Could you turn down the music while the baby is sleeping?"
+  },
+  {
+    "id": "win-13",
+    "direction": "en-ru",
+    "mode": "ordinary",
+    "text": "The entrance is on the other side of the building."
+  },
+  {
+    "id": "win-14",
+    "direction": "en-ru",
+    "mode": "ordinary",
+    "text": "I need to return these shoes because they are too narrow."
+  },
+  {
+    "id": "win-15",
+    "direction": "en-ru",
+    "mode": "ordinary",
+    "text": "Do not unplug the charger until the green light goes out."
+  },
+  {
+    "id": "win-16",
+    "direction": "en-ru",
+    "mode": "ordinary",
+    "text": "The soup tastes better if you add the herbs at the end."
+  },
+  {
+    "id": "win-17",
+    "direction": "en-ru",
+    "mode": "ordinary",
+    "text": "We missed the last bus and had to walk home."
+  },
+  {
+    "id": "win-18",
+    "direction": "en-ru",
+    "mode": "protected",
+    "text": "Keep the value of retry_count unchanged in settings.yaml."
+  },
+  {
+    "id": "win-19",
+    "direction": "en-ru",
+    "mode": "protected",
+    "text": "Do not copy the password into /tmp/debug.log."
+  },
+  {
+    "id": "win-20",
+    "direction": "en-ru",
+    "mode": "protected",
+    "text": "Replace {city_name} with the selected city before printing."
+  }
+]

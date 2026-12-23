@@ -1,0 +1,128 @@
+name: TRENVOQ OPUS Windows local IPC qualification DEV
+on:
+  push:
+    branches: [diagnostic/trenvoq-opus-win-20261223]
+    paths:
+      - '.github/workflows/trenvoq-opus-win-20261223.yml'
+      - 'diagnostic/trenvoq-opus-win/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-opus-win-20261223
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.ref == 'refs/heads/diagnostic/trenvoq-opus-win-20261223'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify exact branch commit files and local CPU prerequisites
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_REF: ${{ github.ref }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EXPECTED_REF -cne 'refs/heads/diagnostic/trenvoq-opus-win-20261223') { throw 'branch mismatch' }
+          if ((git rev-parse HEAD) -cne $env:EXPECTED_SHA) { throw 'commit mismatch' }
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'x64 required' }
+          $dir = 'diagnostic/trenvoq-opus-win'
+          foreach ($line in Get-Content "$dir/SHA256SUMS") {
+            if ($line -notmatch '^([0-9a-f]{64})  ([A-Za-z0-9_.-]+)$') { throw 'invalid hash line' }
+            $digest=$Matches[1]; $file=$Matches[2]
+            if ((Get-FileHash "$dir/$file" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest) { throw "hash mismatch $file" }
+          }
+          py -3.12 -c "import sys,struct; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8"
+          if ($LASTEXITCODE -ne 0) { throw 'Python cp312 x64 required' }
+          py -3.12 -m compileall -q $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Python compile failed' }
+          $root=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-runtime'
+          $out=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-results'
+          New-Item -ItemType Directory -Path $root,$out | Out-Null
+          if ((Get-Item $root).PSDrive.Free -lt 5GB) { throw 'insufficient disk' }
+      - name: Disposable hash-locked Windows CPU wheel environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-runtime'
+          py -3.12 -m venv "$root/venv"
+          if ($LASTEXITCODE -ne 0) { throw 'venv failed' }
+          $python="$root/venv/Scripts/python.exe"
+          & $python -m pip --disable-pip-version-check install --index-url https://pypi.org/simple --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r diagnostic/trenvoq-opus-win/requirements.lock
+          if ($LASTEXITCODE -ne 0) { throw 'wheel install failed' }
+          & $python -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'dependency check failed' }
+          & $python -c "import ctranslate2,sentencepiece,numpy,yaml; assert 'int8' in ctranslate2.get_supported_compute_types('cpu') or 'int8_float32' in ctranslate2.get_supported_compute_types('cpu'); print(ctranslate2.__version__,sentencepiece.__version__,numpy.__version__,yaml.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'native CPU dependency failed' }
+      - name: Fetch exact two official archives, SHA and size before any model parsing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-runtime'
+          function Fetch($url,$name,$bytes,$sha,$md5) {
+            $dest=Join-Path $root "$name.zip"
+            curl.exe --http1.1 -fLsS --retry 5 --retry-delay 2 --connect-timeout 20 --max-time 900 -o "$dest.part" $url
+            if ($LASTEXITCODE -ne 0) { throw 'archive download failed' }
+            if ((Get-Item "$dest.part").Length -ne $bytes) { throw 'archive size mismatch' }
+            if ((Get-FileHash "$dest.part" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sha) { throw 'archive SHA mismatch' }
+            if ((Get-FileHash "$dest.part" -Algorithm MD5).Hash.ToLowerInvariant() -cne $md5) { throw 'archive MD5 mismatch' }
+            Move-Item "$dest.part" $dest
+          }
+          Fetch 'https://object.pouta.csc.fi/OPUS-MT-models/ru-en/opus-2020-02-26.zip' 'ru-en' 284239842 '0dec3116acadd21b647cbcf8455a5bea22e5242e82633c7551e4c4767e799e83' 'ada32b5058e1d301d3af2cc99c0a041f'
+          Fetch 'https://object.pouta.csc.fi/OPUS-MT-models/en-ru/opus-2020-02-11.zip' 'en-ru' 284142010 '798027c7e4ae7ddf89fea13ce80de517b6726d7e710fa5a9b5a376316dbf1677' 'ba812daa2e8c2df5e2fa073df2ea75b8'
+      - name: Convert pinned originals INT8 and fail closed on exact output bytes mismatch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-runtime'
+          $python="$root/venv/Scripts/python.exe"
+          & $python diagnostic/trenvoq-opus-win/prepare.py --root $root --converter "$root/venv/Scripts/ct2-opus-mt-converter.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'conversion or exact pin verification failed' }
+          $install=Join-Path $root 'approved'
+          New-Item -ItemType Directory -Path $install | Out-Null
+          foreach ($direction in @('ru-en','en-ru')) {
+            $target=Join-Path $install $direction
+            New-Item -ItemType Directory -Path $target | Out-Null
+            Move-Item "$root/$direction-ct2" "$target/model"
+            Copy-Item "$root/$direction-original/source.spm","$root/$direction-original/target.spm" $target
+          }
+          if ((Get-Item $root).PSDrive.Free -lt 2GB) { throw 'insufficient reserve' }
+      - name: Actual Windows translation IPC cold warm switch and deadline cancellation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-runtime'
+          $out=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-results'
+          & "$root/venv/Scripts/python.exe" diagnostic/trenvoq-opus-win/windows_probe.py --root "$root/approved" --cases diagnostic/trenvoq-opus-win/cases.json --out $out
+          if ($LASTEXITCODE -ne 0) { throw 'actual Windows probe failed' }
+      - name: Preserve provenance and ensure only limited synthetic diagnostic data
+        id: safe_artifact
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-runtime'
+          $out=Join-Path $env:RUNNER_TEMP 'trenvoq-opus-win-results'
+          if (-not (Test-Path $out)) { New-Item -ItemType Directory -Path $out | Out-Null }
+          foreach ($d in @('ru-en','en-ru')) {
+            if (Test-Path "$root/$d-provenance.json") { Copy-Item "$root/$d-provenance.json" $out }
+          }
+          foreach ($f in Get-ChildItem $out -Force -Recurse) {
+            if ($f.PSIsContainer -or $f.LinkType -or $f.Extension -notin @('.json','.jsonl') -or $f.Length -gt 5MB) { throw 'unsafe artifact' }
+          }
+      - name: Upload diagnostics only no weights
+        if: always() && steps.safe_artifact.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-OPUS-Windows-IPC-DEV-results
+          path: |
+            ${{ runner.temp }}/trenvoq-opus-win-results/*.json
+            ${{ runner.temp }}/trenvoq-opus-win-results/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
