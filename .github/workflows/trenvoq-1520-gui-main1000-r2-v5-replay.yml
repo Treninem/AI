@@ -1,20 +1,20 @@
-name: TRENVOQ 1520 MAIN1000 R2 V5 regression replay (not new unique cases)
+name: TRENVOQ 1520 MAIN1000 R2 V5 retry of unsubmitted shards (not new unique cases)
 on:
   push:
-    branches: [work/trenvoq-v1520-gui-main1000-r2-v5-replay]
+    branches: [work/trenvoq-v1520-gui-main1000-r2-v5-transport-retry]
     paths: [.github/workflows/trenvoq-1520-gui-main1000-r2-v5-replay.yml]
 permissions:
   contents: read
 jobs:
   rendered-linux:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-gui-main1000-r2-v5-replay'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-gui-main1000-r2-v5-transport-retry'
     runs-on: ubuntu-latest
     timeout-minutes: 335
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 2
       matrix:
-        batch: ['01-1','01-2','02-1','02-2','03-1','03-2','04-1','04-2','05-1','05-2','06-1','06-2','07-1','07-2','08-1','08-2','09-1','09-2','10-1','10-2']
+        batch: ['01-1','01-2','02-2','04-1','06-1','07-1','08-1','09-1']
     env:
       BASE: 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
       BASE_TREE: 5efccf75ff66912e2c2436692ded8e557e226fcc
@@ -71,19 +71,59 @@ jobs:
           set -euo pipefail
           toolchain="$RUNNER_TEMP/trenvoq-pinned"
           mkdir -p "$toolchain" "$RUNNER_TEMP/gui-results/batch-$BATCH"
-          curl -fL --retry 3 --max-time 240 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$toolchain/godot.zip"
+          curl --http1.1 -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$toolchain/godot.zip"
           printf '%s  %s\n' "$GODOT_ZIP_SHA" "$toolchain/godot.zip" | sha256sum -c -
           unzip -q "$toolchain/godot.zip" -d "$toolchain"
           godot="$toolchain/Godot_v4.7.1-stable_linux.x86_64"
           chmod +x "$godot"
           test "$("$godot" --version)" = 4.7.1.stable.official.a13da4feb
-          curl -fL --retry 3 --max-time 240 https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz -o "$toolchain/engine.tar.gz"
+          curl --http1.1 -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz -o "$toolchain/engine.tar.gz"
           printf '%s  %s\n' "$ENGINE_TAR_SHA" "$toolchain/engine.tar.gz" | sha256sum -c -
           tar -xzf "$toolchain/engine.tar.gz" -C "$toolchain"
           engine="$toolchain/llama-b13368/llama-server"
           printf '%s  %s\n' "$ENGINE_EXE_SHA" "$engine" | sha256sum -c -
           "$engine" --version 2>&1 | grep 'build 13368'
-          curl -fL --retry 3 --max-time 900 --max-filesize 1282439264 'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true' -o "$toolchain/model.gguf"
+          # Fresh URL per attempt. Resume partial bytes; every attempt handles all
+          # transport errors, including curl 92 HTTP/2 CANCEL. No unverified weight use.
+          model_url='https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true'
+          part="$toolchain/model.gguf.part"
+          expected_size=1282439264
+          deadline=$((SECONDS+2700))
+          complete=0
+          for attempt in 1 2 3 4 5 6 7; do
+            remaining=$((deadline-SECONDS))
+            (( remaining > 30 )) || break
+            cap=420; (( remaining > cap )) || cap=$remaining
+            bytes=0; [[ ! -f "$part" ]] || bytes=$(stat -c %s "$part")
+            if (( bytes > expected_size )); then echo 'Oversized partial rejected'; rm -f "$part"; bytes=0; fi
+            if (( bytes < expected_size )); then
+              echo "Pinned GGUF attempt $attempt/7, resume offset $bytes"
+              args=()
+              if (( bytes > 0 )); then args=(--continue-at -); fi
+              set +e
+              http=$(curl --http1.1 -fL --connect-timeout 20 --speed-limit 32768 --speed-time 45 --max-time "$cap" --max-filesize "$expected_size" "${args[@]}" "$model_url" -o "$part" --write-out "%{http_code}")
+              code=$?
+              set -e
+              # curl 33 / HTTP 416 means the server did not honor the requested range.
+              # Discard only the disposable partial, then retry from byte zero.
+              if [[ "$code" == 33 || "$http" == 416 ]]; then
+                echo "Resume rejected (curl $code / HTTP $http), resetting disposable partial"
+                rm -f "$part"
+              elif [[ "$code" != 0 ]]; then
+                echo "Transient download exit $code / HTTP $http; retaining partial for next fresh signed URL"
+              fi
+            fi
+            if [[ -f "$part" ]] && [[ "$(stat -c %s "$part")" == "$expected_size" ]]; then
+              if printf '%s  %s\n' "$MODEL_SHA" "$part" | sha256sum -c - && [[ "$(head -c4 "$part")" == GGUF ]]; then
+                mv "$part" "$toolchain/model.gguf"; complete=1; break
+              fi
+              echo 'Complete bytes failed exact hash/header; discarding disposable partial'
+              rm -f "$part"
+            fi
+            (( SECONDS+15 < deadline )) || break
+            sleep $((attempt*2))
+          done
+          if [[ "$complete" != 1 ]]; then echo "::error::Pinned GGUF download exhausted bounded attempts; GUI not run"; exit 1; fi
           test "$(stat -c %s "$toolchain/model.gguf")" = 1282439264
           test "$(head -c4 "$toolchain/model.gguf")" = GGUF
           printf '%s  %s\n' "$MODEL_SHA" "$toolchain/model.gguf" | sha256sum -c -
@@ -207,7 +247,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: TRENVOQ-1520-MAIN1000-R2-V5-Replay-Linux-GUI-batch-${{ matrix.batch }}
+          name: TRENVOQ-1520-MAIN1000-R2-V5-Transport-Retry-Linux-GUI-batch-${{ matrix.batch }}
           path: ${{ runner.temp }}/gui-results
           if-no-files-found: warn
           retention-days: 7
