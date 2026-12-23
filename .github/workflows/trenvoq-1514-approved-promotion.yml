@@ -1,0 +1,77 @@
+name: Promote explicitly approved exact 1.5.1.4 Windows offer
+on:
+  push:
+    branches: [release/trenvoq-v1514-approved-promotion]
+    paths: [.github/workflows/trenvoq-1514-approved-promotion.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: trenvoq-public-stable-promotion
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/release/trenvoq-v1514-approved-promotion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REPO: Treninem/AI
+      SOURCE: 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
+      RELEASE_ID: '493824575'
+      VERIFY_RUN: '51218076369'
+      VERIFY_SHA: abe0390d4344a83ce4f0cb7e6dc1d43e79c5525c
+      EXPECTED_ASSETS: '[{"id":924902683,"name":"Join-TRENVOQ-Setup.ps1","size":1556,"digest":"sha256:b7b097547f33552b80df4c5b7e3b164fb1902c145b07af99406e66e9fe1cb694"},{"id":924902446,"name":"TRENVOQ-1.5.1.4-Windows-Full-Setup.exe.part-00","size":1572864000,"digest":"sha256:6d5d154d0eae1b4834954880d2aac4e2dddc8e230bfbd553d6aaf20b55d94471"},{"id":924902501,"name":"TRENVOQ-1.5.1.4-Windows-Full-Setup.exe.part-01","size":1182561673,"digest":"sha256:ef4513a188c4d6083be229f75a520a197ba9c1ba85b1b3bf4c8b46dbc934ef2e"},{"id":924902662,"name":"TRENVOQ-1.5.1.4-Windows-Full-Setup.exe.sha256","size":331,"digest":"sha256:d95a2043d191a64b88eb1c69619fdd6b8cb0d93f1960f6898ba281565004b5d0"},{"id":924902392,"name":"TRENVOQ-1.5.1.4-Windows-Maintenance.exe","size":38060827,"digest":"sha256:4987b4b66148b63562beddc0400bbc392e690c7f1f2e40ca5b11448410119659"},{"id":924902440,"name":"TRENVOQ-1.5.1.4-Windows-Maintenance.exe.sha256","size":107,"digest":"sha256:23ebe4930d9f834576bb330d62763546c413fcaa64c16518d4a7c870573a01d9"},{"id":924902402,"name":"TRENVOQ-AI-Windows-components.zip","size":47565018,"digest":"sha256:7272c303c7d26ef8756d0af34e38592df02db2b3e53f58c53716ac8fa2d931e6"},{"id":924902395,"name":"TRENVOQ-AI-Windows-components.zip.chunk-000","size":47565018,"digest":"sha256:7272c303c7d26ef8756d0af34e38592df02db2b3e53f58c53716ac8fa2d931e6"},{"id":924902404,"name":"update.json","size":9624,"digest":"sha256:3a1bb66b5ec114451f97d3cf7ecb52b440c6b601d1f5f72362acab2c1a7f9525"},{"id":924902391,"name":"update.sig","size":512,"digest":"sha256:cce826bf188fac0cdbcdca9f89b0443b78295fd0be92ab43dc595406acacf8ab"}]'
+      OWNER_APPROVAL_MESSAGE: owner-confirmed-2026-12-23-0617-MSK
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin existing draft, qualification and exact release asset digests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$REPO"
+          test "$GITHUB_REF" = refs/heads/release/trenvoq-v1514-approved-promotion
+          test "$OWNER_APPROVAL_MESSAGE" != OWNER_APPROVAL_MESSAGE_PIN
+          api="repos/$REPO"
+          gh api "$api/actions/runs/$VERIFY_RUN" | jq -e --arg sha "$VERIFY_SHA" '.conclusion=="success" and .head_sha==$sha' >/dev/null
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.3
+          gh api "$api/releases/$RELEASE_ID" > draft.json
+          python3 -c 'import json,os; r=json.load(open("draft.json")); assert r["id"]==int(os.environ["RELEASE_ID"]) and r["tag_name"]=="v1.5.1.4" and r["draft"] is True and not r["prerelease"] and r["target_commitish"]==os.environ["SOURCE"]; expected=json.loads(os.environ["EXPECTED_ASSETS"]); actual=[{k:a[k] for k in ("id","name","size","digest")} for a in r["assets"]]; assert sorted(actual,key=lambda a:a["name"])==sorted(expected,key=lambda a:a["name"]); assert all(a["state"]=="uploaded" for a in r["assets"])'
+          mkdir .ci-signed
+          for name in update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000; do
+            id="$(jq -er --arg n "$name" '.assets[]|select(.name==$n)|.id' draft.json)"
+            digest="$(jq -er --arg n "$name" '.assets[]|select(.name==$n)|.digest' draft.json)"
+            gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > ".ci-signed/$name"
+            test "sha256:$(sha256sum ".ci-signed/$name" | cut -d' ' -f1)" = "$digest"
+          done
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci-signed/update.sig .ci-signed/update.json
+      - name: Promote only owner-approved immutable draft and verify public release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$REPO"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.3
+          gh api "$api/releases/$RELEASE_ID" > fresh.json
+          python3 -c 'import json; a=json.load(open("draft.json")); b=json.load(open("fresh.json")); assert a["draft"] and b["draft"] and a["id"]==b["id"] and a["tag_name"]==b["tag_name"] and a["target_commitish"]==b["target_commitish"]; project=lambda r:sorted([{k:x[k] for k in ("id","name","size","digest","state")} for x in r["assets"]],key=lambda x:x["id"]); assert project(a)==project(b)'
+          gh api --method PATCH "$api/releases/$RELEASE_ID" -F draft=false -f make_latest=true > promoted.json
+          jq -e --arg src "$SOURCE" --argjson id "$RELEASE_ID" '.id==$id and .draft==false and .tag_name=="v1.5.1.4" and .target_commitish==$src' promoted.json >/dev/null
+          for attempt in 1 2 3 4 5; do
+            gh api "$api/releases/latest" > latest.json
+            if jq -e --argjson id "$RELEASE_ID" '.id==$id and .tag_name=="v1.5.1.4" and .draft==false' latest.json >/dev/null; then break; fi
+            sleep 3
+          done
+          jq -e --argjson id "$RELEASE_ID" '.id==$id and .tag_name=="v1.5.1.4" and .draft==false' latest.json >/dev/null
+          test "$(gh api "$api/commits/v1.5.1.4" --jq .sha)" = "$SOURCE"
+          python3 -c 'import json,os; r=json.load(open("latest.json")); expected=json.loads(os.environ["EXPECTED_ASSETS"]); actual=[{k:a[k] for k in ("id","name","size","digest")} for a in r["assets"]]; assert sorted(actual,key=lambda x:x["name"])==sorted(expected,key=lambda x:x["name"])'
+          mkdir .ci-public
+          for name in update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000; do
+            curl -fLsS --retry 3 "https://github.com/$REPO/releases/download/v1.5.1.4/$name" -o ".ci-public/$name"
+            cmp ".ci-signed/$name" ".ci-public/$name"
+          done
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci-public/update.sig .ci-public/update.json
+          echo "TRENVOQ_1514_APPROVED_PUBLIC_RELEASE_VERIFIED id=$RELEASE_ID source=$SOURCE actual_button=false"
