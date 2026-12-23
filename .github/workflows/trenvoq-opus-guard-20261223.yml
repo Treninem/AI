@@ -1,0 +1,122 @@
+name: TRENVOQ OPUS protected-span independent DEV A-B-C 20261223
+on:
+  push:
+    branches:
+      - diagnostic/trenvoq-opus-guard-20261223
+    paths:
+      - '.github/workflows/trenvoq-opus-guard-20261223.yml'
+      - 'diagnostic/trenvoq-opus-guard/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-opus-guard-20261223
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/diagnostic/trenvoq-opus-guard-20261223'
+    name: CPU-only same-host protected-span translation comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact diagnostic commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify branch, commit, test paths and disk
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_REF" = refs/heads/diagnostic/trenvoq-opus-guard-20261223
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(python3.12 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" = 3.12
+          (cd diagnostic/trenvoq-opus-guard && sha256sum --strict -c SHA256SUMS)
+          python3.12 -m py_compile diagnostic/trenvoq-opus-guard/{ab,prepare,worker,protect,unit}.py
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 5368709120
+          (cd diagnostic/trenvoq-opus-guard && python3.12 unit.py)
+          test "$(nproc)" -ge 2
+          mkdir -p "$RUNNER_TEMP/trenvoq-opus-guard-runtime" "$RUNNER_TEMP/trenvoq-opus-guard-meta"
+      - name: Install only SHA-locked CPU wheels in disposable venv
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-guard-runtime"
+          python3.12 -m venv "$root/venv"
+          "$root/venv/bin/python" -m pip --disable-pip-version-check install --index-url https://pypi.org/simple --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r diagnostic/trenvoq-opus-guard/requirements.lock
+          "$root/venv/bin/python" -m pip check
+          "$root/venv/bin/python" - <<'PY'
+          import importlib.metadata as m
+          expected={'ctranslate2':'4.8.0','sentencepiece':'0.2.1','numpy':'2.2.6','PyYAML':'6.0.2','setuptools':'80.9.0'}
+          for k,v in expected.items(): assert m.version(k)==v
+          print('exact wheel versions verified', expected)
+          PY
+      - name: Download only the two exact original OPUS archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-guard-runtime"
+          fetch () {
+            local url="$1" path="$2" bytes="$3" sha="$4" md5="$5"
+            curl --http1.1 -fLsS --retry 5 --retry-delay 2 --connect-timeout 20 --max-time 900 -H "If-Match: \"$md5\"" -C - -o "$path.part" "$url"
+            test "$(stat -c%s "$path.part")" -eq "$bytes"
+            printf '%s  %s\n' "$sha" "$path.part" | sha256sum --strict -c -
+            printf '%s  %s\n' "$md5" "$path.part" | md5sum --strict -c -
+            mv "$path.part" "$path"
+          }
+          fetch 'https://object.pouta.csc.fi/OPUS-MT-models/ru-en/opus-2020-02-26.zip' "$root/ru-en.zip" 284239842 0dec3116acadd21b647cbcf8455a5bea22e5242e82633c7551e4c4767e799e83 ada32b5058e1d301d3af2cc99c0a041f
+          fetch 'https://object.pouta.csc.fi/OPUS-MT-models/en-ru/opus-2020-02-11.zip' "$root/en-ru.zip" 284142010 798027c7e4ae7ddf89fea13ce80de517b6726d7e710fa5a9b5a376316dbf1677 ba812daa2e8c2df5e2fa073df2ea75b8
+      - name: Safely extract numerical data and convert one direction at a time to INT8
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-guard-runtime"
+          "$root/venv/bin/python" diagnostic/trenvoq-opus-guard/prepare.py --root "$root" --converter "$root/venv/bin/ct2-opus-mt-converter"
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 2147483648
+      - name: Run 300 fresh requests raw-mask-segment sequentially
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-guard-runtime"
+          threads="$(nproc)"; if [ "$threads" -gt 4 ]; then threads=4; fi
+          "$root/venv/bin/python" diagnostic/trenvoq-opus-guard/ab.py --opus-root "$root" --worker "$(pwd)/diagnostic/trenvoq-opus-guard/worker.py" --criteria diagnostic/trenvoq-opus-guard/cases.json --threads "$threads" --out "$RUNNER_TEMP/trenvoq-opus-guard-results" --runtime-log-dir "$root/private-engine-logs"
+      - name: Preserve exact computed provenance even on conversion failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-guard-runtime"
+          meta="$RUNNER_TEMP/trenvoq-opus-guard-meta"
+          mkdir -p "$meta"
+          for dir in ru-en en-ru; do
+            if [ -f "$root/$dir-provenance.json" ]; then cp "$root/$dir-provenance.json" "$meta/"; fi
+          done
+      - name: Validate artifact contains only synthetic and numeric evidence
+        id: safe_artifact
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          for out in "$RUNNER_TEMP/trenvoq-opus-guard-results" "$RUNNER_TEMP/trenvoq-opus-guard-meta"; do
+            if [ -d "$out" ]; then
+              test -z "$(find "$out" -type f ! -name '*.json' ! -name '*.jsonl' -print)"
+              test -z "$(find "$out" -type l -print)"
+              test -z "$(find "$out" -type f -size +5M -print)"
+            fi
+          done
+      - name: Upload diagnostics only, no original or converted weights
+        if: always() && steps.safe_artifact.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-OPUS-GUARD-DEV-ABC-300-results
+          path: |
+            ${{ runner.temp }}/trenvoq-opus-guard-results/*.json
+            ${{ runner.temp }}/trenvoq-opus-guard-results/*.jsonl
+            ${{ runner.temp }}/trenvoq-opus-guard-meta/*.json
+          if-no-files-found: warn
+          retention-days: 7

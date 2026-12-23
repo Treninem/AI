@@ -1,0 +1,602 @@
+[
+  {
+    "id": "GRU01",
+    "direction": "ru-en",
+    "category": "identifier",
+    "source": "Запишите BUILD_REV в журнал перед запуском."
+  },
+  {
+    "id": "GRU02",
+    "direction": "ru-en",
+    "category": "identifier",
+    "source": "Сравните clientKey с сохранённым значением."
+  },
+  {
+    "id": "GRU03",
+    "direction": "ru-en",
+    "category": "identifier",
+    "source": "Ошибка R-52 появляется только при загрузке новой сцены."
+  },
+  {
+    "id": "GRU04",
+    "direction": "ru-en",
+    "category": "identifier",
+    "source": "Параметр retry_limit не должен превышать 7."
+  },
+  {
+    "id": "GRU05",
+    "direction": "ru-en",
+    "category": "identifier",
+    "source": "Проверьте API и затем снова проверьте API."
+  },
+  {
+    "id": "GRU06",
+    "direction": "ru-en",
+    "category": "path",
+    "source": "Скопируйте отчёт из ./reports/daily.tsv в папку архива."
+  },
+  {
+    "id": "GRU07",
+    "direction": "ru-en",
+    "category": "path",
+    "source": "Откройте \"C:\\Demo Folder\\trace.log\" и найдите последнюю запись."
+  },
+  {
+    "id": "GRU08",
+    "direction": "ru-en",
+    "category": "path",
+    "source": "Документация находится по адресу https://example.test/guide?lang=ru."
+  },
+  {
+    "id": "GRU09",
+    "direction": "ru-en",
+    "category": "path",
+    "source": "Файл colors.yaml хранится рядом с /etc/demo/profile."
+  },
+  {
+    "id": "GRU10",
+    "direction": "ru-en",
+    "category": "path",
+    "source": "Сначала прочитайте /api/v3/ping, потом /api/v3/version."
+  },
+  {
+    "id": "GRU11",
+    "direction": "ru-en",
+    "category": "placeholder",
+    "source": "Привет, {{first_name}}, ваше окно готово."
+  },
+  {
+    "id": "GRU12",
+    "direction": "ru-en",
+    "category": "placeholder",
+    "source": "Задача {task_code} ждёт подтверждения от {owner_id}."
+  },
+  {
+    "id": "GRU13",
+    "direction": "ru-en",
+    "category": "placeholder",
+    "source": "Осталось %2$d попыток для пользователя %1$s."
+  },
+  {
+    "id": "GRU14",
+    "direction": "ru-en",
+    "category": "placeholder",
+    "source": "Отображайте %.2f секунды после обновления экрана."
+  },
+  {
+    "id": "GRU15",
+    "direction": "ru-en",
+    "category": "placeholder",
+    "source": "Значение ${rate} хранится в формате %05d."
+  },
+  {
+    "id": "GRU16",
+    "direction": "ru-en",
+    "category": "code",
+    "source": "Выражение `len(buf)` возвращает длину буфера."
+  },
+  {
+    "id": "GRU17",
+    "direction": "ru-en",
+    "category": "code",
+    "source": "Для пустого списка верните `[]`, а не ноль."
+  },
+  {
+    "id": "GRU18",
+    "direction": "ru-en",
+    "category": "tag",
+    "source": "Метка <span id=\"hint\">поясняет параметр</span>."
+  },
+  {
+    "id": "GRU19",
+    "direction": "ru-en",
+    "category": "tag",
+    "source": "Покажите <strong>важное сообщение</strong> вверху панели."
+  },
+  {
+    "id": "GRU20",
+    "direction": "ru-en",
+    "category": "code",
+    "source": "Сохраните этот фрагмент без изменений:\n```python\nreturn value + 1\n```"
+  },
+  {
+    "id": "GRU21",
+    "direction": "ru-en",
+    "category": "number",
+    "source": "Период опроса равен 0,25 секунды."
+  },
+  {
+    "id": "GRU22",
+    "direction": "ru-en",
+    "category": "number",
+    "source": "Не открывайте окно до 18:25."
+  },
+  {
+    "id": "GRU23",
+    "direction": "ru-en",
+    "category": "number",
+    "source": "Погрешность не должна превышать 2%."
+  },
+  {
+    "id": "GRU24",
+    "direction": "ru-en",
+    "category": "number",
+    "source": "Показание изменилось с -4,5 до +6,2."
+  },
+  {
+    "id": "GRU25",
+    "direction": "ru-en",
+    "category": "number",
+    "source": "Лимит составляет 1 800 записей."
+  },
+  {
+    "id": "GRU26",
+    "direction": "ru-en",
+    "category": "mixed",
+    "source": "Не переименовывайте output_18.csv и не меняйте поле userCode."
+  },
+  {
+    "id": "GRU27",
+    "direction": "ru-en",
+    "category": "mixed",
+    "source": "Для {batch_code} укажите начальное значение 0.125."
+  },
+  {
+    "id": "GRU28",
+    "direction": "ru-en",
+    "category": "mixed",
+    "source": "Нажмите <button>далее</button>, только если MODE_2 уже включён."
+  },
+  {
+    "id": "GRU29",
+    "direction": "ru-en",
+    "category": "mixed",
+    "source": "После ответа HTTP 418 не повторяйте запрос к /debug/check."
+  },
+  {
+    "id": "GRU30",
+    "direction": "ru-en",
+    "category": "mixed",
+    "source": "В строке `id = 'a7'` заменять a7 не нужно."
+  },
+  {
+    "id": "GRU31",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Я купил молоко по дороге домой."
+  },
+  {
+    "id": "GRU32",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Сквозь открытое окно доносился запах сирени."
+  },
+  {
+    "id": "GRU33",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Кошка спряталась под диваном, когда зазвонил телефон."
+  },
+  {
+    "id": "GRU34",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Мы задержались на остановке из-за дождя."
+  },
+  {
+    "id": "GRU35",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Мне понравилась тёплая куртка на витрине."
+  },
+  {
+    "id": "GRU36",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Пожалуйста, не убирайте тарелку со стола."
+  },
+  {
+    "id": "GRU37",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Я ещё не решил, куда поеду летом."
+  },
+  {
+    "id": "GRU38",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Не все гости остались до конца."
+  },
+  {
+    "id": "GRU39",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Она одолжила книгу, но не обещала прочесть её сразу."
+  },
+  {
+    "id": "GRU40",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Если ты не успеешь закончить, предупреди меня."
+  },
+  {
+    "id": "GRU41",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "У него словно гора с плеч упала."
+  },
+  {
+    "id": "GRU42",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Мы быстро нашли общий язык."
+  },
+  {
+    "id": "GRU43",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Не стоит делать из мухи слона."
+  },
+  {
+    "id": "GRU44",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Я немножко сбился с мысли."
+  },
+  {
+    "id": "GRU45",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Пожалйста, подожди у двери."
+  },
+  {
+    "id": "GRU46",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Он слчайно уронил ложку."
+  },
+  {
+    "id": "GRU47",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "В корзине было три груши и одно яблоко."
+  },
+  {
+    "id": "GRU48",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Мы встретились с Ольгой у библиотеки."
+  },
+  {
+    "id": "GRU49",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "Вечером стало прохладнее, чем утром."
+  },
+  {
+    "id": "GRU50",
+    "direction": "ru-en",
+    "category": "ordinary",
+    "source": "После прогулки я с удовольствием выпил горячий чай."
+  },
+  {
+    "id": "GEN01",
+    "direction": "en-ru",
+    "category": "identifier",
+    "source": "Read TASK_HASH before opening the current snapshot."
+  },
+  {
+    "id": "GEN02",
+    "direction": "en-ru",
+    "category": "identifier",
+    "source": "The member accountId is optional."
+  },
+  {
+    "id": "GEN03",
+    "direction": "en-ru",
+    "category": "identifier",
+    "source": "Error T-35 is logged only when the buffer is empty."
+  },
+  {
+    "id": "GEN04",
+    "direction": "en-ru",
+    "category": "identifier",
+    "source": "The value of cache_size may not exceed 64."
+  },
+  {
+    "id": "GEN05",
+    "direction": "en-ru",
+    "category": "identifier",
+    "source": "Compare CPU with CPU in the second row."
+  },
+  {
+    "id": "GEN06",
+    "direction": "en-ru",
+    "category": "path",
+    "source": "Move ./tmp/sample.bin to the backup location."
+  },
+  {
+    "id": "GEN07",
+    "direction": "en-ru",
+    "category": "path",
+    "source": "Read \"D:\\Test Data\\stats.csv\" before closing the viewer."
+  },
+  {
+    "id": "GEN08",
+    "direction": "en-ru",
+    "category": "path",
+    "source": "The instructions are at https://example.test/setup#local."
+  },
+  {
+    "id": "GEN09",
+    "direction": "en-ru",
+    "category": "path",
+    "source": "Keep model_info.json next to /usr/local/share/demo."
+  },
+  {
+    "id": "GEN10",
+    "direction": "en-ru",
+    "category": "path",
+    "source": "The client reads /v2/ready before /v2/info."
+  },
+  {
+    "id": "GEN11",
+    "direction": "en-ru",
+    "category": "placeholder",
+    "source": "Hello, {{account}}, the request is pending."
+  },
+  {
+    "id": "GEN12",
+    "direction": "en-ru",
+    "category": "placeholder",
+    "source": "Do not erase {session_key} or {request_ref}."
+  },
+  {
+    "id": "GEN13",
+    "direction": "en-ru",
+    "category": "placeholder",
+    "source": "The user %1$s has %2$d remaining credits."
+  },
+  {
+    "id": "GEN14",
+    "direction": "en-ru",
+    "category": "placeholder",
+    "source": "Display the reading as %.3f with a trailing unit."
+  },
+  {
+    "id": "GEN15",
+    "direction": "en-ru",
+    "category": "placeholder",
+    "source": "Set ${volume_level} using %04d."
+  },
+  {
+    "id": "GEN16",
+    "direction": "en-ru",
+    "category": "code",
+    "source": "The expression `a != b` checks inequality."
+  },
+  {
+    "id": "GEN17",
+    "direction": "en-ru",
+    "category": "code",
+    "source": "Return `None` if the collection has no elements."
+  },
+  {
+    "id": "GEN18",
+    "direction": "en-ru",
+    "category": "tag",
+    "source": "Use <em class=\"note\">a short explanation</em> here."
+  },
+  {
+    "id": "GEN19",
+    "direction": "en-ru",
+    "category": "tag",
+    "source": "Show <label>connection lost</label> below the icon."
+  },
+  {
+    "id": "GEN20",
+    "direction": "en-ru",
+    "category": "code",
+    "source": "Keep this fragment unchanged:\n```sql\nSELECT 7;\n```"
+  },
+  {
+    "id": "GEN21",
+    "direction": "en-ru",
+    "category": "number",
+    "source": "The gap measures 0.35 millimeters."
+  },
+  {
+    "id": "GEN22",
+    "direction": "en-ru",
+    "category": "number",
+    "source": "Do not close the register before 06:40."
+  },
+  {
+    "id": "GEN23",
+    "direction": "en-ru",
+    "category": "number",
+    "source": "The value must remain below 15%."
+  },
+  {
+    "id": "GEN24",
+    "direction": "en-ru",
+    "category": "number",
+    "source": "The temperature rose from -3.2 to +8.1."
+  },
+  {
+    "id": "GEN25",
+    "direction": "en-ru",
+    "category": "number",
+    "source": "The storage accepts 2 400 records."
+  },
+  {
+    "id": "GEN26",
+    "direction": "en-ru",
+    "category": "mixed",
+    "source": "Do not edit notes_06.txt or change fileKey."
+  },
+  {
+    "id": "GEN27",
+    "direction": "en-ru",
+    "category": "mixed",
+    "source": "Assign the value 0.875 to {factor_id}."
+  },
+  {
+    "id": "GEN28",
+    "direction": "en-ru",
+    "category": "mixed",
+    "source": "Press <button>continue</button> only if MODE_7 is active."
+  },
+  {
+    "id": "GEN29",
+    "direction": "en-ru",
+    "category": "mixed",
+    "source": "After HTTP 429, never retry /test/submit immediately."
+  },
+  {
+    "id": "GEN30",
+    "direction": "en-ru",
+    "category": "mixed",
+    "source": "The line `token = 'b8'` must keep b8 unchanged."
+  },
+  {
+    "id": "GEN31",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "I put the bread in the basket before leaving."
+  },
+  {
+    "id": "GEN32",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "A small bird was singing outside the window."
+  },
+  {
+    "id": "GEN33",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "She watered the flowers after breakfast."
+  },
+  {
+    "id": "GEN34",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "The hall was almost empty when we came in."
+  },
+  {
+    "id": "GEN35",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "We found a quiet path through the trees."
+  },
+  {
+    "id": "GEN36",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "Please don't leave the parcel near the stairs."
+  },
+  {
+    "id": "GEN37",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "I have not heard back from her yet."
+  },
+  {
+    "id": "GEN38",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "Not all the windows were open."
+  },
+  {
+    "id": "GEN39",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "He would have stayed if he had known about the rain."
+  },
+  {
+    "id": "GEN40",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "Don't forget to bring the book back."
+  },
+  {
+    "id": "GEN41",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "She was over the moon when she heard the news."
+  },
+  {
+    "id": "GEN42",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "Let's call it a day and finish tomorrow."
+  },
+  {
+    "id": "GEN43",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "That was easier said than done."
+  },
+  {
+    "id": "GEN44",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "I lost track of the time while reading."
+  },
+  {
+    "id": "GEN45",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "I forgot my umberlla in the hallway."
+  },
+  {
+    "id": "GEN46",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "Pleas wait at the entrance."
+  },
+  {
+    "id": "GEN47",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "There were four chairs around the table."
+  },
+  {
+    "id": "GEN48",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "We met Daniel near the station."
+  },
+  {
+    "id": "GEN49",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "The evening was colder than we expected."
+  },
+  {
+    "id": "GEN50",
+    "direction": "en-ru",
+    "category": "ordinary",
+    "source": "I felt much better after a good night's sleep."
+  }
+]
