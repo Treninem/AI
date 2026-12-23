@@ -1,0 +1,25 @@
+{
+  "batch": "batch-08",
+  "mode": "linked",
+  "session_plan": [
+    {
+      "session_id": "rule-context",
+      "ordered_case_ids": [
+        "RU1520-DIALOGUE-221",
+        "RU1520-DIALOGUE-222",
+        "RU1520-DIALOGUE-223",
+        "RU1520-DIALOGUE-224",
+        "RU1520-DIALOGUE-225",
+        "RU1520-DIALOGUE-226",
+        "RU1520-DIALOGUE-227",
+        "RU1520-DIALOGUE-228",
+        "RU1520-DIALOGUE-229",
+        "RU1520-DIALOGUE-230"
+      ],
+      "fresh_chat": true
+    }
+  ],
+  "profile": "fresh isolated app profile for batch and version",
+  "count": 10,
+  "requires_linked_harness": true
+}
