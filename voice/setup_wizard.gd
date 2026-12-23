@@ -12,7 +12,6 @@ var install_button: Button
 var advanced_button: Button
 var setup_pid := 0
 var poll_timer := 0.0
-var startup_wait := 3.5
 var shown := false
 var xtts_file_dialog: FileDialog
 var xtts_agreement: ConfirmationDialog
@@ -26,16 +25,18 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if OS.get_name() != "Windows": return
-	if not shown and not AuroraVoice.backend_is_ready:
-		startup_wait -= delta
-		if startup_wait <= 0.0 and not _runtime_ready_on_disk():
-			shown = true
-			PersistentDialog.open(popup, get_window(), Vector2i(650, 440))
 	if setup_pid > 0:
 		poll_timer -= delta
 		if poll_timer <= 0.0:
 			poll_timer = 0.35
 			_read_real_state()
+
+# Voice setup is optional and must not interrupt an ordinary text request.
+func show_setup() -> void:
+	if popup == null:
+		return
+	shown = true
+	PersistentDialog.open(popup, get_window(), Vector2i(650, 440), Vector2i(450, 340))
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -48,19 +49,30 @@ func _build_ui() -> void:
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
 		margin.add_theme_constant_override(side, 24)
 	popup.add_child(margin)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 12)
+	margin.add_child(layout)
+	var scroll := ScrollContainer.new()
+	scroll.name = "VoiceSetupTextScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 14)
-	margin.add_child(box)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 12)
+	scroll.add_child(box)
 	var title := Label.new()
 	title.text = "Подготовка голосового модуля TRENVOQ AI"
 	title.add_theme_font_size_override("font_size", 24)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(title)
 	var description := Label.new()
-	description.text = "Компоненты устанавливаются локально. Прогресс ниже отражает реальные этапы установки."
+	description.text = "Голосовые функции необязательны. Компоненты устанавливаются локально по вашему выбору. Полоса показывает реальный прогресс."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(description)
 	stage_label = Label.new()
-	stage_label.text = "Голосовой runtime ещё не подготовлен"
+	stage_label.text = "Голосовой модуль ещё не готов"
+	stage_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	stage_label.add_theme_font_size_override("font_size", 18)
 	box.add_child(stage_label)
 	progress = ProgressBar.new()
@@ -81,20 +93,33 @@ func _build_ui() -> void:
 	advanced_info.modulate = Color(0.82, 0.86, 0.94)
 	box.add_child(advanced_info)
 
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_END
-	row.add_theme_constant_override("separation", 10)
-	box.add_child(row)
+	# Flow actions preserve real label width under desktop theme normalization
+	# and wrap instead of disappearing at the minimum desktop window size.
+	var row := HFlowContainer.new()
+	row.name = "VoiceSetupActions"
+	row.alignment = FlowContainer.ALIGNMENT_END
+	row.add_theme_constant_override("h_separation", 10)
+	row.add_theme_constant_override("v_separation", 8)
+	layout.add_child(row)
 	var later := Button.new()
+	later.name = "VoiceSetupLater"
 	later.text = "Позже"
+	later.clip_text = false
+	later.custom_minimum_size.y = 40
 	later.pressed.connect(func(): popup.hide())
 	row.add_child(later)
 	advanced_button = Button.new()
+	advanced_button.name = "VoiceSetupAdvanced"
 	advanced_button.text = "XTTS-v2 по WAV"
+	advanced_button.clip_text = false
+	advanced_button.custom_minimum_size.y = 40
 	advanced_button.pressed.connect(_open_xtts_file)
 	row.add_child(advanced_button)
 	install_button = Button.new()
+	install_button.name = "VoiceSetupInstall"
 	install_button.text = "Подготовить базовый голос"
+	install_button.clip_text = false
+	install_button.custom_minimum_size.y = 40
 	install_button.pressed.connect(func(): _start_install("", false))
 	row.add_child(install_button)
 
