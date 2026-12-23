@@ -1,0 +1,119 @@
+name: TRENVOQ V7 native worker listener fixture (test only)
+on:
+  push:
+    branches:
+      - work/trenvoq-v7-native-worker-listener-fixture
+    paths:
+      - .github/workflows/trenvoq-v7-native-worker-listener-fixture.yml
+      - native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_launch_contract.h
+      - native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_listener_windows.h
+      - tests/owned_core_worker_launch_contract_smoke.cpp
+      - tests/owned_core_worker_listener_windows_smoke.cpp
+      - tests/run_owned_core_worker_listener_windows_smoke.ps1
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-v7-native-worker-listener-fixture
+  cancel-in-progress: false
+jobs:
+  windows-owned-listener-fixture:
+    if: ${{ github.event_name == 'push' && github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v7-native-worker-listener-fixture' }}
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Disable automatic checkout line-ending conversion on disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot configure byte-exact checkout' }
+      - name: Checkout exact pushed fixture commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Fail-closed branch SHA parent files and PowerShell syntax preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '5ff4d1fd81cff810c8f6b542950ea6197bcb633b'
+          $branch = 'refs/heads/work/trenvoq-v7-native-worker-listener-fixture'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-worker-listener-evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne $branch -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_EVENT_NAME -cne 'push') { throw 'Incorrect dedicated runner or branch' }
+          $autocrlf = (& git config --get core.autocrlf).Trim()
+          if ($LASTEXITCODE -ne 0 -or $autocrlf -cne 'false') { throw 'Checkout line-ending conversion not disabled' }
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid event SHA' }
+          $head = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $base) { throw 'Unchecked or wrong checkout SHA' }
+          $line = (& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect exact commit parent' }
+          $parts = @($line -split ' ' | Where-Object { $_ -ne '' })
+          if ($parts.Count -ne 2 -or $parts[0] -cne $head -or $parts[1] -cne $base) { throw 'Expected one exact verified worker fixture parent' }
+          $expected = @(
+            '.github/workflows/trenvoq-v7-native-worker-listener-fixture.yml',
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_launch_contract.h',
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_listener_windows.h',
+            'tests/owned_core_worker_launch_contract_smoke.cpp',
+            'tests/owned_core_worker_listener_windows_smoke.cpp',
+            'tests/run_owned_core_worker_listener_windows_smoke.ps1'
+          )
+          $actual = @(& git diff --name-status --no-renames $base $head)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $expected.Count) { throw 'Fixture diff path count mismatch' }
+          $want = @($expected | ForEach-Object { "A`t$_" } | Sort-Object -CaseSensitive)
+          $got = @($actual | Sort-Object -CaseSensitive)
+          if (@(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Expected exactly six new fixture paths, no product modifications' }
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failed' }
+          $hashes = [ordered]@{
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_launch_contract.h' = 'ca677f22faf23e728f95d24de5dbb2eeee893a3401873d39b5c7ca3044a77466'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_listener_windows.h' = 'b77d68866a7f9a7ff3e1846c4699ea5535289e7881162c10b2916ed935b840cb'
+            'tests/owned_core_worker_launch_contract_smoke.cpp' = '13a0100ff7d663e5c873b8bc0dd218e64039f37b2d5422f17204b026f46ff11b'
+            'tests/owned_core_worker_listener_windows_smoke.cpp' = '54691b5610e1cb638a3001a62b9abc5c9e6c548f35507abe71234d68dd39f529'
+            'tests/run_owned_core_worker_listener_windows_smoke.ps1' = '093b2b91d8a6f4b6f9d90602eef18424ca90b59d868618848ec5ea1de3725501'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_commandline.h' = 'dbb054cf6190a816c8f2626345cf16b2913f85a2d90cb19e6bba73e1389bf602'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_windows.h' = '60592fd21d02b2848b47d55539efae0ec55a4a712f21d4c65a21ef278c15416d'
+          }
+          $notes = @("base=$base", "head=$head", "branch=$branch", 'six additions only; no model, installer, release or source modifications')
+          foreach ($path in $hashes.Keys) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing exact fixture $path" }
+            $computed = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($computed -cne $hashes[$path]) { throw "Fixture hash mismatch: $path" }
+            $notes += "$computed  $path"
+          }
+          $script = (Resolve-Path -LiteralPath 'tests/run_owned_core_worker_listener_windows_smoke.ps1').Path
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+          if ($null -ne $errors -and $errors.Count -ne 0) { $errors | Out-String | Write-Output; throw 'PowerShell fixture AST parse failed' }
+          $notes += 'PowerShell fixture AST parse passed'
+          $notes | Set-Content -LiteralPath (Join-Path $evidence 'preflight.log') -Encoding utf8
+          $notes | Write-Output
+      - name: Compile strict MSVC fixtures and verify local endpoint ownership
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-worker-listener-evidence'
+          $log = Join-Path $evidence 'listener-fixture.log'
+          $script = (Resolve-Path -LiteralPath 'tests/run_owned_core_worker_listener_windows_smoke.ps1').Path
+          $pwsh = (Get-Command pwsh.exe -ErrorAction Stop).Source
+          & $pwsh -NoLogo -NoProfile -File $script *> $log
+          $result = $LASTEXITCODE
+          Get-Content -LiteralPath $log | Write-Output
+          if ($result -ne 0) { throw "Native fixture failed ($result)" }
+          $output = Get-Content -LiteralPath $log -Raw
+          foreach ($marker in @('OWNED_CORE_FIXED_ARGV_PASS loopback=true context4096=true parallel1=true bounded_profiles=true','OWNED_CORE_LISTENER_WINDOWS_PASS exact_listener=true foreign_rejected=true wildcard_rejected=true connection_tuple=true health_before_after=true stale_rejected=true unrelated_survives=true','TRENVOQ_WINDOWS_CORE_LISTENER_FIXTURE_PASS')) {
+            if (-not $output.Contains($marker)) { throw "Missing exact proof marker: $marker" }
+          }
+      - name: Upload fixture-only logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-v7-native-listener-fixture-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/trenvoq-worker-listener-evidence/preflight.log
+            ${{ runner.temp }}/trenvoq-worker-listener-evidence/listener-fixture.log
+          if-no-files-found: warn
+          retention-days: 3
