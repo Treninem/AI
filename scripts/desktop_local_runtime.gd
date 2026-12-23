@@ -106,6 +106,9 @@ var _abandoned_slot_start := ""
 var _slot_recovery_active := false
 var _retired_slot_pid := 0
 var _retired_slot_start := ""
+var _model_transition_active := false
+var _model_reasoning_policy := "direct_none"
+var _model_tokenizer_add_bos := false
 
 func _ready() -> void:
 	_idle_timer = Timer.new()
@@ -249,10 +252,11 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	# visible JSON is emitted. Current bundled llama.cpp maps the OpenAI-style
 	# "none" override to enable_thinking=false. Normal conversations retain the
 	# full reasoning path and strict JSON keeps the normal 2048-token ceiling.
-	if (terse_request or structured_request or extended_direct) and not options.has("reasoning_effort"):
-		payload["reasoning_effort"] = "none"
-	elif options.has("reasoning_effort"):
-		payload["reasoning_effort"] = str(options.get("reasoning_effort", ""))
+	if _model_reasoning_policy != "omit":
+		if (terse_request or structured_request or extended_direct) and not options.has("reasoning_effort"):
+			payload["reasoning_effort"] = "none"
+		elif options.has("reasoning_effort"):
+			payload["reasoning_effort"] = str(options.get("reasoning_effort", ""))
 	# Bundled llama.cpp supports grammar-backed JSON objects on this local
 	# endpoint. Apply it only when the caller explicitly asks for strict JSON.
 	if structured_request:
@@ -294,11 +298,24 @@ func _ensure_server(model_absolute_path: String) -> Dictionary:
 	if starting:
 		return await _wait_for_existing_start(model_absolute_path)
 
+	if server_pid > 0 and OS.is_process_running(server_pid) and active_model != model_absolute_path:
+		# Never overwrite the PID of a different worker. Selection must
+		# retire it through the explicit, idle transition first.
+		return _model_switch_refusal("Предыдущая локальная модель ещё активна")
 	if server_pid > 0 and OS.is_process_running(server_pid) and active_model == model_absolute_path:
+		if not _owned_process_matches(): return _model_switch_refusal("Не удалось подтвердить владельца локального процесса")
 		var health := await _request_json("/health", HTTPClient.METHOD_GET, {}, 2.0)
 		if bool(health.get("ok", false)): return {"ok": true, "runtime": "aurora_core_desktop", "reused": true}
 		stop()
+		var deadline:=Time.get_ticks_msec()+SLOT_RETIRE_GRACE_MSEC
+		while _retired_slot_still_exiting() and Time.get_ticks_msec()<deadline:
+			await get_tree().process_frame
+		if _retired_slot_still_exiting(): return _model_switch_refusal("Предыдущий процесс ещё освобождает память")
+	if _retired_slot_still_exiting(): return _model_switch_refusal("Предыдущий процесс ещё освобождает память")
 
+	# A leftover/unrelated listener must not satisfy startup /health.
+	if not _port_available_for_new_worker():
+		return _model_switch_refusal("Локальный порт ядра ещё занят; новый процесс не запущен")
 	starting = true
 	var exe := engine_path()
 	var profile := current_memory_profile()
@@ -341,6 +358,61 @@ func _ensure_server(model_absolute_path: String) -> Dictionary:
 		return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core Engine завершился во время загрузки встроенного AI"}
 	stop()
 	return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core не успел подготовиться за 120 секунд"}
+
+# Use the fixed local port only after the previous worker has actually exited.
+# This check never terminates another listener. An external process racing
+# after bind-probe is outside this GDScript contract; native Windows identity
+# is needed before enabling live switches there.
+func _port_available_for_new_worker() -> bool:
+	var server:=TCPServer.new()
+	var result:=server.listen(PORT,HOST)
+	if result==OK: server.stop()
+	return result==OK
+
+func _model_switch_refusal(message: String) -> Dictionary:
+	return {"ok":false,"runtime":"aurora_core_desktop","error":message,"failure_scope":"model_selection","model_failure":false,"retryable":false}
+
+func model_switch_idle() -> bool:
+	return not _model_transition_active and not starting and _active_core_uses==0 and _active_streams.is_empty() and not _slot_recovery_active and _abandoned_slot_pid==0 and not _retired_slot_still_exiting()
+
+func _verified_live_switch_identity() -> bool:
+	# Linux records PID start ticks from the OS at creation. Windows PID
+	# alone is not a stable process identity; fail closed until native proof.
+	return OS.get_name()=="Linux" and _owned_process_matches()
+
+func retire_for_model_switch() -> Dictionary:
+	if not model_switch_idle(): return _model_switch_refusal("Дождитесь завершения активного запроса")
+	_model_transition_active=true
+	if server_pid>0 and OS.is_process_running(server_pid):
+		if not _verified_live_switch_identity():
+			_model_transition_active=false
+			return _model_switch_refusal("Нельзя безопасно подтвердить процесс для смены модели")
+		var pid:=server_pid;var identity:=_owned_process_start
+		stop()
+		_retired_slot_pid=pid;_retired_slot_start=identity
+		var deadline:=Time.get_ticks_msec()+SLOT_RETIRE_GRACE_MSEC
+		while _retired_slot_still_exiting() and Time.get_ticks_msec()<deadline:
+			await get_tree().process_frame
+		if _retired_slot_still_exiting():
+			_model_transition_active=false
+			return _model_switch_refusal("Предыдущий процесс ещё освобождает память")
+	elif server_pid>0:
+		# Already exited; clear only our obsolete bookkeeping.
+		stop()
+	var clear:=_port_available_for_new_worker()
+	_model_transition_active=false
+	return {"ok":true} if clear else _model_switch_refusal("Локальный порт занят другим процессом")
+
+func selected_worker_live(path: String) -> bool:
+	return active_model==path and _owned_process_matches()
+
+func apply_model_transport(profile: Dictionary) -> bool:
+	if not model_switch_idle(): return false
+	if server_pid>0 and not OS.is_process_running(server_pid): stop()
+	if server_pid>0: return false
+	_model_reasoning_policy=str(profile.get("reasoning_policy","direct_none"))
+	_model_tokenizer_add_bos=bool(profile.get("tokenizer_add_bos",false))
+	return true
 
 func _startup_ticks_ms() -> int:
 	return Time.get_ticks_msec()
@@ -407,6 +479,7 @@ func _retired_slot_still_exiting() -> bool:
 func _await_slot_recovery_gate() -> bool:
 	# New calls wait outside Core-use accounting: an already recovering caller
 	# can finish without being mistaken for a competing active generation.
+	if _model_transition_active: return false
 	var deadline := Time.get_ticks_msec() + SLOT_RECOVERY_GRACE_MSEC + SLOT_RETIRE_GRACE_MSEC + 500
 	while _slot_recovery_active and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
@@ -414,7 +487,7 @@ func _await_slot_recovery_gate() -> bool:
 		return false
 	if _abandoned_slot_pid > 0 and _active_core_uses == 0:
 		await _recover_abandoned_slot(0)
-	return not _slot_recovery_active and _abandoned_slot_pid == 0 and not _retired_slot_still_exiting()
+	return not _model_transition_active and not _slot_recovery_active and _abandoned_slot_pid == 0 and not _retired_slot_still_exiting()
 
 func _slot_recovery_safe(pid: int, identity: String, max_core_uses: int) -> bool:
 	return pid > 0 and server_pid == pid and _owned_process_start == identity \
@@ -490,7 +563,9 @@ func stop(force := false) -> void:
 	# teardown remains available through force=true from _exit_tree().
 	if starting and not force:
 		return
-	if _owned_process_matches(): OS.kill(server_pid)
+	if _owned_process_matches():
+		_retired_slot_pid=server_pid;_retired_slot_start=_owned_process_start
+		OS.kill(server_pid)
 	if is_instance_valid(_idle_timer):
 		_idle_timer.stop()
 	_owned_process_start = ""

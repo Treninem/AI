@@ -1,6 +1,9 @@
 class_name AuroraCoreRuntime
 extends Node
 
+const LocalProfile = preload("res://scripts/local_model_profile.gd")
+# Experimental gate stays false until independently reviewed runtime qualification.
+const EXPERIMENTAL_PROFILE_SWITCH_ENABLED := false
 const PromptBudget = preload("res://scripts/local_prompt_context_budget.gd")
 const DEFAULT_MODEL_PATH := "user://models/aurorafox-main.gguf"
 const LOCAL_MODEL_DIR := "user://models"
@@ -27,13 +30,116 @@ var _last_runtime := ""
 var _last_local_error := ""
 var _last_ollama_error := ""
 var _last_model_path := ""
+var selected_profile_id := LocalProfile.DEFAULT_ID
+var _default_profile_path := DEFAULT_MODEL_PATH
+var _selected_profile: Dictionary = {}
+var _model_switch_in_progress := false
 
 func _ready() -> void:
 	if android_runtime.get_parent() == null: add_child(android_runtime)
 	if desktop_runtime.get_parent() == null: add_child(desktop_runtime)
 
 func configure_model(path: String) -> void:
-	if not path.strip_edges().is_empty(): model_path = path
+	# Legacy configuration can still resolve the shipped/default path,
+	# but arbitrary files cannot become implicit candidates.
+	if _model_switch_in_progress or selected_profile_id != LocalProfile.DEFAULT_ID: return
+	if path==DEFAULT_MODEL_PATH or (not path.is_empty() and path==AuroraBundledCoreModel.runtime_candidate()):
+		model_path=path
+		_default_profile_path=path
+		_selected_profile=LocalProfile.default_profile(path)
+
+func _qualified_profiles() -> Array[Dictionary]:
+	return LocalProfile.QUALIFIED_ALTERNATES.duplicate(true)
+
+func available_model_profiles() -> Array[Dictionary]:
+	var profiles:Array[Dictionary]=[LocalProfile.default_profile(_default_profile_path)]
+	for profile in _qualified_profiles():
+		if LocalProfile.descriptor_valid(profile): profiles.append(profile.duplicate(true))
+	return profiles
+
+func _selection_error(message: String) -> Dictionary:
+	return {"ok":false,"error":message,"failure_scope":"model_selection","model_failure":false,"retryable":false,"selected_model_id":selected_profile_id}
+
+func _desktop_profile_switch_supported() -> bool:
+	# Windows native handle/listener/registry integration is not yet qualified.
+	# Linux real alternate inference/tokenizer qualification is also pending.
+	return EXPERIMENTAL_PROFILE_SWITCH_ENABLED and OS.get_name()=="Linux"
+
+func _profile_has_resources(profile: Dictionary) -> bool:
+	var physical:=int(OS.get_memory_info().get("physical",0))
+	var effective:=DesktopLocalRuntime.effective_memory_bytes(physical,DesktopLocalRuntime._linux_memory_limits()) if OS.get_name()=="Linux" else physical
+	return effective>0 and effective>=int(profile.get("minimum_total_ram_bytes",0))
+
+func _profile_path(profile: Dictionary) -> String:
+	var path:=str(profile.get("path",""))
+	return ProjectSettings.globalize_path(path) if path.begins_with("user://") or path.begins_with("res://") else path
+
+func _verify_selected_profile(profile: Dictionary) -> bool:
+	if profile.get("id","")==LocalProfile.DEFAULT_ID:
+		var path:=str(profile.get("path",""))
+		if not _looks_like_gguf(path): return false
+		# Preserve the managed updater's verified package identity. A loose
+		# legacy user model is not a trusted package replacement.
+		if OS.get_name()=="Windows" and path==AuroraBundledCoreModel.windows_packaged_path() and not path.is_empty():
+			return AuroraBundledCoreModel._valid_bundled_file(path)
+		var file:=FileAccess.open(path,FileAccess.READ)
+		if file==null:return false
+		var exact_size:=file.get_length()==AuroraBundledCoreModel.EXPECTED_BYTES;file.close()
+		return exact_size and FileAccess.get_sha256(path).to_lower()==AuroraBundledCoreModel.EXPECTED_SHA256
+	return LocalProfile.verify_alternate(profile) and _profile_has_resources(profile)
+
+# Explicit operator selection only, not a classifier or silent per-question
+# fallback. The selected ID/path commits after readiness, never before.
+func select_local_profile(id: String) -> Dictionary:
+	if _model_switch_in_progress or not desktop_runtime.model_switch_idle(): return _selection_error("Дождитесь завершения активного запроса")
+	if not _desktop_profile_switch_supported(): return _selection_error("Смена модели не подтверждена для этого локального backend")
+	var next: Dictionary={}
+	for profile in available_model_profiles():
+		if str(profile.id)==id: next=profile;break
+	if next.is_empty(): return _selection_error("Модель не прошла проверку совместимости")
+	if not _verify_selected_profile(next): return _selection_error("Файл модели отсутствует, изменён или не подходит по ресурсам")
+	if id==selected_profile_id and next.path==model_path: return {"ok":true,"selected_model_id":id,"unchanged":true}
+	var previous:=_selected_profile.duplicate(true) if not _selected_profile.is_empty() else LocalProfile.default_profile(model_path)
+	_model_switch_in_progress=true
+	var retired:=await desktop_runtime.retire_for_model_switch()
+	if not retired.get("ok",false):
+		_model_switch_in_progress=false
+		return _selection_error(str(retired.get("error","Предыдущий процесс ещё активен")))
+	var ready:Dictionary={}
+	if desktop_runtime.apply_model_transport(next): ready=await desktop_runtime.ensure_server(_profile_path(next))
+	if ready.get("ok",false):
+		selected_profile_id=id;model_path=str(next.path);_selected_profile=next.duplicate(true)
+		_last_local_error="";_model_switch_in_progress=false
+		return {"ok":true,"selected_model_id":id,"model_path":model_path}
+	# No request is replayed. Restore only prior descriptor and, if safe,
+	# warm the prior known model before returning the failed selection.
+	var cleanup:=await desktop_runtime.retire_for_model_switch()
+	var restored:=false
+	if cleanup.get("ok",false) and _verify_selected_profile(previous) and desktop_runtime.apply_model_transport(previous):
+		var back:=await desktop_runtime.ensure_server(_profile_path(previous))
+		restored=bool(back.get("ok",false))
+	_model_switch_in_progress=false
+	_last_local_error="Не удалось запустить выбранную модель; предыдущая модель %s" % ("восстановлена" if restored else "пока недоступна")
+	var failed:=_selection_error(_last_local_error);failed["previous_restored"]=restored
+	return failed
+
+func _prepare_selected_transport() -> Dictionary:
+	if _model_switch_in_progress: return _selection_error("Идёт смена локальной модели")
+	if _selected_profile.is_empty(): return {"ok":true} # direct developer/test runtime, no UI selection
+	if OS.get_name() not in ["Linux","Windows"]: return {"ok":true} # unchanged native default
+	if selected_profile_id!=LocalProfile.DEFAULT_ID and not _desktop_profile_switch_supported():
+		return _selection_error("Backend модели недоступен")
+	if OS.get_name()=="Windows": return {"ok":true} # preserve pinned native/default path; no alternate switch
+	if not desktop_runtime.selected_worker_live(_profile_path(_selected_profile)):
+		if not FileAccess.file_exists(str(_selected_profile.path)): return _selection_error("Локальная модель AuroraFox не установлена")
+		if not _verify_selected_profile(_selected_profile): return _selection_error("Файл выбранной модели изменён или отсутствует")
+		if not desktop_runtime.apply_model_transport(_selected_profile): return _selection_error("Предыдущая модель ещё активна")
+	return {"ok":true}
+
+func warmup_selected() -> Dictionary:
+	var checked:=_prepare_selected_transport()
+	if not checked.get("ok",false): return checked
+	return await desktop_runtime.ensure_server(_profile_path({"path":model_path}))
 
 func configure_legacy_ollama(url: String, model_name: String) -> void:
 	ollama_base_url = url.trim_suffix("/")
@@ -47,12 +153,15 @@ func set_ollama_fallback_enabled(enabled: bool) -> void:
 # Official AuroraFox-owned inference API. It never calls Ollama or any other
 # external AI provider, even when a compatibility adapter is enabled.
 func chat_local_only(messages: Array, temperature := 0.2, stop_check: Callable = Callable()) -> Dictionary:
+	if _model_switch_in_progress: return _selection_error("Идёт смена локальной модели")
 	if stop_check.is_valid() and bool(stop_check.call()):
 		return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "model_failure": false, "retryable": false, "cancelled": true}
 	if PromptBudget.enabled() and not PromptBudget.fits(messages):
 		var refused := PromptBudget.refusal()
 		_last_local_error = str(refused.error)
 		return refused
+	var checked:=_prepare_selected_transport()
+	if not checked.get("ok",false): return checked
 	var local := await _chat_local(messages, temperature, stop_check)
 	if bool(local.get("ok", false)):
 		_last_runtime = str(local.get("runtime", "aurora_core"))
@@ -201,37 +310,11 @@ func _chat_local_model_scoped(candidate_path: String, messages: Array, temperatu
 	return {"ok": false, "runtime": "aurora_core", "error": "Локальный Core backend пока не подключён на этой платформе", "platform": OS.get_name(), "model_path": candidate_path}
 
 func _available_model_paths() -> Array[String]:
-	var out: Array[String] = []
+	# A directory scan is not an approval/compatibility registry. Use only
+	# the explicitly chosen model; another model requires safe selection.
+	var out:Array[String]=[]
 	if FileAccess.file_exists(model_path):
-		out.append(model_path)
-	# Keep the verified package Core in the same failover set even when a stale
-	# user:// override was selected by an older AuroraFox installation.
-	if OS.get_name() == "Windows":
-		var packaged := AuroraBundledCoreModel.windows_packaged_path()
-		if packaged != model_path and _looks_like_gguf(packaged):
-			out.append(packaged)
-	var absolute_dir := ProjectSettings.globalize_path(LOCAL_MODEL_DIR)
-	if not DirAccess.dir_exists_absolute(absolute_dir):
-		return out
-	var dir := DirAccess.open(absolute_dir)
-	if dir == null:
-		return out
-	dir.list_dir_begin()
-	while true:
-		var name := dir.get_next()
-		if name.is_empty():
-			break
-		if dir.current_is_dir():
-			continue
-		var lower := name.to_lower()
-		if not lower.ends_with(".gguf"):
-			continue
-		if lower.ends_with(".download.gguf") or lower.ends_with(".import.gguf"):
-			continue
-		var candidate := LOCAL_MODEL_DIR.path_join(name)
-		if candidate != model_path and candidate not in out and _looks_like_gguf(candidate):
-			out.append(candidate)
-	dir.list_dir_end()
+		if _selected_profile.is_empty() or selected_profile_id!=LocalProfile.DEFAULT_ID or OS.get_name()=="Android" or AuroraBundledCoreModel._valid_bundled_file(model_path): out.append(model_path)
 	return out
 
 func _looks_like_gguf(path: String) -> bool:
@@ -369,6 +452,9 @@ func runtime_info() -> Dictionary:
 		"local_first": true,
 		"self_primary": true,
 		"model_path": model_path,
+		"selected_model_id":selected_profile_id,
+		"model_switching":_model_switch_in_progress,
+		"available_model_profiles":available_model_profiles(),
 		"model_installed": not local_models.is_empty(),
 		"available_local_models": local_models,
 		"available_local_model_count": local_models.size(),

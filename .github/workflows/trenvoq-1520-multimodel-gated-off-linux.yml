@@ -1,0 +1,156 @@
+name: TRENVOQ V5 isolated multimodel gated OFF - no-model Linux
+on:
+  push:
+    branches: [work/trenvoq-v1520-multimodel-gated-off-linux]
+    paths: [.github/workflows/trenvoq-1520-multimodel-gated-off-linux.yml]
+permissions:
+  contents: read
+jobs:
+  full-project-no-model:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-multimodel-gated-off-linux' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      BASE: 8c4db104c4e9f19cca57868c7fd05eb67cb4f926
+      BASE_TREE: 3d5bd38b7d83419609c192d0becf2fbad0e10c71
+      EXPECTED_HEAD: ${{ github.sha }}
+      EXPECTED_AFTER: ${{ github.event.after }}
+      GODOT_ZIP_SHA: c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact candidate parent tree paths and content (fail closed)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/multimodel-evidence"
+          mkdir -p "$out"
+          [[ "$GITHUB_REF" == 'refs/heads/work/trenvoq-v1520-multimodel-gated-off-linux' ]]
+          [[ "$GITHUB_REPOSITORY" == 'Treninem/AI' && "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_HEAD" == "$EXPECTED_AFTER" ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_HEAD" ]]
+          [[ "$(git rev-list --parents -n1 HEAD)" == "$EXPECTED_HEAD $BASE" ]]
+          [[ "$(git rev-parse "$BASE^{tree}")" == "$BASE_TREE" ]]
+          {
+            printf 'head=%s\ntree=%s\nparent=%s\nparent_tree=%s\n' "$EXPECTED_HEAD" "$(git rev-parse HEAD^{tree})" "$BASE" "$BASE_TREE"
+            printf 'gate=off\nactual_model_inference=not_authorized\n'
+          } | tee "$out/provenance.txt"
+          git diff --name-only "$BASE" HEAD | LC_ALL=C sort > "$out/changed-paths.txt"
+          cat > "$RUNNER_TEMP/expected-paths" <<'PATHS'
+          .github/workflows/trenvoq-1520-multimodel-gated-off-linux.yml
+          scripts/ai_client.gd
+          scripts/aurora_core_runtime.gd
+          scripts/desktop_local_runtime.gd
+          scripts/local_code_chat_adapter.gd
+          scripts/local_code_session_affinity.gd
+          scripts/local_model_profile.gd
+          scripts/local_model_staged_import.gd
+          scripts/main.gd
+          tests/local_code_chat_adapter_smoke.gd
+          tests/local_code_session_affinity_smoke.gd
+          tests/local_model_failover_smoke.gd
+          tests/local_model_registry_switch_smoke.gd
+          tests/local_model_staged_import_smoke.gd
+          PATHS
+          diff -u "$RUNNER_TEMP/expected-paths" "$out/changed-paths.txt"
+          cat > "$RUNNER_TEMP/expected-sha256" <<'HASHES'
+          deae66bdf7c99d40956ae2a882296f53fded5fba0c6b3ed4570d8dce750a0a0a  scripts/ai_client.gd
+          f8f59cdb12db6bb5d7c17e5fdfea0d572409ae8e554719f31761176f966de843  scripts/aurora_core_runtime.gd
+          9764c20b1409ccb4226bdb84dce0d65d652052fff66a1105d5da7615ddb78f67  scripts/desktop_local_runtime.gd
+          af0b51f0c21d1e27f907c3960b692ee320907c3863625086e6728cdae724c881  scripts/local_code_chat_adapter.gd
+          3df66f358be82d3027838b5a7b78eb6e24b8aa0a0ab1bc5cc922d6c59e52e395  scripts/local_code_session_affinity.gd
+          378a1d2dff77fd50f59a9b9545a46b305f4a78e5829b4fba62b88a41f04174bf  scripts/local_model_profile.gd
+          66d2d642c1de2184bf9f657623638ebbf66cde46c4af7b18c69b373f503bc4dd  scripts/local_model_staged_import.gd
+          1169af91a1703718412f138b1af01e5168bfe9d6c1c1e29d85df7f4c2dcb4ae1  scripts/main.gd
+          878ce7c6ac0c3f036465fbe747e6d0d66d21d8e7707e2c1e6d2d4692d4681257  tests/local_code_chat_adapter_smoke.gd
+          9faca8c76019306dcaeba40e520e507d54aa145c686165d73483850844e6e66f  tests/local_code_session_affinity_smoke.gd
+          30b134d8fe69ffd3f8606267ba5d79ca2e2fe0a53cd8b88fc88efe3af860bddc  tests/local_model_failover_smoke.gd
+          91c8076dae33be8b8f6d71681373d1d77d602ac9ceda35e445345efde676bc88  tests/local_model_registry_switch_smoke.gd
+          f8d6d02237c6068fc823e55b97e1ef105ba2f405f8b3e540f89e98c803d58f22  tests/local_model_staged_import_smoke.gd
+          HASHES
+          sha256sum -c "$RUNNER_TEMP/expected-sha256" | tee "$out/source-hash-check.log"
+          cp "$RUNNER_TEMP/expected-sha256" "$out/source-hashes.txt"
+          grep -Fx 'const EXPERIMENTAL_PROFILE_SWITCH_ENABLED := false' scripts/aurora_core_runtime.gd
+          grep -Fx 'const QUALIFIED_ALTERNATES: Array[Dictionary] = []' scripts/local_model_profile.gd
+          if grep -E 'AdaptiveChatContext|adaptive_chat_context|local_static_python' scripts/{ai_client,aurora_core_runtime,desktop_local_runtime,main}.gd; then exit 1; fi
+          test -z "$(find . -type f \( -iname '*.gguf' -o -iname 'llama-server' -o -iname 'llama-server.exe' \) -print -quit)"
+          git status --porcelain --untracked-files=no | tee "$out/tracked-status.txt"
+          test ! -s "$out/tracked-status.txt"
+      - name: Download only pinned official Godot and verify before use
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/godot-pinned"
+          cd "$RUNNER_TEMP/godot-pinned"
+          curl --http1.1 -fL --connect-timeout 30 --max-time 300 --retry 3 --retry-delay 3 -o godot.zip 'https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip'
+          printf '%s  godot.zip\n' "$GODOT_ZIP_SHA" | sha256sum -c
+          unzip -q godot.zip
+          chmod +x Godot_v4.7.1-stable_linux.x86_64
+          ./Godot_v4.7.1-stable_linux.x86_64 --version | tee "$RUNNER_TEMP/multimodel-evidence/godot-version.txt"
+          grep -Fx '4.7.1.stable.official.a13da4feb' "$RUNNER_TEMP/multimodel-evidence/godot-version.txt"
+      - name: Full project import and isolated no-model tests
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/multimodel-evidence"
+          godot="$RUNNER_TEMP/godot-pinned/Godot_v4.7.1-stable_linux.x86_64"
+          src="$GITHUB_WORKSPACE"
+          owner="$(id -un)"
+          ns="trenvoq-mm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          command -v ip; command -v runuser
+          sudo -n ip netns add "$ns"
+          trap 'sudo -n ip netns del "$ns"' EXIT
+          sudo -n ip netns exec "$ns" ip link set lo up
+          # Must have only loopback, no default route; no fallback unrestricted network.
+          sudo -n ip netns exec "$ns" ip -j link show | python3 -c 'import json,sys; assert {x["ifname"] for x in json.load(sys.stdin)}=={"lo"}'
+          test -z "$(sudo -n ip netns exec "$ns" ip route show default)"
+          printf 'network=loopback-only\nmodel_files_at_checkout=0\n' | tee "$out/isolation.txt"
+          run_isolated() {
+            local name="$1" seconds="$2"; shift 2
+            local p="$RUNNER_TEMP/multimodel-profiles/$name"
+            mkdir -p "$p"/{home,data,config,cache,tmp}
+            timeout --kill-after=5 "$seconds" sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i \
+              HOME="$p/home" USER="$owner" LOGNAME="$owner" PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              XDG_DATA_HOME="$p/data" XDG_CONFIG_HOME="$p/config" XDG_CACHE_HOME="$p/cache" TMPDIR="$p/tmp" \
+              TRENVOQ_ISOLATED_RUNTIME_TEST=1 TRENVOQ_IMPORT_FIXTURE=synthetic-only \
+              "$godot" --headless --path "$src" "$@"
+          }
+          run_isolated editor-import 180 --editor --import --quit > "$out/import.log" 2>&1
+          if grep -Ei 'SCRIPT ERROR|Parse Error|Failed to load script' "$out/import.log"; then exit 1; fi
+          printf 'full_import=PASS\n' > "$out/test-summary.txt"
+          failed=0
+          run_test() {
+            local name="$1" marker="$2" rc=0
+            run_isolated "$name" 90 --script "res://tests/$name.gd" > "$out/$name.log" 2>&1 || rc=$?
+            if [[ "$rc" == 0 ]] && grep -Fq "$marker" "$out/$name.log" && ! grep -Eiq 'SCRIPT ERROR|Parse Error|Failed to load script' "$out/$name.log"; then
+              printf '%s=PASS\n' "$name" | tee -a "$out/test-summary.txt"
+            else
+              printf '%s=FAIL rc=%s\n' "$name" "$rc" | tee -a "$out/test-summary.txt"
+              failed=1
+            fi
+          }
+          run_test local_model_registry_switch_smoke 'LOCAL_MODEL_REGISTRY_SWITCH PASS failures=0'
+          [[ "$(grep -c 'MODEL_REGISTRY_CASE .* PASS' "$out/local_model_registry_switch_smoke.log")" == 16 ]] || failed=1
+          grep -Fq 'MODEL_REGISTRY_CASE production_gate_off_even_with_reviewed_descriptor PASS' "$out/local_model_registry_switch_smoke.log" || failed=1
+          run_test local_model_failover_smoke 'LOCAL_MODEL_FAILOVER_SMOKE_OK'
+          run_test local_code_session_affinity_smoke 'CODE_AFFINITY_SMOKE PASS cases=84 failures=0 model_calls=0 tool_calls=0 source_mutation=false'
+          run_test local_code_chat_adapter_smoke 'CODE_CHAT_ADAPTER_SMOKE PASS cases=45 failures=0 actual_model_calls=0 actual_tool_calls=0 actual_chat_history_mutation=0'
+          run_test local_model_staged_import_smoke 'STAGED_MODEL_IMPORT_SMOKE PASS cases=32 failures=0 actual_model_files=0 actual_inference=0 default_preserved=true'
+          run_test chat_deadline_status_smoke 'CHAT_DEADLINE_STATUS_SMOKE_PASS'
+          run_test work_mode_smoke 'AURORA_WORK_MODE_SMOKE_OK'
+          run_test v5_metadata_hotpath_smoke 'V5_METADATA_HOTPATH_SMOKE PASS model_inference=false'
+          sha256sum -c "$RUNNER_TEMP/expected-sha256" > "$out/post-source-hash-check.log"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test -z "$(find "$src" -type f \( -iname '*.gguf' -o -iname 'llama-server' -o -iname 'llama-server.exe' \) -print -quit)"
+          printf 'actual_model_inference=0; synthetic_import_markers_not_weights=true\n' >> "$out/test-summary.txt"
+          test "$failed" = 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: TRENVOQ-V5-Multimodel-Gated-Off-Linux-No-Model-Evidence
+          path: ${{ runner.temp }}/multimodel-evidence/
+          if-no-files-found: error
+          retention-days: 7

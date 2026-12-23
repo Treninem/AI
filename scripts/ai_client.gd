@@ -58,11 +58,16 @@ func configure_ollama_compatibility(url: String, model_name: String) -> void:
 	core_runtime.configure_legacy_ollama(compatibility_url, compatibility_model)
 
 func configure_android_model(path: String) -> void:
-	android_model_path = path
 	core_runtime.configure_model(path)
+	android_model_path = core_runtime.model_path
 
 func configure_local_model(path: String) -> void:
 	configure_android_model(path)
+
+func select_local_model(id: String) -> Dictionary:
+	var result:=await core_runtime.select_local_profile(id)
+	if result.get("ok",false): android_model_path=core_runtime.model_path
+	return result
 
 func set_ollama_fallback(enabled: bool) -> void:
 	# This switch only authorizes explicitly requested compatibility calls.
@@ -81,6 +86,8 @@ func warmup() -> Dictionary:
 	# this starts llama-server and loads the built-in weights before the first
 	# real chat message. Android provisioning already happens while AIClient is
 	# created, so warmup only verifies runtime readiness there.
+	if core_runtime._model_switch_in_progress or core_runtime.selected_profile_id!=preload("res://scripts/local_model_profile.gd").DEFAULT_ID:
+		return await core_runtime.warmup_selected()
 	var bundled := AuroraBundledCoreModel.runtime_candidate()
 	if not bundled.is_empty():
 		android_model_path = bundled
@@ -90,12 +97,11 @@ func warmup() -> Dictionary:
 			return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core отсутствует в установленном пакете"}
 		if not core_runtime.desktop_runtime.is_available():
 			return {"ok": false, "runtime": "aurora_core_desktop", "error": "Встроенный AuroraFox Core Engine отсутствует в установленном пакете"}
-		var absolute := ProjectSettings.globalize_path(bundled) if bundled.begins_with("user://") or bundled.begins_with("res://") else bundled
-		return await core_runtime.desktop_runtime.ensure_server(absolute)
+		return await core_runtime.warmup_selected()
 	if OS.get_name() == "Linux":
 		if bundled.is_empty():
 			return {"ok": false, "runtime": "aurora_core_desktop", "error": "Локальная модель AuroraFox не установлена"}
-		return await core_runtime.desktop_runtime.ensure_server(ProjectSettings.globalize_path(bundled))
+		return await core_runtime.warmup_selected()
 	if OS.get_name() == "Android":
 		var caps := core_runtime.android_runtime.capabilities()
 		return {

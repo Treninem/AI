@@ -1910,6 +1910,7 @@ func _is_core_unavailable(error: String) -> bool:
 	return lower.begins_with("встроенный aurorafox core отсутствует") \
 		or lower.begins_with("встроенный aurorafox core engine отсутствует") \
 		or lower == "локальная модель aurorafox не установлена" \
+		or lower == "файл выбранной модели изменён или отсутствует" \
 		or lower == "локальный core backend пока не подключён на этой платформе" \
 		or lower == "desktop core runtime is windows-only" \
 		or lower == "встроенное ядро aurorafox недоступно в этой android-сборке" \
@@ -1933,6 +1934,10 @@ func _core_failure_category(error: String) -> String:
 	return "unknown"
 
 func _core_failure_message(error: String) -> String:
+	if error in ["Локальная модель AuroraFox не установлена","Файл выбранной модели изменён или отсутствует"]:
+		return "Локальный ИИ недоступен. Для свободного ответа нужна проверенная локальная модель. Сообщение сохранено; вычисления и точное копирование доступны без модели."
+	if error == "Идёт смена локальной модели":
+		return "Идёт смена локальной модели. Сообщение сохранено; дождитесь завершения загрузки."
 	if _core_failure_category(error) == "request_context_budget":
 		return "Запрос превышает безопасный объём контекста локального AI. Сообщение сохранено; сократите запрос или разделите его на части."
 	if _is_core_startup_failure(error):

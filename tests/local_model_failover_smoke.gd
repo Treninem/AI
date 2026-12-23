@@ -19,11 +19,10 @@ func _run() -> void:
 	await process_frame
 
 	var candidates := runtime._available_model_paths()
-	if candidates.is_empty() or str(candidates[0]) != preferred:
-		_fail("preferred local model is not first in failover order: %s" % str(candidates), 2)
-		return
-	if alternate not in candidates:
-		_fail("valid alternate GGUF was not discovered", 3)
+	# Safety contract changed intentionally: arbitrary files are not qualified
+	# alternates. Keep direct quarantine tests below for genuine model faults.
+	if preferred in candidates or alternate in candidates or runtime.model_path==preferred:
+		_fail("unverified GGUF entered the selected model registry", 2)
 		return
 	if runtime._looks_like_gguf(preferred):
 		_fail("corrupt preferred GGUF passed header validation", 4)
@@ -70,8 +69,8 @@ func _run() -> void:
 	if bool(info.get("ollama_required", true)):
 		_fail("model recovery made Ollama required", 13)
 		return
-	if not info.has("model_health") or int(info.get("quarantined_local_model_count", 0)) < 1:
-		_fail("runtime info does not expose local model health", 14)
+	if not info.has("model_health") or int(info.get("quarantined_local_model_count", 0)) != 0:
+		_fail("runtime info exposed unselected model as active quarantine", 14)
 		return
 
 	runtime._reset_model_failure(preferred)
@@ -79,7 +78,7 @@ func _run() -> void:
 	await process_frame
 	_cleanup(preferred)
 	_cleanup(alternate)
-	print("LOCAL_MODEL_FAILOVER_SMOKE_OK quarantine=true recovery_on_replace=true ollama_required=false")
+	print("LOCAL_MODEL_FAILOVER_SMOKE_OK unverified_candidates_excluded=true quarantine=true recovery_on_replace=true ollama_required=false")
 	quit(0)
 
 func _write_fixture(path: String, magic: String, size: int) -> void:
