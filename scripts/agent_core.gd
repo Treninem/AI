@@ -373,7 +373,12 @@ func _run_direct_conversation(task: String, conversation_context: Array, executi
 				# not contradictory later amendments.
 				memory_lines = ["Первое упоминание по вопросу: " + early]
 	else:
-		var retrieved_context: Array = await memory.retrieve(task, OwnerResourcePolicy.count(memory.memory.size() + memory.knowledge.size(), "chat_retrieval_items"), true, true)
+		var retrieval_limit := OwnerResourcePolicy.count(memory.memory.size() + memory.knowledge.size(), "chat_retrieval_items")
+		var retrieved_context: Array = []
+		if ordinary_chat:
+			retrieved_context = await memory.retrieve_for_ordinary_chat(task, retrieval_limit)
+		else:
+			retrieved_context = await memory.retrieve(task, retrieval_limit, true, true)
 		for item in retrieved_context:
 			if not item is Dictionary:
 				continue
@@ -399,10 +404,10 @@ func _run_direct_conversation(task: String, conversation_context: Array, executi
 	if ordinary_chat:
 		# Memory/history are optional. Never sacrifice the current user turn
 		# or the no-tool/clarification instructions to fit an older record.
-		for note in memory_lines:
-			_append_optional_direct_note(messages, task, "\nСправка: " + note)
 		for note in old_notes:
 			_append_optional_direct_note(messages, task, "\nПредыдущее сообщение пользователя: " + note)
+		for note in memory_lines:
+			_append_optional_direct_note(messages, task, "\nСправка: " + note)
 	elif not old_notes.is_empty():
 		messages[0]["content"] += "\nПредыдущие сообщения пользователя: " + "\n".join(old_notes)
 	messages.append({"role": "user", "content": task})

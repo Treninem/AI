@@ -151,7 +151,23 @@ func recent(limit: int = -1) -> Array:
 	var start := maxi(0, memory.size() - limit)
 	return memory.slice(start)
 
+# These automatic per-task artifacts have no chat-id provenance in legacy
+# storage. They must not be injected into unrelated ordinary Chat prompts.
+# Explicit persistent knowledge and transferable learned skills remain eligible.
+const CHAT_TRANSIENT_MEMORY_KINDS := [
+	"user_task", "assistant_answer", "task_plan", "specialist_consultation",
+	"specialist_plan_audit", "tool", "self_check_issues",
+	"specialist_answer_issues", "specialist_answer_audit",
+	"answer_confidence", "improvement_ideas"
+]
+
+func retrieve_for_ordinary_chat(query: String, limit: int = -1) -> Array:
+	return _retrieve_with_memory_filter(query, limit, true, true, CHAT_TRANSIENT_MEMORY_KINDS)
+
 func retrieve(query: String, limit: int = -1, include_memory: bool = true, include_knowledge: bool = true) -> Array:
+	return _retrieve_with_memory_filter(query, limit, include_memory, include_knowledge, [])
+
+func _retrieve_with_memory_filter(query: String, limit: int, include_memory: bool, include_knowledge: bool, excluded_memory_kinds: Array) -> Array:
 	_sync_owner_resources()
 	if limit == -1:
 		limit = OwnerResourcePolicy.count(memory.size() + knowledge.size(), "memory_retrieval_items")
@@ -159,8 +175,8 @@ func retrieve(query: String, limit: int = -1, include_memory: bool = true, inclu
 	if clean.is_empty() or limit <= 0:
 		return []
 	var query_vector := vectorizer.embed(clean)
-	var semantic := _semantic_search(query_vector, limit, include_memory, include_knowledge)
-	var lexical := _lexical_search(clean, limit, include_memory, include_knowledge)
+	var semantic := _semantic_search(query_vector, limit, include_memory, include_knowledge, excluded_memory_kinds)
+	var lexical := _lexical_search(clean, limit, include_memory, include_knowledge, excluded_memory_kinds)
 	var result := _merge_results(semantic, lexical, limit)
 	_touch_results(result)
 	return result
@@ -370,10 +386,10 @@ func _drain_local_index(force_all: bool = false) -> void:
 	if processed > 0 and not _index_queue.is_empty() and not force_all:
 		call_deferred("_drain_local_index")
 
-func _semantic_search(query_vector: Array, limit: int, include_memory: bool, include_knowledge: bool) -> Array:
+func _semantic_search(query_vector: Array, limit: int, include_memory: bool, include_knowledge: bool, excluded_memory_kinds: Array = []) -> Array:
 	var scored: Array = []
 	if include_memory:
-		_score_semantic_collection(memory, "memory", query_vector, scored)
+		_score_semantic_collection(memory, "memory", query_vector, scored, excluded_memory_kinds)
 	if include_knowledge:
 		_score_semantic_collection(knowledge, "knowledge", query_vector, scored)
 	scored.sort_custom(func(a, b): return float(a.get("score", 0.0)) > float(b.get("score", 0.0)))
@@ -395,10 +411,12 @@ func _semantic_search(query_vector: Array, limit: int, include_memory: bool, inc
 			break
 	return out
 
-func _score_semantic_collection(items: Array, _collection: String, query_vector: Array, scored: Array) -> void:
+func _score_semantic_collection(items: Array, _collection: String, query_vector: Array, scored: Array, excluded_kinds: Array = []) -> void:
 	var now := Time.get_unix_time_from_system()
 	for item in items:
 		if not item is Dictionary:
+			continue
+		if str(item.get("kind", "")) in excluded_kinds:
 			continue
 		var id := str(item.get("id", ""))
 		if not vectors.has(id):
@@ -419,11 +437,11 @@ func _score_semantic_collection(items: Array, _collection: String, query_vector:
 		score += usage * 0.03
 		scored.append({"score": score, "item": item})
 
-func _lexical_search(query: String, limit: int, include_memory: bool, include_knowledge: bool) -> Array:
+func _lexical_search(query: String, limit: int, include_memory: bool, include_knowledge: bool, excluded_memory_kinds: Array = []) -> Array:
 	var words := _tokens(query)
 	var scored: Array = []
 	if include_memory:
-		_score_lexical_collection(memory, words, scored)
+		_score_lexical_collection(memory, words, scored, excluded_memory_kinds)
 	if include_knowledge:
 		_score_lexical_collection(knowledge, words, scored)
 	scored.sort_custom(func(a, b): return float(a.get("score", 0.0)) > float(b.get("score", 0.0)))
@@ -437,9 +455,11 @@ func _lexical_search(query: String, limit: int, include_memory: bool, include_kn
 			out.append(copy)
 	return out
 
-func _score_lexical_collection(items: Array, words: Array[String], scored: Array) -> void:
+func _score_lexical_collection(items: Array, words: Array[String], scored: Array, excluded_kinds: Array = []) -> void:
 	for item in items:
 		if not item is Dictionary:
+			continue
+		if str(item.get("kind", "")) in excluded_kinds:
 			continue
 		var text := _normalize_text(str(item.get("content", "")))
 		var matches := 0
