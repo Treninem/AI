@@ -88,6 +88,10 @@ func _run() -> void:
 					"Caption drag target must not hide or cover %s" % name):
 					return
 			print("TRENVOQ_MIN_CAPTION_DRAG_ZONE rect=", drag_rect, " window=", dimensions)
+		var right := layer.get_node("ResizeEdge%d" % DisplayServer.WINDOW_EDGE_RIGHT) as Control
+		var bottom := layer.get_node("ResizeEdge%d" % DisplayServer.WINDOW_EDGE_BOTTOM) as Control
+		if not _require(right.size.x >= 8.0 and bottom.size.y >= 8.0 and right.mouse_default_cursor_shape == Control.CURSOR_HSIZE and bottom.mouse_default_cursor_shape == Control.CURSOR_VSIZE, "Right and bottom resizing must have easy 8px targets"):
+			return
 		for child: Control in layer.get_children():
 			var grip := child.get_global_rect()
 			if not _require(rect.encloses(grip) and grip.has_area() and not grip.intersects(group.get_global_rect()) and not grip.intersects(menu.get_global_rect()),

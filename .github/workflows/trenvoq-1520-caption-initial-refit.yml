@@ -1,0 +1,74 @@
+name: TRENVOQ 1520 initial caption and resize target visual preflight
+on:
+  push:
+    branches: [work/trenvoq-v1520-caption-initial-refit]
+    paths: [.github/workflows/trenvoq-1520-caption-initial-refit.yml]
+permissions:
+  contents: read
+jobs:
+  rendered-linux-preview:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-caption-initial-refit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Pin baseline and Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
+          test "$(git rev-parse HEAD^^{tree})" = 5efccf75ff66912e2c2436692ded8e557e226fcc
+          expected=$(printf '%s\n' .github/workflows/trenvoq-1520-caption-initial-refit.yml scripts/trenvoq_desktop_layout.gd scripts/trenvoq_window_chrome_preview.gd tests/desktop_caption_startup_smoke.gd tests/trenvoq_chat_edge_scrollbar_smoke.gd tests/trenvoq_native_layout_validation_smoke.gd | sort)
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$expected"
+          mkdir -p "$RUNNER_TEMP/caption-tool" "$RUNNER_TEMP/caption-evidence"
+          curl -fL --retry 3 --max-time 240 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$RUNNER_TEMP/caption-tool/godot.zip"
+          printf '%s  %s\n' c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba "$RUNNER_TEMP/caption-tool/godot.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/caption-tool/godot.zip" -d "$RUNNER_TEMP/caption-tool"
+          godot="$RUNNER_TEMP/caption-tool/Godot_v4.7.1-stable_linux.x86_64"
+          chmod +x "$godot"
+          test "$("$godot" --version)" = 4.7.1.stable.official.a13da4feb
+          echo "GODOT=$godot" >> "$GITHUB_ENV"
+          command -v xvfb-run
+      - name: Real rendered Windows-style caption preview before any resize
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/caption-evidence"
+          "$GODOT" --headless --editor --path . --import --quit > "$evidence/import.log" 2>&1
+          export LIBGL_ALWAYS_SOFTWARE=1
+          for size in wide narrow; do
+            profile=$(mktemp -d "$RUNNER_TEMP/caption-profile.XXXXXX")
+            export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+            export TRENVOQ_CAPTION_OUTPUT="$evidence/$size"
+            mkdir -p "$TRENVOQ_CAPTION_OUTPUT"
+            export TRENVOQ_CAPTION_NARROW_START=0
+            if [ "$size" = narrow ]; then export TRENVOQ_CAPTION_NARROW_START=1; fi
+            xvfb-run -a -s '-screen 0 1600x1000x24' timeout 90s "$GODOT" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/desktop_caption_startup_smoke.gd > "$evidence/$size/run.log" 2>&1
+            grep -F 'TRENVOQ_CAPTION_STARTUP_SMOKE_OK' "$evidence/$size/run.log" | grep 'native_frame_observable=true'
+            test "$(grep -c 'TRENVOQ_RESIZE_HOVER_OK' "$evidence/$size/run.log")" = 2
+            test -s "$TRENVOQ_CAPTION_OUTPUT/initial-before-resize.png"
+            test -s "$TRENVOQ_CAPTION_OUTPUT/narrow-after-resize.png"
+          done
+          profile=$(mktemp -d "$RUNNER_TEMP/caption-profile.XXXXXX")
+          export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+          xvfb-run -a -s '-screen 0 1600x1000x24' timeout 120s "$GODOT" --path . --rendering-method gl_compatibility --audio-driver Dummy --script tests/trenvoq_chat_edge_scrollbar_smoke.gd > "$evidence/rail.log" 2>&1
+          grep -F 'TRENVOQ_CHAT_EDGE_SCROLLBAR_OK' "$evidence/rail.log"
+      - name: Other local regression gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in trenvoq_native_layout_validation_smoke desktop_violet_smoke main_update_idle_gate_smoke; do
+            profile=$(mktemp -d "$RUNNER_TEMP/caption-profile.XXXXXX")
+            export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+            timeout 90s "$GODOT" --headless --path . --script "tests/$test.gd" > "$RUNNER_TEMP/caption-evidence/$test.log" 2>&1
+          done
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1520-Caption-Resize-Visual-Preflight
+          path: ${{ runner.temp }}/caption-evidence
+          if-no-files-found: warn
+          retention-days: 7

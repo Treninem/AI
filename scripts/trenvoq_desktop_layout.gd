@@ -109,6 +109,7 @@ static func install(main: Control) -> HBoxContainer:
 	shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var inset := MarginContainer.new()
+	inset.name = "TrenvoqDesktopInset"
 	for edge in ["left", "right", "top", "bottom"]:
 		inset.add_theme_constant_override("margin_" + edge, 3)
 	shell.add_child(inset)
@@ -682,7 +683,7 @@ static func fit(main: Control, viewport: Vector2) -> void:
 		right_actions.add_theme_constant_override(&"separation", 1)
 	var messages := main.find_child("MessagesMargin", true, false) as MarginContainer
 	if messages != null:
-		var pad := _conversation_column_pad(viewport.x, side_width)
+		var pad := _conversation_column_pad(main, viewport.x, side_width)
 		var insets := Vector2i(pad, pad)
 		messages.add_theme_constant_override(&"margin_left", insets.x)
 		messages.add_theme_constant_override(&"margin_right", insets.y)
@@ -725,9 +726,9 @@ static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
 	var side_width := _occupied_sidebar_width(main, viewport.x)
 	var composer := main.find_child("ComposerMargin", true, false) as MarginContainer
 	if composer != null:
-		var main_width := viewport.x - 12.0 - side_width
+		var main_width := viewport.x - _client_horizontal_inset(main) - side_width
 		var welcome := composer.get_parent().name == &"WelcomeState"
-		var pad := _conversation_column_pad(viewport.x, side_width)
+		var pad := _conversation_column_pad(main, viewport.x, side_width)
 		if welcome:
 			pad = maxi(pad, roundi((main_width - 640.0) * 0.5))
 		else:
@@ -750,7 +751,7 @@ static func fit_composer_margins(main: Control, viewport: Vector2) -> void:
 			work_folder.add_theme_constant_override(&"margin_bottom", 2 if docked_work_folder else 0)
 
 static func welcome_subtitle_width(main: Control, viewport: Vector2) -> float:
-	var room := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x) - 60.0
+	var room := viewport.x - _client_horizontal_inset(main) - _occupied_sidebar_width(main, viewport.x) - 60.0
 	return maxf(0.0, minf(room, minf(560.0, viewport.x * 0.58)))
 
 
@@ -760,16 +761,20 @@ static func _sidebar_width(viewport_width: float) -> int:
 # Match the 736 px reference column on wide screens without starving compact windows.
 const CHAT_COLUMN_WIDTH := 736.0
 
-static func _conversation_column_pad(viewport_width: float, side_width: int) -> int:
-	var available := viewport_width - 12.0 - side_width
+static func _client_horizontal_inset(main: Control) -> float:
+	var inset := main.find_child("TrenvoqDesktopInset", true, false) as MarginContainer
+	return 12.0 if inset == null else 6.0 + inset.get_theme_constant(&"margin_left") + inset.get_theme_constant(&"margin_right")
+
+static func _conversation_column_pad(main: Control, viewport_width: float, side_width: int) -> int:
+	var available := viewport_width - _client_horizontal_inset(main) - side_width
 	return maxi(8 if viewport_width < 600.0 else 12, roundi((available - CHAT_COLUMN_WIDTH) * 0.5))
 
 static func message_bubble_budget(main: Control, viewport: Vector2) -> float:
 	var side_width := _occupied_sidebar_width(main, viewport.x)
-	return viewport.x - 12.0 - side_width - 2.0 * _conversation_column_pad(viewport.x, side_width)
+	return viewport.x - _client_horizontal_inset(main) - side_width - 2.0 * _conversation_column_pad(main, viewport.x, side_width)
 
 static func message_card_room(main: Control, viewport: Vector2, card: PanelContainer) -> float:
-	var available := viewport.x - 12.0 - _occupied_sidebar_width(main, viewport.x)
+	var available := viewport.x - _client_horizontal_inset(main) - _occupied_sidebar_width(main, viewport.x)
 	var scroll := main.get("message_scroll") as ScrollContainer
 	var margin := scroll.get_parent() as MarginContainer if scroll != null else null
 	if margin != null:
