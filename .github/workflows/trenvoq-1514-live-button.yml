@@ -42,6 +42,12 @@ jobs:
           if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'){throw 'Hosted Windows only'}
           $bash='C:\msys64\usr\bin\bash.exe'
           if(-not(Test-Path -LiteralPath $bash -PathType Leaf)){throw 'Preinstalled trusted MSYS2 unavailable'}
+          & $bash -lc 'set -euo pipefail; pacman-key --init; pacman-key --populate msys2'
+          if($LASTEXITCODE -ne 0){throw 'Official MSYS2 keyring initialization failed'}
+          & $bash -lc 'set -euo pipefail; pacman --noconfirm -Syu'
+          if($LASTEXITCODE -ne 0){throw 'Signed MSYS2 base update failed'}
+          & $bash -lc 'set -euo pipefail; pacman --noconfirm -Syu'
+          if($LASTEXITCODE -ne 0){throw 'Signed MSYS2 second base update failed'}
           $cmd=@'
           set -euo pipefail
           pkg=mingw-w64-ucrt-x86_64-mesa-26.3.2-1-any.pkg.tar.zst
@@ -51,7 +57,6 @@ jobs:
           curl -fLsS --retry 3 "$url.sig" -o "$pkg.sig"
           printf '%s  %s\n' d92824ecf6bd8ab0e9c66b443125d7b4bd54a0a86cd66530cf9be8e46133e075 "$pkg" | sha256sum -c
           pacman-key --verify "$pkg.sig" "$pkg"
-          pacman --noconfirm -Sy
           pacman --noconfirm -U "$pkg"
           pacman -Q mingw-w64-ucrt-x86_64-mesa | grep -Fx 'mingw-w64-ucrt-x86_64-mesa 26.3.2-1'
           test -s /ucrt64/bin/opengl32.dll && test -s /ucrt64/bin/libgallium_wgl.dll
