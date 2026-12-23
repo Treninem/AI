@@ -1,0 +1,53 @@
+name: Test actual ordinary update button after approved live Windows offer
+on:
+  push:
+    branches: [work/trenvoq-v1514-live-button]
+    paths: [.github/workflows/trenvoq-1514-live-button.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1514-live-button-test
+  cancel-in-progress: false
+jobs:
+  qualify-button:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1514-live-button'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      TARGET_SHA: 5322d31fdd42d59ca190013aa40f0dbde40b3acfcfb97a63a8b5595355d5b99a
+      TARGET_BYTES: '107835512'
+      MANIFEST_SHA: 3a1bb66b5ec114451f97d3cf7ecb52b440c6b601d1f5f72362acab2c1a7f9525
+      SIGNATURE_SHA: cce826bf188fac0cdbcdca9f89b0443b78295fd0be92ab43dc595406acacf8ab
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require authorized current release and qualified signed handoff
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/Treninem/AI"
+          gh api "$api/releases/latest" | jq -e ' .id==493824575 and .tag_name=="v1.5.1.4" and .draft==false ' >/dev/null
+          gh api "$api/actions/runs/51236352609" | jq -e '.conclusion=="success" and .head_sha=="2f0eb39925320a15660afb93f03704c54ea17b43"' >/dev/null
+          test "$(gh api "$api/commits/v1.5.1.4" --jq .sha)" = 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
+          gh api "$api/actions/runs/51202636884/jobs" | jq -e '(.jobs|length)==3 and all(.jobs[]; .conclusion=="success")' >/dev/null
+          gh api "$api/actions/artifacts/17580644621" | jq -e '.expired==false and .digest=="sha256:c3ce93dd963f00e24018f827ddd449dc447d45f7d5b7c1b3e9f8786136f9d80a"' >/dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51134262064
+          name: TRENVOQ-1.5.1.3-Windows-Full-Setup-Qualification
+          path: .ci/base1513
+      - name: Invoke visible exact Windows GUI button against signed public offer
+        shell: pwsh
+        run: ./build/hosted-1514/live_button/qualify_live_button.ps1 -TargetSha $env:TARGET_SHA -TargetBytes ([long]$env:TARGET_BYTES) -ManifestSha $env:MANIFEST_SHA -SignatureSha $env:SIGNATURE_SHA
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1514-Live-Button-Qualification-Evidence
+          path: .ci/live-button-evidence
+          if-no-files-found: warn
+          retention-days: 7
