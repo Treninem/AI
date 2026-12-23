@@ -4,6 +4,7 @@ extends Node
 const Brand = preload("res://ui/display_brand.gd")
 const PromptBudget = preload("res://scripts/local_prompt_context_budget.gd")
 const ChatExecutionIntent = preload("res://scripts/chat_execution_intent.gd")
+const ContextTypoEvidence = preload("res://scripts/local_context_typo_evidence.gd")
 const EXECUTION_CONTROL_PREFIX := "__AURORA_WORK_CONTROL__:"
 
 var ai: AIClient
@@ -408,6 +409,20 @@ func _run_direct_conversation(task: String, conversation_context: Array, executi
 			_append_optional_direct_note(messages, task, "\nПредыдущее сообщение пользователя: " + note)
 		for note in memory_lines:
 			_append_optional_direct_note(messages, task, "\nСправка: " + note)
+		# Narrow recovery only when the ordinary direct response would have
+		# supplied no optional history or memory at all. Never replace
+		# existing evidence or interpret quoted/attached/Work context.
+		if not clarify and not correction and conversation_context.is_empty() and old_notes.is_empty() and memory_lines.is_empty():
+			var route := ChatExecutionIntent.classify(task, tools.tools.keys() if tools != null else [])
+			var evidence := ContextTypoEvidence.select(task, source, [], route)
+			if evidence.get("status", "") == "possible_reference":
+				var prefix := "\nСправка: " if recall else "\nПредыдущее сообщение пользователя: "
+				var grouped := ""
+				for note in evidence.get("notes", []):
+					grouped += prefix + str(note)
+				# One atomic budget check keeps the earlier and later source
+				# declarations together, or leaves the baseline exactly intact.
+				_append_optional_direct_note(messages, task, grouped)
 	elif not old_notes.is_empty():
 		messages[0]["content"] += "\nПредыдущие сообщения пользователя: " + "\n".join(old_notes)
 	messages.append({"role": "user", "content": task})
