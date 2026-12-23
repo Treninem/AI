@@ -1,0 +1,128 @@
+name: TRENVOQ 1.5.1.5 full Windows installer qualification
+on:
+  push:
+    branches: [work/trenvoq-v1515-full-qualification]
+    paths: [.github/workflows/trenvoq-1515-full-qualification.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1515-full-qualification
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: 1c957d5cc7574aa98deb101d4cf3c0f456155d2618f28333af86faec7b35fae8
+  CANDIDATE_COMMIT: a4b180325ca82b3d4d18bcf3dd6344ebd750c913
+  CANDIDATE_TREE: 40521110a789c07429dd21d6f924109c67fcb245
+jobs:
+  preflight:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1515-full-qualification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require exact green raw build and reviewed baseline
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/Treninem/AI"
+          gh api "$api/actions/runs/51258010169" | jq -e --arg sha "$CANDIDATE_COMMIT" '.status=="completed" and .head_sha==$sha' >/dev/null
+          gh api "$api/actions/runs/51258010169/jobs" | jq -e '([.jobs[]|select(.name=="compile" or .name=="retry-contract" or .name=="native-startup")]|length)==3 and all(.jobs[]|select(.name=="compile" or .name=="retry-contract" or .name=="native-startup"); .conclusion=="success")' >/dev/null
+          gh api "$api/git/commits/$CANDIDATE_COMMIT" | jq -e --arg tree "$CANDIDATE_TREE" '.tree.sha==$tree' >/dev/null
+          gh api "$api/actions/artifacts/17634165254" | jq -e --arg sha "$CANDIDATE_COMMIT" '.expired==false and .digest=="sha256:e652b2cad0fb43962bcaa6112eb94df1258ababc57b70c1704ef474e7b397ce9" and .workflow_run.head_sha==$sha' >/dev/null
+          gh api "$api/actions/runs/51258153798" | jq -e '.conclusion=="success" and .head_sha=="6e94ece98ec30a992f7e62a3c1c71b04e4822734"' >/dev/null
+          gh api "$api/actions/runs/51264368760" | jq -e '.head_sha=="d950706269db8d165cf42de64a73952aaba678b1"' >/dev/null
+          gh api "$api/actions/runs/51264368760/jobs" | jq -e '([.jobs[]|select(.name=="preflight" or .name=="package" or .name=="offer")]|length)==3 and all(.jobs[]|select(.name=="preflight" or .name=="package" or .name=="offer"); .conclusion=="success")' >/dev/null
+          for spec in '51202644410:b8135ccb36a0a809b94b9aa9627bbe144c9d628a:17611551560:665e8e58caa2b6d65ed077c3ab583998b3c7d03576109a94922b344b4225bb11' '50931655721:2510dfbe94d84099021d0c45edb8b9b9dea1e886:17496963036:bedb94046436ae47c44dc71e4792b616a6d1a914b746c9842419894697ebd1a5' '50999287006:19686fb6bf651012e0c75ec91bd28daf1e3c2cb0:17525802072:7c0c1cd7d58f68c1549afd54e8758d06990c4dd04fbd176dee66c551a81e3e23' '51079745073:fd3d872496a5f4ca8d0e8ffd7e3f03e6e8622315:17558563531:e1398876dfa6a54a8a41fbc167684296ca3346ce644c7b96d29dbe6afa9470f4'; do
+            IFS=: read -r run commit artifact digest <<< "$spec"
+            gh api "$api/actions/runs/$run" | jq -e --arg sha "$commit" '.conclusion=="success" and .head_sha==$sha' >/dev/null
+            gh api "$api/actions/artifacts/$artifact" | jq -e --arg sha "$commit" --arg digest "sha256:$digest" '.expired==false and .digest==$digest and .workflow_run.head_sha==$sha' >/dev/null
+          done
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.4
+  package:
+    needs: preflight
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1515-full-qualification'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    outputs:
+      setup_sha256: ${{ steps.pack.outputs.setup_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51258010169
+          name: TRENVOQ-1.5.1.5-Windows-Unsigned-Not-For-Release
+          path: .ci/candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51202644410
+          name: TRENVOQ-1.5.1.4-Windows-Full-Setup-Qualification
+          path: .ci/base1514
+      - name: Repackage existing approved runtime and exact new EXE without native rebuild
+        id: pack
+        shell: pwsh
+        run: ./build/full1515/qualify.ps1 -Mode Package -CandidateSha $env:CANDIDATE_SHA -CandidateCommit $env:CANDIDATE_COMMIT -CandidateTree $env:CANDIDATE_TREE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.5.1.5-Windows-Full-Setup-Qualification
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          path: |
+            build/full1515/out/TRENVOQ-1.5.1.5-Windows-Full-Setup.exe
+            build/full1515/out/TRENVOQ-1.5.1.5-Windows-Full-Setup.exe.sha256
+  qualify:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Clean, Inplace, Terminal]
+    env:
+      SETUP_SHA: ${{ needs.package.outputs.setup_sha256 }}
+      QUALIFY_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: TRENVOQ-1.5.1.5-Windows-Full-Setup-Qualification
+          path: build/full1515/out
+      - if: matrix.mode != 'Clean'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51202644410
+          name: TRENVOQ-1.5.1.4-Windows-Full-Setup-Qualification
+          path: .ci/base1514
+      - if: matrix.mode == 'Terminal'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50931655721
+          name: TRENVOQ-1.5.0.5-Windows-Direct-Setup-Qualification
+          path: .ci/golden05
+      - if: matrix.mode == 'Terminal'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50999287006
+          name: TRENVOQ-1.5.1.0-Windows-Small-Maintenance-Qualification
+          path: .ci/golden1510
+      - if: matrix.mode == 'Terminal'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51079745073
+          name: TRENVOQ-1.5.1.1-Windows-Unsigned-Not-For-Release
+          path: .ci/rollback1511
+      - name: Validate exact installer on disposable clean and redirected-profile Windows
+        shell: pwsh
+        run: ./build/full1515/qualify.ps1 -Mode $env:QUALIFY_MODE -CandidateSha $env:CANDIDATE_SHA -CandidateCommit $env:CANDIDATE_COMMIT -CandidateTree $env:CANDIDATE_TREE
+# No publication, no production secrets, no raw model artifact.
