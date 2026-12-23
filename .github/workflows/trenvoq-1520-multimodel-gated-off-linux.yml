@@ -13,8 +13,10 @@ jobs:
     env:
       BASE: 8c4db104c4e9f19cca57868c7fd05eb67cb4f926
       BASE_TREE: 3d5bd38b7d83419609c192d0becf2fbad0e10c71
-      PREVIOUS: 006c972287ccadda7e7e13ea1f7bc84e5d4c2663
-      PREVIOUS_TREE: 6406e0f5fb15a3081f8c0cf6aa95f3ae0896160b
+      FIRST_HEAD: 006c972287ccadda7e7e13ea1f7bc84e5d4c2663
+      FIRST_TREE: 6406e0f5fb15a3081f8c0cf6aa95f3ae0896160b
+      PREVIOUS: 9f23b7df7fd776df0d6887ff6d341cfaddf804b4
+      PREVIOUS_TREE: 27b2a412f0d282015d0095ba7e90f723d43a49bc
       EXPECTED_HEAD: ${{ github.sha }}
       EXPECTED_AFTER: ${{ github.event.after }}
       GODOT_ZIP_SHA: c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
@@ -22,7 +24,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Exact candidate parent tree paths and content (fail closed)
         shell: bash
@@ -36,7 +38,10 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_HEAD" ]]
           [[ "$(git rev-list --parents -n1 HEAD)" == "$EXPECTED_HEAD $PREVIOUS" ]]
           [[ "$(git rev-parse "$PREVIOUS^{tree}")" == "$PREVIOUS_TREE" ]]
-          [[ "$(git rev-list --parents -n1 "$PREVIOUS")" == "$PREVIOUS $BASE" ]]
+          [[ "$(git rev-list --parents -n1 "$PREVIOUS")" == "$PREVIOUS $FIRST_HEAD" ]]
+          [[ "$(git rev-parse "$FIRST_HEAD^{tree}")" == "$FIRST_TREE" ]]
+          [[ "$(git rev-list --parents -n1 "$FIRST_HEAD")" == "$FIRST_HEAD $BASE" ]]
+          [[ "$(git diff --name-only "$FIRST_HEAD" "$PREVIOUS")" == '.github/workflows/trenvoq-1520-multimodel-gated-off-linux.yml' ]]
           [[ "$(git diff --name-only "$PREVIOUS" HEAD)" == '.github/workflows/trenvoq-1520-multimodel-gated-off-linux.yml' ]]
           [[ "$(git rev-parse "$BASE:scripts/trenvoq_window_chrome_preview.gd")" == '6a0e1a721065e4b41c446172567a4488af0685da' ]]
           [[ "$(git rev-parse HEAD:scripts/trenvoq_window_chrome_preview.gd)" == '6a0e1a721065e4b41c446172567a4488af0685da' ]]
@@ -226,13 +231,10 @@ jobs:
           run_isolated editor-import-warm 180 --editor --import --quit > "$out/import-warm.log" 2>&1
           if grep -Ei 'SCRIPT ERROR|Parse Error|Failed to load script' "$out/import-warm.log"; then exit 1; fi
           printf 'warm_import=PASS\n' | tee -a "$out/import-phase-summary.txt"
-          # Explicitly parse real source and all test entrypoints after resource import.
-          for script in scripts/main.gd tests/local_model_registry_switch_smoke.gd tests/local_model_failover_smoke.gd tests/local_code_session_affinity_smoke.gd tests/local_code_chat_adapter_smoke.gd tests/local_model_staged_import_smoke.gd tests/chat_deadline_status_smoke.gd tests/work_mode_smoke.gd tests/v5_metadata_hotpath_smoke.gd; do
-            name="parse-$(basename "$script" .gd)"
-            run_isolated "$name" 60 --check-only --script "res://$script" > "$out/$name.log" 2>&1
-            if grep -Ei 'SCRIPT ERROR|Parse Error|Failed to load script' "$out/$name.log"; then exit 1; fi
-            printf '%s=PASS\n' "$name" | tee -a "$out/import-phase-summary.txt"
-          done
+          # Direct --check-only main.gd cannot resolve project autoload singletons.
+          # Full warm editor import validates project context; the actual eight
+          # tests below execute scripts normally, including three main-scene
+          # instantiation tests with the configured project autoloads available.
           printf 'full_import=PASS\n' > "$out/test-summary.txt"
           failed=0
           run_test() {
