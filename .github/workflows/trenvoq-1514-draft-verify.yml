@@ -1,0 +1,149 @@
+name: Verify existing exact 1.5.1.4 Windows release draft by numeric ID
+on:
+  push:
+    branches: [release/trenvoq-v1514-draft]
+    paths: [.github/workflows/trenvoq-1514-draft-verify.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: trenvoq-public-stable-promotion
+  cancel-in-progress: false
+jobs:
+  draft-only:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/release/trenvoq-v1514-draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      REPO: Treninem/AI
+      SOURCE: 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
+      SOURCE_TREE: 5efccf75ff66912e2c2436692ded8e557e226fcc
+      RAW_RUN: '51193074027'
+      RAW_ARTIFACT: '17606327369'
+      RAW_ZIP_SHA: 073b356a570020d01783075670ec703241ed7593fa9aba9cf74bc5182f533094
+      TARGET_SHA: 5322d31fdd42d59ca190013aa40f0dbde40b3acfcfb97a63a8b5595355d5b99a
+      TARGET_BYTES: '107835512'
+      SIGNED_RUN: '51202636884'
+      SIGNED_COMMIT: f890389e571a5a03c9a602168a0dc3db0aa6df12
+      SIGNED_ARTIFACT: '17606939567'
+      SIGNED_ZIP_SHA: 5e2d2f073626bc7f56ad7940f742fecccc35a4d1208aa4b56c74481e44232f1d
+      MANIFEST_SHA: 3a1bb66b5ec114451f97d3cf7ecb52b440c6b601d1f5f72362acab2c1a7f9525
+      SIGNATURE_SHA: cce826bf188fac0cdbcdca9f89b0443b78295fd0be92ab43dc595406acacf8ab
+      OVERLAY_SHA: 7272c303c7d26ef8756d0af34e38592df02db2b3e53f58c53716ac8fa2d931e6
+      INSTALLER_COMMIT: b8135ccb36a0a809b94b9aa9627bbe144c9d628a
+      FULL_RUN: '51202644410'
+      FULL_ARTIFACT: '17611551560'
+      FULL_ZIP_SHA: 665e8e58caa2b6d65ed077c3ab583998b3c7d03576109a94922b344b4225bb11
+      FULL_SETUP_SHA: d0b7a0a25f3c79e62a9f6bf4adf021b76fc26504338e6cf7099489b3379c3a47
+      SMALL_RUN: '51202644279'
+      SMALL_ARTIFACT: '17608692092'
+      SMALL_ZIP_SHA: 082b63cafb1f4395a7679c43c78e3093b9c10d265bd5f31c803881e9e3f0d740
+      SMALL_SETUP_SHA: 4987b4b66148b63562beddc0400bbc392e690c7f1f2e40ca5b11448410119659
+      FULL_NAME: TRENVOQ-1.5.1.4-Windows-Full-Setup.exe
+      SMALL_NAME: TRENVOQ-1.5.1.4-Windows-Maintenance.exe
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require exact green raw, signed update and installer qualification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$REPO"
+          test "$GITHUB_REF" = refs/heads/release/trenvoq-v1514-draft
+          api="repos/$REPO"
+          verify_run() {
+            local run="$1" sha="$2" count="$3"
+            gh api "$api/actions/runs/$run" | jq -e --arg sha "$sha" '.conclusion=="success" and .head_sha==$sha' >/dev/null
+            gh api "$api/actions/runs/$run/jobs" | jq -e --argjson count "$count" '(.jobs|length)==$count and all(.jobs[]; .conclusion=="success")' >/dev/null
+          }
+          verify_artifact() {
+            local id="$1" sha="$2" zip="$3"
+            gh api "$api/actions/artifacts/$id" | jq -e --arg sha "$sha" --arg digest "sha256:$zip" '.expired==false and .digest==$digest and .workflow_run.head_sha==$sha' >/dev/null
+          }
+          verify_run "$RAW_RUN" "$SOURCE" 4
+          verify_artifact "$RAW_ARTIFACT" "$SOURCE" "$RAW_ZIP_SHA"
+          gh api "$api/git/commits/$SOURCE" | jq -e --arg tree "$SOURCE_TREE" '.tree.sha==$tree' >/dev/null
+          verify_run "$SIGNED_RUN" "$SIGNED_COMMIT" 3
+          gh api "$api/actions/runs/$SIGNED_RUN/jobs" | jq -e 'any(.jobs[]; .name=="prepare") and any(.jobs[]; .name=="qualify (Commit)") and any(.jobs[]; .name=="qualify (Rollback)")' >/dev/null
+          verify_artifact "$SIGNED_ARTIFACT" "$SIGNED_COMMIT" "$SIGNED_ZIP_SHA"
+          verify_run "$FULL_RUN" "$INSTALLER_COMMIT" 5
+          verify_run "$SMALL_RUN" "$INSTALLER_COMMIT" 5
+          verify_artifact "$FULL_ARTIFACT" "$INSTALLER_COMMIT" "$FULL_ZIP_SHA"
+          verify_artifact "$SMALL_ARTIFACT" "$INSTALLER_COMMIT" "$SMALL_ZIP_SHA"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51202636884
+          name: TRENVOQ-1514-Private-Signed-Offer-Not-Published
+          path: .ci/signed
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51202644410
+          name: TRENVOQ-1.5.1.4-Windows-Full-Setup-Qualification
+          path: .ci/full
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51202644279
+          name: TRENVOQ-1.5.1.4-Windows-Maintenance-Qualification
+          path: .ci/small
+      - name: Verify the exact already signed offer and qualified installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash() { sha256sum "$1" | cut -d' ' -f1; }
+          overlay=TRENVOQ-AI-Windows-components.zip
+          test "$(find .ci/signed -maxdepth 1 -type f | wc -l)" = 4
+          test "$(hash .ci/signed/update.json)" = "$MANIFEST_SHA"
+          test "$(hash .ci/signed/update.sig)" = "$SIGNATURE_SHA"
+          test "$(hash .ci/signed/$overlay)" = "$OVERLAY_SHA"
+          test "$(hash .ci/signed/$overlay.chunk-000)" = "$OVERLAY_SHA"
+          test "$(openssl pkey -pubin -in update/release_public.pub -outform DER | sha256sum | cut -d' ' -f1)" = c56aeaf050bec45fe6d6133c9d3384207a3eb07b221c4957c640e9fa7fca27b3
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci/signed/update.sig .ci/signed/update.json
+          python3 -c 'from pathlib import Path; import zipfile,hashlib,sys; p=Path(sys.argv[1]); z=zipfile.ZipFile(p); assert z.namelist()==["AuroraFox.exe"]; assert z.getinfo("AuroraFox.exe").file_size==int(sys.argv[2]); assert hashlib.file_digest(z.open("AuroraFox.exe"),"sha256").hexdigest()==sys.argv[3]' .ci/signed/$overlay "$TARGET_BYTES" "$TARGET_SHA"
+          jq -e --arg commit "$SOURCE" --arg sha "$TARGET_SHA" '.version=="1.5.1.4" and .channel=="stable" and (([.windows_components]+.windows_component_variants)|length==4 and ([.[].descriptor.base_version]==["1.5.1.0","1.5.1.1","1.5.1.2","1.5.1.3"]) and all(.[]; .descriptor.target_commit==$commit and any(.descriptor.files[]; .path=="AuroraFox.exe" and .sha256==$sha)))' .ci/signed/update.json >/dev/null
+          for kind in full small; do test "$(find .ci/$kind -maxdepth 1 -type f | wc -l)" = 2; done
+          test "$(hash .ci/full/$FULL_NAME)" = "$FULL_SETUP_SHA"
+          test "$(hash .ci/small/$SMALL_NAME)" = "$SMALL_SETUP_SHA"
+          test "$(tr -d '\r\n' < ".ci/full/$FULL_NAME.sha256")" = "$FULL_SETUP_SHA  $FULL_NAME"
+          test "$(tr -d '\r\n' < ".ci/small/$SMALL_NAME.sha256")" = "$SMALL_SETUP_SHA  $SMALL_NAME"
+          mkdir .ci/final
+          cp .ci/signed/* .ci/final/
+          cp ".ci/small/$SMALL_NAME" ".ci/small/$SMALL_NAME.sha256" .ci/final/
+          cd .ci/final
+          split -b 1500M -d -a 2 "../full/$FULL_NAME" "$FULL_NAME.part-"
+          test -f "$FULL_NAME.part-00" && test -f "$FULL_NAME.part-01" && test ! -e "$FULL_NAME.part-02"
+          test "$(cat "$FULL_NAME.part-00" "$FULL_NAME.part-01" | sha256sum | cut -d' ' -f1)" = "$FULL_SETUP_SHA"
+          printf '%s  %s\n' "$FULL_SETUP_SHA" "$FULL_NAME" > "$FULL_NAME.sha256"
+          sha256sum "$FULL_NAME.part-00" "$FULL_NAME.part-01" >> "$FULL_NAME.sha256"
+          cp ../../build/hosted-1514/scoped_public/Join-TRENVOQ-Setup.ps1 .
+      - name: Verify existing draft by ID, no release mutation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v1.5.1.4
+          api="repos/$REPO"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.3
+          gh api --paginate "$api/releases?per_page=100" | jq -s --arg tag "$tag" '[.[][]|select(.tag_name==$tag)]' > .ci/final/drafts.json
+          release_id="$(jq -er --arg src "$SOURCE" 'if length==1 and .[0].draft==true and .[0].target_commitish==$src then .[0].id else error("Expected one matching private draft for exact source") end' .ci/final/drafts.json)"
+          gh api "$api/releases/$release_id" > .ci/final/draft.json
+          assets=(update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000 "$SMALL_NAME" "$SMALL_NAME.sha256" "$FULL_NAME.part-00" "$FULL_NAME.part-01" "$FULL_NAME.sha256" Join-TRENVOQ-Setup.ps1)
+          python3 -c 'import json,sys,hashlib; from pathlib import Path; r=json.load(open(".ci/final/draft.json")); assert r["draft"] and r["target_commitish"]==sys.argv[1] and r["tag_name"]=="v1.5.1.4"; a={x["name"]:x for x in r["assets"]}; assert set(a)==set(sys.argv[2:]), sorted(a); assert all(a[n]["size"]==Path(".ci/final",n).stat().st_size and a[n]["digest"]=="sha256:"+hashlib.file_digest(open(Path(".ci/final",n),"rb"),"sha256").hexdigest() and a[n]["state"]=="uploaded" for n in sys.argv[2:]); print("DRAFT_ALL_1514_ASSET_DIGESTS_VERIFIED")' "$SOURCE" "${assets[@]}"
+          mkdir .ci/draft-roundtrip
+          for asset in update.json update.sig TRENVOQ-AI-Windows-components.zip TRENVOQ-AI-Windows-components.zip.chunk-000; do
+            asset_id="$(jq -er --arg name "$asset" '.assets[]|select(.name==$name)|.id' .ci/final/draft.json)"
+            gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$asset_id" > ".ci/draft-roundtrip/$asset"
+            cmp -- ".ci/final/$asset" ".ci/draft-roundtrip/$asset"
+          done
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci/draft-roundtrip/update.sig .ci/draft-roundtrip/update.json
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.3
+          test "$(gh api "$api/releases/$release_id" --jq .draft)" = true
+          echo "TRENVOQ_1514_DRAFT_ONLY_VERIFIED_STABLE_UNCHANGED id=$release_id"
+          jq -c '{id,tag_name,target_commitish,draft,assets:[.assets[]|{id,name,size,digest}]}' .ci/final/draft.json
