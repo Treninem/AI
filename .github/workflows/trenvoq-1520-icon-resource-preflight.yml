@@ -1,0 +1,52 @@
+name: Qualify brand icon resource on disposable PE fixture for 1.5.2.0
+on:
+  push:
+    branches: [work/trenvoq-v1520-icon-resource-preflight]
+    paths: [.github/workflows/trenvoq-1520-icon-resource-preflight.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  icon-fixture:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-icon-resource-preflight'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin exact current published source and qualification artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=repos/Treninem/AI
+          gh api "$api/actions/runs/51193074027" | jq -e '.conclusion=="success" and .head_sha=="7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7"' >/dev/null
+          gh api "$api/actions/artifacts/17606327369" | jq -e '.expired==false and .digest=="sha256:073b356a570020d01783075670ec703241ed7593fa9aba9cf74bc5182f533094"' >/dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51193074027
+          name: TRENVOQ-1.5.1.4-Windows-Unsigned-Not-For-Release
+          path: .ci/raw
+      - name: Test only a private never-launched copy, not the shipped EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'){throw 'Hosted fixture only'}
+          $before=(Resolve-Path '.ci/raw/AuroraFox.exe').Path
+          $ico=(Resolve-Path 'assets/ui/trenvoq_windows.ico').Path
+          if((Get-FileHash -LiteralPath $before -Algorithm SHA256).Hash -ine '5322d31fdd42d59ca190013aa40f0dbde40b3acfcfb97a63a8b5595355d5b99a'){throw 'Exact source EXE required'}
+          $copy=Join-Path $env:RUNNER_TEMP 'ordinary-linked-template.exe'
+          if(Test-Path -LiteralPath $copy){throw 'Fixture already exists'}
+          Copy-Item -LiteralPath $before -Destination $copy
+          Add-Type -Path 'build/hosted-1520/icon_preflight/ordinary_brand_icon.cs'
+          [Trenvoq.Packaging.OrdinaryBrandIcon]::EmbedBeforeExport($copy,$ico)
+          [Trenvoq.Packaging.OrdinaryBrandIcon]::AssertExact($copy,$ico)
+          python build/hosted-1520/icon_preflight/compare_icon_fixture.py $before $copy $ico
+          if($LASTEXITCODE -ne 0){throw 'Icon fixture resource check failed'}
+          python build/hosted-1520/icon_preflight/verify_pe_icon.py $copy $ico
+          if($LASTEXITCODE -ne 0){throw 'Independent icon verification failed'}
+          if((Get-FileHash -LiteralPath $before -Algorithm SHA256).Hash -ine '5322d31fdd42d59ca190013aa40f0dbde40b3acfcfb97a63a8b5595355d5b99a'){throw 'Original artifact changed'}
+          Write-Host 'TRENVOQ_BRAND_ICON_NATIVE_FIXTURE_DONE not_shipping_build=true no_launch=true'
