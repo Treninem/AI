@@ -19,6 +19,12 @@ const DEFAULT_PARALLEL_SLOTS := 1
 const DEFAULT_THREADS := 4
 const DEFAULT_BATCH_SIZE := 64
 const DEFAULT_UBATCH_SIZE := 32
+# A disconnected HTTP client does not guarantee that llama.cpp has released
+# its single generation slot. Bound cleanup, never extend the old request.
+const SLOT_RECOVERY_GRACE_MSEC := 1600
+const SLOT_RECOVERY_PROBE_SECONDS := 0.4
+const SLOT_RECOVERY_BACKOFF_SECONDS := 0.08
+const SLOT_RETIRE_GRACE_MSEC := 1000
 # Windows and Linux report byte counts; allow for usable RAM below the hardware label.
 const LIGHT_MEMORY_CEILING := 4608 * 1024 * 1024
 
@@ -95,6 +101,11 @@ var _idle_timer: Timer
 var _active_core_uses := 0
 var _last_core_use_msec := 0
 var _owned_process_start := ""
+var _abandoned_slot_pid := 0
+var _abandoned_slot_start := ""
+var _slot_recovery_active := false
+var _retired_slot_pid := 0
+var _retired_slot_start := ""
 
 func _ready() -> void:
 	_idle_timer = Timer.new()
@@ -184,8 +195,15 @@ func installer_path() -> String:
 	return ""
 
 func chat(model_path: String, messages: Array, options: Dictionary = {}) -> Dictionary:
+	if not await _await_slot_recovery_gate():
+		return _slot_recovery_busy()
 	_begin_core_use()
 	var result := await _chat_with_core(model_path, messages, options)
+	# If another legitimate stream survived a targeted cancel, defer cleanup
+	# until the last Core use completes. The failed task is never replayed.
+	var recovery := await _recover_abandoned_slot(1)
+	if not recovery.is_empty() and not bool(result.get("ok", false)):
+		result["slot_recovery"] = recovery
 	_finish_core_use()
 	return result
 
@@ -200,10 +218,14 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	if stop_check.is_valid() and bool(stop_check.call()):
 		return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "model_failure": false, "retryable": false, "cancelled": true}
 	if not bool(ready.get("ok", false)): return ready
+	# A peer may have abandoned its slot while this caller awaited warmup.
+	if _abandoned_slot_pid > 0 or _slot_recovery_active or _retired_slot_still_exiting():
+		return _slot_recovery_busy()
 	var structured_request := _is_strict_structured_request(messages)
 	# A strict JSON plan may say "только строгий JSON"; the broad terse
 	# marker "только с" must not give it the short reply token budget.
-	var terse_request := not structured_request and _is_explicit_terse_request(messages)
+	var extended_direct := _is_extended_direct_request(messages)
+	var terse_request := not structured_request and not extended_direct and _is_explicit_terse_request(messages)
 	var max_tokens := _generation_budget(options, terse_request)
 	if max_tokens == -2:
 		return {"ok": false, "error": "Invalid Core token budget: expected integer -1..2147483647", "model_failure": false, "retryable": false, "failure_scope": "request_budget"}
@@ -227,7 +249,7 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	# visible JSON is emitted. Current bundled llama.cpp maps the OpenAI-style
 	# "none" override to enable_thinking=false. Normal conversations retain the
 	# full reasoning path and strict JSON keeps the normal 2048-token ceiling.
-	if (terse_request or structured_request) and not options.has("reasoning_effort"):
+	if (terse_request or structured_request or extended_direct) and not options.has("reasoning_effort"):
 		payload["reasoning_effort"] = "none"
 	elif options.has("reasoning_effort"):
 		payload["reasoning_effort"] = str(options.get("reasoning_effort", ""))
@@ -235,7 +257,14 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	# endpoint. Apply it only when the caller explicitly asks for strict JSON.
 	if structured_request:
 		payload["response_format"] = {"type": "json_object"}
+	var trace_route := OS.get_environment("TRENVOQ_SYNTHETIC_ROUTE_TRACE") == "1"
+	var trace_start := Time.get_ticks_msec()
+	if trace_route:
+		print("TRENVOQ_MODEL_REQUEST start_ms=",trace_start," terse=",terse_request," structured=",structured_request," max_tokens=",max_tokens," reasoning=",payload.get("reasoning_effort","default"))
 	var response := await _request_progress_json(payload, stall_timeout, total_timeout, response_bytes, PORT, stop_check)
+	if trace_route:
+		var progress: Dictionary = response.get("progress", response)
+		print("TRENVOQ_MODEL_REQUEST end_ms=", Time.get_ticks_msec(), " elapsed_ms=", Time.get_ticks_msec() - trace_start," ok=",bool(response.get("ok",false))," scope=",str(response.get("failure_scope","none"))," generated_bytes=",int(progress.get("generated_bytes",0))," prompt_tokens=",int(progress.get("prompt_tokens_processed",0)))
 	if not bool(response.get("ok", false)): return response
 	var data: Dictionary = response.get("data", {})
 	var choices: Array = data.get("choices", [])
@@ -244,9 +273,13 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	var message = choices[0].get("message", {})
 	if not message is Dictionary:
 		return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core вернул некорректное сообщение", "raw": data, "failure_scope": "request", "model_failure": false, "retryable": true}
+	if trace_route:
+		print("TRENVOQ_MODEL_RESULT answer_bytes=",str(message.get("content","")).to_utf8_buffer().size()," reasoning_bytes=",str(message.get("reasoning_content","")).to_utf8_buffer().size())
 	return {"ok": true, "runtime": "aurora_core_desktop", "content": str(message.get("content", "")), "raw": data, "model": MODEL_ALIAS, "model_path": model_path, "max_tokens": max_tokens, "terse_request": terse_request, "structured_request": structured_request}
 
 func ensure_server(model_absolute_path: String) -> Dictionary:
+	if not await _await_slot_recovery_gate():
+		return _slot_recovery_busy()
 	_begin_core_use()
 	var result := await _ensure_server(model_absolute_path)
 	_finish_core_use()
@@ -357,6 +390,94 @@ func _wait_for_existing_start(model_absolute_path: String) -> Dictionary:
 		"background_warmup_continues": true
 	}
 
+func _slot_recovery_busy() -> Dictionary:
+	return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core освобождает предыдущий запрос; повторите новый запрос через несколько секунд", "failure_scope": "slot_recovery", "model_failure": false, "retryable": false}
+
+func _retired_slot_still_exiting() -> bool:
+	if _retired_slot_pid <= 0:
+		return false
+	var running := OS.is_process_running(_retired_slot_pid)
+	if OS.get_name() == "Linux":
+		running = running and not _retired_slot_start.is_empty() and _linux_process_start(_retired_slot_pid) == _retired_slot_start
+	if not running:
+		_retired_slot_pid = 0
+		_retired_slot_start = ""
+	return running
+
+func _await_slot_recovery_gate() -> bool:
+	# New calls wait outside Core-use accounting: an already recovering caller
+	# can finish without being mistaken for a competing active generation.
+	var deadline := Time.get_ticks_msec() + SLOT_RECOVERY_GRACE_MSEC + SLOT_RETIRE_GRACE_MSEC + 500
+	while _slot_recovery_active and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	if _slot_recovery_active:
+		return false
+	if _abandoned_slot_pid > 0 and _active_core_uses == 0:
+		await _recover_abandoned_slot(0)
+	return not _slot_recovery_active and _abandoned_slot_pid == 0 and not _retired_slot_still_exiting()
+
+func _slot_recovery_safe(pid: int, identity: String, max_core_uses: int) -> bool:
+	return pid > 0 and server_pid == pid and _owned_process_start == identity \
+		and _abandoned_slot_pid == pid and _abandoned_slot_start == identity \
+		and not starting and _active_streams.is_empty() and _active_core_uses <= max_core_uses \
+		and _owned_process_matches()
+
+func _slot_released(response: Dictionary) -> bool:
+	if not bool(response.get("ok", false)):
+		return false
+	var slots = response.get("data")
+	if not slots is Array or slots.size() != DEFAULT_PARALLEL_SLOTS:
+		return false
+	for slot in slots:
+		if not slot is Dictionary or not slot.has("is_processing") or not slot["is_processing"] is bool or slot["is_processing"]:
+			return false
+	return true
+
+func _recover_abandoned_slot(max_core_uses: int) -> String:
+	if _slot_recovery_active or _abandoned_slot_pid <= 0:
+		return ""
+	var pid := _abandoned_slot_pid
+	var identity := _abandoned_slot_start
+	if server_pid != pid or _owned_process_start != identity or not _owned_process_matches():
+		# The original child already exited or was replaced. Never touch the replacement.
+		_abandoned_slot_pid = 0
+		_abandoned_slot_start = ""
+		return "already_exited"
+	if not _slot_recovery_safe(pid, identity, max_core_uses):
+		return ""
+	_slot_recovery_active = true
+	var deadline := Time.get_ticks_msec() + SLOT_RECOVERY_GRACE_MSEC
+	while Time.get_ticks_msec() < deadline:
+		var remaining := float(deadline - Time.get_ticks_msec()) / 1000.0
+		if remaining <= 0.0:
+			break
+		var status := await _request_json("/slots", HTTPClient.METHOD_GET, {}, minf(SLOT_RECOVERY_PROBE_SECONDS, remaining))
+		if not _slot_recovery_safe(pid, identity, max_core_uses):
+			_slot_recovery_active = false
+			return "deferred"
+		if _slot_released(status):
+			_abandoned_slot_pid = 0
+			_abandoned_slot_start = ""
+			_slot_recovery_active = false
+			return "released"
+		var delay := minf(SLOT_RECOVERY_BACKOFF_SECONDS, float(deadline - Time.get_ticks_msec()) / 1000.0)
+		if delay > 0.0:
+			await get_tree().create_timer(delay, true, false, true).timeout
+	if not _slot_recovery_safe(pid, identity, max_core_uses):
+		_slot_recovery_active = false
+		return "deferred"
+	# Only our registered child, with no remaining streams or competing
+	# Core uses. If it refuses to exit, do not launch another against its port.
+	stop()
+	_retired_slot_pid = pid
+	_retired_slot_start = identity
+	var exit_deadline := Time.get_ticks_msec() + SLOT_RETIRE_GRACE_MSEC
+	while _retired_slot_still_exiting() and Time.get_ticks_msec() < exit_deadline:
+		await get_tree().process_frame
+	var exited := not _retired_slot_still_exiting()
+	_slot_recovery_active = false
+	return "retired" if exited else "retiring"
+
 func cancel_active_requests() -> void:
 	_stream_cancel_epoch += 1
 	for client in _active_streams: client.close()
@@ -373,6 +494,8 @@ func stop(force := false) -> void:
 	if is_instance_valid(_idle_timer):
 		_idle_timer.stop()
 	_owned_process_start = ""
+	_abandoned_slot_pid = 0
+	_abandoned_slot_start = ""
 	server_pid = 0
 	active_model = ""
 	starting = false
@@ -396,6 +519,10 @@ func runtime_info() -> Dictionary:
 		"owner_generation_tokens": {"chat": OwnerResourcePolicy.value("chat_max_tokens"), "terse": OwnerResourcePolicy.value("terse_max_tokens")},
 	}.merged(current_memory_profile())
 
+
+func _is_extended_direct_request(messages: Array) -> bool:
+	# Only the trusted first system message can opt into this reply profile.
+	return not messages.is_empty() and messages[0] is Dictionary and str(messages[0].get("role", "")) == "system" and str(messages[0].get("content", "")).begins_with("[AURORA_DIRECT_CHAT_EXTENDED]")
 
 func _is_explicit_terse_request(messages: Array) -> bool:
 	var prompt := ""
@@ -451,7 +578,7 @@ func _request_json(path: String, method: HTTPClient.Method, payload: Dictionary,
 	if not raw.strip_edges().is_empty():
 		parsed = JSON.parse_string(raw)
 	if code >= 200 and code < 300:
-		if not parsed is Dictionary:
+		if not parsed is Dictionary and not (path == "/slots" and parsed is Array):
 			var detail := "empty response" if raw.strip_edges().is_empty() else "invalid JSON response"
 			return {"ok": false, "runtime": "aurora_core_desktop", "http": code, "error": "Core Engine returned %s" % detail, "raw": OwnerResourcePolicy.clip(raw, "core_http_error_chars"), "failure_scope": "request", "model_failure": false, "retryable": true}
 		return {"ok": true, "http": code, "data": parsed, "raw": raw}
@@ -496,11 +623,14 @@ func _request_progress_json(payload: Dictionary, stall_seconds: float, total_sec
 	var stream := CoreProgressStream.new()
 	stream.configure(Time.get_ticks_msec(), stall_seconds, total_seconds, byte_budget)
 	var epoch := _stream_cancel_epoch
+	var request_pid := server_pid if port == PORT else 0
+	var request_identity := _owned_process_start
 	_active_streams.append(client)
 	var failure := ""
 	var scope := "request"
 	var response_code := 0
 	var sent := false
+	var submitted := false
 	var headers_read := false
 	var err := client.connect_to_host(HOST, port)
 	if err != OK: failure = "Core connection failed: %s" % error_string(err)
@@ -522,6 +652,7 @@ func _request_progress_json(payload: Dictionary, stall_seconds: float, total_sec
 		if status == HTTPClient.STATUS_CONNECTED and not sent:
 			err = client.request(HTTPClient.METHOD_POST, "/v1/chat/completions", PackedStringArray(["Content-Type: application/json", "Accept: text/event-stream"]), JSON.stringify(payload))
 			if err != OK: failure = "Core request failed: %s" % error_string(err)
+			submitted = err == OK
 			sent = true
 		if client.has_response() and not headers_read:
 			headers_read = true
@@ -544,7 +675,12 @@ func _request_progress_json(payload: Dictionary, stall_seconds: float, total_sec
 	client.close()
 	_active_streams.erase(client)
 	if not failure.is_empty():
-		return {"ok": false, "runtime": "aurora_core_desktop", "http": response_code, "error": failure, "failure_scope": scope, "model_failure": false, "retryable": scope == "request", "cancelled": scope == "cancelled", "prompt_tokens_processed": stream.processed, "generated_bytes": stream.generated_bytes}
+		# A POST that reached the owned engine may outlive transport closure.
+		# Low-level fixture/foreign ports and requests that never sent are excluded.
+		if submitted and request_pid > 0 and request_pid == server_pid and request_identity == _owned_process_start and _owned_process_matches():
+			_abandoned_slot_pid = request_pid
+			_abandoned_slot_start = request_identity
+		return {"ok": false, "runtime": "aurora_core_desktop", "http": response_code, "error": failure, "failure_scope": scope, "model_failure": false, "retryable": scope == "request" and not (submitted and request_pid > 0), "cancelled": scope == "cancelled", "prompt_tokens_processed": stream.processed, "generated_bytes": stream.generated_bytes}
 	return {"ok": true, "http": response_code, "data": stream.result(), "progress": {"prompt_tokens_processed": stream.processed, "generated_bytes": stream.generated_bytes, "received_bytes": stream.received_bytes}}
 
 func _generation_budget(options: Dictionary, terse_request: bool) -> int:

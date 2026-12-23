@@ -8,7 +8,7 @@ var capture_synthetic_plan_response := false
 func setup(ai_client: AIClient) -> void:
 	ai = ai_client
 
-func make_plan(task: String, skills: Array, failures: Array) -> Dictionary:
+func make_plan(task: String, skills: Array, failures: Array, stop_check: Callable = Callable()) -> Dictionary:
 	var prompt := """
 Ты модуль планирования AuroraFox. Составь короткий практический план выполнения задачи.
 Не раскрывай скрытые рассуждения. Верни только строгий JSON:
@@ -18,13 +18,13 @@ func make_plan(task: String, skills: Array, failures: Array) -> Dictionary:
 Полезные навыки: %s
 Недавние ошибки: %s
 """ % [task, JSON.stringify(skills), JSON.stringify(failures)]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.1)
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.1, stop_check)
 	var content := str(result.get("content", ""))
 	last_plan_diagnostic = {"transport_ok": bool(result.get("ok", false)), "content_chars": content.length(), "content_sha256": content.sha256_text(), "json_brace_present": content.contains("{"), "fence_present": content.contains("```")}
 	if capture_synthetic_plan_response:
 		last_plan_diagnostic["synthetic_response_excerpt"] = content.substr(0, 1024)
 	var failed := {"objective": task, "steps": [], "risks": [], "success_checks": [], "needs_tools": true}
-	if not result.get("ok", false):
+	if not result.get("ok", false) or (stop_check.is_valid() and bool(stop_check.call())):
 		last_plan_diagnostic["status"] = "transport_failed"
 		return failed
 	var plan := _parse_json(content, {})
@@ -43,7 +43,7 @@ func make_plan(task: String, skills: Array, failures: Array) -> Dictionary:
 	last_plan_diagnostic["status"] = "valid_plan"
 	return plan
 
-func verify_answer(task: String, answer: String, trajectory: Array) -> Dictionary:
+func verify_answer(task: String, answer: String, trajectory: Array, stop_check: Callable = Callable()) -> Dictionary:
 	var prompt := """
 Ты независимый проверяющий AuroraFox. Не показывай скрытые рассуждения.
 Проверь, действительно ли ответ соответствует задаче и подтверждается результатами инструментов.
@@ -54,8 +54,8 @@ func verify_answer(task: String, answer: String, trajectory: Array) -> Dictionar
 Черновой ответ: %s
 Краткий журнал инструментов: %s
 """ % [task, answer, OwnerResourcePolicy.clip(JSON.stringify(trajectory), "verification_trace_chars")]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.05)
-	if not result.get("ok", false):
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.05, stop_check)
+	if not result.get("ok", false) or (stop_check.is_valid() and bool(stop_check.call())):
 		return {"ok": false, "confidence": 0.0, "issues": ["self-check unavailable"], "final_answer": answer, "should_retry": false}
 	var failed := {"ok": false, "confidence": 0.0, "issues": ["self-check returned invalid JSON/contract"], "final_answer": answer, "should_retry": false}
 	var checked := _parse_json(str(result.get("content", "")), {})
@@ -68,7 +68,7 @@ func verify_answer(task: String, answer: String, trajectory: Array) -> Dictionar
 		return failed
 	return checked
 
-func extract_skill(task: String, final_answer: String, trajectory: Array, confidence: float) -> Dictionary:
+func extract_skill(task: String, final_answer: String, trajectory: Array, confidence: float, stop_check: Callable = Callable()) -> Dictionary:
 	if trajectory.is_empty():
 		return {}
 	var prompt := """
@@ -82,10 +82,17 @@ func extract_skill(task: String, final_answer: String, trajectory: Array, confid
 Журнал действий: %s
 Оценка уверенности: %.2f
 """ % [task, final_answer, OwnerResourcePolicy.clip(JSON.stringify(trajectory), "verification_trace_chars"), confidence]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.1)
-	if not result.get("ok", false):
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.1, stop_check)
+	if not result.get("ok", false) or (stop_check.is_valid() and bool(stop_check.call())):
 		return {}
 	return _parse_json(str(result.get("content", "")), {})
+
+func _chat_scoped(messages: Array, temperature: float, stop_check: Callable) -> Dictionary:
+	if stop_check.is_valid():
+		if bool(stop_check.call()):
+			return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "cancelled": true, "model_failure": false, "retryable": false}
+		return await ai.chat_cancellable(messages, temperature, stop_check)
+	return await ai.chat(messages, temperature)
 
 func _parse_json(text: String, fallback: Dictionary) -> Dictionary:
 	var cleaned := text.strip_edges()

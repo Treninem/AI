@@ -7,7 +7,7 @@ var registry := CodeLanguageRegistry.new()
 func setup(ai_client: AIClient) -> void:
 	general_ai = ai_client
 
-func analyze_request(task: String, files: Array = []) -> Dictionary:
+func analyze_request(task: String, files: Array = [], stop_check: Callable = Callable()) -> Dictionary:
 	var hints: Array = []
 	for item in files:
 		if item is Dictionary:
@@ -33,7 +33,9 @@ Do not claim a compiler, runtime, package or test passed unless it was actually 
 Known language hints: %s
 Task: %s
 """ % [JSON.stringify(hints), task]
-	var response := await _chat_code([{"role":"user","content":prompt}], 0.1)
+	var response := await _chat_code([{"role":"user","content":prompt}], 0.1, stop_check)
+	if stop_check.is_valid() and bool(stop_check.call()):
+		return {"ok":false,"error":"Core request cancelled","cancelled":true}
 	if not response.get("ok", false):
 		return {"ok":false,"error":response.get("error", "code model unavailable")}
 	var parsed := _parse_json(str(response.get("content", "")))
@@ -341,12 +343,16 @@ Files:
 	parsed["ok"] = true
 	return parsed
 
-func _chat_code(messages: Array, temperature: float) -> Dictionary:
+func _chat_code(messages: Array, temperature: float, stop_check: Callable = Callable()) -> Dictionary:
 	if general_ai == null:
 		return {"ok":false,"error":"AuroraFox Core client is not configured"}
 	# Code reasoning is part of AuroraFox intelligence and must use the same
 	# bundled-Core normal path as chat/planning. Provider-specific compatibility
 	# is explicit elsewhere and must never precede this path.
+	if stop_check.is_valid():
+		if bool(stop_check.call()):
+			return {"ok":false,"error":"Core request cancelled","failure_scope":"cancelled","cancelled":true,"model_failure":false,"retryable":false}
+		return await general_ai.chat_cancellable(messages, temperature, stop_check)
 	return await general_ai.chat(messages, temperature)
 
 func _files_context(files: Array, max_chars: int = -1) -> String:

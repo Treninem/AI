@@ -6,7 +6,7 @@ class CaptureAgent extends AgentCore:
 		tasks.append(task)
 		contexts.append(conversation_context.duplicate(true))
 		return "Синтетический ответ"
-	func run_task_scoped(task: String, conversation_context: Array, _execution_guard: Callable, _stop_check: Callable) -> String:
+	func run_task_scoped(task: String, conversation_context: Array, _execution_guard: Callable, _stop_check: Callable, _ordinary_chat := false) -> String:
 		tasks.append(task)
 		contexts.append(conversation_context.duplicate(true))
 		return "Синтетический ответ"

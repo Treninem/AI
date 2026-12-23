@@ -21,13 +21,16 @@ func setup(ai_client: AIClient) -> void:
 		add_child(coder)
 	coder.setup(ai_client)
 
-func consult(task: String, context: Dictionary = {}) -> Dictionary:
+func consult(task: String, context: Dictionary = {}, stop_check: Callable = Callable()) -> Dictionary:
 	var responses: Dictionary = {}
 	var selected := _select_roles(task, context)
 	for role_name in selected:
-		responses[role_name] = await _ask_role(role_name, str(ROLE_DEFS.get(role_name, "Проверь задачу в своей области.")), task, context)
+		if _cancelled(stop_check): return _cancelled_result()
+		responses[role_name] = await _ask_role(role_name, str(ROLE_DEFS.get(role_name, "Проверь задачу в своей области.")), task, context, stop_check)
+		if _cancelled(stop_check): return _cancelled_result()
 	if _looks_like_code_task(task, context):
-		responses["code_architect"] = await coder.analyze_request(task, context.get("files", []))
+		responses["code_architect"] = await coder.analyze_request(task, context.get("files", []), stop_check)
+		if _cancelled(stop_check): return _cancelled_result()
 	responses["_meta"] = {
 		"selected_roles": selected,
 		"code_architect": responses.has("code_architect"),
@@ -35,7 +38,7 @@ func consult(task: String, context: Dictionary = {}) -> Dictionary:
 	}
 	return responses
 
-func synthesize(task: String, opinions: Dictionary) -> Dictionary:
+func synthesize(task: String, opinions: Dictionary, stop_check: Callable = Callable()) -> Dictionary:
 	var prompt := """
 Ты главный координатор AuroraFox. Ниже результаты внутренних специалистов.
 Собери единый исполнимый план. Разрешай противоречия по проверяемости, а не голосованием.
@@ -45,23 +48,27 @@ func synthesize(task: String, opinions: Dictionary) -> Dictionary:
 Задача: %s
 Специалисты: %s
 """ % [task, JSON.stringify(opinions)]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.1)
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.1, stop_check)
+	if _cancelled(stop_check): return _cancelled_result()
 	if not result.get("ok", false):
 		return {"ok":false,"error":result.get("error", "")}
 	var parsed := _parse_json(str(result.get("content", "")))
 	if parsed.is_empty():
 		return {"ok":false,"error":"Coordinator returned invalid JSON"}
-	var audit := await audit_plan(task, parsed, opinions)
+	var audit := await audit_plan(task, parsed, opinions, stop_check)
+	if _cancelled(stop_check): return _cancelled_result()
 	parsed["audit"] = audit
 	if audit.get("ok", false) and not bool(audit.get("approved", true)):
-		var revised := await _revise_plan(task, parsed, opinions, audit)
+		var revised := await _revise_plan(task, parsed, opinions, audit, stop_check)
+		if _cancelled(stop_check): return _cancelled_result()
 		if revised.get("ok", false):
 			parsed = revised
-			parsed["audit"] = await audit_plan(task, parsed, opinions)
+			parsed["audit"] = await audit_plan(task, parsed, opinions, stop_check)
+			if _cancelled(stop_check): return _cancelled_result()
 	parsed["ok"] = true
 	return parsed
 
-func audit_plan(task: String, plan: Dictionary, opinions: Dictionary) -> Dictionary:
+func audit_plan(task: String, plan: Dictionary, opinions: Dictionary, stop_check: Callable = Callable()) -> Dictionary:
 	var prompt := """
 Ты независимый критик плана AuroraFox. Проверь план после того, как координатор уже его собрал.
 Ищи: пропущенные зависимости, непроверяемые шаги, отсутствие отката, неподтверждённые предположения, рискованную работу сразу в реальном окружении.
@@ -71,7 +78,8 @@ func audit_plan(task: String, plan: Dictionary, opinions: Dictionary) -> Diction
 План: %s
 Исходные мнения: %s
 """ % [task, JSON.stringify(plan), JSON.stringify(opinions)]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.05)
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.05, stop_check)
+	if _cancelled(stop_check): return _cancelled_result()
 	if not result.get("ok", false):
 		return {"ok":false,"approved":false,"error":result.get("error", "")}
 	var parsed := _parse_json(str(result.get("content", "")))
@@ -80,7 +88,7 @@ func audit_plan(task: String, plan: Dictionary, opinions: Dictionary) -> Diction
 	parsed["ok"] = true
 	return parsed
 
-func audit_answer(task: String, answer: String, trajectory: Array, opinions: Dictionary = {}) -> Dictionary:
+func audit_answer(task: String, answer: String, trajectory: Array, opinions: Dictionary = {}, stop_check: Callable = Callable()) -> Dictionary:
 	var prompt := """
 Ты финальный verifier AuroraFox. Сверь ответ с задачей и фактическими результатами инструментов.
 Не требуй скрытых рассуждений. Проверь только наблюдаемые утверждения, полноту и соответствие условиям.
@@ -92,7 +100,8 @@ func audit_answer(task: String, answer: String, trajectory: Array, opinions: Dic
 Траектория инструментов: %s
 Мнения специалистов: %s
 """ % [task, answer, JSON.stringify(trajectory), JSON.stringify(opinions)]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.05)
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.05, stop_check)
+	if _cancelled(stop_check): return _cancelled_result()
 	if not result.get("ok", false):
 		return {"ok":false,"approved":false,"confidence":0.0,"error":result.get("error", "")}
 	var parsed := _parse_json(str(result.get("content", "")))
@@ -101,7 +110,7 @@ func audit_answer(task: String, answer: String, trajectory: Array, opinions: Dic
 	parsed["ok"] = true
 	return parsed
 
-func _revise_plan(task: String, plan: Dictionary, opinions: Dictionary, audit: Dictionary) -> Dictionary:
+func _revise_plan(task: String, plan: Dictionary, opinions: Dictionary, audit: Dictionary, stop_check: Callable = Callable()) -> Dictionary:
 	var prompt := """
 Ты координатор AuroraFox. Исправь план по замечаниям независимого критика.
 Сохрани только проверяемые шаги и добавь недостающие проверки/откаты.
@@ -111,7 +120,8 @@ func _revise_plan(task: String, plan: Dictionary, opinions: Dictionary, audit: D
 Замечания: %s
 Мнения: %s
 """ % [task, JSON.stringify(plan), JSON.stringify(audit), JSON.stringify(opinions)]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.05)
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.05, stop_check)
+	if _cancelled(stop_check): return _cancelled_result()
 	if not result.get("ok", false):
 		return {"ok":false,"error":result.get("error", "")}
 	var parsed := _parse_json(str(result.get("content", "")))
@@ -119,6 +129,19 @@ func _revise_plan(task: String, plan: Dictionary, opinions: Dictionary, audit: D
 		return {"ok":false,"error":"Plan revision returned invalid JSON"}
 	parsed["ok"] = true
 	return parsed
+
+func _cancelled(stop_check: Callable) -> bool:
+	return stop_check.is_valid() and bool(stop_check.call())
+
+func _cancelled_result() -> Dictionary:
+	return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "cancelled": true, "confidence": 0.0}
+
+func _chat_scoped(messages: Array, temperature: float, stop_check: Callable) -> Dictionary:
+	if stop_check.is_valid():
+		if bool(stop_check.call()):
+			return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "cancelled": true, "model_failure": false, "retryable": false}
+		return await ai.chat_cancellable(messages, temperature, stop_check)
+	return await ai.chat(messages, temperature)
 
 func _select_roles(task: String, context: Dictionary) -> Array:
 	var roles: Array = ["planner", "critic", "verifier"]
@@ -135,7 +158,7 @@ func _select_roles(task: String, context: Dictionary) -> Array:
 		roles.append("knowledge_curator")
 	return _unique(roles)
 
-func _ask_role(name: String, instruction: String, task: String, context: Dictionary) -> Dictionary:
+func _ask_role(name: String, instruction: String, task: String, context: Dictionary, stop_check: Callable = Callable()) -> Dictionary:
 	var prompt := """
 Ты внутренний специалист AuroraFox: %s.
 %s
@@ -145,7 +168,8 @@ func _ask_role(name: String, instruction: String, task: String, context: Diction
 Задача: %s
 Контекст: %s
 """ % [name, instruction, task, JSON.stringify(context)]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.12)
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.12, stop_check)
+	if _cancelled(stop_check): return _cancelled_result()
 	if not result.get("ok", false):
 		return {"ok":false,"error":result.get("error", ""),"confidence":0.0}
 	var parsed := _parse_json(str(result.get("content", "")))

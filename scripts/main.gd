@@ -1,6 +1,8 @@
 extends Control
 
 const Brand = preload("res://ui/display_brand.gd")
+const NumericCalculator = preload("res://scripts/local_numeric_calculator.gd")
+const LiteralTextCopy = preload("res://scripts/local_text_copy.gd")
 
 const InstalledKnowledgePackSmokeScript = preload("res://scripts/installed_knowledge_pack_smoke.gd")
 const InstalledProductionKnowledgePackSmokeScript = preload("res://scripts/installed_production_knowledge_pack_smoke.gd")
@@ -1295,9 +1297,14 @@ func _add_message_card(message: Dictionary) -> void:
 		content.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_fit_desktop_card(card, content, bubble_width)
 	var metadata: Dictionary = message.get("metadata", {})
-	if not is_user and str(metadata.get("response_origin", "")) == "deterministic_ui_greeting":
+	var origin_kind := str(metadata.get("response_origin", ""))
+	if not is_user and origin_kind in ["deterministic_ui_greeting", "local_numeric_calculator", "local_text_copy"]:
 		var origin := Label.new()
-		origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
+		origin.name = "MessageOrigin"
+		match origin_kind:
+			"local_numeric_calculator": origin.text = "Локальный калькулятор • модель не использовалась"
+			"local_text_copy": origin.text = "Точное копирование текста • модель не использовалась"
+			_: origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
 		if adaptive:
 			origin.clip_text = true
 			origin.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1685,7 +1692,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if file_processing_busy:
 		_set_status("Сначала заканчиваю локальный анализ вложений…")
 		return
-	var text := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else input.text.strip_edges()
+	var typed_text := input.text
+	var text := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else typed_text.strip_edges()
 	if text.is_empty() and pending_attachments.is_empty():
 		return
 	# Validate local file availability before clearing the unsent draft.
@@ -1707,6 +1715,11 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		shown = "Проанализируй прикреплённые файлы."
 	var attachment_copy := pending_attachments.duplicate(true)
 	var reply_context := _take_desktop_reply_context()
+	# Exact typed requests are the only route preserving raw delimiter payload
+	# boundaries. All ordinary submissions retain the existing trim semantics.
+	var local_copy: Dictionary = LiteralTextCopy.try_copy(typed_text) if authorized_voice_text.is_empty() and attachment_copy.is_empty() and reply_context.is_empty() else {}
+	if local_copy.get("ok",false):
+		shown = typed_text
 	var submitted_metadata: Dictionary = {} if reply_context.is_empty() else {"reply_quote": reply_context}
 	if authorized_voice_text.is_empty():
 		submitted_metadata["input_origin"] = "attachments_only" if text.is_empty() else "typed"
@@ -1763,12 +1776,21 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			request_busy = false
 			_set_status(failure, false, true)
 			return
-	_set_status("%s думает…" % Brand.DISPLAY_NAME)
-	var web_result: Dictionary
-	if public_web.has_method("process_user_message_tracked"):
-		web_result = await public_web.call("process_user_message_tracked", shown, _record_web_activity)
+	var local_numeric: Dictionary = NumericCalculator.try_calculate(shown) if attachment_copy.is_empty() and reply_context.is_empty() and local_copy.is_empty() else {}
+	var local_origin := "local_text_copy" if local_copy.get("ok",false) else ("local_numeric_calculator" if local_numeric.get("ok",false) else "")
+	var web_result: Dictionary = {}
+	if local_origin == "local_text_copy":
+		_set_status("Точное копирование текста…")
+		_record_composer_activity("Локальное точное копирование текста")
+	elif local_origin == "local_numeric_calculator":
+		_set_status("Локальный калькулятор…")
+		_record_composer_activity("Локальный калькулятор: точный рациональный расчёт")
 	else:
-		web_result = await public_web.process_user_message(shown)
+		_set_status("%s думает…" % Brand.DISPLAY_NAME)
+		if public_web.has_method("process_user_message_tracked"):
+			web_result = await public_web.call("process_user_message_tracked", shown, _record_web_activity)
+		else:
+			web_result = await public_web.process_user_message(shown)
 	if _composer_cancel_check(cancel_token):
 		_finish_stopped_composer(true)
 		return
@@ -1780,24 +1802,26 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		# consumed by the planner, intent routing or durable task memory.
 		quoted_context = agent._active_chat_context()
 		quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\n" + reply_context})
-	var answer := _fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else ""
-	var response_origin := "deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core"
+	var answer := str(local_copy.get("answer","")) if local_origin == "local_text_copy" else (str(local_numeric.get("answer","")) if local_origin == "local_numeric_calculator" else (_fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else ""))
+	var response_origin := local_origin if not local_origin.is_empty() else ("deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core")
 	var core_failed := false
+	var core_failure_scope := ""
 	var core_startup_failed := false
 	var core_unavailable := false
 	if answer.is_empty():
 		var stop_check := Callable(self, "_composer_cancel_check").bind(cancel_token) if not cancel_token.is_empty() else Callable()
 		var execution_guard := Callable(self, "_composer_execution_guard").bind(cancel_token) if stop_check.is_valid() else Callable()
 		if stop_check.is_valid():
-			answer = await agent.run_task_scoped(task, quoted_context, execution_guard, stop_check)
+			answer = await agent.run_task_scoped(task, quoted_context, execution_guard, stop_check, attachment_copy.is_empty() and not bool(web_result.get("handled", false)))
 		else:
 			answer = await agent.run_task(task, quoted_context)
 	if _composer_cancel_check(cancel_token):
 		_finish_stopped_composer(true)
 		return
-	if answer.begins_with("Ошибка модели:"):
+	if response_origin == "aurorafox_core" and answer.begins_with("Ошибка модели:"):
 		core_failed = true
 		var core_error := answer.trim_prefix("Ошибка модели:").strip_edges()
+		core_failure_scope = _core_failure_category(core_error)
 		core_startup_failed = _is_core_startup_failure(core_error)
 		core_unavailable = _is_core_unavailable(core_error)
 		if core_startup_failed:
@@ -1815,13 +1839,14 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		answer = _core_failure_message(core_error)
 	AuroraVoice.set_ai_working(false)
 	ai_working_finished.emit()
-	var runtime := ai.runtime_info()
+	var runtime := {} if not local_origin.is_empty() else ai.runtime_info()
 	chats.add_message("assistant", answer, [], {
 		"response_origin": response_origin,
-		"runtime": str(runtime.get("runtime", "AuroraFox Core")),
-		"active_model": str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
+		"runtime": local_origin if not local_origin.is_empty() else str(runtime.get("runtime", "AuroraFox Core")),
+		"active_model": "" if not local_origin.is_empty() else str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
 		"app_version": _current_version(),
 		"core_failed": core_failed,
+		"core_failure_scope": core_failure_scope,
 		"composer_activity": _composer_activity_steps.duplicate()
 	})
 	_render_active_chat()
@@ -1831,8 +1856,14 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			_set_status("Текстовый интерфейс готов • Core запускается в фоне • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()])
 		elif core_unavailable:
 			_set_status("Встроенный AI недоступен • текстовый интерфейс работает")
+		elif core_failure_scope == "request_context_budget":
+			_set_status("Запрос превышает объём контекста • разделите его на части")
 		else:
 			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
+	elif response_origin == "local_text_copy":
+		_set_status("Точное копирование текста • модель не использовалась", true)
+	elif response_origin == "local_numeric_calculator":
+		_set_status("Локальный калькулятор • модель не использовалась", true)
 	elif response_origin == "deterministic_ui_greeting":
 		# A canned greeting does not establish that the local backend can answer.
 		_set_status("Быстрый системный ответ • локальное ядро не использовалось" if ai.is_available()
@@ -1886,7 +1917,24 @@ func _is_core_unavailable(error: String) -> bool:
 		or lower == "local android llm runtime unavailable" \
 		or lower == "local runtime unavailable"
 
+# Stable, content-free reason labels; never persist backend error bodies.
+func _core_failure_category(error: String) -> String:
+	if _is_core_startup_failure(error): return "startup"
+	if _is_core_unavailable(error): return "unavailable"
+	if error.begins_with("Контекст запроса превышает безопасный предел локальной модели."): return "request_context_budget"
+	if error == "AuroraFox Core вернул пустой ответ": return "empty_answer"
+	if error.begins_with("AuroraFox Core освобождает предыдущий запрос;"): return "slot_recovery"
+	if error == "Core request cancelled": return "cancelled"
+	if error in ["Core request deadline: no_progress", "Core request deadline:no_progress"]: return "no_progress"
+	if error in ["Core request deadline: total_budget", "Core request deadline:total_budget"]: return "total_budget"
+	if error == "Core response exceeds owner byte budget": return "response_budget"
+	if error.begins_with("Invalid Core streaming ") or error.begins_with("Core stream ended ") or error in ["AuroraFox Core вернул ответ без choices", "AuroraFox Core вернул некорректное сообщение"]: return "protocol"
+	if error.begins_with("Core connection failed") or error.begins_with("Core transport failed") or error.begins_with("Core disconnected") or error.begins_with("Core HTTP error"): return "transport"
+	return "unknown"
+
 func _core_failure_message(error: String) -> String:
+	if _core_failure_category(error) == "request_context_budget":
+		return "Запрос превышает безопасный объём контекста локального AI. Сообщение сохранено; сократите запрос или разделите его на части."
 	if _is_core_startup_failure(error):
 		return "Встроенный AI ещё запускается в фоне. Сообщение сохранено; повторите его через несколько секунд — устанавливать или настраивать ничего не нужно."
 	if _is_core_unavailable(error):

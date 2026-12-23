@@ -15,7 +15,7 @@ class FailureAgent extends AgentCore:
 	func run_task(_task: String, _conversation_context: Array = [], _execution_guard: Callable = Callable()) -> String:
 		return outcome
 
-	func run_task_scoped(_task: String, _conversation_context: Array, _execution_guard: Callable, _stop_check: Callable) -> String:
+	func run_task_scoped(_task: String, _conversation_context: Array, _execution_guard: Callable, _stop_check: Callable, _ordinary_chat := false) -> String:
 		return outcome
 
 class TrackingAI extends AIClient:
@@ -56,12 +56,15 @@ func _test_app() -> bool:
 	voice.settings["enabled"] = true
 	voice.settings["auto_speak"] = true
 	var failures := [
-		["Core request deadline: no_progress", "core_request_error", "не успел ответить вовремя", 0],
-		["Локальная модель AuroraFox не установлена", "core_unavailable", "недоступен", 0],
-		["Локальный Core backend пока не подключён на этой платформе", "core_unavailable", "недоступен", 0],
-		["Ответ содержит слово запускается, но не является сбоем запуска", "core_request_error", "Не удалось получить ответ", 0],
-		["AuroraFox Core продолжает подготовку в фоне", "core_startup_status", "запускается в фоне", 1],
-		["AuroraFox Core не успел подготовиться за 120 секунд", "core_startup_status", "запускается в фоне", 1],
+		["Core request deadline: no_progress", "core_request_error", "не успел ответить вовремя", 0, "no_progress"],
+		["Core request deadline: total_budget", "core_request_error", "не успел ответить вовремя", 0, "total_budget"],
+		["Контекст запроса превышает безопасный предел локальной модели. Сократите запрос или разделите работу на части.", "core_request_error", "разделите", 0, "request_context_budget"],
+		["AuroraFox Core вернул пустой ответ", "core_request_error", "Не удалось получить ответ", 0, "empty_answer"],
+		["Локальная модель AuroraFox не установлена", "core_unavailable", "недоступен", 0, "unavailable"],
+		["Локальный Core backend пока не подключён на этой платформе", "core_unavailable", "недоступен", 0, "unavailable"],
+		["Ответ содержит слово запускается, но не является сбоем запуска", "core_request_error", "Не удалось получить ответ", 0, "unknown"],
+		["AuroraFox Core продолжает подготовку в фоне", "core_startup_status", "запускается в фоне", 1, "startup"],
+		["AuroraFox Core не успел подготовиться за 120 секунд", "core_startup_status", "запускается в фоне", 1, "startup"],
 	]
 	var result: bool = scene.status.text.contains("недоступен")
 	if not result:
@@ -73,7 +76,7 @@ func _test_app() -> bool:
 		var messages: Array = scene.chats.get_active_chat().get("messages", [])
 		var answer: Dictionary = messages.back()
 		var prompt: Dictionary = messages[messages.size() - 2]
-		if answer.metadata.response_origin != item[1] or not bool(answer.metadata.core_failed) or not str(answer.content).contains(item[2]) or tracking_ai.recoveries != item[3] or not capture.spoken.is_empty() or prompt.content != "Обычное сообщение для проверки" or scene.request_busy:
+		if answer.metadata.response_origin != item[1] or answer.metadata.core_failure_scope != item[4] or not bool(answer.metadata.core_failed) or not str(answer.content).contains(item[2]) or tracking_ai.recoveries != item[3] or not capture.spoken.is_empty() or prompt.content != "Обычное сообщение для проверки" or scene.request_busy:
 			push_error("Unexpected behavior for %s: %s" % [item[0], answer])
 			result = false
 			break

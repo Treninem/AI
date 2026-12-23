@@ -17,8 +17,8 @@ func note_completed_task() -> void:
 func should_reflect() -> bool:
 	return completed_tasks > 0 and completed_tasks % 5 == 0
 
-func reflect(skills: Array, failures: Array) -> Array:
-	if ai == null:
+func reflect(skills: Array, failures: Array, stop_check: Callable = Callable()) -> Array:
+	if ai == null or (stop_check.is_valid() and bool(stop_check.call())):
 		return []
 	var prompt := """
 Ты Dream Cycle AuroraFox — безопасный модуль самоанализа.
@@ -30,8 +30,8 @@ func reflect(skills: Array, failures: Array) -> Array:
 Навыки: %s
 Ошибки: %s
 """ % [OwnerResourcePolicy.clip(JSON.stringify(skills), "reflection_skills_chars"), OwnerResourcePolicy.clip(JSON.stringify(failures), "reflection_failures_chars")]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.15)
-	if not result.get("ok", false):
+	var result := await _chat_scoped([{"role":"user","content":prompt}], 0.15, stop_check)
+	if not result.get("ok", false) or (stop_check.is_valid() and bool(stop_check.call())):
 		return []
 	var parsed = _parse_array(str(result.get("content", "")))
 	for item in parsed:
@@ -45,6 +45,13 @@ func reflect(skills: Array, failures: Array) -> Array:
 		ideas = ideas.slice(ideas.size() - cap)
 	_save_ideas()
 	return parsed
+
+func _chat_scoped(messages: Array, temperature: float, stop_check: Callable) -> Dictionary:
+	if stop_check.is_valid():
+		if bool(stop_check.call()):
+			return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "cancelled": true, "model_failure": false, "retryable": false}
+		return await ai.chat_cancellable(messages, temperature, stop_check)
+	return await ai.chat(messages, temperature)
 
 func pending_ideas(limit := 20) -> Array:
 	var out: Array = []
