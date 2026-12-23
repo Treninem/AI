@@ -335,7 +335,15 @@ func remove_source(source: String) -> Dictionary:
 	_forget_source(source)
 	return {"ok": true, "source": source, "removed": db.get("removed", 0), "structured_removed": structured.get("removed", 0), "streaming": true, "filter_skipped": false}
 
-func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Array:
+# Optional exact-subject audit shares this same scan, independently of top-K
+# ranking. A caller may use the audit only when complete; the ordinary hits
+# remain exactly the legacy ranking. Keep evidence memory strictly bounded.
+const OVERFLOW_AUDIT_RECORD_LIMIT := 16
+const OVERFLOW_AUDIT_BYTES_LIMIT := 256 * 1024
+func search(query: String, limit: int = -1, preferred_text_phrase := "", audit_subject := "", overflow_audit: Dictionary = {}) -> Array:
+	var audit_enabled := not audit_subject.is_empty()
+	if audit_enabled:
+		overflow_audit.assign({"complete":false,"rows":[],"unknown":false,"overflow":false,"bytes":0,"matches":0})
 	if limit == -1:
 		limit = OwnerResourcePolicy.value("knowledge_search_items")
 		if limit == 0: limit = -1
@@ -345,10 +353,18 @@ func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Arra
 	var terms := normalized_query.split(" ", false)
 	var phrase := preferred_text_phrase.to_lower().strip_edges()
 	var phrase_limit := mini(limit, 3) if limit > 0 else 3
+	var audit_covered := false
+	if audit_enabled:
+		for term in terms:
+			if term.length() >= 2 and audit_subject.contains(term):
+				audit_covered = true
+				break
+	var audit_mtime := FileAccess.get_modified_time(DB_PATH) if audit_enabled else 0
 	var preferred: Array = []
 	var file := FileAccess.open(DB_PATH, FileAccess.READ)
 	if file == null:
 		return []
+	var initial_size := file.get_length() if audit_enabled else 0
 	var scored: Array = []
 	while not file.eof_reached():
 		var line := file.get_line().strip_edges()
@@ -358,12 +374,23 @@ func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Arra
 		# for a one-result lookup caused AF-183 minute-scale latency. JSONL raw
 		# prefilter only SKIPS provably unrelated rows; candidate items retain the
 		# exact old scoring/ranking, source/provenance and limit semantics.
-		if _raw_search_row_misses(line, normalized_query, terms) and (phrase.is_empty() or _raw_search_row_misses(line, phrase, PackedStringArray())):
+		var legacy_miss := _raw_search_row_misses(line, normalized_query, terms) and (phrase.is_empty() or _raw_search_row_misses(line, phrase, PackedStringArray()))
+		# An exact literal subject containing an already searched term cannot
+		# evade the old prefilter. Escapes already force parsing there.
+		if legacy_miss and (not audit_enabled or audit_covered or _raw_search_row_misses(line,audit_subject,PackedStringArray())):
 			continue
 		var item = JSON.parse_string(line)
 		if not item is Dictionary:
+			if audit_enabled and not _raw_search_row_misses(line,audit_subject,PackedStringArray()):
+				overflow_audit.unknown = true
 			continue
 		var text := str(item.get("text", "")).to_lower()
+		if audit_enabled:
+			if not item.get("text") is String and not _raw_search_row_misses(line,audit_subject,PackedStringArray()):
+				overflow_audit.unknown = true
+			else:
+				_audit_overflow_subject(item,text,audit_subject,overflow_audit)
+		if legacy_miss: continue
 		var source := str(item.get("source", "")).to_lower()
 		var kind := str(item.get("kind", "")).to_lower()
 		var score := 0
@@ -383,6 +410,10 @@ func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Arra
 			scored.append({"score": score, "item": item})
 			if limit > 0 and scored.size() >= SEARCH_BUFFER_LIMIT:
 				_scored_trim(scored, maxi(limit * 4, 32))
+	if audit_enabled:
+		# Detect ordinary concurrent rewrite/truncation. This is the same
+		# opened stream, not a second file scan or persistent stale index.
+		overflow_audit.complete = file.get_error() in [OK,ERR_FILE_EOF] and file.get_position() == initial_size and file.get_length() == initial_size and FileAccess.get_modified_time(DB_PATH) == audit_mtime and not overflow_audit.unknown and not overflow_audit.overflow
 	file.close()
 	if not preferred.is_empty():
 		scored = preferred
@@ -393,6 +424,35 @@ func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Arra
 		if row is Dictionary:
 			out.append(row.get("item", {}))
 	return out
+
+# Conservative exact-subject audit. Serialized structured content may hide
+# a literal through an inner JSON escape; inspect decoded content as well.
+# Unparseable matching or escaped structured fragments make admission unknown.
+func _audit_overflow_subject(item: Dictionary, folded: String, subject: String, audit: Dictionary) -> void:
+	if audit.overflow or audit.unknown: return
+	var meta = item.get("metadata",{})
+	var matching := folded.contains(subject)
+	if not item.get("text") is String:
+		# A malformed candidate cannot provide complete evidence.
+		if matching: audit.unknown = true
+		return
+	if meta is Dictionary and (meta.has("source_record_id") or bool(meta.get("untrusted_external",false))) and folded.contains("\\"):
+		var nested = JSON.parse_string(str(item.text))
+		if not nested is Dictionary or not nested.get("content") is String:
+			audit.unknown = true
+			return
+		matching = matching or str(nested.content).to_lower().contains(subject)
+	if not matching: return
+	# Store only literal candidates; selection performs whole phrase,
+	# authorization and intact sentence checks. Even false-positive
+	# substrings may conservatively exhaust the cap, never conceal conflict.
+	audit.matches += 1
+	var bytes := JSON.stringify(item).to_utf8_buffer().size()
+	if audit.rows.size() >= OVERFLOW_AUDIT_RECORD_LIMIT or int(audit.bytes)+bytes > OVERFLOW_AUDIT_BYTES_LIMIT:
+		audit.overflow = true
+		return
+	audit.rows.append(item)
+	audit.bytes += bytes
 
 # A whole contextual phrase must not match only the prefix of a word.
 func _contains_complete_phrase(text: String, phrase: String) -> bool:

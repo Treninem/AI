@@ -398,6 +398,11 @@ func _refresh() -> void:
 	if ai == null or stats_label == null:
 		return
 	var stats: Dictionary = ai.knowledge_stats()
+	if str(stats.get("knowledge_stats_status","unavailable")) != "fresh":
+		stats_label.text = "Не удалось обновить точные сведения о базе знаний. Повторите проверку позже."
+		for child in sources_box.get_children():
+			child.queue_free()
+		return
 	stats_label.text = "Источников: %d • копий/alias: %d • ревизий: %d • фрагментов: %d • структурированных записей: %d • хранилище: %s • категории: %s" % [
 		int(stats.get("sources", 0)), int(stats.get("source_aliases", 0)), int(stats.get("source_revisions_total", 0)), int(stats.get("chunks", 0)), int(stats.get("structured_records", 0)), _human_size(int(stats.get("bytes", 0))), _format_kinds(stats.get("kinds", {}))
 	]

@@ -1596,7 +1596,7 @@ func _sync_core_status() -> void:
 		core_status.text = "Локальный ИИ: клиент не подключён"
 		return
 	var available: bool = bool(await ai.is_available())
-	var readiness := _core_readiness_label(available, ai.runtime_info())
+	var readiness := _core_readiness_label(available, ai.runtime_info(false))
 	core_status.text = readiness[0]
 	core_status.add_theme_color_override("font_color", readiness[1])
 

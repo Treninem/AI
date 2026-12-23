@@ -1850,7 +1850,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		answer = _core_failure_message(core_error)
 	AuroraVoice.set_ai_working(false)
 	ai_working_finished.emit()
-	var runtime := {} if not local_origin.is_empty() else ai.runtime_info()
+	var runtime := {} if not local_origin.is_empty() else ai.runtime_info(false)
 	chats.add_message("assistant", answer, [], {
 		"response_origin": response_origin,
 		"runtime": local_origin if not local_origin.is_empty() else str(runtime.get("runtime", "AuroraFox Core")),

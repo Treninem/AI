@@ -150,7 +150,7 @@ func knowledge_sources() -> Array:
 	return knowledge_manager.sources()
 
 func knowledge_stats() -> Dictionary:
-	return knowledge_manager.stats()
+	return knowledge_manager.stats(true)
 
 func remove_knowledge_source(source: String) -> Dictionary:
 	return knowledge_manager.remove_source(source)
@@ -229,6 +229,32 @@ func _quoted_definition_phrase(query: String) -> String:
 			return phrase
 	return ""
 
+# Additional Russian wording only for the trusted ordinary no-tool chat.
+# Qualifiers after the quoted subject, compound requests and links retain
+# the existing retrieval route. Do not normalize the user's actual text.
+func _ordinary_quoted_definition_phrase(query: String) -> String:
+	var question := query.strip_edges().to_lower()
+	if question.contains("\n") or question.contains("\r") or question.contains(";"): return ""
+	for prefix in ["что такое ","что означает ","что значит ","как понимать ","как трактовать "]:
+		if not question.begins_with(prefix): continue
+		var remainder := question.substr(prefix.length()).strip_edges()
+		for introducer in ["понятие ","термин ","выражение ","фраза ","фразу ","слово "]:
+			if remainder.begins_with(introducer):
+				remainder = remainder.substr(introducer.length()).strip_edges()
+				break
+		for variant in [["«","»"],["\"","\""]]:
+			var opening: String = variant[0]
+			var closing: String = variant[1]
+			if not remainder.begins_with(opening): continue
+			var end := remainder.find(closing,1)
+			if end < 3 or end > 100: return ""
+			var phrase := remainder.substr(1,end-1).strip_edges()
+			if phrase.length()<2 or phrase.contains("«") or phrase.contains("»") or phrase.contains("\"") or phrase.contains("http://") or phrase.contains("https://") or phrase.contains("www."): return ""
+			# Nothing beyond one literal subject and optional terminal mark.
+			if remainder.substr(end+1).strip_edges() not in ["","?",".","!"]: return ""
+			return phrase
+	return ""
+
 func _with_knowledge(messages: Array) -> Array:
 	var copied := messages.duplicate(true)
 	var query := ""
@@ -238,17 +264,24 @@ func _with_knowledge(messages: Array) -> Array:
 			break
 	if query.is_empty() or _is_simple_calculation_query(query):
 		return copied
-	var filtered_query := _knowledge_query(query)
+	var ordinary := AdaptiveChatContext.ordinary_direct(copied)
+	var strict_phrase := _ordinary_quoted_definition_phrase(query) if ordinary else ""
+	# Only the search copy may remove recognized literal delimiters. Keep
+	# all other terms and the original user message exactly as provided.
+	var filtered_query := _knowledge_query(query.replace("«"," ").replace("»"," ") if not strict_phrase.is_empty() else query)
 	if filtered_query.is_empty():
 		return copied
-	var phrase := _quoted_definition_phrase(query)
+	var phrase := strict_phrase if not strict_phrase.is_empty() else _quoted_definition_phrase(query)
 	var retrieval_limit := -1
-	if AdaptiveChatContext.ordinary_direct(copied):
+	if ordinary:
 		# Ordinary Chat cannot retain an unbounded result list on light
 		# hardware. Owner Work/search APIs keep their configured behavior.
 		var configured := OwnerResourcePolicy.value("knowledge_search_items")
 		retrieval_limit = mini(16,configured) if configured > 0 else 6
-	var hits := knowledge.search(filtered_query, retrieval_limit, phrase)
+	var overflow_audit := {}
+	var overflow_selector = preload("res://scripts/knowledge_overflow_passage.gd")
+	var audit_subject: String = overflow_selector.subject(query,phrase) if ordinary else ""
+	var hits := knowledge.search(filtered_query, retrieval_limit, phrase, audit_subject, overflow_audit)
 	var context := knowledge.context_for_rows(hits)
 	if context.is_empty():
 		return copied
@@ -263,7 +296,11 @@ func _with_knowledge(messages: Array) -> Array:
 	if copied.is_empty() or not copied[0] is Dictionary or str(copied[0].get("role","")) != "system": return copied
 	var system_text := str(copied[0].get("content",""))
 	if not (system_text.begins_with("[AURORA_DIRECT_CHAT] Ты ") or system_text.begins_with("[AURORA_DIRECT_CHAT_EXTENDED] Ты ")) or not system_text.contains("В этом ответе нет инструментов."): return copied
-	var passages := preload("res://scripts/knowledge_overflow_passage.gd").select(hits,query,phrase)
+	# Top-K alone is not proof of compatibility: a lower-ranked exact
+	# source can contradict the top results. Only use a complete, bounded
+	# same-scan audit, and reject matching unauthorized/unknown evidence.
+	if not overflow_audit.get("complete",false): return copied
+	var passages := overflow_selector.select_complete_audit(overflow_audit.rows,query,phrase)
 	if not passages.is_empty():
 		var passage_note := {"role":"system","content":header + knowledge.context_for_rows(passages)}
 		if PromptBudget.fits([passage_note] + copied):
@@ -411,10 +448,14 @@ func ollama_status() -> Dictionary:
 	status["error"] = "Configured optional Ollama model is not installed"
 	return status
 
-func runtime_info() -> Dictionary:
+func runtime_info(include_knowledge := true) -> Dictionary:
 	var info := core_runtime.runtime_info()
 	info["platform"] = OS.get_name()
-	info["knowledge"] = knowledge_manager.stats()
+	if include_knowledge:
+		info["knowledge"] = knowledge_manager.stats(true)
+	else:
+		# Readiness and response identity do not need an on-disk corpus scan.
+		info["knowledge_stats_status"] = "not_requested"
 	info["learning_file_types"] = Array(knowledge.supported_import_extensions())
 	info["self_primary"] = true
 	info["external_ai_required"] = false

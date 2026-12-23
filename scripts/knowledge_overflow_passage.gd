@@ -86,3 +86,18 @@ static func select(items: Array, query: String, quoted_phrase: String) -> Array:
 		copy["text"] = unique
 		selected.append(copy)
 	return selected
+
+# Strict admission for an independently complete same-scan audit. Do not
+# treat an unauthorized/malformed matching row as compatible evidence.
+static func select_complete_audit(items: Array, query: String, quoted_phrase: String) -> Array:
+	var phrase := subject(query,quoted_phrase)
+	if phrase.is_empty() or items.size()>16: return []
+	for row in items:
+		if not row is Dictionary: return []
+		var raw := str(row.get("text", ""))
+		var body := _authorized_body(row)
+		if body.is_empty() and _contains_phrase(raw,phrase): return []
+		# A structured candidate found via decoded content must also be
+		# verifiable; no claim based on undecodable serialization.
+		if body.is_empty() and raw.contains("\\"): return []
+	return select(items,query,quoted_phrase)
