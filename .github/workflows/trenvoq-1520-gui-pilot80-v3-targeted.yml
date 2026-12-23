@@ -1,0 +1,160 @@
+name: TRENVOQ 1520 third candidate targeted 60-turn GUI regression (candidate-only)
+on:
+  push:
+    branches: [work/trenvoq-v1520-gui-pilot80-v3-targeted]
+    paths: [.github/workflows/trenvoq-1520-gui-pilot80-v3-targeted.yml]
+permissions:
+  contents: read
+jobs:
+  rendered-linux:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-gui-pilot80-v3-targeted'
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        batch: ['02','03','04','05','06','08']
+    env:
+      BASE: 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
+      BASE_TREE: 5efccf75ff66912e2c2436692ded8e557e226fcc
+      CANDIDATE: 12e5563eaf252c086a97d87e2b45f59d4fdde8b4
+      CANDIDATE_TREE: 09d758321e6a5e0917c8d215d9f615a7cc1e96c0
+      BATCH: ${{ matrix.batch }}
+      FIXTURE_SHA: da88ab43f61d94c02060243fa09cf967f1455f57824633ef4c15ddd8bbbd1a82
+      GODOT_ZIP_SHA: c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
+      ENGINE_TAR_SHA: 20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83
+      ENGINE_EXE_SHA: 83e9fb9dc312deff07f9fc13b8d1d1bba6c0f4831e0120f48ce020832ab2b006
+      MODEL_SHA: d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preflight exact source tree and frozen inputs before downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          for sha in "$BASE" "$BASE_TREE" "$CANDIDATE" "$CANDIDATE_TREE"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          done
+          for sha in "$FIXTURE_SHA" "$GODOT_ZIP_SHA" "$ENGINE_TAR_SHA" "$ENGINE_EXE_SHA" "$MODEL_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          done
+          [[ "$BATCH" =~ ^0[1-8]$ ]]
+          test "$BASE" != "$CANDIDATE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_pilot80"
+          test -d "$h"
+          (
+            cd "$h"
+            printf '%s  %s\n' "$FIXTURE_SHA" FIXTURE_SHA256SUMS | sha256sum -c -
+            sha256sum -c FIXTURE_SHA256SUMS
+            python3 verify_inputs.py
+          )
+          # Exact test-only path whitelist, and only the pinned fixture files.
+          expected=$(
+            printf '%s\n' .github/workflows/trenvoq-1520-gui-pilot80-v3-targeted.yml build/hosted-1520/gui_pilot80/FIXTURE_SHA256SUMS
+            awk '{print $2}' "$h/FIXTURE_SHA256SUMS" | sed 's#^\./#build/hosted-1520/gui_pilot80/#'
+          )
+          test "$(git diff --name-only "$CANDIDATE" HEAD | LC_ALL=C sort)" = "$(printf '%s\n' "$expected" | LC_ALL=C sort)"
+          command -v xvfb-run
+          command -v ip
+          command -v runuser
+          sudo -n true
+      - name: Download only the approved pinned public runtime into disposable stand
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$RUNNER_TEMP/trenvoq-pinned"
+          mkdir -p "$toolchain" "$RUNNER_TEMP/gui-results/batch-$BATCH"
+          curl -fL --retry 3 --max-time 240 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$toolchain/godot.zip"
+          printf '%s  %s\n' "$GODOT_ZIP_SHA" "$toolchain/godot.zip" | sha256sum -c -
+          unzip -q "$toolchain/godot.zip" -d "$toolchain"
+          godot="$toolchain/Godot_v4.7.1-stable_linux.x86_64"
+          chmod +x "$godot"
+          test "$("$godot" --version)" = 4.7.1.stable.official.a13da4feb
+          curl -fL --retry 3 --max-time 240 https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz -o "$toolchain/engine.tar.gz"
+          printf '%s  %s\n' "$ENGINE_TAR_SHA" "$toolchain/engine.tar.gz" | sha256sum -c -
+          tar -xzf "$toolchain/engine.tar.gz" -C "$toolchain"
+          engine="$toolchain/llama-b13368/llama-server"
+          printf '%s  %s\n' "$ENGINE_EXE_SHA" "$engine" | sha256sum -c -
+          "$engine" --version 2>&1 | grep 'build 13368'
+          curl -fL --retry 3 --max-time 900 --max-filesize 1282439264 'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true' -o "$toolchain/model.gguf"
+          test "$(stat -c %s "$toolchain/model.gguf")" = 1282439264
+          test "$(head -c4 "$toolchain/model.gguf")" = GGUF
+          printf '%s  %s\n' "$MODEL_SHA" "$toolchain/model.gguf" | sha256sum -c -
+          printf 'GODOT=%s\nENGINE=%s\nPINNED_RUNTIME=%s\n' "$godot" "$engine" "$toolchain" >> "$GITHUB_ENV"
+      - name: Actual GUI candidate regression, no external network
+        shell: bash
+        run: |
+          set -euo pipefail
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_pilot80"
+          test "$(realpath "$h")" = "$h"
+          batch_out="$RUNNER_TEMP/gui-results/batch-$BATCH"
+          prompts="$h/inputs/batch-$BATCH-inputs.json"
+          sessions="$h/inputs/batch-$BATCH-sessions.json"
+          ns="tq1520-${BATCH}-${GITHUB_RUN_ID}"
+          if ! sudo -n ip netns add "$ns"; then echo "::error::Loopback-only network namespace unavailable; no inference attempted (fail closed)"; exit 1; fi
+          trap 'sudo -n ip netns del "$ns"' EXIT
+          sudo -n ip -n "$ns" link set lo up
+          test -z "$(sudo -n ip -n "$ns" route list)"
+          test -z "$(sudo -n ip -n "$ns" -6 route show default)"
+          test "$(sudo -n ip -n "$ns" -o link show | wc -l)" = 1
+          owner="$(id -un)"
+          order=(candidate)
+          all_ok=0
+          for kind in "${order[@]}"; do
+            commit="$BASE"; tree="$BASE_TREE"
+            if [[ "$kind" == candidate ]]; then commit="$CANDIDATE"; tree="$CANDIDATE_TREE"; fi
+            src=$(mktemp -d "$RUNNER_TEMP/source-$kind.XXXXXX")
+            profile=$(mktemp -d "$RUNNER_TEMP/profile-$kind.XXXXXX")
+            out="$batch_out/$kind"
+            mkdir -p "$out/screens" "$profile/home" "$profile/tmp" "$profile/data/godot/app_userdata/AuroraFox/models" "$profile/cache" "$profile/config"
+            git archive "$commit" | tar -x -C "$src"
+            mkdir -p "$src/core_runtime/engine" "$src/tests"
+            test ! -e "$src/core_runtime/engine/llama-b13368"
+            ln -s "$PINNED_RUNTIME/llama-b13368" "$src/core_runtime/engine/llama-b13368"
+            cp "$h/gui_pilot.gd" "$src/tests/v1520_gui_pilot80.gd"
+            # Network is loopback-only even during import/parse. No token, user files or Git credentials
+            # inherited by app: env -i, disposable HOME/XDG directories.
+            baseenv=(HOME="$profile/home" USER="$owner" PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$profile/tmp" XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache")
+            sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i "${baseenv[@]}" "$GODOT" --headless --editor --path "$src" --import --quit > "$out/import.log" 2>&1
+            sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i "${baseenv[@]}" "$GODOT" --headless --path "$src" --check-only --script "$src/tests/v1520_gui_pilot80.gd" > "$out/parse.log" 2>&1
+            ln "$PINNED_RUNTIME/model.gguf" "$profile/data/godot/app_userdata/AuroraFox/models/aurorafox-main.gguf"
+            printf '%s  %s\n' "$MODEL_SHA" "$profile/data/godot/app_userdata/AuroraFox/models/aurorafox-main.gguf" | sha256sum -c -
+            python3 - "$out" "$commit" "$tree" "$kind" "$BATCH" "$MODEL_SHA" "$ENGINE_EXE_SHA" "$GODOT_ZIP_SHA" "$prompts" "$sessions" <<'PYMETA'
+          import hashlib,json,os,pathlib,platform,sys
+          p,c,t,k,b,m,e,g,i,s=sys.argv[1:]
+          report=dict(source_sha=c,source_tree=t,variant=k,batch=b,model_sha256=m,engine_sha256=e,godot_zip_sha256=g,os=platform.platform(),machine_id=os.environ.get('RUNNER_NAME','hosted'),cpu_count=os.cpu_count(),mode='rendered_linux_GUI_pointer',memory_limit_bytes=None,memory_scope='hosted system, no cap asserted',profile='new disposable per variant',inputs_sha256=hashlib.sha256(pathlib.Path(i).read_bytes()).hexdigest(),sessions_sha256=hashlib.sha256(pathlib.Path(s).read_bytes()).hexdigest(),inference_network='loopback network namespace only')
+          (pathlib.Path(p)/'provenance.json').write_text(json.dumps(report,indent=2)+'\n')
+          PYMETA
+            set +e
+            sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i "${baseenv[@]}" LIBGL_ALWAYS_SOFTWARE=1 \
+              TRENVOQ_GUI_PROMPTS="$prompts" TRENVOQ_GUI_SESSIONS="$sessions" TRENVOQ_GUI_OUTPUT="$out/results.jsonl" TRENVOQ_GUI_EVIDENCE="$out/screens" \
+              python3 "$h/measure_processes.py" "$out/resources.jsonl" "$out/process-summary.json" "$GODOT" "$ENGINE" -- \
+              xvfb-run -a -s '-screen 0 1440x900x24' timeout -k 15s 2250s "$GODOT" --path "$src" --rendering-method gl_compatibility --audio-driver Dummy --script tests/v1520_gui_pilot80.gd > "$out/run.log" 2>&1
+            run_code=$?
+            python3 "$h/verify_evidence.py" "$prompts" "$sessions" "$out"
+            audit_code=$?
+            set -e
+            printf 'run_exit=%s audit_exit=%s\n' "$run_code" "$audit_code" > "$out/status.txt"
+            if [[ "$run_code" != 0 || "$audit_code" != 0 ]]; then all_ok=1; fi
+            if ! grep -F 'TRENVOQ_GUI_PILOT80_END' "$out/run.log"; then all_ok=1; fi
+            # No lingering prior app or engine may pollute candidate/baseline. Network namespace
+            # lists only this private test; fail closed rather than kill any unrelated process.
+            if [[ -n "$(sudo -n ip netns pids "$ns")" ]]; then
+              echo 'Private netns still has a process after test; not reusing its slot' | tee "$out/netns-blocker.txt"
+              exit 1
+            fi
+          done
+          exit "$all_ok"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1520-Pilot80-V3-Targeted-Linux-GUI-batch-${{ matrix.batch }}
+          path: ${{ runner.temp }}/gui-results
+          if-no-files-found: warn
+          retention-days: 7

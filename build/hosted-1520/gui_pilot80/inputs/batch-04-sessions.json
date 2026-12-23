@@ -1,0 +1,79 @@
+{
+  "batch": "batch-04",
+  "mode": "independent",
+  "session_plan": [
+    {
+      "session_id": "RU1520-PIL-I031",
+      "ordered_case_ids": [
+        "RU1520-PIL-I031"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I032",
+      "ordered_case_ids": [
+        "RU1520-PIL-I032"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I033",
+      "ordered_case_ids": [
+        "RU1520-PIL-I033"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I034",
+      "ordered_case_ids": [
+        "RU1520-PIL-I034"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I035",
+      "ordered_case_ids": [
+        "RU1520-PIL-I035"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I036",
+      "ordered_case_ids": [
+        "RU1520-PIL-I036"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I037",
+      "ordered_case_ids": [
+        "RU1520-PIL-I037"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I038",
+      "ordered_case_ids": [
+        "RU1520-PIL-I038"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I039",
+      "ordered_case_ids": [
+        "RU1520-PIL-I039"
+      ],
+      "fresh_chat": true
+    },
+    {
+      "session_id": "RU1520-PIL-I040",
+      "ordered_case_ids": [
+        "RU1520-PIL-I040"
+      ],
+      "fresh_chat": true
+    }
+  ],
+  "profile": "fresh isolated app profile for batch and version",
+  "count": 10,
+  "requires_linked_harness": false
+}
