@@ -1,0 +1,59 @@
+[
+  {
+    "session_id": "R2-DIALOG-A",
+    "turn_ids": [
+      "R2H084",
+      "R2H085",
+      "R2H086",
+      "R2H087"
+    ],
+    "restart_after_turns": [
+      2
+    ],
+    "preserve_previous_session_chat": null,
+    "shard": 1
+  },
+  {
+    "session_id": "R2-DIALOG-B",
+    "turn_ids": [
+      "R2H088",
+      "R2H089",
+      "R2H090"
+    ],
+    "restart_after_turns": [],
+    "preserve_previous_session_chat": null,
+    "shard": 2
+  },
+  {
+    "session_id": "R2-DIALOG-C",
+    "turn_ids": [
+      "R2H091",
+      "R2H092",
+      "R2H093",
+      "R2H094"
+    ],
+    "restart_after_turns": [],
+    "preserve_previous_session_chat": null,
+    "shard": 3
+  },
+  {
+    "session_id": "R2-DIALOG-D1",
+    "turn_ids": [
+      "R2H095",
+      "R2H096"
+    ],
+    "restart_after_turns": [],
+    "preserve_previous_session_chat": null,
+    "shard": 4
+  },
+  {
+    "session_id": "R2-DIALOG-D2",
+    "turn_ids": [
+      "R2H097",
+      "R2H098"
+    ],
+    "restart_after_turns": [],
+    "preserve_previous_session_chat": "R2-DIALOG-D1",
+    "shard": 4
+  }
+]

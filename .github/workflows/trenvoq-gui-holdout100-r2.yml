@@ -1,0 +1,190 @@
+name: TRENVOQ independent HOLDOUT100-R2 same-host counterbalanced A/B
+on:
+  push:
+    branches: [work/trenvoq-holdout100-r2-controlled-ab]
+    paths: [.github/workflows/trenvoq-gui-holdout100-r2.yml]
+permissions:
+  contents: read
+jobs:
+  rendered-linux:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-holdout100-r2-controlled-ab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 335
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        batch: [1, 2, 3, 4]
+    env:
+      BASE: 13f6654cfddce18de5542806d44a84ae67f6179b
+      BASE_TREE: 1043313232c0a4fc5ac65aa50982822054b2aca2
+      CANDIDATE: a54690f890e8c730c12a87a4c73b047575d6c737
+      CANDIDATE_TREE: 146571b339cbf08f69880f5e351d70113643e5d9
+      BATCH: ${{ matrix.batch }}
+      FIXTURE_SHA: ac632193c8bb84505bb9078a939144308a806ebc1ed9782d6c5914bc004a4c31
+      GODOT_ZIP_SHA: c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
+      ENGINE_TAR_SHA: 20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83
+      ENGINE_EXE_SHA: 83e9fb9dc312deff07f9fc13b8d1d1bba6c0f4831e0120f48ce020832ab2b006
+      MODEL_SHA: d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preflight exact source tree and frozen inputs before downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          for sha in "$BASE" "$BASE_TREE" "$CANDIDATE" "$CANDIDATE_TREE"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          done
+          for sha in "$FIXTURE_SHA" "$GODOT_ZIP_SHA" "$ENGINE_TAR_SHA" "$ENGINE_EXE_SHA" "$MODEL_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          done
+          [[ "$BATCH" =~ ^[1234]$ ]]
+          test "$BASE" != "$CANDIDATE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
+          # Exact trees, not a requirement for linear ancestry; V6 may be reconstructed from the same authorized base.
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_holdout100_r2"
+          test -d "$h"
+          (
+            cd "$h"
+            printf '%s  %s\n' "$FIXTURE_SHA" FIXTURE_SHA256SUMS | sha256sum -c -
+            sha256sum -c FIXTURE_SHA256SUMS
+            python3 plan_holdout.py verify
+          )
+          # Exact test-only path whitelist, and only the pinned fixture files.
+          expected=$(
+            printf '%s\n' .github/workflows/trenvoq-gui-holdout100-r2.yml build/hosted-1520/gui_holdout100_r2/FIXTURE_SHA256SUMS
+            awk '{print $2}' "$h/FIXTURE_SHA256SUMS" | sed 's#^\./##; s#^#build/hosted-1520/gui_holdout100_r2/#'
+          )
+          test "$(git diff --name-only "$CANDIDATE" HEAD | LC_ALL=C sort)" = "$(printf '%s\n' "$expected" | LC_ALL=C sort)"
+          command -v xvfb-run
+          command -v ip
+          command -v runuser
+          sudo -n true
+      - name: Download only the approved pinned public runtime into disposable stand
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$RUNNER_TEMP/trenvoq-pinned"
+          mkdir -p "$toolchain" "$RUNNER_TEMP/gui-results"
+          curl --http1.1 -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$toolchain/godot.zip"
+          printf '%s  %s\n' "$GODOT_ZIP_SHA" "$toolchain/godot.zip" | sha256sum -c -
+          unzip -q "$toolchain/godot.zip" -d "$toolchain"
+          godot="$toolchain/Godot_v4.7.1-stable_linux.x86_64"
+          chmod +x "$godot"
+          test "$("$godot" --version)" = 4.7.1.stable.official.a13da4feb
+          curl --http1.1 -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz -o "$toolchain/engine.tar.gz"
+          printf '%s  %s\n' "$ENGINE_TAR_SHA" "$toolchain/engine.tar.gz" | sha256sum -c -
+          tar -xzf "$toolchain/engine.tar.gz" -C "$toolchain"
+          engine="$toolchain/llama-b13368/llama-server"
+          printf '%s  %s\n' "$ENGINE_EXE_SHA" "$engine" | sha256sum -c -
+          "$engine" --version 2>&1 | grep 'build 13368'
+          # Fresh URL per attempt. Resume partial bytes; every attempt handles all
+          # transport errors, including curl 92 HTTP/2 CANCEL. No unverified weight use.
+          model_url='https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true'
+          part="$toolchain/model.gguf.part"
+          expected_size=1282439264
+          deadline=$((SECONDS+2700))
+          complete=0
+          for attempt in 1 2 3 4 5 6 7; do
+            remaining=$((deadline-SECONDS))
+            (( remaining > 30 )) || break
+            cap=420; (( remaining > cap )) || cap=$remaining
+            bytes=0; [[ ! -f "$part" ]] || bytes=$(stat -c %s "$part")
+            if (( bytes > expected_size )); then echo 'Oversized partial rejected'; rm -f "$part"; bytes=0; fi
+            if (( bytes < expected_size )); then
+              echo "Pinned GGUF attempt $attempt/7, resume offset $bytes"
+              args=()
+              if (( bytes > 0 )); then args=(--continue-at -); fi
+              set +e
+              http=$(curl --http1.1 -fL --connect-timeout 20 --speed-limit 32768 --speed-time 45 --max-time "$cap" --max-filesize "$expected_size" "${args[@]}" "$model_url" -o "$part" --write-out "%{http_code}")
+              code=$?
+              set -e
+              # curl 33 / HTTP 416 means the server did not honor the requested range.
+              # Discard only the disposable partial, then retry from byte zero.
+              if [[ "$code" == 33 || "$http" == 416 ]]; then
+                echo "Resume rejected (curl $code / HTTP $http), resetting disposable partial"
+                rm -f "$part"
+              elif [[ "$code" != 0 ]]; then
+                echo "Transient download exit $code / HTTP $http; retaining partial for next fresh signed URL"
+              fi
+            fi
+            if [[ -f "$part" ]] && [[ "$(stat -c %s "$part")" == "$expected_size" ]]; then
+              if printf '%s  %s\n' "$MODEL_SHA" "$part" | sha256sum -c - && [[ "$(head -c4 "$part")" == GGUF ]]; then
+                mv "$part" "$toolchain/model.gguf"; complete=1; break
+              fi
+              echo 'Complete bytes failed exact hash/header; discarding disposable partial'
+              rm -f "$part"
+            fi
+            (( SECONDS+15 < deadline )) || break
+            sleep $((attempt*2))
+          done
+          if [[ "$complete" != 1 ]]; then echo "::error::Pinned GGUF download exhausted bounded attempts; GUI not run"; exit 1; fi
+          test "$(stat -c %s "$toolchain/model.gguf")" = 1282439264
+          test "$(head -c4 "$toolchain/model.gguf")" = GGUF
+          printf '%s  %s\n' "$MODEL_SHA" "$toolchain/model.gguf" | sha256sum -c -
+          chmod a-w "$toolchain/model.gguf" "$godot"
+          chmod -R a-w "$toolchain/llama-b13368"
+          printf 'GODOT=%s\nENGINE=%s\nPINNED_RUNTIME=%s\n' "$godot" "$engine" "$toolchain" >> "$GITHUB_ENV"
+      - name: Sequential same-host variants, fresh isolated profiles, counterbalanced order
+        shell: bash
+        run: |
+          set -euo pipefail
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_holdout100_r2"
+          if [[ "$BATCH" == 1 || "$BATCH" == 3 ]]; then order=(baseline-v5 candidate-safe); else order=(candidate-safe baseline-v5); fi
+          export ORDER_PLAN="${order[*]}"
+          all_ok=0
+          index=0
+          for VARIANT in "${order[@]}"; do
+            index=$((index+1)); export VARIANT ORDER_INDEX="$index"
+            out="$RUNNER_TEMP/gui-results/$VARIANT/batch-$BATCH"
+            mkdir -p "$out"
+            set +e
+            bash "$h/run_variant.sh"
+            code=$?
+            set -e
+            printf 'variant_exit=%s\norder=%s\nindex=%s\n' "$code" "$ORDER_PLAN" "$index" > "$out/variant-status.txt"
+            if [[ "$code" != 0 ]]; then all_ok=1; fi
+            set +e
+            python3 "$h/freeze_coverage.py" "$BATCH" "$out"
+            freeze_code=$?
+            set -e
+            if [[ "$freeze_code" != 0 ]]; then all_ok=1; fi
+            (cd "$out"; sha256sum -c RAW_OUTPUT_SHA256SUMS)
+            if [[ ! -f "$out/namespace-cleanup-ok.txt" ]]; then
+              echo '::error::No verified clean namespace exit; subsequent variant deliberately not started'
+              all_ok=1; break
+            fi
+          done
+          exit "$all_ok"
+      - name: Always freeze both original denominators, inert classifications and raw evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_holdout100_r2"
+          for variant in baseline-v5 candidate-safe; do
+            out="$RUNNER_TEMP/gui-results/$variant/batch-$BATCH"
+            mkdir -p "$out"
+            if [[ -f "$out/RAW_OUTPUT_SHA256SUMS" ]]; then (cd "$out"; sha256sum -c RAW_OUTPUT_SHA256SUMS)
+            elif [[ -f "$h/freeze_coverage.py" ]]; then python3 "$h/freeze_coverage.py" "$BATCH" "$out"; (cd "$out"; sha256sum -c RAW_OUTPUT_SHA256SUMS)
+            else printf 'No valid fixture checkout; no verified submissions\n' > "$out/fixture-missing.txt"; (cd "$out"; sha256sum fixture-missing.txt > RAW_OUTPUT_SHA256SUMS); exit 1; fi
+          done
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-HOLDOUT100-R2-baseline-v5-batch-${{ matrix.batch }}
+          path: ${{ runner.temp }}/gui-results/baseline-v5
+          if-no-files-found: warn
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-HOLDOUT100-R2-candidate-safe-batch-${{ matrix.batch }}
+          path: ${{ runner.temp }}/gui-results/candidate-safe
+          if-no-files-found: warn
+          retention-days: 7
