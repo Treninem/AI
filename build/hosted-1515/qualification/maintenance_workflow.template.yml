@@ -1,0 +1,149 @@
+name: Qualify exact 1.5.1.5 unsigned small installer and component payload
+on:
+  push:
+    branches: [work/trenvoq-v1515-installer-qualification]
+    paths: [.github/workflows/trenvoq-1515-maintenance-qualification.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1515-small-qualification
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: __TARGET_SHA__
+  CANDIDATE_BYTES: '__TARGET_BYTES__'
+  CANDIDATE_COMMIT: a4b180325ca82b3d4d18bcf3dd6344ebd750c913
+  CANDIDATE_TREE: 40521110a789c07429dd21d6f924109c67fcb245
+  RAW_ARTIFACT: '__RAW_ARTIFACT__'
+  RAW_ZIP_SHA: __RAW_ZIP_SHA__
+jobs:
+  preflight:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1515-installer-qualification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require exact green raw compile, native startup, retry and independently rendered same-source UI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/Treninem/AI"
+          gh api "$api/actions/runs/51258010169" | jq -e --arg sha "$CANDIDATE_COMMIT" '.status=="completed" and .head_sha==$sha' >/dev/null
+          # Original UI harness failed before app tests at depth=1. Use the independently
+          # rendered workflow that checks out this exact raw commit and tree.
+          gh api "$api/actions/runs/51258010169/jobs" | jq -e '([.jobs[]|select(.name=="compile" or .name=="native-startup" or .name=="retry-contract")]|length)==3 and all(.jobs[]|select(.name=="compile" or .name=="native-startup" or .name=="retry-contract");.conclusion=="success")' >/dev/null
+          gh api "$api/actions/runs/51258153798" | jq -e '.conclusion=="success" and .head_sha=="6e94ece98ec30a992f7e62a3c1c71b04e4822734"' >/dev/null
+          gh api "$api/actions/artifacts/17629909666" | jq -e '.expired==false and .digest=="sha256:79c1b070ed512f081e22fd04deca8f4f501b192b5718548d97be545c5b3dbd40" and .workflow_run.head_sha=="6e94ece98ec30a992f7e62a3c1c71b04e4822734"' >/dev/null
+          gh api "$api/git/commits/$CANDIDATE_COMMIT" | jq -e --arg tree "$CANDIDATE_TREE" '.tree.sha==$tree' >/dev/null
+          gh api "$api/actions/artifacts/$RAW_ARTIFACT" | jq -e --arg sha "$CANDIDATE_COMMIT" --arg digest "sha256:$RAW_ZIP_SHA" '.expired==false and .digest==$digest and .workflow_run.head_sha==$sha' >/dev/null
+          gh api "$api/actions/artifacts/17611551560" | jq -e '.expired==false and .digest=="sha256:665e8e58caa2b6d65ed077c3ab583998b3c7d03576109a94922b344b4225bb11" and .workflow_run.head_sha=="b8135ccb36a0a809b94b9aa9627bbe144c9d628a"' >/dev/null
+          gh api "$api/actions/artifacts/17580644621" | jq -e '.expired==false and .digest=="sha256:c3ce93dd963f00e24018f827ddd449dc447d45f7d5b7c1b3e9f8786136f9d80a"' >/dev/null
+          gh api "$api/actions/artifacts/17606939567" | jq -e '.expired==false and .digest=="sha256:5e2d2f073626bc7f56ad7940f742fecccc35a4d1208aa4b56c74481e44232f1d"' >/dev/null
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.4
+  offer:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1515-installer-qualification'
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51258010169
+          name: TRENVOQ-1.5.1.5-Windows-Unsigned-Not-For-Release
+          path: .ci/candidate
+      - name: Build exact unsigned cumulative component offer (no signing or publication)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 build/hosted-1515/qualification/prepare_1515.py .ci/candidate/AuroraFox.exe .ci/candidate/provenance.json "$CANDIDATE_SHA" "$CANDIDATE_BYTES" .ci/offer1515
+          jq -e --arg sha "$CANDIDATE_SHA" --arg commit "$CANDIDATE_COMMIT" '.version=="1.5.1.5" and .channel=="stable" and (([.windows_components]+.windows_component_variants)|length==5 and ([.[].descriptor.base_version]==["1.5.1.0","1.5.1.1","1.5.1.2","1.5.1.3","1.5.1.4"]) and all(.[]; .descriptor.target_version=="1.5.1.5" and .descriptor.target_commit==$commit and any(.descriptor.files[]; .path=="AuroraFox.exe" and .sha256==$sha)))' .ci/offer1515/update.json >/dev/null
+          test ! -f .ci/offer1515/update.sig
+          sha256sum .ci/offer1515/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1515-Unsigned-Overlay-Not-For-Publication
+          path: .ci/offer1515/*
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+  package:
+    needs: preflight
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1515-installer-qualification'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      setup_sha256: ${{ steps.pack.outputs.setup_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51258010169
+          name: TRENVOQ-1.5.1.5-Windows-Unsigned-Not-For-Release
+          path: .ci/candidate
+      - name: Build exact EXE-only maintenance installer
+        id: pack
+        shell: pwsh
+        run: ./build/maintenance1515/qualify.ps1 -Mode Package -CandidateSha $env:CANDIDATE_SHA -CandidateCommit $env:CANDIDATE_COMMIT -CandidateTree $env:CANDIDATE_TREE -CandidateBytes ([long]$env:CANDIDATE_BYTES)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.5.1.5-Windows-Maintenance-Qualification
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            build/maintenance1515/out/TRENVOQ-1.5.1.5-Windows-Maintenance.exe
+            build/maintenance1515/out/TRENVOQ-1.5.1.5-Windows-Maintenance.exe.sha256
+  qualify:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Default, Alternate, Blocked, CommittedBlocked]
+    env:
+      SETUP_SHA: ${{ needs.package.outputs.setup_sha256 }}
+      QUALIFY_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: TRENVOQ-1.5.1.5-Windows-Maintenance-Qualification
+          path: build/maintenance1515/out
+      - if: matrix.mode != 'CommittedBlocked'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51202644410
+          name: TRENVOQ-1.5.1.4-Windows-Full-Setup-Qualification
+          path: .ci/base1514
+      - if: matrix.mode == 'CommittedBlocked'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51134262064
+          name: TRENVOQ-1.5.1.3-Windows-Full-Setup-Qualification
+          path: .ci/full1513
+      - if: matrix.mode == 'CommittedBlocked'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51202636884
+          name: TRENVOQ-1514-Private-Signed-Offer-Not-Published
+          path: .ci/offer
+      - if: matrix.mode == 'CommittedBlocked'
+        name: Establish real prior signed 1513 to 1514 committed transaction (disposable Windows)
+        shell: pwsh
+        run: ./build/hosted-1515/qualification/qualify_1514_prior.ps1 -Mode Commit -TargetSha 5322d31fdd42d59ca190013aa40f0dbde40b3acfcfb97a63a8b5595355d5b99a -TargetBytes 107835512
+      - name: Verify installed 1514 maintenance and fail-closed journal handling
+        shell: pwsh
+        run: ./build/maintenance1515/qualify.ps1 -Mode $env:QUALIFY_MODE -CandidateSha $env:CANDIDATE_SHA -CandidateCommit $env:CANDIDATE_COMMIT -CandidateTree $env:CANDIDATE_TREE -CandidateBytes ([long]$env:CANDIDATE_BYTES)

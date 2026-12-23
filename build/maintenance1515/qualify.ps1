@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [Parameter(Mandatory)][ValidateSet('Package','Default','Alternate','Blocked')][string]$Mode,
+ [Parameter(Mandatory)][ValidateSet('Package','Default','Alternate','Blocked','CommittedBlocked')][string]$Mode,
  [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$CandidateSha,
  [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$CandidateCommit,
  [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$CandidateTree,
@@ -42,18 +42,26 @@ $profile=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Godot/app_
 $dest=Join-Path $local 'Programs/AuroraFox'
 $alternate=Join-Path $local 'Programs/TRENVOQ AI'
 $managed=Join-Path $local 'TRENVOQ.ManagedUpdate'
-Need (-not(Test-Path -LiteralPath $dest) -and -not(Test-Path -LiteralPath $alternate) -and -not(Test-Path -LiteralPath $profile) -and -not(Test-Path -LiteralPath $managed)) 'Not clean hosted test profile'
-$base=(Resolve-Path '.ci/base1514/TRENVOQ-1.5.1.4-Windows-Full-Setup.exe').Path
-Pin $base 'd0b7a0a25f3c79e62a9f6bf4adf021b76fc26504338e6cf7099489b3379c3a47' 2755425673
-$instArgs=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS')
-$rc=Invoke-AuroraBoundedProcess -FilePath $base -ArgumentList $instArgs -Phase 'exact-full-1514' -TimeoutSeconds 1200
-Need ($rc -eq 0) 'Prior full install failed'
+$blocked=($Mode -in @('Blocked','CommittedBlocked'))
 $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE-4FA3-A150-78C80829B6BF}_is1'
-Need ((Get-ItemProperty -LiteralPath $key).InstallLocation.TrimEnd('\') -ceq $dest) 'Prior install registration mismatch'
-if($Mode -eq 'Alternate'){
- Move-Item -LiteralPath $dest -Destination $alternate
- Set-ItemProperty -LiteralPath $key -Name InstallLocation -Value ($alternate+'\')
+$instArgs=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS')
+if ($Mode -eq 'CommittedBlocked'){
+ Need (-not(Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $alternate) -and (Test-Path -LiteralPath $profile) -and -not(Test-Path -LiteralPath $managed)) 'Not the exact committed predecessor fixture'
  $dest=$alternate
+ Need ((Get-ItemProperty -LiteralPath $key).InstallLocation.TrimEnd('\') -ceq $dest) 'Prior committed installation registration mismatch'
+} else {
+ Need (-not(Test-Path -LiteralPath $dest) -and -not(Test-Path -LiteralPath $alternate) -and -not(Test-Path -LiteralPath $profile) -and -not(Test-Path -LiteralPath $managed)) 'Not clean hosted test profile'
+ $base=(Resolve-Path '.ci/base1514/TRENVOQ-1.5.1.4-Windows-Full-Setup.exe').Path
+ Pin $base 'd0b7a0a25f3c79e62a9f6bf4adf021b76fc26504338e6cf7099489b3379c3a47' 2755425673
+ $rc=Invoke-AuroraBoundedProcess -FilePath $base -ArgumentList $instArgs -Phase 'exact-full-1514' -TimeoutSeconds 1200
+ Need ($rc -eq 0) 'Prior full install failed'
+ Need ((Get-ItemProperty -LiteralPath $key).InstallLocation.TrimEnd('\') -ceq $dest) 'Prior install registration mismatch'
+ if($Mode -eq 'Alternate'){
+  Move-Item -LiteralPath $dest -Destination $alternate
+  Set-ItemProperty -LiteralPath $key -Name InstallLocation -Value ($alternate+'\')
+  $dest=$alternate
+ }
+ 
 }
 $app=Join-Path $dest 'AuroraFox.exe'
 $model=Join-Path $dest 'core_runtime/engine/aurorafox-core.gguf'
@@ -61,11 +69,14 @@ $engine=Join-Path $dest 'core_runtime/engine/llama-server.exe'
 Pin $app $baselineSha 107835512;Pin $model $modelSha 1282439264;Pin $engine $engineSha 10240
 $uninstaller=(Get-ChildItem -LiteralPath $dest -File -Filter 'unins*.exe'|Select-Object -First 1).FullName
 $uninstallerHash=Hash $uninstaller
-New-Item -ItemType Directory -Path $profile -Force|Out-Null
 $chat=Join-Path $profile 'aurorafox_chats.json'
-$fixture=@{active_chat_id='maintenance-1515';chats=@(@{id='maintenance-1515';title='Maintenance synthetic profile';created_at='2026-01-01T00:00:00';updated_at='2026-01-01T00:00:00';messages=@();attachments=@()})}
-Set-Content -LiteralPath $chat -Value ($fixture|ConvertTo-Json -Compress -Depth 8) -Encoding utf8NoBOM
-Set-Content -LiteralPath (Join-Path $profile 'aurora_update_settings.json') -Value '{"auto_check":false,"auto_download":false,"auto_apply":false}' -Encoding utf8NoBOM
+if($Mode -ne 'CommittedBlocked'){
+ New-Item -ItemType Directory -Path $profile -Force|Out-Null
+ $fixture=@{active_chat_id='maintenance-1515';chats=@(@{id='maintenance-1515';title='Maintenance synthetic profile';created_at='2026-01-01T00:00:00';updated_at='2026-01-01T00:00:00';messages=@();attachments=@()})}
+ Set-Content -LiteralPath $chat -Value ($fixture|ConvertTo-Json -Compress -Depth 8) -Encoding utf8NoBOM
+ Set-Content -LiteralPath (Join-Path $profile 'aurora_update_settings.json') -Value '{"auto_check":false,"auto_download":false,"auto_apply":false}' -Encoding utf8NoBOM
+ 
+}
 $chatHash=Hash $chat
 $backup=Join-Path $local 'TRENVOQ-1.5.1.4-before-1.5.1.5.exe'
 if($Mode -eq 'Blocked'){
@@ -75,19 +86,28 @@ if($Mode -eq 'Blocked'){
  $sentinel=Join-Path $journal 'synthetic-evidence.txt'
  Set-Content -LiteralPath $sentinel -Value 'test only unresolved transaction' -Encoding utf8NoBOM
  $sentinelHash=Hash $sentinel
+} elseif($Mode -eq 'CommittedBlocked'){
+ $id=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($dest.ToLowerInvariant()))).Substring(0,32).ToLowerInvariant()
+ $journal=Join-Path (Split-Path -Parent $dest) ('.tq-upd-'+$id)
+ $priorHashes=@{}
+ foreach($leaf in @('prepared.json','committed.json','previous.exe','signed-input.bin')){$priorHashes[$leaf]=Hash (Join-Path $journal $leaf)}
+ Need ($priorHashes['prepared.json'] -ceq $priorHashes['committed.json']) 'Not an exact terminal predecessor'
+ Pin (Join-Path $journal 'previous.exe') 'a5f794803da67573b140c465d359739094ae2e11ba96ffc293fc89a89b338ad0' 107738080
 }
 $rc=Invoke-AuroraBoundedProcess -FilePath $setup -ArgumentList $instArgs -Phase ('maintenance-1515-'+$Mode) -TimeoutSeconds 300
-if($Mode -eq 'Blocked'){
+if($blocked){
  Need ($rc -ne 0) 'Unresolved journal must block small installer'
  Pin $app $baselineSha 107835512
- Need ((Hash $sentinel) -ceq $sentinelHash -and -not(Test-Path -LiteralPath $backup)) 'Rejected operation changed evidence or wrote backup'
+ Need (-not(Test-Path -LiteralPath $backup)) 'Rejected operation wrote backup'
+ if($Mode -eq 'Blocked'){Need ((Hash $sentinel) -ceq $sentinelHash) 'Rejected operation changed evidence'}
+ else {foreach($leaf in $priorHashes.Keys){Need ((Hash (Join-Path $journal $leaf)) -ceq $priorHashes[$leaf]) 'Rejected operation changed committed evidence'}}
 }else {
  Need ($rc -eq 0) 'Maintenance installer failed'
  Pin $app $CandidateSha $CandidateBytes;Pin $backup $baselineSha 107835512
 }
 Pin $model $modelSha 1282439264;Pin $engine $engineSha 10240
 Need ((Hash $chat) -ceq $chatHash -and (Hash $uninstaller) -ceq $uninstallerHash -and (Get-ItemProperty -LiteralPath $key).InstallLocation.TrimEnd('\') -ceq $dest) 'Installer modified unrelated state'
-if($Mode -ne 'Blocked'){
+if(-not $blocked){
  $logdir=Join-Path $env:RUNNER_TEMP 'tq1515-maintenance-launch';New-Item -ItemType Directory -Path $logdir|Out-Null
  $rc=Invoke-AuroraBoundedProcess -FilePath $app -ArgumentList @('--headless','--quit-after','600') -Phase 'maintenance-actual-launch' -TimeoutSeconds 120 -FailureLogDirectory $logdir
  Need ($rc -eq 0) 'New actual executable did not start'
