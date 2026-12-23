@@ -2,6 +2,7 @@ class_name AuroraCoreRuntime
 extends Node
 
 const PromptBudget = preload("res://scripts/local_prompt_context_budget.gd")
+const AdaptiveChatContext = preload("res://scripts/adaptive_chat_context.gd")
 const DEFAULT_MODEL_PATH := "user://models/aurorafox-main.gguf"
 const LOCAL_MODEL_DIR := "user://models"
 const MODEL_MIN_RETRY_SECONDS := 20.0
@@ -49,7 +50,7 @@ func set_ollama_fallback_enabled(enabled: bool) -> void:
 func chat_local_only(messages: Array, temperature := 0.2, stop_check: Callable = Callable()) -> Dictionary:
 	if stop_check.is_valid() and bool(stop_check.call()):
 		return {"ok": false, "error": "Core request cancelled", "failure_scope": "cancelled", "model_failure": false, "retryable": false, "cancelled": true}
-	if PromptBudget.enabled() and not PromptBudget.fits(messages):
+	if PromptBudget.enabled() and not PromptBudget.fits(messages) and not AdaptiveChatContext.can_defer(messages):
 		var refused := PromptBudget.refusal()
 		_last_local_error = str(refused.error)
 		return refused

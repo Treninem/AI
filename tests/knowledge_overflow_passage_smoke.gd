@@ -64,7 +64,10 @@ func _run() -> void:
 	ok = ok and ai._with_knowledge(work)==work
 	var huge := messages.duplicate(true)
 	huge[0].content += " Я".repeat(900)
-	ok = ok and ai._with_knowledge(huge)==huge
+	var staged := ai._with_knowledge(huge)
+	# Intentional stage2 behavior: retain one tagged exact source for the
+	# owned tokenizer to admit or omit. Mandatory records stay byte-exact.
+	ok = ok and staged.size()==huge.size()+1 and bool(staged[0].get("_trenvoq_optional_knowledge",false)) and staged.slice(1)==huge
 	# A small full context remains byte-identical to legacy rendering.
 	var small_query := "Что такое лазурный контур?"
 	for idx in range(5): ai.knowledge.remove_source("synthetic_noise_%d" % idx)

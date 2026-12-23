@@ -89,8 +89,13 @@ func cancel_composer_request() -> void:
 func _composer_cancel_check(token: Dictionary) -> bool:
 	return bool(token.get("cancelled", false))
 
-func _composer_execution_guard(_stage: String, _details: Dictionary, token: Dictionary) -> Dictionary:
-	return {"allowed": false, "reason": "cancelled"} if _composer_cancel_check(token) else {"allowed": true}
+func _composer_execution_guard(stage: String, details: Dictionary, token: Dictionary) -> Dictionary:
+	if _composer_cancel_check(token): return {"allowed":false,"reason":"cancelled"}
+	if stage=="after_direct_chat":
+		token["omitted_optional_knowledge"] = mini(1,maxi(0,int(details.get("omitted_optional_knowledge",0))))
+		if token["omitted_optional_knowledge"] > 0:
+			_record_composer_activity("Дополнительный источник не поместился в контекст; исходный запрос сохранён")
+	return {"allowed":true}
 
 func _finish_stopped_composer(was_working: bool) -> void:
 	if not _composer_activity_steps.is_empty() and not chats.get_chat(_composer_activity_chat).is_empty():
@@ -1853,6 +1858,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		"app_version": _current_version(),
 		"core_failed": core_failed,
 		"core_failure_scope": core_failure_scope,
+		"omitted_optional_knowledge": int(cancel_token.get("omitted_optional_knowledge",0)),
 		"composer_activity": _composer_activity_steps.duplicate()
 	})
 	_render_active_chat()
@@ -1876,6 +1882,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		# A canned greeting does not establish that the local backend can answer.
 		_set_status("Быстрый системный ответ • локальное ядро не использовалось" if ai.is_available()
 			else "Быстрый системный ответ • встроенный AI недоступен")
+	elif int(cancel_token.get("omitted_optional_knowledge",0)) > 0:
+		_set_status("Готово • дополнительный источник не поместился в контекст; исходный запрос сохранён", true)
 	else:
 		_set_status("Готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
 	assistant_response_ready.emit(answer)

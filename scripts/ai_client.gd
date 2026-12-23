@@ -6,6 +6,7 @@ extends Node
 # default is the bundled AuroraFox Core selected by AuroraBundledCoreModel.
 const Brand = preload("res://ui/display_brand.gd")
 const PromptBudget = preload("res://scripts/local_prompt_context_budget.gd")
+const AdaptiveChatContext = preload("res://scripts/adaptive_chat_context.gd")
 const LEGACY_OLLAMA_DEFAULT_MODEL := "qwen3:8b"
 # Public registry manifest inspected for the optional default. A moving tag
 # alone must not silently substitute newly changed weights.
@@ -241,7 +242,13 @@ func _with_knowledge(messages: Array) -> Array:
 	if filtered_query.is_empty():
 		return copied
 	var phrase := _quoted_definition_phrase(query)
-	var hits := knowledge.search(filtered_query, -1, phrase)
+	var retrieval_limit := -1
+	if AdaptiveChatContext.ordinary_direct(copied):
+		# Ordinary Chat cannot retain an unbounded result list on light
+		# hardware. Owner Work/search APIs keep their configured behavior.
+		var configured := OwnerResourcePolicy.value("knowledge_search_items")
+		retrieval_limit = mini(16,configured) if configured > 0 else 6
+	var hits := knowledge.search(filtered_query, retrieval_limit, phrase)
 	var context := knowledge.context_for_rows(hits)
 	if context.is_empty():
 		return copied
@@ -260,6 +267,12 @@ func _with_knowledge(messages: Array) -> Array:
 	if not passages.is_empty():
 		var passage_note := {"role":"system","content":header + knowledge.context_for_rows(passages)}
 		if PromptBudget.fits([passage_note] + copied):
+			copied.push_front(passage_note)
+		elif AdaptiveChatContext.can_defer([passage_note] + copied):
+			# Only this complete, previously-vetted passage may exceed the
+			# old estimate. The owned tokenizer admits it or drops this one
+			# optional note; the user's actual question remains mandatory.
+			passage_note["_trenvoq_optional_knowledge"] = true
 			copied.push_front(passage_note)
 	return copied
 

@@ -2,6 +2,8 @@ class_name DesktopLocalRuntime
 extends Node
 
 const OwnedCore = preload("res://scripts/windows_owned_core_assets.gd")
+const PromptBudget = preload("res://scripts/local_prompt_context_budget.gd")
+const AdaptiveChatContext = preload("res://scripts/adaptive_chat_context.gd")
 
 const HOST := "127.0.0.1"
 const PORT := 8766
@@ -221,11 +223,16 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	# A peer may have abandoned its slot while this caller awaited warmup.
 	if _abandoned_slot_pid > 0 or _slot_recovery_active or _retired_slot_still_exiting():
 		return _slot_recovery_busy()
-	var structured_request := _is_strict_structured_request(messages)
+	var separated := AdaptiveChatContext.split_optional_knowledge(messages)
+	var visible: Array = separated.full
+	var required: Array = separated.required
+	var optional_count: int = separated.optional_count
+	var profile_messages: Array = required if optional_count > 0 else visible
+	var structured_request := _is_strict_structured_request(profile_messages)
 	# A strict JSON plan may say "только строгий JSON"; the broad terse
 	# marker "только с" must not give it the short reply token budget.
-	var extended_direct := _is_extended_direct_request(messages)
-	var terse_request := not structured_request and not extended_direct and _is_explicit_terse_request(messages)
+	var extended_direct := _is_extended_direct_request(profile_messages)
+	var terse_request := not structured_request and not extended_direct and _is_explicit_terse_request(profile_messages)
 	var max_tokens := _generation_budget(options, terse_request)
 	if max_tokens == -2:
 		return {"ok": false, "error": "Invalid Core token budget: expected integer -1..2147483647", "model_failure": false, "retryable": false, "failure_scope": "request_budget"}
@@ -238,7 +245,7 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	var response_bytes := int(wait_limits.response_max_bytes)
 	var payload := {
 		"model": MODEL_ALIAS,
-		"messages": messages,
+		"messages": visible,
 		"temperature": float(options.get("temperature", 0.2)),
 		"max_tokens": max_tokens,
 		"stream": true,
@@ -257,6 +264,42 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	# endpoint. Apply it only when the caller explicitly asks for strict JSON.
 	if structured_request:
 		payload["response_format"] = {"type": "json_object"}
+	# The old 3200-byte estimate remains the zero-extra-call fast path.
+	# Long trusted ordinary Chat is admitted only by the already-owned
+	# engine's tokenizer. No Work/tool route receives this deferral.
+	var adaptive := {}
+	if not PromptBudget.fits(visible) and AdaptiveChatContext.can_defer(visible):
+		var counted_at := Time.get_ticks_msec()
+		var exact := await _count_adaptive_prompt_tokens(visible, payload, stop_check)
+		if stop_check.is_valid() and bool(stop_check.call()):
+			return {"ok":false,"error":"Core request cancelled","failure_scope":"cancelled","model_failure":false,"retryable":false,"cancelled":true}
+		adaptive = AdaptiveChatContext.admit(int(exact.get("tokens",-1)),max_tokens,DEFAULT_CONTEXT_SIZE)
+		if not adaptive.get("ok",false) and optional_count > 0:
+			# One complete optional note, not a second model pass. If the
+			# required prompt still fits the old conservative bound, retain
+			# the previous safe behavior; otherwise count it once exactly.
+			payload["messages"] = required
+			if PromptBudget.fits(required) and max_tokens > 0 and PromptBudget.cost(required)+max_tokens+AdaptiveChatContext.TEMPLATE_SAFETY_TOKENS <= DEFAULT_CONTEXT_SIZE:
+				adaptive = {"ok":true,"max_tokens":max_tokens,"context_tokens":DEFAULT_CONTEXT_SIZE,"method":"legacy_byte_fallback"}
+			else:
+				var mandatory_count := await _count_adaptive_prompt_tokens(required,payload,stop_check)
+				if stop_check.is_valid() and bool(stop_check.call()):
+					return {"ok":false,"error":"Core request cancelled","failure_scope":"cancelled","model_failure":false,"retryable":false,"cancelled":true}
+				adaptive = AdaptiveChatContext.admit(int(mandatory_count.get("tokens",-1)),max_tokens,DEFAULT_CONTEXT_SIZE)
+			adaptive["omitted_optional_knowledge"] = optional_count
+		adaptive["count_ms"] = Time.get_ticks_msec()-counted_at
+		if not adaptive.get("ok",false):
+			var refused := PromptBudget.refusal()
+			refused["context_admission"] = adaptive
+			if adaptive.get("reason","") == "token_count_unavailable":
+				refused["error"] = "Контекст запроса превышает безопасный предел локальной модели. Не удалось подтвердить точный объём; сократите запрос или разделите работу на части."
+			return refused
+		if not _owned_process_matches() or _abandoned_slot_pid > 0 or _slot_recovery_active or _retired_slot_still_exiting():
+			return _slot_recovery_busy()
+		max_tokens = int(adaptive.max_tokens)
+		payload["max_tokens"] = max_tokens
+		if OS.get_environment("TRENVOQ_SYNTHETIC_ROUTE_TRACE") == "1":
+			print("TRENVOQ_ADAPTIVE_CONTEXT input_tokens=",adaptive.get("input_tokens",-1)," output_tokens=",max_tokens," count_ms=",adaptive.count_ms," omitted_knowledge=",adaptive.get("omitted_optional_knowledge",0))
 	var trace_route := OS.get_environment("TRENVOQ_SYNTHETIC_ROUTE_TRACE") == "1"
 	var trace_start := Time.get_ticks_msec()
 	if trace_route:
@@ -275,7 +318,7 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 		return {"ok": false, "runtime": "aurora_core_desktop", "error": "AuroraFox Core вернул некорректное сообщение", "raw": data, "failure_scope": "request", "model_failure": false, "retryable": true}
 	if trace_route:
 		print("TRENVOQ_MODEL_RESULT answer_bytes=",str(message.get("content","")).to_utf8_buffer().size()," reasoning_bytes=",str(message.get("reasoning_content","")).to_utf8_buffer().size())
-	return {"ok": true, "runtime": "aurora_core_desktop", "content": str(message.get("content", "")), "raw": data, "model": MODEL_ALIAS, "model_path": model_path, "max_tokens": max_tokens, "terse_request": terse_request, "structured_request": structured_request}
+	return {"ok": true, "runtime": "aurora_core_desktop", "content": str(message.get("content", "")), "raw": data, "model": MODEL_ALIAS, "model_path": model_path, "max_tokens": max_tokens, "terse_request": terse_request, "structured_request": structured_request, "context_admission": adaptive}
 
 func ensure_server(model_absolute_path: String) -> Dictionary:
 	if not await _await_slot_recovery_gate():
@@ -557,9 +600,38 @@ func _is_strict_structured_request(messages: Array) -> bool:
 		or prompt.contains("верни только строгий json")
 	)
 
+# Only already-owned server; exact template rendering and tokenizer
+# endpoints do not launch a generation slot or a second model.
+func _count_adaptive_prompt_tokens(messages: Array, payload: Dictionary, stop_check: Callable) -> Dictionary:
+	if not _owned_process_matches() or not AdaptiveChatContext.can_defer(messages):
+		return {}
+	var template := {"messages":messages,"add_generation_prompt":true}
+	if payload.has("reasoning_effort"):
+		template["reasoning_effort"] = payload.reasoning_effort
+	var rendered := await _request_json_bounded("/apply-template",HTTPClient.METHOD_POST,template,3.0,1024*1024)
+	if stop_check.is_valid() and bool(stop_check.call()): return {}
+	if not _owned_process_matches() or not rendered.get("ok",false): return {}
+	var data = rendered.get("data",{})
+	if not data is Dictionary or not data.get("prompt") is String: return {}
+	var prompt: String = data.prompt
+	if prompt.is_empty() or prompt.to_utf8_buffer().size() > AdaptiveChatContext.MAX_COUNT_BYTES+16384: return {}
+	# GGUF tokenizer.add_bos_token=false; the full chat template already
+	# contains role/generation markers. Parse them as special tokens.
+	var tokenized := await _request_json_bounded("/tokenize",HTTPClient.METHOD_POST,{"content":prompt,"add_special":false,"parse_special":true},3.0,1024*1024)
+	if not _owned_process_matches() or not tokenized.get("ok",false): return {}
+	var tokens = tokenized.get("data",{}).get("tokens",null)
+	if not tokens is Array or tokens.is_empty(): return {}
+	for token in tokens:
+		if not (token is int or (token is float and is_finite(token) and floor(token)==token)): return {}
+	return {"tokens":tokens.size()}
+
 func _request_json(path: String, method: HTTPClient.Method, payload: Dictionary, timeout: float) -> Dictionary:
+	return await _request_json_bounded(path,method,payload,timeout,-1)
+
+func _request_json_bounded(path: String, method: HTTPClient.Method, payload: Dictionary, timeout: float, body_limit: int) -> Dictionary:
 	var req := HTTPRequest.new()
 	req.timeout = timeout
+	if body_limit > 0: req.body_size_limit = body_limit
 	add_child(req)
 	var body := "" if payload.is_empty() else JSON.stringify(payload)
 	var headers := PackedStringArray(["Content-Type: application/json"])

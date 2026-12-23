@@ -427,7 +427,10 @@ func _run_direct_conversation(task: String, conversation_context: Array, executi
 		messages[0]["content"] += "\nПредыдущие сообщения пользователя: " + "\n".join(old_notes)
 	messages.append({"role": "user", "content": task})
 	var result := await _chat_for_task(messages, 0.2, stop_check)
-	guard_reason = _execution_guard_reason(execution_guard, "after_direct_chat", {})
+	var context_details := {}
+	if ordinary_chat and result.get("context_admission") is Dictionary:
+		context_details["omitted_optional_knowledge"] = mini(1,maxi(0,int(result.context_admission.get("omitted_optional_knowledge",0))))
+	guard_reason = _execution_guard_reason(execution_guard, "after_direct_chat", context_details)
 	if not guard_reason.is_empty():
 		return EXECUTION_CONTROL_PREFIX + guard_reason
 	if not bool(result.get("ok", false)):
