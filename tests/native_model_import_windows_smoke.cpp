@@ -134,7 +134,9 @@ struct Root {
   constexpr wchar_t hex[]=L"0123456789abcdef";std::wstring name=L"trenvoq-native-import-fixture-";for(auto b:random){name.push_back(hex[b>>4]);name.push_back(hex[b&15]);}
   path=dos;if(path.back()!=L'\\')path+=L'\\';path+=name;SECURITY_ATTRIBUTES sa{};sa.nLength=sizeof(sa);sa.lpSecurityDescriptor=sec.dir_sd.p;sa.bInheritHandle=FALSE;
   if(!CreateDirectoryW(path.c_str(),&sa))return false;
-  root=Handle(CreateFileW(path.c_str(),FILE_LIST_DIRECTORY|FILE_ADD_FILE|FILE_TRAVERSE|FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+  // Read/traverse pin avoids a second destination-directory open sharing
+  // conflict. Keep FILE_SHARE_DELETE omitted, preserve root identity checks.
+  root=Handle(CreateFileW(path.c_str(),FILE_TRAVERSE|FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
   std::wstring canonical;return root.valid()&&directory(root.h,volume,id)&&sec.check(root.h)&&final_path(root.h,VOLUME_NAME_DOS,canonical)&&ordinal_equal(canonical,path);
  }
  bool still_valid()const {BY_HANDLE_FILE_INFORMATION now{};std::wstring name;return directory(root.h,id.dwVolumeSerialNumber,now)&&same_file(id,now)&&sec.check(root.h)&&final_path(root.h,VOLUME_NAME_DOS,name)&&ordinal_equal(path,name);}
@@ -153,7 +155,8 @@ struct Root {
 struct Checked {Handle file;BY_HANDLE_FILE_INFORMATION info{};bool absent=false;bool exact=false;};
 Checked inspect(const Root&r,std::wstring_view leaf,uint64_t bytes,std::string_view wanted){
  Checked c;const auto st=r.open(c.file,leaf,false);if(static_cast<ULONG>(st)==nt_not_found&&!c.file.valid()){c.absent=true;return c;}
- if(st!=0||!regular(c.file.h,r.id.dwVolumeSerialNumber,c.info)||!r.sec.check(c.file.h)||!default_stream_only(c.file.h)||size_of(c.info)!=bytes)return c;
+ if(st!=0){std::cerr<<"DIAG inspect_ntstatus=0x"<<std::hex<<static_cast<ULONG>(st)<<std::dec<<"\n";return c;}
+ if(!regular(c.file.h,r.id.dwVolumeSerialNumber,c.info)||!r.sec.check(c.file.h)||!default_stream_only(c.file.h)||size_of(c.info)!=bytes)return c;
  std::string hash;BY_HANDLE_FILE_INFORMATION again{};c.exact=exact_digest(c.file.h,bytes,hash)&&hash==wanted&&regular(c.file.h,r.id.dwVolumeSerialNumber,again)&&same_file(c.info,again)&&size_of(again)==bytes;return c;
 }
 bool create_blob(const Root&r,std::wstring_view leaf,unsigned char pattern,uint64_t bytes=fixture_bytes,bool magic=true){
@@ -184,14 +187,17 @@ Publication publish(const Root&r,Staged&s,std::wstring_view final,uint64_t bytes
  const size_t path_bytes=final.size()*sizeof(wchar_t);const size_t alloc=offsetof(FILE_RENAME_INFO,FileName)+path_bytes+sizeof(wchar_t);
  std::vector<unsigned char> buf(alloc,0);auto* info=reinterpret_cast<FILE_RENAME_INFO*>(buf.data());info->ReplaceIfExists=FALSE;info->RootDirectory=r.root.h;info->FileNameLength=DWORD(path_bytes);std::memcpy(info->FileName,final.data(),path_bytes);
  if(!SetFileInformationByHandle(s.file.h,FileRenameInfo,info,DWORD(buf.size()))){
+  const DWORD rename_error=GetLastError();std::cerr<<"DIAG rename_win32="<<rename_error<<"\n";
   // Do not assume any Win32 failure means absence; inspect target once.
   const auto found=inspect(r,final,bytes,hash);return found.exact?Publication::already_exact:(!found.absent?Publication::conflict:Publication::refused);
  }
  // Publication occurred. No cleanup of final even if postcheck fails.
- if(!FlushFileBuffers(s.file.h))return Publication::uncertain;
- BY_HANDLE_FILE_INFORMATION actual{};if(!regular(s.file.h,r.id.dwVolumeSerialNumber,actual)||!same_file(s.info,actual))return Publication::uncertain;
+ if(!FlushFileBuffers(s.file.h)){const DWORD error=GetLastError();std::cerr<<"DIAG rename_flush_win32="<<error<<"\n";return Publication::uncertain;}
+ BY_HANDLE_FILE_INFORMATION actual{};if(!regular(s.file.h,r.id.dwVolumeSerialNumber,actual)||!same_file(s.info,actual)){std::cerr<<"DIAG published_source_identity_failed\n";return Publication::uncertain;}
  s.file.reset();const auto final_file=inspect(r,final,bytes,hash);
- return final_file.exact&&same_file(actual,final_file.info)&&r.still_valid()?Publication::verified:Publication::uncertain;
+ const bool same=same_file(actual,final_file.info),root_ok=r.still_valid();
+ if(!final_file.exact||!same||!root_ok)std::cerr<<"DIAG publication_postcheck exact="<<final_file.exact<<" identity="<<same<<" root="<<root_ok<<"\n";
+ return final_file.exact&&same&&root_ok?Publication::verified:Publication::uncertain;
 }
 int failures=0,cases=0;
 void check(bool yes,const char*name){++cases;std::cout<<(yes?"PASS ":"FAIL ")<<name<<"\n";if(!yes)++failures;}
@@ -221,7 +227,9 @@ int wmain(){
  check(create_blob(r,L"inbox-magic.gguf",0x21,fixture_bytes,false)&&!stage_copy(r,L"inbox-magic.gguf",L"stage-magic.part",fixture_bytes,digest_a).exact,"wrong_magic_refused");
  // A hardlink is made within disposable fixture only, never on A/default.
  check(create_blob(r,L"link-source.gguf",0x21),"hardlink_fixture_source");
- check(CreateHardLinkW(r.full(L"hardlink.gguf").c_str(),r.full(L"link-source.gguf").c_str(),nullptr)!=0,"hardlink_fixture_created");
+ const BOOL hardlink=CreateHardLinkW(r.full(L"hardlink.gguf").c_str(),r.full(L"link-source.gguf").c_str(),nullptr);
+ if(!hardlink){const DWORD error=GetLastError();std::cerr<<"DIAG hardlink_win32="<<error<<"\n";}
+ check(hardlink!=0,"hardlink_fixture_created");
  check(!inspect(r,L"hardlink.gguf",fixture_bytes,digest_a).exact&&!inspect(r,L"link-source.gguf",fixture_bytes,digest_a).exact,"hardlink_rejected_by_owned_handle");
  // Symlink points solely inside the fixture. Refuse to claim proof if OS
  // will not create the reparse object with its available privilege.
