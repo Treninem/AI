@@ -1,0 +1,112 @@
+name: TRENVOQ native model import synthetic proof (test only)
+on:
+  push:
+    branches: [work/trenvoq-v7-native-model-import-fixture]
+    paths:
+      - .github/workflows/trenvoq-native-model-import-fixture.yml
+      - tests/native_model_import_windows_smoke.cpp
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-native-model-import-fixture
+  cancel-in-progress: false
+jobs:
+  windows-native-model-import-fixture:
+    if: ${{ github.event_name == 'push' && github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v7-native-model-import-fixture' }}
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Disable checkout line ending conversion on disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot configure byte-exact checkout' }
+      - name: Checkout exact pushed fixture commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Fail-closed exact repo branch parent tree and two test-only paths
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'a54690f890e8c730c12a87a4c73b047575d6c737'
+          $baseTree = '146571b339cbf08f69880f5e351d70113643e5d9'
+          $branch = 'refs/heads/work/trenvoq-v7-native-model-import-fixture'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-import-evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne $branch -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_EVENT_NAME -cne 'push') { throw 'Incorrect dedicated fixture runner/branch' }
+          if ($base -cnotmatch '^[0-9a-f]{40}$' -or $baseTree -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Unbound or invalid exact parent/event pins' }
+          $head = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $base) { throw 'Wrong checkout SHA' }
+          $parent = (& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $parent -cne "$head $base") { throw 'Expected one exact reviewed parent' }
+          $tree = (& git rev-parse "$base^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $baseTree) { throw 'Parent tree mismatch' }
+          $autocrlf = (& git config --get core.autocrlf).Trim()
+          if ($LASTEXITCODE -ne 0 -or $autocrlf -cne 'false') { throw 'Byte-exact checkout not configured' }
+          $expected = @('.github/workflows/trenvoq-native-model-import-fixture.yml','tests/native_model_import_windows_smoke.cpp')
+          $actual = @(& git diff --name-status --no-renames $base $head)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $expected.Count) { throw 'Expected exactly two test additions' }
+          $want = @($expected | ForEach-Object { "A`t$_" } | Sort-Object -CaseSensitive)
+          $got = @($actual | Sort-Object -CaseSensitive)
+          if (@(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Fixture path whitelist mismatch' }
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failed' }
+          $source = 'tests/native_model_import_windows_smoke.cpp'
+          $digest = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne '732f11ca39039b43122f3115cca7d1ac5a0ed01fcbfd87f5558bb273ed1452dc') { throw 'Exact fixture source hash mismatch' }
+          @("base=$base","base_tree=$baseTree","head=$head","branch=$branch","source_sha256=$digest",'exact two new test-only paths; no product or model activation') | Set-Content -LiteralPath (Join-Path $evidence 'preflight.log') -Encoding utf8
+          Get-Content -LiteralPath (Join-Path $evidence 'preflight.log') | Write-Output
+      - name: Compile strict native synthetic fixture and verify no-clobber publication
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-import-evidence'
+          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'MSVC locator unavailable' }
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($vs)) { throw 'MSVC x64 unavailable' }
+          $vsCommand = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          if (-not (Test-Path -LiteralPath $vsCommand -PathType Leaf)) { throw 'VS developer environment unavailable' }
+          $source = (Resolve-Path -LiteralPath 'tests/native_model_import_windows_smoke.cpp').Path
+          $work = Join-Path $env:RUNNER_TEMP ('trenvoq-import-compile-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $bat = Join-Path $work 'compile-run.cmd'
+          $commands = @(
+            '@echo off',
+            ('call "' + $vsCommand + '" -no_logo -arch=x64'),
+            'if errorlevel 1 exit /b 2',
+            ('cd /d "' + $work + '"'),
+            ('cl /nologo /std:c++17 /EHsc /W4 /WX /DUNICODE /D_UNICODE "' + $source + '" /Fe:fixture.exe /link bcrypt.lib advapi32.lib'),
+            'if errorlevel 1 exit /b 3',
+            'set TRENVOQ_NATIVE_IMPORT_FIXTURE=synthetic-private-temp-only',
+            'fixture.exe',
+            'if errorlevel 1 exit /b 4',
+            'exit /b 0'
+          )
+          [IO.File]::WriteAllLines($bat,$commands,[Text.Encoding]::ASCII)
+          $log = Join-Path $evidence 'compile-and-fixture.log'
+          & $env:ComSpec /d /c $bat *> $log
+          $result = $LASTEXITCODE
+          Get-Content -LiteralPath $log | Write-Output
+          if ($result -ne 0) { throw "Native synthetic fixture failed ($result)" }
+          $output = Get-Content -LiteralPath $log -Raw
+          foreach ($marker in @('PASS exclusive_create_existing_refused_no_overwrite','PASS exact_streaming_stage_size_sha_magic','PASS atomic_no_replace_publish_a_postcheck','PASS no_replace_same_id_idempotent','PASS no_replace_conflicting_id_refused','PASS competing_destination_no_clobber','PASS cancel_orphan_retained_final_absent','PASS orphan_identity_and_partial_bytes_retained','PASS hardlink_rejected_by_owned_handle','PASS reparse_rejected_by_handle_no_follow','PASS default_sentinel_unchanged','NATIVE_STAGED_IMPORT_FIXTURE_PASS')) {
+            if (-not $output.Contains($marker)) { throw "Missing exact proof marker: $marker" }
+          }
+          if (-not $output.Contains('no_model=true no_app_activation=true hostile_parent_race_proven=false')) { throw 'Missing honest scope marker' }
+      - name: Upload fixture-only logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-native-model-import-fixture-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/trenvoq-native-import-evidence/preflight.log
+            ${{ runner.temp }}/trenvoq-native-import-evidence/compile-and-fixture.log
+          if-no-files-found: warn
+          retention-days: 3
