@@ -2,6 +2,7 @@ extends Control
 
 const Brand = preload("res://ui/display_brand.gd")
 const NumericCalculator = preload("res://scripts/local_numeric_calculator.gd")
+const StaticPythonResult = preload("res://scripts/local_static_python_result.gd")
 const LiteralTextCopy = preload("res://scripts/local_text_copy.gd")
 
 const InstalledKnowledgePackSmokeScript = preload("res://scripts/installed_knowledge_pack_smoke.gd")
@@ -1298,12 +1299,13 @@ func _add_message_card(message: Dictionary) -> void:
 		_fit_desktop_card(card, content, bubble_width)
 	var metadata: Dictionary = message.get("metadata", {})
 	var origin_kind := str(metadata.get("response_origin", ""))
-	if not is_user and origin_kind in ["deterministic_ui_greeting", "local_numeric_calculator", "local_text_copy"]:
+	if not is_user and origin_kind in ["deterministic_ui_greeting", "local_numeric_calculator", "local_text_copy", "local_static_python_result"]:
 		var origin := Label.new()
 		origin.name = "MessageOrigin"
 		match origin_kind:
 			"local_numeric_calculator": origin.text = "Локальный калькулятор • модель не использовалась"
 			"local_text_copy": origin.text = "Точное копирование текста • модель не использовалась"
+			"local_static_python_result": origin.text = "Локальная проверка выражения/кода • модель не использовалась"
 			_: origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
 		if adaptive:
 			origin.clip_text = true
@@ -1777,7 +1779,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			_set_status(failure, false, true)
 			return
 	var local_numeric: Dictionary = NumericCalculator.try_calculate(shown) if attachment_copy.is_empty() and reply_context.is_empty() and local_copy.is_empty() else {}
-	var local_origin := "local_text_copy" if local_copy.get("ok",false) else ("local_numeric_calculator" if local_numeric.get("ok",false) else "")
+	var local_python: Dictionary = StaticPythonResult.try_answer(shown) if attachment_copy.is_empty() and reply_context.is_empty() and local_copy.is_empty() and local_numeric.is_empty() else {}
+	var local_origin := "local_text_copy" if local_copy.get("ok",false) else ("local_numeric_calculator" if local_numeric.get("ok",false) else ("local_static_python_result" if local_python.get("ok",false) else ""))
 	var web_result: Dictionary = {}
 	if local_origin == "local_text_copy":
 		_set_status("Точное копирование текста…")
@@ -1785,6 +1788,9 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	elif local_origin == "local_numeric_calculator":
 		_set_status("Локальный калькулятор…")
 		_record_composer_activity("Локальный калькулятор: точный рациональный расчёт")
+	elif local_origin == "local_static_python_result":
+		_set_status("Статически проверяю результат Python без запуска…")
+		_record_composer_activity("Локальная проверка выражения/кода, модель не использовалась. Код не запускался.")
 	else:
 		_set_status("%s думает…" % Brand.DISPLAY_NAME)
 		if public_web.has_method("process_user_message_tracked"):
@@ -1802,7 +1808,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		# consumed by the planner, intent routing or durable task memory.
 		quoted_context = agent._active_chat_context()
 		quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\n" + reply_context})
-	var answer := str(local_copy.get("answer","")) if local_origin == "local_text_copy" else (str(local_numeric.get("answer","")) if local_origin == "local_numeric_calculator" else (_fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else ""))
+	var answer := str(local_copy.get("answer","")) if local_origin == "local_text_copy" else (str(local_numeric.get("answer","")) if local_origin == "local_numeric_calculator" else (str(local_python.get("answer","")) if local_origin == "local_static_python_result" else (_fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else "")))
 	var response_origin := local_origin if not local_origin.is_empty() else ("deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core")
 	var core_failed := false
 	var core_failure_scope := ""
@@ -1864,6 +1870,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		_set_status("Точное копирование текста • модель не использовалась", true)
 	elif response_origin == "local_numeric_calculator":
 		_set_status("Локальный калькулятор • модель не использовалась", true)
+	elif response_origin == "local_static_python_result":
+		_set_status("Локальная проверка выражения/кода • модель не использовалась", true)
 	elif response_origin == "deterministic_ui_greeting":
 		# A canned greeting does not establish that the local backend can answer.
 		_set_status("Быстрый системный ответ • локальное ядро не использовалось" if ai.is_available()
