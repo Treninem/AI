@@ -123,7 +123,7 @@ func _run() -> void:
 		await _frames()
 		var width: int = dimensions.x
 		var right_gap := root.get_visible_rect().end.x - rail.get_global_rect().end.x
-		_expect(rail.is_visible_in_tree() and is_equal_approx(right_gap, 2.0) and rail.size.x >= 12.0, "Scrollbar must be at the right edge at width %s (gap=%s)." % [width, right_gap])
+		_expect(rail.is_visible_in_tree() and is_equal_approx(right_gap, Chrome.RESIZE_EDGE_WIDTH) and rail.size.x >= 12.0, "Scrollbar must be at the right edge at width %s (gap=%s)." % [width, right_gap])
 		_expect(not content.get_global_rect().intersects(rail.get_global_rect()), "New rail must not cover chat text or cards at width %s." % width)
 		_expect(not field.get_global_rect().intersects(rail.get_global_rect()), "Rail must not overlap composer at width %s." % width)
 		_expect(rail.max_value > rail.page, "An overflowing native ScrollContainer must have a scrollbar range.")
@@ -183,7 +183,7 @@ func _run() -> void:
 	_expect(composer_after.is_equal_approx(composer_before),
 		"Composer geometry must survive overflow and width changes: expected=%s actual=%s window=%s." % [composer_before, composer_after, root.size])
 	if not _failed:
-		print("TRENVOQ_CHAT_EDGE_SCROLLBAR_OK widths=%s,861,860,859,560 min_window=560x460 inset=2 min_user_frame_glow_gap=%s overflow=true wheel=true drag=true" % [wide.x, min_user_gap])
+		print("TRENVOQ_CHAT_EDGE_SCROLLBAR_OK widths=%s,861,860,859,560 min_window=560x460 inset=8 min_user_frame_glow_gap=%s overflow=true wheel=true drag=true" % [wide.x, min_user_gap])
 	main.queue_free()
 	await _frames()
 	quit(1 if _failed else 0)

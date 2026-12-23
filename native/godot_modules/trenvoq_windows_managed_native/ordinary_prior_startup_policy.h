@@ -2,9 +2,9 @@
 #define TQ_ORDINARY_PRIOR_STARTUP_POLICY
 #include "ordinary_root_identity.h"
 namespace trenvoq_ordinary_prior {
-// 1.5.1.0 through 1.5.1.4 can prove a clean legacy root only. It is not an
+// 1.5.1.0 through 1.5.1.5 can prove a clean legacy root only. It is not an
 // eligible predecessor for the pinned 1.5.0.5 managed selector protocol.
-enum class VersionScope { denied, original_1505, clean_legacy_1510, clean_legacy_1511, clean_legacy_1512, clean_legacy_1513, clean_legacy_1514 };
+enum class VersionScope { denied, original_1505, clean_legacy_1510, clean_legacy_1511, clean_legacy_1512, clean_legacy_1513, clean_legacy_1514, clean_legacy_1515 };
 constexpr VersionScope version_scope(std::string_view version,bool presence_only,bool supplied_owner) {
 	if(version=="1.5.0.5")return VersionScope::original_1505;
 	if(version=="1.5.1.0"&&presence_only&&!supplied_owner)return VersionScope::clean_legacy_1510;
@@ -12,6 +12,7 @@ constexpr VersionScope version_scope(std::string_view version,bool presence_only
 	if(version=="1.5.1.2"&&presence_only&&!supplied_owner)return VersionScope::clean_legacy_1512;
 	if(version=="1.5.1.3"&&presence_only&&!supplied_owner)return VersionScope::clean_legacy_1513;
 	if(version=="1.5.1.4"&&presence_only&&!supplied_owner)return VersionScope::clean_legacy_1514;
+	if(version=="1.5.1.5"&&presence_only&&!supplied_owner)return VersionScope::clean_legacy_1515;
 	return VersionScope::denied;
 }
 constexpr bool permits_private_workspace(VersionScope scope) {

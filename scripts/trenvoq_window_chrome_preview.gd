@@ -6,7 +6,7 @@ const MAXIMIZE_ICON := preload("res://assets/ui/caption/maximize.png")
 const RESTORE_ICON := preload("res://assets/ui/caption/restore.png")
 const CLOSE_ICON := preload("res://assets/ui/caption/close.png")
 const SIDEBAR_COLLAPSE := preload("res://assets/ui/caption/sidebar-collapse.svg")
-const SIDEBAR_EXPAND := preload("res://assets/ui/caption/sidebar-expand.svg")
+const RESIZE_EDGE_WIDTH := 8.0
 const WORK_AREA_RESTORE := &"trenvoq_caption_work_area_restore"
 
 static func _background(color: Color) -> StyleBoxFlat:
@@ -52,6 +52,13 @@ static func install(main: Control, custom_caption := true) -> bool:
 		# built and settled in the viewport. An interrupted startup must never
 		# leave the window without either set of controls.
 		window.borderless = false
+		# Reserve a dedicated 8 px hit area at the right/bottom. Shift the
+		# content inset (including the external scrollbar) rather than stealing
+		# mouse input from the scrollbar or the bottom action buttons.
+		var content_inset := main.find_child("TrenvoqDesktopInset", true, false) as MarginContainer
+		if content_inset != null:
+			content_inset.add_theme_constant_override(&"margin_right", 9)
+			content_inset.add_theme_constant_override(&"margin_bottom", 5)
 	row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	bar.add_theme_stylebox_override(&"panel", _background(Color.TRANSPARENT))
 	# Keep the header above the compact sidebar overlay and chat backdrop.
@@ -94,7 +101,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 	sidebar_toggle.custom_minimum_size = Vector2(30, 30)
 	sidebar_toggle.add_theme_constant_override(&"icon_max_width", 24)
 	var sync_sidebar_icon := func():
-		sidebar_toggle.icon = SIDEBAR_COLLAPSE if sidebar.visible else SIDEBAR_EXPAND
+		sidebar_toggle.icon = SIDEBAR_COLLAPSE
 		row.queue_sort()
 	sidebar.visibility_changed.connect(sync_sidebar_icon)
 	sync_sidebar_icon.call()
@@ -230,7 +237,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 		, CONNECT_ONE_SHOT)
 		sync_zoom.call()
 		group.add_child(_button(CLOSE_ICON, "Закрыть", func(): window.close_requested.emit()))
-		_guard_caption_layout(main, window, bar, row, group)
+		_guard_caption_layout(main, window, bar, row, group, resize_bar)
 	var bar_margin := row.get_parent() as MarginContainer
 	bar_margin.add_theme_constant_override(&"margin_left", 7)
 	bar_margin.add_theme_constant_override(&"margin_right", 9) # Move the caption group right by half a visible glyph.
@@ -282,31 +289,65 @@ static func startup_controls_ready(main: Control) -> bool:
 	var bar := main.find_child("TrenvoqTitleBar", true, false) as Control
 	var row := main.find_child("TrenvoqTitleRow", true, false) as Control
 	var group := main.find_child("PreviewCaptionControls", true, false) as Control
-	return _caption_layout_ready(bar, row, group)
+	return _caption_layout_ready(bar, row, group) and not bool(bar.get_meta(&"trenvoq_caption_transition_pending", false))
 
-static func _guard_caption_layout(main: Control, window: Window, bar: Control, row: Control, group: Control) -> void:
+static func _guard_caption_layout(main: Control, window: Window, bar: Control, row: Control, group: Control, resize_bar: Callable) -> void:
 	var tree := main.get_tree()
-	var state := {"good": 0, "bad": 0, "disabled": false}
+	var state := {"good": 0, "bad": 0, "disabled": false, "refit": false}
+	bar.set_meta(&"trenvoq_caption_transition_pending", true)
+	var refit := func() -> void:
+		if not main.is_inside_tree() or not is_instance_valid(bar) or not is_instance_valid(row):
+			return
+		# Removing/restoring native decorations on Windows can require a real
+		# client reflow even if the viewport size_changed signal is coalesced.
+		# In particular, do this AFTER the native transition, not merely when
+		# the controls were constructed.
+		if main.has_method("_on_viewport_resized"):
+			main.call("_on_viewport_resized")
+		resize_bar.call()
+		bar.update_minimum_size()
+		bar.queue_sort()
+		row.queue_sort()
+		_queue_caption_redraw(bar)
+		bar.set_meta(&"trenvoq_caption_refit_count", int(bar.get_meta(&"trenvoq_caption_refit_count", 0)) + 1)
+	var settle := func() -> void:
+		bar.set_meta(&"trenvoq_caption_transition_pending", true)
+		state.refit = true
+		refit.call_deferred()
+		# Allow native non-client layout and sorting to settle, then redraw
+		# once more. This is bounded per transition, never a per-frame redraw.
+		await tree.process_frame
+		if not main.is_inside_tree() or not is_instance_valid(bar):
+			return
+		refit.call()
+		await tree.process_frame
+		if not main.is_inside_tree() or not is_instance_valid(bar):
+			return
+		bar.set_meta(&"trenvoq_caption_transition_pending", false)
+		state.refit = false
 	var check := func():
 		if state.disabled or not is_instance_valid(window) or not main.is_inside_tree():
 			return
 		# A minimized/fullscreen window has no meaningful title geometry.
-		if window.mode in [Window.MODE_MINIMIZED, Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
+		if DisplayServer.get_name() != "headless" and window.mode in [Window.MODE_MINIMIZED, Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
 			state.good = 0
 			state.bad = 0
 			return
 		if _caption_layout_ready(bar, row, group):
 			state.good += 1
 			state.bad = 0
-			if state.good == 2 and not window.borderless:
-				window.borderless = true
+			if state.good == 2 and not state.refit and (bool(bar.get_meta(&"trenvoq_caption_transition_pending", true)) or (DisplayServer.get_name() != "headless" and not window.borderless)):
+				if DisplayServer.get_name() != "headless" and not window.borderless:
+					window.borderless = true
+				settle.call()
 		else:
 			state.good = 0
 			state.bad += 1
-			if state.bad >= 3 and window.borderless:
+			if state.bad >= 3 and window.borderless and not state.refit:
 				# Do not flap between decorations if both geometries differ.
 				state.disabled = true
 				window.borderless = false
+				settle.call()
 				push_warning("TRENVOQ_CUSTOM_CAPTION_INCOMPLETE: restored OS frame")
 	tree.process_frame.connect(check)
 	main.tree_exiting.connect(func():
@@ -314,12 +355,16 @@ static func _guard_caption_layout(main: Control, window: Window, bar: Control, r
 			tree.process_frame.disconnect(check)
 	, CONNECT_ONE_SHOT)
 
+static func _queue_caption_redraw(node: Node) -> void:
+	if node is CanvasItem:
+		(node as CanvasItem).queue_redraw()
+	for child in node.get_children():
+		_queue_caption_redraw(child)
+
 static func _install_resize_grips(main: Control, window: Window) -> Control:
-	# Leave the near-edge chat scrollbar's full hit area intact. Only the two
-	# client pixels outside it are for right-edge resize; corners are wider.
+	# Right/bottom use the dedicated content gutter; corners are wider.
 	const EDGE := 6.0
 	const CORNER := 12.0
-	const RIGHT := 2.0
 	var layer := Control.new()
 	layer.name = "TrenvoqCaptionResizeGrips"
 	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -330,9 +375,9 @@ static func _install_resize_grips(main: Control, window: Window) -> Control:
 	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_TOP, Control.CURSOR_VSIZE, Vector4(0, 0, 1, 0), Vector4(CORNER, 0, -CORNER, EDGE))
 	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_TOP_RIGHT, Control.CURSOR_BDIAGSIZE, Vector4(1, 0, 1, 0), Vector4(-CORNER, 0, 0, CORNER))
 	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_LEFT, Control.CURSOR_HSIZE, Vector4(0, 0, 0, 1), Vector4(0, CORNER, EDGE, -CORNER))
-	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_RIGHT, Control.CURSOR_HSIZE, Vector4(1, 0, 1, 1), Vector4(-RIGHT, CORNER, 0, -CORNER))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_RIGHT, Control.CURSOR_HSIZE, Vector4(1, 0, 1, 1), Vector4(-RESIZE_EDGE_WIDTH, CORNER, 0, -CORNER))
 	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_BOTTOM_LEFT, Control.CURSOR_BDIAGSIZE, Vector4(0, 1, 0, 1), Vector4(0, -CORNER, CORNER, 0))
-	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_BOTTOM, Control.CURSOR_VSIZE, Vector4(0, 1, 1, 1), Vector4(CORNER, -EDGE, -CORNER, 0))
+	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_BOTTOM, Control.CURSOR_VSIZE, Vector4(0, 1, 1, 1), Vector4(CORNER, -RESIZE_EDGE_WIDTH, -CORNER, 0))
 	_resize_grip(layer, window, DisplayServer.WINDOW_EDGE_BOTTOM_RIGHT, Control.CURSOR_FDIAGSIZE, Vector4(1, 1, 1, 1), Vector4(-CORNER, -CORNER, 0, 0))
 	return layer
 

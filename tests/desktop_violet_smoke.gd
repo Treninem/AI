@@ -240,7 +240,7 @@ func _run() -> void:
 		for frame in range(5):
 			await process_frame
 		passed = _require(not drawer.visible and toggle.is_visible_in_tree() and rail != null and rail.is_visible_in_tree() and lane.size.x == 42.0 and rail.size.x == 36.0
-			and toggle.icon != initial_icon
+			and toggle.icon == initial_icon and toggle.tooltip_text == "Развернуть боковую панель"
 			and (title_bar.get_global_rect().encloses(toggle.get_global_rect()) if custom_caption else absf(toggle.get_global_rect().get_center().x - rail.get_global_rect().get_center().x) <= 0.5)
 			and root.get_visible_rect().encloses(rail.get_global_rect())
 			and root.get_visible_rect().encloses(field_frame.get_global_rect())
@@ -272,7 +272,7 @@ func _run() -> void:
 		for frame in range(5):
 			await process_frame
 		passed = _require(drawer.visible and lane.size.x == wide and sidebar_new.is_visible_in_tree()
-			and not rail.visible and toggle.icon == initial_icon
+			and not rail.visible and toggle.icon == initial_icon and toggle.tooltip_text == "Свернуть боковую панель"
 			and toggle.get_global_rect().get_center().is_equal_approx(initial_center),
 			"The same button must reopen the sidebar at its original width") and passed
 		field.clear()

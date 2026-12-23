@@ -1,13 +1,13 @@
 {
-  "version": "V1.5.1.4",
-  "numeric": "1.5.1.4",
+  "version": "V1.5.1.5",
+  "numeric": "1.5.1.5",
   "major": 1,
   "minor": 5,
   "patch": 1,
-  "build": 4,
-  "android_version_code": 100015,
+  "build": 5,
+  "android_version_code": 100016,
   "status": "evolving",
   "auto_increment": true,
-  "updated_at": "2026-12-22T20:23:21Z",
-  "reason": "Windows UI stabilization: responsive Settings, search, compact status, visible update labels; model unchanged; Android not released."
+  "updated_at": "2026-12-23T05:36:10Z",
+  "reason": "Windows UI maintenance: initial caption and pointer alignment, accessible resize edges, persistent sidebar icon, optional setup dialog labels, deferred startup observations and embedded brand icon. Model and manual updater unchanged; Android not released."
 }

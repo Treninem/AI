@@ -33,7 +33,8 @@ int main() {
 		assert(version_scope("1.5.1.2",read,owner)==(read&&!owner?VersionScope::clean_legacy_1512:VersionScope::denied));
 		assert(version_scope("1.5.1.3",read,owner)==(read&&!owner?VersionScope::clean_legacy_1513:VersionScope::denied));
 		assert(version_scope("1.5.1.4",read,owner)==(read&&!owner?VersionScope::clean_legacy_1514:VersionScope::denied));
-		for(auto v:{"","1.5.0.4","1.5.1.5","1.5.2.0","9.9.9.9"})assert(version_scope(v,read,owner)==VersionScope::denied);
+		assert(version_scope("1.5.1.5",read,owner)==(read&&!owner?VersionScope::clean_legacy_1515:VersionScope::denied));
+		for(auto v:{"","1.5.0.4","1.5.1.6","1.5.2.0","9.9.9.9"})assert(version_scope(v,read,owner)==VersionScope::denied);
 	}
 	assert(permits_private_workspace(VersionScope::original_1505));
 	assert(!permits_private_workspace(VersionScope::clean_legacy_1510));
@@ -41,6 +42,7 @@ int main() {
 	assert(!permits_private_workspace(VersionScope::clean_legacy_1512));
 	assert(!permits_private_workspace(VersionScope::clean_legacy_1513));
 	assert(!permits_private_workspace(VersionScope::clean_legacy_1514));
+	assert(!permits_private_workspace(VersionScope::clean_legacy_1515));
 	assert(!permits_private_workspace(VersionScope::denied));
 	using namespace trenvoq_ordinary_selector;
 	Record r;r.previous[0]=1;r.next[0]=2;

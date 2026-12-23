@@ -34,7 +34,7 @@ func _process(delta: float) -> void:
 
 func show_setup() -> void:
 	if OS.get_name() != "Windows" or popup == null: return
-	PersistentDialog.open(popup, get_window(), Vector2i(650, 360))
+	PersistentDialog.open(popup, get_window(), Vector2i(650, 360), Vector2i(450, 300))
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -49,12 +49,22 @@ func _build_ui() -> void:
 		margin.add_theme_constant_override(side, 24)
 	popup.add_child(margin)
 
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 12)
+	margin.add_child(layout)
+	var scroll := ScrollContainer.new()
+	scroll.name = "FileSetupTextScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 14)
-	margin.add_child(box)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 12)
+	scroll.add_child(box)
 
 	var title := Label.new()
-	title.text = "Подготовка File Intelligence"
+	title.text = "Подготовка обработки файлов"
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.add_theme_font_size_override("font_size", 24)
 	box.add_child(title)
 
@@ -64,7 +74,8 @@ func _build_ui() -> void:
 	box.add_child(description)
 
 	stage_label = Label.new()
-	stage_label.text = "File Intelligence ещё не подготовлен"
+	stage_label.text = "Модуль обработки файлов ещё не готов"
+	stage_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	stage_label.add_theme_font_size_override("font_size", 18)
 	box.add_child(stage_label)
 
@@ -77,19 +88,28 @@ func _build_ui() -> void:
 	box.add_child(progress)
 
 	detail_label = Label.new()
-	detail_label.text = "Установка выполняется в отдельное локальное окружение AuroraFox."
+	detail_label.text = "Установка выполняется в отдельное локальное окружение TRENVOQ AI."
 	detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(detail_label)
 
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_END
-	box.add_child(row)
+	var row := HFlowContainer.new()
+	row.name = "FileSetupActions"
+	row.alignment = FlowContainer.ALIGNMENT_END
+	row.add_theme_constant_override("h_separation", 10)
+	row.add_theme_constant_override("v_separation", 8)
+	layout.add_child(row)
 	var later := Button.new()
+	later.name = "FileSetupLater"
 	later.text = "Позже"
+	later.clip_text = false
+	later.custom_minimum_size.y = 40
 	later.pressed.connect(func(): popup.hide())
 	row.add_child(later)
 	install_button = Button.new()
-	install_button.text = "Подготовить File Intelligence"
+	install_button.name = "FileSetupInstall"
+	install_button.text = "Подготовить обработку файлов"
+	install_button.clip_text = false
+	install_button.custom_minimum_size.y = 40
 	install_button.pressed.connect(_start_install)
 	row.add_child(install_button)
 
