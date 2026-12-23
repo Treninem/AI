@@ -44,6 +44,19 @@ def check_npz(p):
     assert count*dtype.itemsize<=i.file_size
   # The converter itself calls np.load with default allow_pickle=False.
   return {'members':len(entries),'object_arrays':0,'uncompressed_bytes':sum(i.file_size for i in entries)}
+def canonical_json_bytes(raw,expected_sha,expected_size):
+ # Windows text-mode writer may produce CRLF rather than LF. This is the
+ # ONLY permitted transform: strict UTF-8 input; reject lone CR, verify
+ # exact canonical content/size and record both digests before accepting.
+ canonical=raw.replace(b'\r\n',b'\n')
+ record={'raw_bytes':len(raw),'raw_sha256':hashlib.sha256(raw).hexdigest(),
+         'crlf_count':raw.count(b'\r\n'),'canonical_bytes':len(canonical),
+         'canonical_sha256':hashlib.sha256(canonical).hexdigest(),
+         'lone_cr':b'\r' in canonical}
+ try:raw.decode('utf-8',errors='strict');record['valid_utf8']=True
+ except UnicodeDecodeError:record['valid_utf8']=False
+ record['matches_exact_pin']=record['valid_utf8'] and not record['lone_cr'] and len(canonical)==expected_size and record['canonical_sha256']==expected_sha
+ return canonical,record
 def prepare(direction,root,converter):
  spec=PROV[direction];archive=root/(direction+'.zip')
  assert archive.stat().st_size==spec['size']
@@ -94,6 +107,25 @@ def prepare(direction,root,converter):
  record['converted_total_bytes']=sum(x['bytes'] for x in record['converted_files'])
  expected_model={'ru-en':'96804810a5bdecd5e118f6b67fb979025c10670cb4bad56f887511c4fb76cd89','en-ru':'a2a719b92a1d7664497bcc655534cfb7345dfa44e91774fb831f3eeaf07a1d3d'}
  expected_files={'config.json':'152eb448f1020eb55f90971d7b95f61896abee8415d555ca51ae7897ac0a0e68','shared_vocabulary.json':'bf1812383ed402163a2ed1b553e175e7db96a54ed68b6c15566018fdf945ed99','model.bin':expected_model[direction]}
+ # Preserve unmodified converter output identities first. Permit exactly
+ # two UTF-8 JSON text files to normalize Windows CRLF, nothing else.
+ record['raw_converted_files']=record['converted_files']
+ record['raw_converted_total_bytes']=record['converted_total_bytes']
+ record['json_line_ending_canonicalization']={}
+ expected_sizes={'config.json':221,'shared_vocabulary.json':2300269,'model.bin':81422197}
+ pending={}
+ for name in ('config.json','shared_vocabulary.json'):
+  canonical,evidence=canonical_json_bytes((ct/name).read_bytes(),expected_files[name],expected_sizes[name])
+  pending[name]=canonical;record['json_line_ending_canonicalization'][name]=evidence
+ record['raw_model_bin_pin_match']=any(x['name']=='model.bin' and x['bytes']==expected_sizes['model.bin'] and x['sha256']==expected_model[direction] for x in record['raw_converted_files'])
+ record['exact_file_set']=set(x['name']for x in record['raw_converted_files'])==set(expected_files)
+ (root/(direction+'-provenance.json')).write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding="utf-8")
+ assert record['raw_model_bin_pin_match'] and record['exact_file_set'], 'binary pin or output file set mismatch'
+ assert all(x['matches_exact_pin']for x in record['json_line_ending_canonicalization'].values()), 'noncanonical generated JSON bytes'
+ for name,canonical in pending.items():
+  if record['json_line_ending_canonicalization'][name]['crlf_count']:(ct/name).write_bytes(canonical)
+ record['converted_files']=[{'name':str(p.relative_to(ct)),'bytes':p.stat().st_size,'sha256':filehash(p)} for p in sorted(ct.rglob('*')) if p.is_file()]
+ record['converted_total_bytes']=sum(x['bytes'] for x in record['converted_files'])
  record['reproducible_converted_bytes']=record['converted_total_bytes']==83722687 and {x['name']:x['sha256']for x in record['converted_files']}==expected_files
  (root/(direction+'-provenance.json')).write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding="utf-8")
  assert record['reproducible_converted_bytes'], 'converted artifact SHA mismatch'
