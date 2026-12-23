@@ -1,0 +1,761 @@
+{
+  "shard_id": "main-06",
+  "session_plan": [
+    {
+      "session_id": "travel",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-DIALOGUE-101",
+        "RU-MAIN-R2-DIALOGUE-102",
+        "RU-MAIN-R2-DIALOGUE-103",
+        "RU-MAIN-R2-DIALOGUE-104",
+        "RU-MAIN-R2-DIALOGUE-105",
+        "RU-MAIN-R2-DIALOGUE-106",
+        "RU-MAIN-R2-DIALOGUE-107",
+        "RU-MAIN-R2-DIALOGUE-108",
+        "RU-MAIN-R2-DIALOGUE-109",
+        "RU-MAIN-R2-DIALOGUE-110"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "kitchen",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-DIALOGUE-111",
+        "RU-MAIN-R2-DIALOGUE-112",
+        "RU-MAIN-R2-DIALOGUE-113",
+        "RU-MAIN-R2-DIALOGUE-114",
+        "RU-MAIN-R2-DIALOGUE-115",
+        "RU-MAIN-R2-DIALOGUE-116",
+        "RU-MAIN-R2-DIALOGUE-117",
+        "RU-MAIN-R2-DIALOGUE-118",
+        "RU-MAIN-R2-DIALOGUE-119",
+        "RU-MAIN-R2-DIALOGUE-120"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-008",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-008"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-008",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-008"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-071",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-071"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-066",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-066"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-064",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-064"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-EVERYDAY-002",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-EVERYDAY-002"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-105",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-105"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-007",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-007"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-011",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-011"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-TONE-025",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-TONE-025"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-024",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-024"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-053",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-053"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-067",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-067"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-FACTS-002",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-FACTS-002"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-EVERYDAY-090",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-EVERYDAY-090"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-060",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-060"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-007",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-007"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-TYPO-014",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-TYPO-014"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-038",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-038"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-050",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-050"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-069",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-069"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-038",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-038"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-033",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-033"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-062",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-062"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-028",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-028"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-163",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-163"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-EVERYDAY-088",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-EVERYDAY-088"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-037",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-037"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-007",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-007"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-043",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-043"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-031",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-031"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-085",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-085"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-002",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-002"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-FACTS-093",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-FACTS-093"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-037",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-037"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-079",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-079"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-TONE-004",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-TONE-004"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-099",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-099"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-069",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-069"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-171",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-171"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-093",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-093"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-088",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-088"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-EVERYDAY-048",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-EVERYDAY-048"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-EVERYDAY-049",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-EVERYDAY-049"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-076",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-076"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-066",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-066"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-081",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-081"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-143",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-143"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-057",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-057"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-EVERYDAY-020",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-EVERYDAY-020"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-FACTS-031",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-FACTS-031"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-TYPO-031",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-TYPO-031"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-093",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-093"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-FACTS-024",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-FACTS-024"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-TYPO-015",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-TYPO-015"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-045",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-045"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-101",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-101"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-007",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-007"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-146",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-146"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-012",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-012"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-024",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-024"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-053",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-053"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-EVERYDAY-001",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-EVERYDAY-001"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-EVERYDAY-059",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-EVERYDAY-059"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-063",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-063"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-FACTS-025",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-FACTS-025"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-077",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-077"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-FACTS-038",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-FACTS-038"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-054",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-054"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-SCIENCE-004",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-SCIENCE-004"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-032",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-032"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-FACTS-075",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-FACTS-075"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-057",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-057"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-068",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-068"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-FACTS-044",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-FACTS-044"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LOGIC-022",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LOGIC-022"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-CODE-071",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-CODE-071"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-MATH-135",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-MATH-135"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-020",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-020"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    },
+    {
+      "session_id": "RU-MAIN-R2-LANGUAGE-052",
+      "new_chat": true,
+      "ordered_case_ids": [
+        "RU-MAIN-R2-LANGUAGE-052"
+      ],
+      "restart_after_turns": [],
+      "preserve_previous_session_chat": false
+    }
+  ]
+}
