@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.15)
+project(hints_dev LANGUAGES CXX)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "test only" FORCE)
+add_subdirectory("${HUNSPELL_SRC}" hunspell-build)
+add_executable(hints-worker worker.cpp)
+target_compile_features(hints-worker PRIVATE cxx_std_17)
+target_link_libraries(hints-worker PRIVATE hunspell)
