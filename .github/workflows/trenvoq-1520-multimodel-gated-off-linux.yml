@@ -9,10 +9,12 @@ jobs:
   full-project-no-model:
     if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-multimodel-gated-off-linux' && github.event_name == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 24
     env:
       BASE: 8c4db104c4e9f19cca57868c7fd05eb67cb4f926
       BASE_TREE: 3d5bd38b7d83419609c192d0becf2fbad0e10c71
+      PREVIOUS: 006c972287ccadda7e7e13ea1f7bc84e5d4c2663
+      PREVIOUS_TREE: 6406e0f5fb15a3081f8c0cf6aa95f3ae0896160b
       EXPECTED_HEAD: ${{ github.sha }}
       EXPECTED_AFTER: ${{ github.event.after }}
       GODOT_ZIP_SHA: c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
@@ -20,7 +22,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Exact candidate parent tree paths and content (fail closed)
         shell: bash
@@ -32,11 +34,16 @@ jobs:
           [[ "$GITHUB_REPOSITORY" == 'Treninem/AI' && "$GITHUB_EVENT_NAME" == push ]]
           [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_HEAD" == "$EXPECTED_AFTER" ]]
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_HEAD" ]]
-          [[ "$(git rev-list --parents -n1 HEAD)" == "$EXPECTED_HEAD $BASE" ]]
+          [[ "$(git rev-list --parents -n1 HEAD)" == "$EXPECTED_HEAD $PREVIOUS" ]]
+          [[ "$(git rev-parse "$PREVIOUS^{tree}")" == "$PREVIOUS_TREE" ]]
+          [[ "$(git rev-list --parents -n1 "$PREVIOUS")" == "$PREVIOUS $BASE" ]]
+          [[ "$(git diff --name-only "$PREVIOUS" HEAD)" == '.github/workflows/trenvoq-1520-multimodel-gated-off-linux.yml' ]]
+          [[ "$(git rev-parse "$BASE:scripts/trenvoq_window_chrome_preview.gd")" == '6a0e1a721065e4b41c446172567a4488af0685da' ]]
+          [[ "$(git rev-parse HEAD:scripts/trenvoq_window_chrome_preview.gd)" == '6a0e1a721065e4b41c446172567a4488af0685da' ]]
           [[ "$(git rev-parse "$BASE^{tree}")" == "$BASE_TREE" ]]
           {
             printf 'head=%s\ntree=%s\nparent=%s\nparent_tree=%s\n' "$EXPECTED_HEAD" "$(git rev-parse HEAD^{tree})" "$BASE" "$BASE_TREE"
-            printf 'gate=off\nactual_model_inference=not_authorized\n'
+            printf 'immediate_parent=%s\nimmediate_parent_tree=%s\ngate=off\nactual_model_inference=not_authorized\n' "$PREVIOUS" "$PREVIOUS_TREE"
           } | tee "$out/provenance.txt"
           git diff --name-only "$BASE" HEAD | LC_ALL=C sort > "$out/changed-paths.txt"
           cat > "$RUNNER_TEMP/expected-paths" <<'PATHS'
@@ -118,8 +125,114 @@ jobs:
               TRENVOQ_ISOLATED_RUNTIME_TEST=1 TRENVOQ_IMPORT_FIXTURE=synthetic-only \
               "$godot" --headless --path "$src" "$@"
           }
-          run_isolated editor-import 180 --editor --import --quit > "$out/import.log" 2>&1
-          if grep -Ei 'SCRIPT ERROR|Parse Error|Failed to load script' "$out/import.log"; then exit 1; fi
+          cold_rc=0
+          run_isolated editor-import-cold 180 --editor --import --quit > "$out/import-cold.log" 2>&1 || cold_rc=$?
+          printf 'cold_import_rc=%s\n' "$cold_rc" | tee "$out/import-phase-summary.txt"
+          test "$cold_rc" = 0
+          # Exact observed 17 early cold-autoload errors on unchanged parent chrome; nothing else waived.
+          python3 - "$out/import-cold.log" <<'PY_COLD' | tee -a "$out/import-phase-summary.txt"
+          import json, re, sys
+          from pathlib import Path
+          from collections import Counter
+          path = Path(sys.argv[1])
+          lines = [re.sub(r'\x1b\[[0-9;]*m', '', x).strip() for x in path.read_text(errors='replace').splitlines()]
+          allowed = {tuple(x) for x in json.loads(r'''[
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/ui/caption/minimize.png\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:4)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Cannot infer the type of \"MINIMIZE_ICON\" constant because the value doesn't have a set type.",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:4)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/ui/caption/maximize.png\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:5)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Cannot infer the type of \"MAXIMIZE_ICON\" constant because the value doesn't have a set type.",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:5)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/ui/caption/restore.png\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:6)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Cannot infer the type of \"RESTORE_ICON\" constant because the value doesn't have a set type.",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:6)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/ui/caption/close.png\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:7)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Cannot infer the type of \"CLOSE_ICON\" constant because the value doesn't have a set type.",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:7)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/ui/caption/sidebar-collapse.svg\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:8)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Cannot infer the type of \"SIDEBAR_COLLAPSE\" constant because the value doesn't have a set type.",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:8)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/fonts/settings/Jura-500.ttf\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:116)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/fonts/settings/Jura-700.ttf\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:117)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/ui/caption/account-owner-clear.png\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:421)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: Preload file \"res://assets/ui/caption/account-up.svg\" has no resource loaders (unrecognized file extension).",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:427)"
+            ],
+            [
+              "SCRIPT ERROR: Parse Error: The variable type is being inferred from a Variant value, so it will be typed as Variant. (Warning treated as error.)",
+              "at: GDScript::reload (res://scripts/trenvoq_window_chrome_preview.gd:553)"
+            ],
+            [
+              "SCRIPT ERROR: Compile Error: Failed to compile depended scripts.",
+              "at: GDScript::reload (res://update/update_manager.gd:0)"
+            ],
+            [
+              "ERROR: Failed to load script \"res://update/update_manager.gd\" with error \"Parse error\".",
+              "at: load (modules/gdscript/gdscript_resource_format.cpp:46)"
+            ]
+          ]''')}
+          observed = []
+          scan_end = next((i for i,x in enumerate(lines) if 'first_scan_filesystem' in x and 'Starting file scan' in x), None)
+          for i, line in enumerate(lines):
+              if not (line.startswith('ERROR:') or 'SCRIPT ERROR:' in line or 'Parse Error' in line or 'Failed to load script' in line):
+                  continue
+              signature = (line, lines[i+1] if i+1 < len(lines) else '')
+              assert scan_end is not None and i < scan_end and signature in allowed, f'Unexpected cold import error: {signature}'
+              observed.append(signature)
+          assert all(v == 1 for v in Counter(observed).values()), 'Repeated cold errors'
+          resources = {re.search(r'res://([^" ]+)', a).group(1).split('/')[-1] for a,b in observed if 'Preload file' in a}
+          if observed:
+              assert resources, 'Compile/Variant cascade without preceding cold preload errors'
+              for asset in resources:
+                  assert any('reimport' in x and x.endswith(asset) for x in lines[scan_end+1:]), f'Asset never reimported: {asset}'
+              assert any('Finalizing Asset Import' in x for x in lines[scan_end+1:]), 'Assets not finalized'
+          print(f'cold_import_known_early_errors={len(observed)}; verified_reimported_assets={len(resources)}')
+          PY_COLD
+          run_isolated editor-import-warm 180 --editor --import --quit > "$out/import-warm.log" 2>&1
+          if grep -Ei 'SCRIPT ERROR|Parse Error|Failed to load script' "$out/import-warm.log"; then exit 1; fi
+          printf 'warm_import=PASS\n' | tee -a "$out/import-phase-summary.txt"
+          # Explicitly parse real source and all test entrypoints after resource import.
+          for script in scripts/main.gd tests/local_model_registry_switch_smoke.gd tests/local_model_failover_smoke.gd tests/local_code_session_affinity_smoke.gd tests/local_code_chat_adapter_smoke.gd tests/local_model_staged_import_smoke.gd tests/chat_deadline_status_smoke.gd tests/work_mode_smoke.gd tests/v5_metadata_hotpath_smoke.gd; do
+            name="parse-$(basename "$script" .gd)"
+            run_isolated "$name" 60 --check-only --script "res://$script" > "$out/$name.log" 2>&1
+            if grep -Ei 'SCRIPT ERROR|Parse Error|Failed to load script' "$out/$name.log"; then exit 1; fi
+            printf '%s=PASS\n' "$name" | tee -a "$out/import-phase-summary.txt"
+          done
           printf 'full_import=PASS\n' > "$out/test-summary.txt"
           failed=0
           run_test() {
