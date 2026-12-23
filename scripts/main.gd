@@ -1,6 +1,7 @@
 extends Control
 
 const Brand = preload("res://ui/display_brand.gd")
+const NumericCalculator = preload("res://scripts/local_numeric_calculator.gd")
 
 const InstalledKnowledgePackSmokeScript = preload("res://scripts/installed_knowledge_pack_smoke.gd")
 const InstalledProductionKnowledgePackSmokeScript = preload("res://scripts/installed_production_knowledge_pack_smoke.gd")
@@ -1295,9 +1296,11 @@ func _add_message_card(message: Dictionary) -> void:
 		content.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_fit_desktop_card(card, content, bubble_width)
 	var metadata: Dictionary = message.get("metadata", {})
-	if not is_user and str(metadata.get("response_origin", "")) == "deterministic_ui_greeting":
+	var origin_kind := str(metadata.get("response_origin", ""))
+	if not is_user and origin_kind in ["deterministic_ui_greeting", "local_numeric_calculator"]:
 		var origin := Label.new()
-		origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
+		origin.name = "MessageOrigin"
+		origin.text = "Локальный калькулятор • модель не использовалась" if origin_kind == "local_numeric_calculator" else "Быстрый системный ответ • локальное ядро не использовалось"
 		if adaptive:
 			origin.clip_text = true
 			origin.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1763,9 +1766,12 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			request_busy = false
 			_set_status(failure, false, true)
 			return
-	_set_status("%s думает…" % Brand.DISPLAY_NAME)
-	var web_result: Dictionary
-	if public_web.has_method("process_user_message_tracked"):
+	var local_numeric: Dictionary = NumericCalculator.try_calculate(shown) if attachment_copy.is_empty() and reply_context.is_empty() else {}
+	_set_status("Локальный калькулятор…" if local_numeric.get("ok",false) else "%s думает…" % Brand.DISPLAY_NAME)
+	var web_result: Dictionary = {}
+	if local_numeric.get("ok",false):
+		_record_composer_activity("Локальный калькулятор: точный рациональный расчёт")
+	elif public_web.has_method("process_user_message_tracked"):
 		web_result = await public_web.call("process_user_message_tracked", shown, _record_web_activity)
 	else:
 		web_result = await public_web.process_user_message(shown)
@@ -1780,8 +1786,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		# consumed by the planner, intent routing or durable task memory.
 		quoted_context = agent._active_chat_context()
 		quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\n" + reply_context})
-	var answer := _fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else ""
-	var response_origin := "deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core"
+	var answer := str(local_numeric.get("answer","")) if local_numeric.get("ok",false) else (_fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else "")
+	var response_origin := "local_numeric_calculator" if local_numeric.get("ok",false) else ("deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core")
 	var core_failed := false
 	var core_startup_failed := false
 	var core_unavailable := false
@@ -1815,11 +1821,11 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		answer = _core_failure_message(core_error)
 	AuroraVoice.set_ai_working(false)
 	ai_working_finished.emit()
-	var runtime := ai.runtime_info()
+	var runtime := {} if response_origin == "local_numeric_calculator" else ai.runtime_info()
 	chats.add_message("assistant", answer, [], {
 		"response_origin": response_origin,
-		"runtime": str(runtime.get("runtime", "AuroraFox Core")),
-		"active_model": str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
+		"runtime": "local_numeric_calculator" if response_origin == "local_numeric_calculator" else str(runtime.get("runtime", "AuroraFox Core")),
+		"active_model": "" if response_origin == "local_numeric_calculator" else str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
 		"app_version": _current_version(),
 		"core_failed": core_failed,
 		"composer_activity": _composer_activity_steps.duplicate()
@@ -1833,6 +1839,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			_set_status("Встроенный AI недоступен • текстовый интерфейс работает")
 		else:
 			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
+	elif response_origin == "local_numeric_calculator":
+		_set_status("Локальный калькулятор • модель не использовалась", true)
 	elif response_origin == "deterministic_ui_greeting":
 		# A canned greeting does not establish that the local backend can answer.
 		_set_status("Быстрый системный ответ • локальное ядро не использовалось" if ai.is_available()
