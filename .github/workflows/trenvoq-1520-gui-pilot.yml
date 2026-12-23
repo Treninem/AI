@@ -1,0 +1,93 @@
+name: Real rendered Linux chat baseline and direct-route pilot
+on:
+  push:
+    branches: [work/trenvoq-v1520-gui-pilot]
+    paths: [.github/workflows/trenvoq-1520-gui-pilot.yml]
+permissions:
+  contents: read
+jobs:
+  actual-gui:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-gui-pilot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BASE: 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
+      BASE_TREE: 5efccf75ff66912e2c2436692ded8e557e226fcc
+      CANDIDATE: aa6e0797df33cd88a23b9f82206ac03fcc46b149
+      CANDIDATE_TREE: 996bde973bd59e187ce4e9fcddfdd9cea9cbb76f
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Pin exact sources, official runtime and test-only additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          expected=$(printf '%s\n' .github/workflows/trenvoq-1520-gui-pilot.yml build/hosted-1520/gui_pilot/gui_pilot.gd build/hosted-1520/gui_pilot/measure_processes.py build/hosted-1520/gui_pilot/prompts.json | sort)
+          test "$(git diff --name-only "$CANDIDATE" HEAD | sort)" = "$expected"
+          command -v xvfb-run
+          toolchain="$RUNNER_TEMP/trenvoq-pinned"
+          mkdir -p "$toolchain" "$RUNNER_TEMP/quality-baseline"
+          curl -fL --retry 3 --max-time 240 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$toolchain/godot.zip"
+          printf '%s  %s\n' c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba "$toolchain/godot.zip" | sha256sum -c -
+          unzip -q "$toolchain/godot.zip" -d "$toolchain"
+          godot="$toolchain/Godot_v4.7.1-stable_linux.x86_64"
+          chmod +x "$godot"
+          test "$("$godot" --version)" = 4.7.1.stable.official.a13da4feb
+          curl -fL --retry 3 --max-time 240 https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz -o "$toolchain/engine.tar.gz"
+          printf '%s  %s\n' 20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83 "$toolchain/engine.tar.gz" | sha256sum -c -
+          tar -xzf "$toolchain/engine.tar.gz" -C "$toolchain"
+          "$toolchain/llama-b13368/llama-server" --version 2>&1 | grep 'build 13368'
+          curl -fL --retry 3 --max-time 900 --max-filesize 1282439264 'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true' -o "$toolchain/model.gguf"
+          test "$(stat -c %s "$toolchain/model.gguf")" = 1282439264
+          test "$(head -c4 "$toolchain/model.gguf")" = GGUF
+          printf '%s  %s\n' d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5 "$toolchain/model.gguf" | sha256sum -c -
+          printf '%s  %s\n' 7c5c8829300db53eeef615c5bea6606ddfc09c06b859932b20be8baf3b39037 build/hosted-1520/gui_pilot/prompts.json | sha256sum -c -
+          git archive "$BASE" | tar -x -C "$RUNNER_TEMP/quality-baseline"
+          echo "GODOT=$godot" >> "$GITHUB_ENV"
+          echo "PINNED_RUNTIME=$toolchain" >> "$GITHUB_ENV"
+          echo "EXACT_BASELINE=$RUNNER_TEMP/quality-baseline" >> "$GITHUB_ENV"
+      - name: Actual rendered GUI pointer pilot, sequential matched baseline and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_pilot"
+          mkdir -p "$RUNNER_TEMP/gui-results"
+          for kind in baseline candidate; do
+            src="$EXACT_BASELINE"; commit="$BASE"
+            if [ "$kind" = candidate ]; then src="$GITHUB_WORKSPACE"; commit="$CANDIDATE"; fi
+            profile=$(mktemp -d "$RUNNER_TEMP/profile.XXXXXX")
+            out="$RUNNER_TEMP/gui-results/$kind"
+            mkdir -p "$profile/data/godot/app_userdata/AuroraFox/models" "$profile/cache" "$profile/config" "$out/screens" "$src/core_runtime/engine" "$src/tests"
+            ln "$PINNED_RUNTIME/model.gguf" "$profile/data/godot/app_userdata/AuroraFox/models/aurorafox-main.gguf"
+            cp "$h/gui_pilot.gd" "$src/tests/v1520_gui_pilot.gd"
+            export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+            export TRENVOQ_GUI_PROMPTS="$h/prompts.json" TRENVOQ_GUI_OUTPUT="$out/results.jsonl" TRENVOQ_GUI_EVIDENCE="$out/screens"
+            printf '%s\n' "$commit" > "$out/source-sha.txt"
+            "$GODOT" --headless --editor --path "$src" --import --quit > "$out/import.log" 2>&1
+            ln -s "$PINNED_RUNTIME/llama-b13368" "$src/core_runtime/engine/llama-b13368"
+            # This is a normal rendered app window, not a headless model/CLI.
+            # Measure owned process group and app+model subset separately;
+            # synthetic GUI screenshots/results only are uploaded.
+            LIBGL_ALWAYS_SOFTWARE=1 python3 "$h/measure_processes.py" "$out/resources.jsonl"               xvfb-run -a -s '-screen 0 1440x900x24' timeout 1200s "$GODOT" --path "$src" --rendering-method gl_compatibility --audio-driver Dummy --script tests/v1520_gui_pilot.gd > "$out/run.log" 2>&1
+            grep -F 'TRENVOQ_GUI_PILOT_END' "$out/run.log"
+            python3 - "$out" <<'PY'
+          import json,pathlib,sys
+          p=pathlib.Path(sys.argv[1]);r=[json.loads(s) for s in (p/'results.jsonl').read_text().splitlines()]
+          assert r and all(x['display']!='headless' and x['actual_pointer_input'] for x in r)
+          assert len({x['id'] for x in r})==len(r)
+          assert all((p/'screens'/(x['id']+'.png')).is_file() for x in r if x['outcome']!='timeout')
+          print('ACTUAL_RENDERED_CHAT_ROWS',len(r),'completed',sum(x['outcome']=='answer' for x in r))
+          PY
+          done
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1520-Genuine-Linux-GUI-Pilot-Evidence
+          path: ${{ runner.temp }}/gui-results
+          if-no-files-found: warn
+          retention-days: 7
