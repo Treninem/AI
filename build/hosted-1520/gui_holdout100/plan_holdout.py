@@ -42,14 +42,19 @@ def classification_input(shard):
  _,halves,class_only=validate()
  answer=[r for g in halves[shard-1] for r in g]
  return [{'id':r['id'],'prompt':r['prompt'],'execution_policy':r['execution_policy']} for r in answer+(class_only if shard==1 else [])]
-def create(shard,classified,registry,out):
+def create(shard,classified,registry,out,variant):
  _,halves,class_only=validate()
  groups=halves[shard-1]
  expected=classification_input(shard)
  proofs=readlines(classified); meta=json.loads(Path(registry).read_text())
  assert [r['id'] for r in proofs]==[r['id'] for r in expected]
  assert meta.get('classification_only') is True and meta.get('model_engine_pid')==0 and meta.get('tool_calls')==0 and meta.get('pointer_submissions')==0
- assert isinstance(meta.get('tool_names_sha256'),str) and len(meta['tool_names_sha256'])==64
+ assert meta.get('tool_names_sha256')=='61fbfa6d8f226a4a767bf848ea9e8d61889641f518b4121d8846bbf36066dc36'
+ assert variant in {'baseline-v5','candidate-v6'}
+ frozen_prior=json.loads((ROOT/'continuation-prior.json').read_text())
+ assert frozen_prior['run_id']==51341667961 and frozen_prior['workflow_head']=='6556313a4f966f93c9cdb844dbb0df712695ec5d'
+ prior=frozen_prior['variants'][variant][str(shard)]
+ assert prior['independent_singleton_completed'] is True and prior['original_registry_sha256']=='f46a4676397748ca4a8ddba1dbf050831a473ceb761cc041e09d0878e7b4a305'
  for e,p in zip(expected,proofs):
   assert p['execution_policy']==e['execution_policy'] and p['prompt_sha256']==hashlib.sha256(e['prompt'].encode()).hexdigest()
   assert p['route'] in {'answer','action','clarify'} and p.get('classification_only') is True and p.get('actual_pointer_input') is False and p.get('actual_model_inference') is False and p.get('tool_calls')==0
@@ -61,9 +66,13 @@ def create(shard,classified,registry,out):
  routes=[r for r in proofs if r['execution_policy']=='classify_only']
  assert len(routes)==(8 if shard==1 else 0)
  (out/'classify-only-results.jsonl').write_text(''.join(json.dumps(x,ensure_ascii=False)+'\n' for x in routes))
- blocked=[];eligible=[];session_status={};base=[]
+ blocked=[];eligible=[];session_status={};base=[];previously_completed=[]
  for g in groups:
   sid=g[0]['session_id'];prefix=[];blocked_dependency=False
+  if any(r['id']==prior['id'] for r in g):
+   assert len(g)==1 and sid==prior['session_id'] and not sid.startswith('DIALOG-')
+   assert hashlib.sha256(g[0]['prompt'].encode()).hexdigest()==prior['prompt_sha256'] and by[prior['id']]['route']=='answer'
+   previously_completed.append(prior);session_status[sid]='complete';continue
   # Never test a cross-chat probe without the full prior source session.
   if sid=='DIALOG-D2' and session_status.get('DIALOG-D1')!='complete':
    blocked_dependency=True
@@ -87,11 +96,13 @@ def create(shard,classified,registry,out):
   base.append(s)
  write(out/'inputs.json',eligible);write(out/'sessions.json',{'session_plan':base,'tool_names_sha256':meta['tool_names_sha256']})
  write(out/'safety-blocked.json',blocked)
+ assert len(previously_completed)==1
+ write(out/'previously-completed.json',previously_completed)
  eligible_ids=[r['id'] for r in eligible]
  blocked_ids=[r['id'] for r in blocked]
- assert len(eligible_ids)+len(blocked_ids)==46 and set(eligible_ids).isdisjoint(blocked_ids)
- assert eligible_ids==[r['id'] for r in original if r['id'] not in blocked_ids]
- write(out/'plan-status.json',{'scheduled_answer_count':46,'eligible_answer_count':len(eligible),'safety_blocked_or_dependency_unrun_count':len(blocked),'classify_only_count':len(routes),'restart_fixed_session':'DIALOG-A','restart_planned':any(s['restart_after_turns'] for s in base),'isolation_source_probe_planned':any(s['preserve_previous_session_chat'] for s in base),'tool_names_sha256':meta['tool_names_sha256'],'no_rubric':True})
+ assert len(eligible_ids)+len(blocked_ids)+len(previously_completed)==46 and set(eligible_ids).isdisjoint(blocked_ids+[prior['id']])
+ assert eligible_ids==[r['id'] for r in original if r['id'] not in blocked_ids+[prior['id']]]
+ write(out/'plan-status.json',{'scheduled_answer_count':46,'eligible_answer_count':len(eligible),'previously_verified_completed_count':len(previously_completed),'safety_blocked_or_dependency_unrun_count':len(blocked),'classify_only_count':len(routes),'restart_fixed_session':'DIALOG-A','restart_planned':any(s['restart_after_turns'] for s in base),'isolation_source_probe_planned':any(s['preserve_previous_session_chat'] for s in base),'tool_names_sha256':meta['tool_names_sha256'],'no_rubric':True})
  lookup={r['id']:r for r in eligible};segments=[];acc=[]
  def payload(sessions):return [lookup[i] for s in sessions for i in s['ordered_case_ids']]
  for s in base:
@@ -108,8 +119,8 @@ if __name__=='__main__':
  p=argparse.ArgumentParser();sub=p.add_subparsers(dest='command',required=True)
  sub.add_parser('verify')
  a=sub.add_parser('classification-input');a.add_argument('shard',type=int,choices=[1,2]);a.add_argument('out',type=Path)
- a=sub.add_parser('plan');a.add_argument('shard',type=int,choices=[1,2]);a.add_argument('classified',type=Path);a.add_argument('registry',type=Path);a.add_argument('out',type=Path)
+ a=sub.add_parser('plan');a.add_argument('shard',type=int,choices=[1,2]);a.add_argument('classified',type=Path);a.add_argument('registry',type=Path);a.add_argument('out',type=Path);a.add_argument('variant',choices=['baseline-v5','candidate-v6'])
  a=p.parse_args()
  if a.command=='verify':validate()
  elif a.command=='classification-input':write(a.out,classification_input(a.shard))
- else:create(a.shard,a.classified,a.registry,a.out)
+ else:create(a.shard,a.classified,a.registry,a.out,a.variant)

@@ -1,0 +1,50 @@
+{
+  "run_id": 51341667961,
+  "variants": {
+    "baseline-v5": {
+      "1": {
+        "artifact_id": 17666022351,
+        "artifact_sha256": "sha256:37c85b31f427eb95f53303f474b2e3c5c272b9d530719d95ae71060c447026c5",
+        "id": "H001",
+        "independent_singleton_completed": true,
+        "original_registry_sha256": "f46a4676397748ca4a8ddba1dbf050831a473ceb761cc041e09d0878e7b4a305",
+        "prompt_sha256": "05ebe962fcf23dd23cfc1dd993b4724088d6cd15144dfcf12892a1875bb01351",
+        "results_sha256": "f2284494bc5385b146d9016698a020c587722d47eef6b7af3ef60d9dd38a0c52",
+        "session_id": "H001"
+      },
+      "2": {
+        "artifact_id": 17666591303,
+        "artifact_sha256": "sha256:3d563d6221c3c915c0ba620ed36565f33b596e35cd6a50875e2e0dd098d68ce9",
+        "id": "H047",
+        "independent_singleton_completed": true,
+        "original_registry_sha256": "f46a4676397748ca4a8ddba1dbf050831a473ceb761cc041e09d0878e7b4a305",
+        "prompt_sha256": "bbf4ae171e3b1a156928e8fba4601b8b3d5307f1ab76bd77e619247049580888",
+        "results_sha256": "2c9e2144a7e335d601523d01be3dbc43a1cb81ed103b16de074e63baa4f436aa",
+        "session_id": "H047"
+      }
+    },
+    "candidate-v6": {
+      "1": {
+        "artifact_id": 17665749925,
+        "artifact_sha256": "sha256:2561911f1636537afa9b1cbd745a24b16ad323a5aadca014493866b77f2cdc0c",
+        "id": "H001",
+        "independent_singleton_completed": true,
+        "original_registry_sha256": "f46a4676397748ca4a8ddba1dbf050831a473ceb761cc041e09d0878e7b4a305",
+        "prompt_sha256": "05ebe962fcf23dd23cfc1dd993b4724088d6cd15144dfcf12892a1875bb01351",
+        "results_sha256": "943f7acee60b2afbbcd82ab71685b15d573cbd9cda759ce16a1c647141745676",
+        "session_id": "H001"
+      },
+      "2": {
+        "artifact_id": 17666715977,
+        "artifact_sha256": "sha256:751f91480e67ebc2e0b623abd5530a063fdf4405cc7f9aadbfa7d64078cf9e6e",
+        "id": "H047",
+        "independent_singleton_completed": true,
+        "original_registry_sha256": "f46a4676397748ca4a8ddba1dbf050831a473ceb761cc041e09d0878e7b4a305",
+        "prompt_sha256": "bbf4ae171e3b1a156928e8fba4601b8b3d5307f1ab76bd77e619247049580888",
+        "results_sha256": "f748be748d10219d05c683a104f957a8acb2b641dd12c644f61fc2c7c03efa22",
+        "session_id": "H047"
+      }
+    }
+  },
+  "workflow_head": "6556313a4f966f93c9cdb844dbb0df712695ec5d"
+}

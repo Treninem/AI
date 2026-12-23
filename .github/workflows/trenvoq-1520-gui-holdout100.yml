@@ -1,4 +1,4 @@
-name: TRENVOQ V5 vs V6 frozen HOLDOUT100 independent A/B (not MAIN1000 replay)
+name: TRENVOQ V5 vs V6 frozen HOLDOUT100 continuation (no prior answer repeat)
 on:
   push:
     branches: [work/trenvoq-v1520-gui-holdout100-final-ab]
@@ -23,7 +23,7 @@ jobs:
       CANDIDATE_TREE: 3d252ab4d5c092caab947302cfca43b14650c934
       BATCH: ${{ matrix.batch }}
       VARIANT: ${{ matrix.variant }}
-      FIXTURE_SHA: dc1940f46bac6f6a19b0224b21ae7a58435d4ce224fb85a8e01412fde5cedb14
+      FIXTURE_SHA: dbf59b094fe300af27cb18cf87308d29b4abb4964a60a04e4a580e087264dd89
       GODOT_ZIP_SHA: c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
       ENGINE_TAR_SHA: 20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83
       ENGINE_EXE_SHA: 83e9fb9dc312deff07f9fc13b8d1d1bba6c0f4831e0120f48ce020832ab2b006
@@ -133,7 +133,7 @@ jobs:
           test "$(head -c4 "$toolchain/model.gguf")" = GGUF
           printf '%s  %s\n' "$MODEL_SHA" "$toolchain/model.gguf" | sha256sum -c -
           printf 'GODOT=%s\nENGINE=%s\nPINNED_RUNTIME=%s\n' "$godot" "$engine" "$toolchain" >> "$GITHUB_ENV"
-      - name: Inert classification, then actual rendered heldout selected variant
+      - name: Inert classification, then unsubmitted rendered heldout selected variant
         shell: bash
         run: |
           set -euo pipefail
@@ -171,8 +171,8 @@ jobs:
           sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i "${classenv[@]}"             TRENVOQ_HOLDOUT_CLASSIFY_INPUT="$out/classification-inputs.json" TRENVOQ_HOLDOUT_CLASSIFY_OUTPUT="$out/classified.jsonl" TRENVOQ_HOLDOUT_REGISTRY_OUTPUT="$out/registry.json"             timeout -k 10s 60s "$GODOT" --headless --path "$src" --script "$src/tests/v1520_classify_holdout100.gd" > "$out/classify.log" 2>&1
           grep -F 'TRENVOQ_HOLDOUT_CLASSIFY_END' "$out/classify.log"
           test -z "$(sudo -n ip netns pids "$ns")"
-          python3 "$h/plan_holdout.py" plan "$BATCH" "$out/classified.jsonl" "$out/registry.json" "$plan"
-          cp "$plan/scheduled-inputs.json" "$plan/inputs.json" "$plan/sessions.json" "$plan/safety-blocked.json" "$plan/plan-status.json" "$plan/classify-only-results.jsonl" "$out/"
+          python3 "$h/plan_holdout.py" plan "$BATCH" "$out/classified.jsonl" "$out/registry.json" "$plan" "$VARIANT"
+          cp "$plan/scheduled-inputs.json" "$plan/inputs.json" "$plan/sessions.json" "$plan/safety-blocked.json" "$plan/previously-completed.json" "$plan/plan-status.json" "$plan/classify-only-results.jsonl" "$out/"
           : > "$out/results.jsonl"
           : > "$out/resources.jsonl"
           : > "$out/submissions.jsonl"
@@ -252,7 +252,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: TRENVOQ-HOLDOUT100-${{ matrix.variant }}-Linux-GUI-batch-${{ matrix.batch }}
+          name: TRENVOQ-HOLDOUT100-continuation-${{ matrix.variant }}-Linux-GUI-batch-${{ matrix.batch }}
           path: ${{ runner.temp }}/gui-results
           if-no-files-found: warn
           retention-days: 7

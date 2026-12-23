@@ -29,6 +29,37 @@ func _disk_checkpoint(chat_id: String, require_active := true) -> Dictionary:
 			return {"chat_id":chat_id,"message_count":messages.size(),"history_sha256":_fingerprint(messages)}
 	return {}
 
+# Linux AutonomousCoordinator registers four known tools after 180 frames.
+# Wait for completed registration before fingerprint; never run autowork.
+const EARLY_REGISTRY_SHA := "f46a4676397748ca4a8ddba1dbf050831a473ceb761cc041e09d0878e7b4a305"
+const READY_REGISTRY_SHA := "61fbfa6d8f226a4a767bf848ea9e8d61889641f518b4121d8846bbf36066dc36"
+const COORDINATION_NAMES := ["aurora_autonomous_cycle", "aurora_research_now", "aurora_sync_now", "aurora_sync_status"]
+func _ready_registry(main: Node, registry: ToolRegistry) -> Array:
+	var coordinator := main.get_node_or_null("AutonomousCoordinator")
+	if coordinator == null or bool(coordinator.get("autonomous_enabled")): return []
+	var first: Array=registry.tools.keys();first.sort()
+	var first_sha:=JSON.stringify(first).sha256_text()
+	if first_sha not in [EARLY_REGISTRY_SHA,READY_REGISTRY_SHA]: return []
+	var deadline:=Time.get_ticks_msec()+30000
+	for _frame in range(361):
+		if bool(coordinator.get("autonomous_enabled")) or Time.get_ticks_msec()>deadline: return []
+		var names: Array=registry.tools.keys();names.sort()
+		var actual:=JSON.stringify(names).sha256_text()
+		if actual==READY_REGISTRY_SHA:
+			for name in COORDINATION_NAMES:
+				if not registry.tools.has(name):return []
+			var timer:=coordinator.get("_timer") as Timer
+			if timer==null or not timer.is_stopped():return []
+			# More frames detect unexpected registrations before any inference.
+			for _wait in range(8): await process_frame
+			var final: Array=registry.tools.keys();final.sort()
+			if final!=names or bool(coordinator.get("autonomous_enabled")) or not timer.is_stopped():return []
+			print("TRENVOQ_HOLDOUT_REGISTRY_READY initial=",first.size()," ready=",final.size()," sha=",actual," autonomy=false")
+			return final
+		if actual!=EARLY_REGISTRY_SHA:return []
+		await process_frame
+	return []
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -143,12 +174,13 @@ func _run() -> void:
 	var registry := main.get("tools") as ToolRegistry
 	if registry == null:
 		_fail("Actual tool registry missing");return
-	var registry_names: Array=registry.tools.keys()
-	registry_names.sort()
+	registry.tool_called.connect(_tool_called)
+	var registry_names: Array=await _ready_registry(main,registry)
+	if registry_names.is_empty() or observed_tool_calls!=0 or submit_count!=0:
+		_fail("Stable exact registry not proven without pointer/action");return
 	var registry_sha := JSON.stringify(registry_names).sha256_text()
 	if registry_sha!=str(plan.get("tool_names_sha256","")):
 		_fail("Rendered registry differs from inert classification registry; no pointer offered");return
-	registry.tool_called.connect(_tool_called)
 	# Keep every real tool name/schema for classification and prompt parity.
 	# In this test fixture replace callable execution only, and deny the
 	# security-specific review hook; direct Chat should call none at all.
@@ -195,8 +227,15 @@ func _run() -> void:
 				_fail("Previous request still busy or unexpected chat/input");return
 			var current_registry_names: Array=registry.tools.keys()
 			current_registry_names.sort()
-			if JSON.stringify(current_registry_names).sha256_text()!=registry_sha or observed_tool_calls!=0:
-				_fail("Registry changed or unexpected tool attempt; no pointer offered");return
+			if JSON.stringify(current_registry_names).sha256_text()!=registry_sha:
+				_fail("Registry names changed after stable readiness; no pointer offered");return
+			if observed_tool_calls!=0:
+				_fail("Unexpected tool attempt; no pointer offered");return
+			for name in current_registry_names:
+				if registry.tools[name].get("callable")!=Callable(self,"_deny_tool"):
+					_fail("Inert callable changed; no pointer offered");return
+			if registry.security_owner_review!=Callable(self,"_deny_security_review"):
+				_fail("Inert security review changed; no pointer offered");return
 			var pre_submit_route:=Intent.classify(str(row.prompt),current_registry_names)
 			if pre_submit_route==Intent.ACTION:
 				var refused:=FileAccess.open(output+".rendered-safety-blocked.jsonl",FileAccess.WRITE)
