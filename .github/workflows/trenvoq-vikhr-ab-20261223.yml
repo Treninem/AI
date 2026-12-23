@@ -1,0 +1,97 @@
+name: TRENVOQ Vikhr Russian-language independent DEV A-B 20261223
+on:
+  push:
+    branches:
+      - diagnostic/trenvoq-vikhr-ab-20261223
+    paths:
+      - '.github/workflows/trenvoq-vikhr-ab-20261223.yml'
+      - 'diagnostic/trenvoq-vikhr-ab/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-vikhr-ab-20261223
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/diagnostic/trenvoq-vikhr-ab-20261223'
+    name: CPU-only same-host Russian-language comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact diagnostic commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify branch, commit, test paths and disk
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_REF" = refs/heads/diagnostic/trenvoq-vikhr-ab-20261223
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -f diagnostic/trenvoq-vikhr-ab/criteria.json
+          test -f diagnostic/trenvoq-vikhr-ab/ab.py
+          (cd diagnostic/trenvoq-vikhr-ab && sha256sum --strict -c SHA256SUMS)
+          python -m py_compile diagnostic/trenvoq-vikhr-ab/ab.py
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 5368709120
+          test "$(nproc)" -ge 2
+          mkdir -p "$RUNNER_TEMP/trenvoq-vikhr-runtime"
+      - name: Download exact models and CPU engine in runner temp
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-vikhr-runtime"
+          fetch () {
+            local url="$1" path="$2" bytes="$3" sha="$4"
+            curl --http1.1 -fLsS --retry 5 --retry-delay 2 --connect-timeout 20 --max-time 1200 -C - -o "$path.part" "$url"
+            test "$(stat -c%s "$path.part")" -eq "$bytes"
+            printf '%s  %s\n' "$sha" "$path.part" | sha256sum --strict -c -
+            mv "$path.part" "$path"
+          }
+          fetch 'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf' "$root/old.gguf" 1282439264 d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5
+          fetch 'https://huggingface.co/Vikhrmodels/Vikhr-Qwen-2.5-1.5B-Instruct-GGUF/resolve/f3d0a36f09a910b9f50ae1bf388d147aca0b75d4/Vikhr-Qwen-2.5-1.5b-Instruct-Q4_K_M.gguf' "$root/vikhr.gguf" 985700992 d82b16244a33dbbde4742e38e42b2b3d74dd883f4b8ff4ae53eca29aabf60662
+          test "$(head -c4 "$root/old.gguf")" = GGUF
+          test "$(head -c4 "$root/vikhr.gguf")" = GGUF
+          fetch 'https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz' "$root/engine.tar.gz" 24501903 20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83
+          mkdir "$root/engine"
+          tar -xzf "$root/engine.tar.gz" -C "$root/engine"
+          mapfile -t engines < <(find "$root/engine" -type f -name llama-server)
+          test "${#engines[@]}" -eq 1
+          printf '%s  %s\n' '83e9fb9dc312deff07f9fc13b8d1d1bba6c0f4831e0120f48ce020832ab2b006' "${engines[0]}" | sha256sum --strict -c -
+          printf '%s' "${engines[0]}" > "$root/engine-path.txt"
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 2147483648
+      - name: Run 60 genuine responses sequentially, no model output execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-vikhr-runtime"
+          engine="$(cat "$root/engine-path.txt")"
+          threads="$(nproc)"; if [ "$threads" -gt 4 ]; then threads=4; fi
+          python diagnostic/trenvoq-vikhr-ab/ab.py --engine "$engine" --old "$root/old.gguf" --vikhr "$root/vikhr.gguf" --criteria diagnostic/trenvoq-vikhr-ab/criteria.json --threads "$threads" --out "$RUNNER_TEMP/trenvoq-vikhr-results" --runtime-log-dir "$root/private-engine-logs"
+      - name: Validate artifact contains only numeric or synthetic test evidence
+        id: safe_artifact
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/trenvoq-vikhr-results"
+          if [ -d "$out" ]; then
+            test -z "$(find "$out" -type f ! -name '*.json' ! -name '*.jsonl' -print)"
+            test -z "$(find "$out" -type l -print)"
+            test -z "$(find "$out" -type f -size +5M -print)"
+          fi
+      - name: Upload diagnostics only, never weights or engine
+        if: always() && steps.safe_artifact.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-Vikhr-DEV-AB-60-results
+          path: |
+            ${{ runner.temp }}/trenvoq-vikhr-results/*.json
+            ${{ runner.temp }}/trenvoq-vikhr-results/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7

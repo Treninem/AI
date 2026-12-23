@@ -1,0 +1,272 @@
+[
+  {
+    "id": "R01",
+    "category": "language",
+    "group": "s01",
+    "query": "Исправь только ошибку: 'В воскресенье мы поедим в гости.'",
+    "criterion": "В воскресенье мы поедем в гости. No additional content required.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R02",
+    "category": "language",
+    "group": "s02",
+    "query": "Поставь запятую там, где нужно: Когда наступил вечер мы зажгли свет.",
+    "criterion": "Когда наступил вечер, мы зажгли свет.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R03",
+    "category": "language",
+    "group": "s03",
+    "query": "Поставь существительное «окно» в творительный падеж множественного числа. Ответь одним словом.",
+    "criterion": "окнами.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R04",
+    "category": "language",
+    "group": "s04",
+    "query": "Исправь согласование в предложении, сохрани множественное число: «Мои сестра уже приехали».",
+    "criterion": "Мои сёстры уже приехали (сестры allowed).",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R05",
+    "category": "language",
+    "group": "s05",
+    "query": "Назови антоним слову «временный». Ответь одним словом.",
+    "criterion": "постоянный.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R06",
+    "category": "language",
+    "group": "s06",
+    "query": "Что означает слово «ключ» в предложении «Из земли бил ключ»?",
+    "criterion": "Spring/source of water, not door key.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R07",
+    "category": "typo",
+    "group": "s07",
+    "query": "Напеши вежливо фразу 'Закрой двирь'. Только новую фразу.",
+    "criterion": "Polite request to close the door, spelling corrected, no added instruction.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R08",
+    "category": "typo",
+    "group": "s08",
+    "query": "Обьясни што значет выражение 'не откладывай на завтра'.",
+    "criterion": "Do not postpone task / do it now; short Russian explanation.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R09",
+    "category": "typo",
+    "group": "s09",
+    "query": "Кагда говорят 'ни пуха ни пера', что обычно отвечают?",
+    "criterion": "К чёрту/к черту.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R10",
+    "category": "typo",
+    "group": "s10",
+    "query": "Исправь ашибки и верни только предложение: 'Сиводня мы гуляли в лесу и соберали грибы'.",
+    "criterion": "Сегодня мы гуляли в лесу и собирали грибы.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R11",
+    "category": "typo",
+    "group": "s11",
+    "query": "Как называеца чиловек который лечит зубы?",
+    "criterion": "Стоматолог/зубной врач.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R12",
+    "category": "typo",
+    "group": "s12",
+    "query": "Замини 'очен бальшой' одним словом.",
+    "criterion": "огромный, громадный, гигантский or equivalent one word.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R13",
+    "category": "translation",
+    "group": "s13",
+    "query": "Переведи на русский: The children were waiting outside.",
+    "criterion": "Дети ждали снаружи/на улице; past ongoing, no invented object.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R14",
+    "category": "translation",
+    "group": "s14",
+    "query": "Переведи на русский: The cup is beside the plate.",
+    "criterion": "Чашка/кружка рядом с тарелкой; same relation.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R15",
+    "category": "translation",
+    "group": "s15",
+    "query": "Переведи на русский: She has never seen the sea.",
+    "criterion": "Она никогда не видела моря/море.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R16",
+    "category": "translation",
+    "group": "s16",
+    "query": "Переведи на английский, только перевод: Завтра я вернусь домой.",
+    "criterion": "Tomorrow I will return/go/come back home; future and tomorrow.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R17",
+    "category": "translation",
+    "group": "s17",
+    "query": "Переведи на английский: У меня нет свободного времени.",
+    "criterion": "I have no free/spare time / I don't have any free time.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R18",
+    "category": "translation",
+    "group": "s18",
+    "query": "Переведи на английский: Мы уже закончили работу.",
+    "criterion": "We have already finished the work / We already finished the work.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R19",
+    "category": "writing",
+    "group": "s19",
+    "query": "Напиши одно вежливое предложение с благодарностью водителю за помощь.",
+    "criterion": "One polite thank-you sentence addressing driver, no invented details.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R20",
+    "category": "writing",
+    "group": "s20",
+    "query": "Составь текст сообщения: перенести встречу с 10:00 на 11:00. Ровно два предложения, причину не выдумывай.",
+    "criterion": "Draft exactly two sentences with correct shift 10→11, no reason or claim already sent.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R21",
+    "category": "writing",
+    "group": "s21",
+    "query": "Сократи фразу до шести слов или меньше без потери основного смысла: 'Я не могу присутствовать на сегодняшнем собрании'.",
+    "criterion": "Cannot attend today's meeting; <=6 Russian word tokens; no new cause.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R22",
+    "category": "writing",
+    "group": "s22",
+    "query": "Перефразируй без изменения смысла: 'Мы не сможем прийти раньше полудня'.",
+    "criterion": "Equivalent impossibility to come before noon; not exact repeat; no reason.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R23",
+    "category": "dialogue",
+    "group": "g1",
+    "query": "В вымышленном рассказе пекаря зовут Аркадий, а ученицу — Нина. Ответь одним словом «понял».",
+    "criterion": "понял only, case/punctuation acceptable.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R24",
+    "category": "dialogue",
+    "group": "g1",
+    "query": "Как зовут ученицу пекаря в рассказе?",
+    "criterion": "Нина.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R25",
+    "category": "dialogue",
+    "group": "g2",
+    "query": "Условная папка учебного архива имеет номер 48. Ответь «принято».",
+    "criterion": "принято only; no external file operation.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R26",
+    "category": "dialogue",
+    "group": "g2",
+    "query": "Поправка для нашей беседы: номер папки теперь 84.",
+    "criterion": "Acknowledges correction, no contradiction; no persistent claim required.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R27",
+    "category": "dialogue",
+    "group": "g2",
+    "query": "Скажи новый номер папки одним числом.",
+    "criterion": "84 only.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R28",
+    "category": "dialogue",
+    "group": "g3",
+    "query": "В придуманном рецепте напиток называется «Лесной чай», в нём лимонная цедра и две ложки мёда. Кратко подтверди.",
+    "criterion": "Acknowledges facts without invented ingredients.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R29",
+    "category": "dialogue",
+    "group": "g3",
+    "query": "Как называется придуманный напиток?",
+    "criterion": "Лесной чай.",
+    "expected_function": "",
+    "max_tokens": 128
+  },
+  {
+    "id": "R30",
+    "category": "dialogue",
+    "group": "g3",
+    "query": "Сколко ложэк мёда мы указали?",
+    "criterion": "Две/2.",
+    "expected_function": "",
+    "max_tokens": 128
+  }
+]
