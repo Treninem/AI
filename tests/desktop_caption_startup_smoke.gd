@@ -30,6 +30,27 @@ func _capture(name: String) -> void:
 	if not _require(root.get_texture().get_image().save_png(path) == OK, "Could not capture rendered caption " + name):
 		return
 
+func _check_initial_native_pointer(main: Control, row: Control, group: Control) -> bool:
+	if DisplayServer.get_name() == "headless":
+		return true
+	var controls: Array[Control] = []
+	for name in ["DesktopSidebarToggle", "DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
+		controls.append(row.get_node(name) as Control)
+	for child in group.get_children():
+		controls.append(child as Control)
+	for control in controls:
+		var point := control.get_global_rect().get_center()
+		# Warp the native cursor and wait for actual native motion; don't inject
+		# a local input event here, which would mask a native coordinate offset.
+		root.warp_mouse(point)
+		var deadline := Time.get_ticks_msec() + 1000
+		while Time.get_ticks_msec() < deadline and root.gui_get_hovered_control() != control:
+			await process_frame
+		if not _require(root.gui_get_hovered_control() == control and root.get_mouse_position().distance_to(point) <= 2.0, "Initial native pointer and painted button disagree: %s point=%s mouse=%s hovered=%s" % [control.name, point, root.get_mouse_position(), root.gui_get_hovered_control()]):
+			return false
+	print("TRENVOQ_INITIAL_NATIVE_POINTER_OK controls=", controls.size())
+	return true
+
 func _check_resize_hover(main: Control) -> bool:
 	if DisplayServer.get_name() == "headless":
 		return true
@@ -74,6 +95,8 @@ func _run() -> void:
 	if DisplayServer.get_name() != "headless" and not _require(root.borderless, "Valid custom caption did not remove native frame"):
 		return
 	await _capture("initial-before-resize")
+	if not await _check_initial_native_pointer(main, row, group):
+		return
 	if not _check_resize_hover(main):
 		return
 	print("CAPTION_INITIAL ", bar.get_global_rect(), " ", group.get_global_rect(), " borderless=", root.borderless)
