@@ -56,8 +56,12 @@ jobs:
           curl -fLsS --retry 3 "$url" -o "$pkg"
           curl -fLsS --retry 3 "$url.sig" -o "$pkg.sig"
           printf '%s  %s\n' d92824ecf6bd8ab0e9c66b443125d7b4bd54a0a86cd66530cf9be8e46133e075 "$pkg" | sha256sum -c
-          pacman-key --verify "$pkg.sig" "$pkg"
-          pacman --noconfirm -U "$pkg"
+          # pacman itself successfully verified the full signed upgrade. Require
+          # a trusted detached signature for this exact local package too.
+          cfg=/tmp/mesa-pacman-required.conf
+          sed -E '/^[[:space:]]*#?[[:space:]]*LocalFileSigLevel[[:space:]]*=/d; /^\[options\]/a LocalFileSigLevel = Required TrustedOnly' /etc/pacman.conf > "$cfg"
+          grep -Fx 'LocalFileSigLevel = Required TrustedOnly' "$cfg"
+          pacman --config "$cfg" --noconfirm -U "$pkg"
           pacman -Q mingw-w64-ucrt-x86_64-mesa | grep -Fx 'mingw-w64-ucrt-x86_64-mesa 26.3.2-1'
           test -s /ucrt64/bin/opengl32.dll && test -s /ucrt64/bin/libgallium_wgl.dll
           sha256sum /ucrt64/bin/opengl32.dll /ucrt64/bin/libgallium_wgl.dll
