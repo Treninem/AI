@@ -46,6 +46,7 @@ struct Handle {
 };
 struct LocalPointer {void *p=nullptr;~LocalPointer(){if(p)LocalFree(p);}LocalPointer()=default;LocalPointer(const LocalPointer&)=delete;LocalPointer& operator=(const LocalPointer&)=delete;};
 using NtOpen=NTSTATUS (NTAPI *)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,PLARGE_INTEGER,ULONG,ULONG,ULONG,ULONG,PVOID,ULONG);
+using NtSet=NTSTATUS (NTAPI *)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,FILE_INFORMATION_CLASS);
 
 bool env_eq(const wchar_t* name,std::wstring_view want){std::array<wchar_t,256> b{};const DWORD n=GetEnvironmentVariableW(name,b.data(),DWORD(b.size()));return n>0&&n<DWORD(b.size())&&std::wstring_view(b.data(),n)==want;}
 bool leaf_ok(std::wstring_view name){
@@ -109,9 +110,10 @@ bool exact_digest(HANDLE h,uint64_t count,std::string&digest){
 }
 struct Root {
  Security sec;std::vector<Handle> ancestors;Handle root;BY_HANDLE_FILE_INFORMATION id{};std::wstring path;
- NtOpen nt=nullptr;
+ NtOpen nt=nullptr;NtSet set_nt=nullptr;
  bool initialize(){
   if(!sec.init())return false;HMODULE dll=GetModuleHandleW(L"ntdll.dll");if(!dll)return false;const FARPROC proc=GetProcAddress(dll,"NtCreateFile");if(!proc)return false;static_assert(sizeof(nt)==sizeof(proc),"Windows function pointer size");std::memcpy(&nt,&proc,sizeof(nt));if(!nt)return false;
+  const FARPROC set_proc=GetProcAddress(dll,"NtSetInformationFile");if(!set_proc)return false;static_assert(sizeof(set_nt)==sizeof(set_proc),"Windows function pointer size");std::memcpy(&set_nt,&set_proc,sizeof(set_nt));if(!set_nt)return false;
   std::array<wchar_t,4096> temp{};DWORD n=GetTempPathW(DWORD(temp.size()),temp.data());if(n==0||n>=DWORD(temp.size()))return false;
   std::wstring base(temp.data(),n);while(base.size()>3&&base.back()==L'\\')base.pop_back();if(base.size()<4||base[1]!=L':'||base[2]!=L'\\'||GetDriveTypeW(base.substr(0,3).c_str())!=DRIVE_FIXED)return false;
   std::wstring dos=L"\\\\?\\"+base.substr(0,3);DWORD volume=0;BY_HANDLE_FILE_INFORMATION parent{};
@@ -181,19 +183,35 @@ Staged stage_copy(const Root&r,std::wstring_view inbox,std::wstring_view stage,u
 enum class Publication {verified,already_exact,conflict,refused,uncertain};
 Publication publish(const Root&r,Staged&s,std::wstring_view final,uint64_t bytes,std::string_view hash){
  if(!s.exact||!s.file.valid()||!leaf_ok(final)||!r.still_valid())return Publication::refused;
- // Same-volume, single leaf relative to the retained fixture directory.
- // No REPLACE flag, no path or copy/delete fallback. Never remove final
- // on uncertainty. FileRenameInfo expects variable-length UTF-16 name.
- const size_t path_bytes=final.size()*sizeof(wchar_t);const size_t alloc=offsetof(FILE_RENAME_INFO,FileName)+path_bytes+sizeof(wchar_t);
- std::vector<unsigned char> buf(alloc,0);auto* info=reinterpret_cast<FILE_RENAME_INFO*>(buf.data());info->ReplaceIfExists=FALSE;info->RootDirectory=r.root.h;info->FileNameLength=DWORD(path_bytes);std::memcpy(info->FileName,final.data(),path_bytes);
- if(!SetFileInformationByHandle(s.file.h,FileRenameInfo,info,DWORD(buf.size()))){
-  const DWORD rename_error=GetLastError();std::cerr<<"DIAG rename_win32="<<rename_error<<"\n";
-  // Do not assume any Win32 failure means absence; inspect target once.
+ // Native FileRenameInformation (10), same-directory simple basename
+ // relative to the *source handle* as documented by Microsoft and used
+ // by ordinary_selector_writer.inc. RootDirectory must be NULL for this
+ // same-directory form; no pathname, move/copy fallback or overwrite.
+ // The source is from the pinned root; independently verify its parent.
+ std::wstring source_path; if(!r.set_nt||!final_path(s.file.h,VOLUME_NAME_DOS,source_path))return Publication::refused;
+ const std::wstring prefix=r.path+L"\\";
+ if(source_path.size()<=prefix.size()||!ordinal_equal(std::wstring_view(source_path).substr(0,prefix.size()),prefix)||!leaf_ok(std::wstring_view(source_path).substr(prefix.size())))return Publication::refused;
+ struct Rename {BOOLEAN replace;HANDLE root;ULONG bytes;WCHAR name[72];} info{};
+ static_assert(offsetof(Rename,root)==offsetof(FILE_RENAME_INFO,RootDirectory),"rename root ABI");
+ static_assert(offsetof(Rename,bytes)==offsetof(FILE_RENAME_INFO,FileNameLength),"rename length ABI");
+ static_assert(offsetof(Rename,name)==offsetof(FILE_RENAME_INFO,FileName),"rename name ABI");
+ info.replace=FALSE;info.root=nullptr;info.bytes=ULONG(final.size()*sizeof(wchar_t));std::memcpy(info.name,final.data(),info.bytes);
+ const ULONG request_bytes=ULONG(sizeof(FILE_RENAME_INFO))+info.bytes;
+ if(request_bytes>sizeof(info))return Publication::refused;
+ IO_STATUS_BLOCK io{};const NTSTATUS status=r.set_nt(s.file.h,&io,&info,request_bytes,static_cast<FILE_INFORMATION_CLASS>(10));
+ std::cerr<<"DIAG rename_ntstatus=0x"<<std::hex<<static_cast<ULONG>(status)<<std::dec<<"\n";
+ if(status!=0){
+  // Only actual collision / denied or sharing failure, with independent
+  // target inspection, can yield idempotence/conflict. Invalid parameter
+  // or another unknown error is not proof of no-clobber publication.
+  const ULONG code=static_cast<ULONG>(status);
+  if(code!=0xc0000035u&&code!=0xc0000043u&&code!=0xc0000022u)return Publication::refused;
   const auto found=inspect(r,final,bytes,hash);return found.exact?Publication::already_exact:(!found.absent?Publication::conflict:Publication::refused);
  }
  // Publication occurred. No cleanup of final even if postcheck fails.
  if(!FlushFileBuffers(s.file.h)){const DWORD error=GetLastError();std::cerr<<"DIAG rename_flush_win32="<<error<<"\n";return Publication::uncertain;}
  BY_HANDLE_FILE_INFORMATION actual{};if(!regular(s.file.h,r.id.dwVolumeSerialNumber,actual)||!same_file(s.info,actual)){std::cerr<<"DIAG published_source_identity_failed\n";return Publication::uncertain;}
+ std::wstring actual_path;if(!final_path(s.file.h,VOLUME_NAME_DOS,actual_path)||!ordinal_equal(actual_path,r.full(final)))return Publication::uncertain;
  s.file.reset();const auto final_file=inspect(r,final,bytes,hash);
  const bool same=same_file(actual,final_file.info),root_ok=r.still_valid();
  if(!final_file.exact||!same||!root_ok)std::cerr<<"DIAG publication_postcheck exact="<<final_file.exact<<" identity="<<same<<" root="<<root_ok<<"\n";
