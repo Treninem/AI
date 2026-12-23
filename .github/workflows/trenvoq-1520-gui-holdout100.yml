@@ -1,0 +1,258 @@
+name: TRENVOQ V5 vs V6 frozen HOLDOUT100 independent A/B (not MAIN1000 replay)
+on:
+  push:
+    branches: [work/trenvoq-v1520-gui-holdout100-final-ab]
+    paths: [.github/workflows/trenvoq-1520-gui-holdout100.yml]
+permissions:
+  contents: read
+jobs:
+  rendered-linux:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1520-gui-holdout100-final-ab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 335
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        batch: [1, 2]
+        variant: [baseline-v5, candidate-v6]
+    env:
+      BASE: 13f6654cfddce18de5542806d44a84ae67f6179b
+      BASE_TREE: 1043313232c0a4fc5ac65aa50982822054b2aca2
+      CANDIDATE: f1ceabd67bd996c1f56b01863d239c1b58a8891d
+      CANDIDATE_TREE: 3d252ab4d5c092caab947302cfca43b14650c934
+      BATCH: ${{ matrix.batch }}
+      VARIANT: ${{ matrix.variant }}
+      FIXTURE_SHA: dc1940f46bac6f6a19b0224b21ae7a58435d4ce224fb85a8e01412fde5cedb14
+      GODOT_ZIP_SHA: c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba
+      ENGINE_TAR_SHA: 20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83
+      ENGINE_EXE_SHA: 83e9fb9dc312deff07f9fc13b8d1d1bba6c0f4831e0120f48ce020832ab2b006
+      MODEL_SHA: d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preflight exact source tree and frozen inputs before downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          for sha in "$BASE" "$BASE_TREE" "$CANDIDATE" "$CANDIDATE_TREE"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          done
+          for sha in "$FIXTURE_SHA" "$GODOT_ZIP_SHA" "$ENGINE_TAR_SHA" "$ENGINE_EXE_SHA" "$MODEL_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          done
+          [[ "$BATCH" =~ ^[12]$ ]]
+          [[ "$VARIANT" == baseline-v5 || "$VARIANT" == candidate-v6 ]]
+          test "$BASE" != "$CANDIDATE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
+          # Exact trees, not a requirement for linear ancestry; V6 may be reconstructed from the same authorized base.
+          if [[ "$VARIANT" == baseline-v5 ]]; then selected="$BASE"; selected_tree="$BASE_TREE"; else selected="$CANDIDATE"; selected_tree="$CANDIDATE_TREE"; fi
+          printf 'SELECTED_SHA=%s\nSELECTED_TREE=%s\n' "$selected" "$selected_tree" >> "$GITHUB_ENV"
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_holdout100"
+          test -d "$h"
+          (
+            cd "$h"
+            printf '%s  %s\n' "$FIXTURE_SHA" FIXTURE_SHA256SUMS | sha256sum -c -
+            sha256sum -c FIXTURE_SHA256SUMS
+            python3 plan_holdout.py verify
+          )
+          # Exact test-only path whitelist, and only the pinned fixture files.
+          expected=$(
+            printf '%s\n' .github/workflows/trenvoq-1520-gui-holdout100.yml build/hosted-1520/gui_holdout100/FIXTURE_SHA256SUMS
+            awk '{print $2}' "$h/FIXTURE_SHA256SUMS" | sed 's#^\./#build/hosted-1520/gui_holdout100/#'
+          )
+          test "$(git diff --name-only "$CANDIDATE" HEAD | LC_ALL=C sort)" = "$(printf '%s\n' "$expected" | LC_ALL=C sort)"
+          command -v xvfb-run
+          command -v ip
+          command -v runuser
+          sudo -n true
+      - name: Download only the approved pinned public runtime into disposable stand
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$RUNNER_TEMP/trenvoq-pinned"
+          mkdir -p "$toolchain" "$RUNNER_TEMP/gui-results/batch-$BATCH"
+          curl --http1.1 -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$toolchain/godot.zip"
+          printf '%s  %s\n' "$GODOT_ZIP_SHA" "$toolchain/godot.zip" | sha256sum -c -
+          unzip -q "$toolchain/godot.zip" -d "$toolchain"
+          godot="$toolchain/Godot_v4.7.1-stable_linux.x86_64"
+          chmod +x "$godot"
+          test "$("$godot" --version)" = 4.7.1.stable.official.a13da4feb
+          curl --http1.1 -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz -o "$toolchain/engine.tar.gz"
+          printf '%s  %s\n' "$ENGINE_TAR_SHA" "$toolchain/engine.tar.gz" | sha256sum -c -
+          tar -xzf "$toolchain/engine.tar.gz" -C "$toolchain"
+          engine="$toolchain/llama-b13368/llama-server"
+          printf '%s  %s\n' "$ENGINE_EXE_SHA" "$engine" | sha256sum -c -
+          "$engine" --version 2>&1 | grep 'build 13368'
+          # Fresh URL per attempt. Resume partial bytes; every attempt handles all
+          # transport errors, including curl 92 HTTP/2 CANCEL. No unverified weight use.
+          model_url='https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true'
+          part="$toolchain/model.gguf.part"
+          expected_size=1282439264
+          deadline=$((SECONDS+2700))
+          complete=0
+          for attempt in 1 2 3 4 5 6 7; do
+            remaining=$((deadline-SECONDS))
+            (( remaining > 30 )) || break
+            cap=420; (( remaining > cap )) || cap=$remaining
+            bytes=0; [[ ! -f "$part" ]] || bytes=$(stat -c %s "$part")
+            if (( bytes > expected_size )); then echo 'Oversized partial rejected'; rm -f "$part"; bytes=0; fi
+            if (( bytes < expected_size )); then
+              echo "Pinned GGUF attempt $attempt/7, resume offset $bytes"
+              args=()
+              if (( bytes > 0 )); then args=(--continue-at -); fi
+              set +e
+              http=$(curl --http1.1 -fL --connect-timeout 20 --speed-limit 32768 --speed-time 45 --max-time "$cap" --max-filesize "$expected_size" "${args[@]}" "$model_url" -o "$part" --write-out "%{http_code}")
+              code=$?
+              set -e
+              # curl 33 / HTTP 416 means the server did not honor the requested range.
+              # Discard only the disposable partial, then retry from byte zero.
+              if [[ "$code" == 33 || "$http" == 416 ]]; then
+                echo "Resume rejected (curl $code / HTTP $http), resetting disposable partial"
+                rm -f "$part"
+              elif [[ "$code" != 0 ]]; then
+                echo "Transient download exit $code / HTTP $http; retaining partial for next fresh signed URL"
+              fi
+            fi
+            if [[ -f "$part" ]] && [[ "$(stat -c %s "$part")" == "$expected_size" ]]; then
+              if printf '%s  %s\n' "$MODEL_SHA" "$part" | sha256sum -c - && [[ "$(head -c4 "$part")" == GGUF ]]; then
+                mv "$part" "$toolchain/model.gguf"; complete=1; break
+              fi
+              echo 'Complete bytes failed exact hash/header; discarding disposable partial'
+              rm -f "$part"
+            fi
+            (( SECONDS+15 < deadline )) || break
+            sleep $((attempt*2))
+          done
+          if [[ "$complete" != 1 ]]; then echo "::error::Pinned GGUF download exhausted bounded attempts; GUI not run"; exit 1; fi
+          test "$(stat -c %s "$toolchain/model.gguf")" = 1282439264
+          test "$(head -c4 "$toolchain/model.gguf")" = GGUF
+          printf '%s  %s\n' "$MODEL_SHA" "$toolchain/model.gguf" | sha256sum -c -
+          printf 'GODOT=%s\nENGINE=%s\nPINNED_RUNTIME=%s\n' "$godot" "$engine" "$toolchain" >> "$GITHUB_ENV"
+      - name: Inert classification, then actual rendered heldout selected variant
+        shell: bash
+        run: |
+          set -euo pipefail
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_holdout100"
+          out="$RUNNER_TEMP/gui-results/batch-$BATCH"
+          plan="$RUNNER_TEMP/holdout-plan-$BATCH"
+          mkdir -p "$out/screens"
+          python3 "$h/plan_holdout.py" classification-input "$BATCH" "$out/classification-inputs.json"
+          ns="tq1520-holdout-$BATCH-$GITHUB_RUN_ID"
+          if ! sudo -n ip netns add "$ns"; then echo "::error::Loopback-only network namespace unavailable; no inference attempted (fail closed)"; exit 1; fi
+          trap 'sudo -n ip netns del "$ns"' EXIT
+          sudo -n ip -n "$ns" link set lo up
+          test -z "$(sudo -n ip -n "$ns" route list)"
+          test -z "$(sudo -n ip -n "$ns" -6 route show default)"
+          test "$(sudo -n ip -n "$ns" -o link show | wc -l)" = 1
+          owner="$(id -un)"
+          src=$(mktemp -d "$RUNNER_TEMP/holdout-source.XXXXXX")
+          profile=$(mktemp -d "$RUNNER_TEMP/holdout-profile.XXXXXX")
+          classify_profile=$(mktemp -d "$RUNNER_TEMP/holdout-classify-profile.XXXXXX")
+          mkdir -p "$profile/home" "$profile/tmp" "$profile/data/godot/app_userdata/AuroraFox/models" "$profile/cache" "$profile/config"
+          mkdir -p "$classify_profile/home" "$classify_profile/tmp" "$classify_profile/data" "$classify_profile/cache" "$classify_profile/config"
+          git archive "$SELECTED_SHA" | tar -x -C "$src"
+          mkdir -p "$src/core_runtime/engine" "$src/tests"
+          test ! -e "$src/core_runtime/engine/llama-b13368"
+          test ! -e "$src/tests/v1520_gui_holdout100.gd"
+          test ! -e "$src/tests/v1520_classify_holdout100.gd"
+          ln -s "$PINNED_RUNTIME/llama-b13368" "$src/core_runtime/engine/llama-b13368"
+          cp "$h/gui_holdout100.gd" "$src/tests/v1520_gui_holdout100.gd"
+          cp "$h/classify_holdout.gd" "$src/tests/v1520_classify_holdout100.gd"
+          classenv=(HOME="$classify_profile/home" USER="$owner" PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$classify_profile/tmp" XDG_DATA_HOME="$classify_profile/data" XDG_CONFIG_HOME="$classify_profile/config" XDG_CACHE_HOME="$classify_profile/cache")
+          baseenv=(HOME="$profile/home" USER="$owner" PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$profile/tmp" XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache")
+          # No model in classify profile or ordinary profile yet. Parse and classify only.
+          sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i "${classenv[@]}" timeout -k 15s 120s "$GODOT" --headless --editor --path "$src" --import --quit > "$out/import.log" 2>&1
+          sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i "${classenv[@]}" timeout -k 10s 60s "$GODOT" --headless --path "$src" --check-only --script "$src/tests/v1520_gui_holdout100.gd" > "$out/parse.log" 2>&1
+          sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i "${classenv[@]}"             TRENVOQ_HOLDOUT_CLASSIFY_INPUT="$out/classification-inputs.json" TRENVOQ_HOLDOUT_CLASSIFY_OUTPUT="$out/classified.jsonl" TRENVOQ_HOLDOUT_REGISTRY_OUTPUT="$out/registry.json"             timeout -k 10s 60s "$GODOT" --headless --path "$src" --script "$src/tests/v1520_classify_holdout100.gd" > "$out/classify.log" 2>&1
+          grep -F 'TRENVOQ_HOLDOUT_CLASSIFY_END' "$out/classify.log"
+          test -z "$(sudo -n ip netns pids "$ns")"
+          python3 "$h/plan_holdout.py" plan "$BATCH" "$out/classified.jsonl" "$out/registry.json" "$plan"
+          cp "$plan/scheduled-inputs.json" "$plan/inputs.json" "$plan/sessions.json" "$plan/safety-blocked.json" "$plan/plan-status.json" "$plan/classify-only-results.jsonl" "$out/"
+          : > "$out/results.jsonl"
+          : > "$out/resources.jsonl"
+          : > "$out/submissions.jsonl"
+          : > "$out/rendered-safety-blocked.jsonl"
+          eligible=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$plan/inputs.json")
+          python3 - "$out" "$SELECTED_SHA" "$SELECTED_TREE" "$VARIANT" "$BATCH" "$MODEL_SHA" "$ENGINE_EXE_SHA" "$GODOT_ZIP_SHA" "$h/inputs/heldout-inputs.jsonl" "$h/inputs/dialogue-sessions.json" "$plan" <<'PYMETA'
+          import hashlib,json,os,pathlib,platform,sys
+          p,c,t,v,b,m,e,g,i,d,plan=sys.argv[1:]
+          digest=lambda f:hashlib.sha256(pathlib.Path(f).read_bytes()).hexdigest()
+          report=dict(source_sha=c,source_tree=t,variant=v,batch=b,model_sha256=m,engine_sha256=e,godot_zip_sha256=g,os=platform.platform(),machine_id=os.environ.get('RUNNER_NAME','hosted'),cpu_count=os.cpu_count(),mode='rendered_linux_GUI_pointer_with_inert_tools',memory_limit_bytes=None,memory_scope='hosted system, no cap asserted',profile='new disposable per shard, retained across planned process restart; separate no-model classification profile',frozen_inputs_sha256=digest(i),frozen_dialogue_sha256=digest(d),scheduled_inputs_sha256=digest(pathlib.Path(plan)/'scheduled-inputs.json'),eligible_inputs_sha256=digest(pathlib.Path(plan)/'inputs.json'),eligible_sessions_sha256=digest(pathlib.Path(plan)/'sessions.json'),inference_network='loopback network namespace only',corpus='HOLDOUT100 one frozen shared corpus; scheduled 92 answer + 8 classify-only per variant, no MAIN1000 replay credit',private_rubric_in_workflow=False)
+          (pathlib.Path(p)/'provenance.json').write_text(json.dumps(report,indent=2)+'\n')
+          PYMETA
+          if [[ "$eligible" == 0 ]]; then echo 'No eligible answer rows after route safety; model not linked' > "$out/status.txt"; exit 1; fi
+          ln "$PINNED_RUNTIME/model.gguf" "$profile/data/godot/app_userdata/AuroraFox/models/aurorafox-main.gguf"
+          printf '%s  %s\n' "$MODEL_SHA" "$profile/data/godot/app_userdata/AuroraFox/models/aurorafox-main.gguf" | sha256sum -c -
+          all_ok=0
+          for segment in "$plan"/segment-*; do
+            seg="$(basename "$segment")"; dest="$out/$seg"
+            mkdir -p "$dest"
+            cp "$segment/inputs.json" "$dest/inputs.json"; cp "$segment/sessions.json" "$dest/sessions.json"
+            expected=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$segment/inputs.json")
+            seconds=$((expected*220+120))
+            set +e
+            sudo -n ip netns exec "$ns" runuser -u "$owner" -- env -i "${baseenv[@]}" LIBGL_ALWAYS_SOFTWARE=1               TRENVOQ_SYNTHETIC_ROUTE_TRACE=1 TRENVOQ_GUI_PROMPTS="$segment/inputs.json" TRENVOQ_GUI_SESSIONS="$segment/sessions.json" TRENVOQ_GUI_OUTPUT="$dest/results.jsonl" TRENVOQ_GUI_EVIDENCE="$out/screens" TRENVOQ_GUI_CHECKPOINT="$out/restart-checkpoint.json"               python3 "$h/measure_processes.py" "$dest/resources.jsonl" "$dest/process-summary.json" "$GODOT" "$ENGINE" --               xvfb-run -a -s '-screen 0 1440x900x24' timeout -k 15s "${seconds}s" "$GODOT" --path "$src" --rendering-method gl_compatibility --audio-driver Dummy --script tests/v1520_gui_holdout100.gd > "$dest/run.log" 2>&1
+            run_code=$?
+            set -e
+            printf 'run_exit=%s\n' "$run_code" > "$dest/status.txt"
+            test ! -f "$dest/results.jsonl" || cat "$dest/results.jsonl" >> "$out/results.jsonl"
+            test ! -f "$dest/resources.jsonl" || cat "$dest/resources.jsonl" >> "$out/resources.jsonl"
+            test ! -f "$dest/results.jsonl.submitted" || cat "$dest/results.jsonl.submitted" >> "$out/submissions.jsonl"
+            test ! -f "$dest/results.jsonl.rendered-safety-blocked.jsonl" || cat "$dest/results.jsonl.rendered-safety-blocked.jsonl" >> "$out/rendered-safety-blocked.jsonl"
+            if [[ -n "$(sudo -n ip netns pids "$ns")" ]]; then
+              echo 'Private netns still has a process after test; not reusing its slot' | tee "$dest/netns-blocker.txt"
+              all_ok=1; break
+            fi
+            printf 'private network namespace empty after process exit\n' > "$dest/process-exited.txt"
+            observed=0
+            test ! -f "$dest/results.jsonl" || observed=$(wc -l < "$dest/results.jsonl")
+            if [[ "$run_code" != 0 || "$observed" != "$expected" ]] || ! grep -F 'TRENVOQ_GUI_HOLDOUT100_END' "$dest/run.log"; then all_ok=1; break; fi
+            if ! python3 - "$dest/results.jsonl" <<'PYCHECK'
+          import json,sys
+          rows=[json.loads(x) for x in open(sys.argv[1])]
+          assert all(r['outcome']!='timeout' or r['timeout_recovered'] for r in rows)
+          assert not any(r['failure_detail'] in {'disk_readback_failed','screenshot_failed'} for r in rows)
+          assert all(r['tool_calls_since_submit']==0 and r['pre_submit_route'] in {'answer','clarify'} for r in rows)
+          PYCHECK
+            then all_ok=1; break; fi
+          done
+          python3 - "$out" <<'PYSUM'
+          import json,pathlib,sys
+          p=pathlib.Path(sys.argv[1]); docs=[json.loads(x.read_text()) for x in p.glob('segment-*/process-summary.json')]
+          (p/'process-summary.json').write_text(json.dumps({'app_observed':any(x.get('app_observed') for x in docs),'engine_observed':any(x.get('engine_observed') for x in docs),'segments':len(docs)},indent=2))
+          PYSUM
+          set +e
+          python3 "$h/verify_evidence.py" "$plan/inputs.json" "$plan/sessions.json" "$out"
+          audit_code=$?
+          set -e
+          printf 'run_gate=%s audit_exit=%s scheduled=46 eligible=%s\n' "$all_ok" "$audit_code" "$eligible" > "$out/status.txt"
+          if [[ "$audit_code" != 0 ]]; then all_ok=1; fi
+          exit "$all_ok"
+      - name: Always freeze original denominator, classification and raw evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          h="$GITHUB_WORKSPACE/build/hosted-1520/gui_holdout100"
+          out="$RUNNER_TEMP/gui-results/batch-$BATCH"
+          mkdir -p "$out"
+          if [[ -f "$h/freeze_coverage.py" ]]; then
+            python3 "$h/freeze_coverage.py" "$BATCH" "$out"
+            (cd "$out"; sha256sum -c RAW_OUTPUT_SHA256SUMS)
+          else
+            printf 'No valid fixture checkout; no verified submissions\n' > "$out/fixture-missing.txt"
+            (cd "$out"; sha256sum fixture-missing.txt > RAW_OUTPUT_SHA256SUMS)
+            exit 1
+          fi
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-HOLDOUT100-${{ matrix.variant }}-Linux-GUI-batch-${{ matrix.batch }}
+          path: ${{ runner.temp }}/gui-results
+          if-no-files-found: warn
+          retention-days: 7

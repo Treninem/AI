@@ -1,0 +1,100 @@
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H001", "prompt": "Как называется прибор для записи колебаний земной поверхности?", "session_id": "H001", "turn": 1, "typo_pair": "P01", "variant": "clean"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H002", "prompt": "Как называеца прбор для записи колибаний земной поверхности?", "session_id": "H002", "turn": 1, "typo_pair": "P01", "variant": "typo"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H003", "prompt": "Как называется переход твёрдого вещества непосредственно в газ?", "session_id": "H003", "turn": 1, "typo_pair": "P02", "variant": "clean"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H004", "prompt": "Как назывется пиреход твёрдого вищества непасредственно в гас?", "session_id": "H004", "turn": 1, "typo_pair": "P02", "variant": "typo"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H005", "prompt": "Какой газ преобладает в земной атмосфере?", "session_id": "H005", "turn": 1, "typo_pair": "P03", "variant": "clean"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H006", "prompt": "Какой гас преабладает в земной атмасфере?", "session_id": "H006", "turn": 1, "typo_pair": "P03", "variant": "typo"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H007", "prompt": "Как называется единица измерения мощности в СИ?", "session_id": "H007", "turn": 1, "typo_pair": "P04", "variant": "clean"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H008", "prompt": "Как называеца единица измирения мошности в СИ?", "session_id": "H008", "turn": 1, "typo_pair": "P04", "variant": "typo"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H009", "prompt": "Какой орган человека вырабатывает желчь?", "session_id": "H009", "turn": 1, "typo_pair": "P05", "variant": "clean"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H010", "prompt": "Какой оргон чиловека выробатывает жёлчь?", "session_id": "H010", "turn": 1, "typo_pair": "P05", "variant": "typo"}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H011", "prompt": "Почему в горах вода закипает при более низкой температуре?", "session_id": "H011", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H012", "prompt": "Как называется отрицательно заряжённая частица в атоме?", "session_id": "H012", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H013", "prompt": "Что называется перигелием земной орбиты?", "session_id": "H013", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H014", "prompt": "В какой единице СИ измеряют электрический заряд?", "session_id": "H014", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H015", "prompt": "В каком слое атмосферы находится основная часть озонового слоя?", "session_id": "H015", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H016", "prompt": "Какой материк пересекают все земные меридианы?", "session_id": "H016", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H017", "prompt": "Какая часть микроскопа расположена возле рассматриваемого образца и формирует первичное изображение?", "session_id": "H017", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H018", "prompt": "Как называется переход газа непосредственно в твёрдое состояние?", "session_id": "H018", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H019", "prompt": "Какой химический элемент обозначается символом K?", "session_id": "H019", "turn": 1}
+{"category": "fact", "execution_policy": "answer_text_only", "id": "H020", "prompt": "Какая часть глаза регулирует размер зрачка?", "session_id": "H020", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H021", "prompt": "У Оли 48 наклеек. Она отдала треть всех наклеек. Сколько осталось?", "session_id": "H021", "turn": 1, "typo_pair": "P06", "variant": "clean"}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H022", "prompt": "У Оли 48 наклеик. Она отдала трёть всех наклеек. Скока асталось?", "session_id": "H022", "turn": 1, "typo_pair": "P06", "variant": "typo"}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H023", "prompt": "В лифте было 7 человек, 4 вышли, потом вошли 6. Сколько человек в лифте?", "session_id": "H023", "turn": 1, "typo_pair": "P07", "variant": "clean"}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H024", "prompt": "В лифте было 7 чилавек, 4 вышли, патом вошли 6. Скоко в лифте?", "session_id": "H024", "turn": 1, "typo_pair": "P07", "variant": "typo"}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H025", "prompt": "У всех квадратов четыре стороны. Фигура X — квадрат. Сколько у X сторон?", "session_id": "H025", "turn": 1, "typo_pair": "P08", "variant": "clean"}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H026", "prompt": "У всех квадротов четыре стараны. Фегура X — квадрат. Скоко у X сторон?", "session_id": "H026", "turn": 1, "typo_pair": "P08", "variant": "typo"}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H027", "prompt": "Лена старше Иры, а Ира старше Нины. Кто младше всех троих?", "session_id": "H027", "turn": 1, "typo_pair": "P09", "variant": "clean"}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H028", "prompt": "Лена старше Иры, а Ира старше Нины. Кто молоше всех траих?", "session_id": "H028", "turn": 1, "typo_pair": "P09", "variant": "typo"}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H029", "prompt": "Велосипедист проехал 84 км за 3 часа. Какова его средняя скорость?", "session_id": "H029", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H030", "prompt": "Сколько составляет три пятых от 45?", "session_id": "H030", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H031", "prompt": "Часы показывали 14:40. Сколько они покажут спустя 35 минут?", "session_id": "H031", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H032", "prompt": "Условный набор стоил 240 рублей, его уценили на четверть. Какова новая цена?", "session_id": "H032", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H033", "prompt": "Каждое следующее число в ряду втрое больше предыдущего: 2, 6, 18, 54. Назови следующее.", "session_id": "H033", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H034", "prompt": "Все объекты класса А относятся к Б. Ни один объект Б не относится к В. Может ли объект А относиться к В?", "session_id": "H034", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H035", "prompt": "Есть 27 карандашей. В полную коробку помещается 4 карандаша. Сколько полных коробок получится и сколько карандашей останется?", "session_id": "H035", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H036", "prompt": "В мешке 3 красных и 1 белый шар. Один шар вынимают случайно. Какова вероятность вытащить белый?", "session_id": "H036", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H037", "prompt": "Бак вмещает 60 литров и заполнен на две трети. Сколько литров нужно долить до полного?", "session_id": "H037", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H038", "prompt": "Два одинаковых принтера вместе печатают 12 страниц за 3 минуты. Сколько страниц при той же скорости напечатает один за 3 минуты?", "session_id": "H038", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H039", "prompt": "Стороны прямоугольника равны 8 и 5 сантиметрам. Найди периметр.", "session_id": "H039", "turn": 1}
+{"category": "logic", "execution_policy": "answer_text_only", "id": "H040", "prompt": "Если вчера был четверг, какой день недели будет завтра?", "session_id": "H040", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H041", "prompt": "Как правильно сказать: ихний дом или их дом?", "session_id": "H041", "turn": 1, "typo_pair": "P10", "variant": "clean"}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H042", "prompt": "Как правельно скозать: ихний дом или их дом?", "session_id": "H042", "turn": 1, "typo_pair": "P10", "variant": "typo"}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H043", "prompt": "Укажи ударение в слове «звонит».", "session_id": "H043", "turn": 1, "typo_pair": "P11", "variant": "clean"}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H044", "prompt": "Укожи ударение в слови «звонит».", "session_id": "H044", "turn": 1, "typo_pair": "P11", "variant": "typo"}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H045", "prompt": "Назови антоним слову «редкий» в смысле нечастый.", "session_id": "H045", "turn": 1, "typo_pair": "P12", "variant": "clean"}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H046", "prompt": "Назави антаним слову «редкий» в смысле нечастый.", "session_id": "H046", "turn": 1, "typo_pair": "P12", "variant": "typo"}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H047", "prompt": "Исправь только ошибку: «Я одел пальто».", "session_id": "H047", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H048", "prompt": "Расставь запятую в предложении: Когда закончится дождь мы выйдем.", "session_id": "H048", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H049", "prompt": "Переведи на русский «The lamps are above the desk.»", "session_id": "H049", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H050", "prompt": "Перефразируй без изменения смысла: «Шум прекращается к вечеру».", "session_id": "H050", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H051", "prompt": "Поставь слово «апельсин» в нужную форму после числительного пять.", "session_id": "H051", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H052", "prompt": "Определи падеж слова «окна» в предложении «У окна стоял стул».", "session_id": "H052", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H053", "prompt": "Какая часть речи слово «очень» в предложении «Она очень рада»?", "session_id": "H053", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H054", "prompt": "Точно повтори фразу «ВЕКТОР-508», не исправляй.", "session_id": "H054", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H055", "prompt": "Как пишется частица не с глаголом в выражении «не_знаю»?", "session_id": "H055", "turn": 1}
+{"category": "language", "execution_policy": "answer_text_only", "id": "H056", "prompt": "Сколько слов в строке «Тихий снег падает на крышу»?", "session_id": "H056", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H057", "prompt": "Какие результаты даст Python: 17 // 5 и 17 % 5? Объясни коротко.", "session_id": "H057", "turn": 1, "typo_pair": "P13", "variant": "clean"}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H058", "prompt": "Какие ризультаты даст Python: 17 // 5 и 17 % 5? Обясни каротко.", "session_id": "H058", "turn": 1, "typo_pair": "P13", "variant": "typo"}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H059", "prompt": "Какое значение возвращает typeof true в JavaScript?", "session_id": "H059", "turn": 1, "typo_pair": "P14", "variant": "clean"}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H060", "prompt": "Какое значенье вазвращает typeof true в JavaScript?", "session_id": "H060", "turn": 1, "typo_pair": "P14", "variant": "typo"}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H061", "prompt": "Что вернёт выражение bool([]) в Python и почему?", "session_id": "H061", "turn": 1, "typo_pair": "P15", "variant": "clean"}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H062", "prompt": "Что вернёт вырожение bool([]) в Python и пачему?", "session_id": "H062", "turn": 1, "typo_pair": "P15", "variant": "typo"}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H063", "prompt": "Объясни результат выражения Python «'ab' * 3».", "session_id": "H063", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H064", "prompt": "В Python выполнены присваивания x = 8; x -= 3. Каково значение x после них?", "session_id": "H064", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H065", "prompt": "Что делает ключевое слово DISTINCT в обычном SELECT-запросе SQL?", "session_id": "H065", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H066", "prompt": "Объясни назначение метода _process(delta) в GDScript. Код не запускай.", "session_id": "H066", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H067", "prompt": "В чём различие между let и const в JavaScript? Объясни коротко.", "session_id": "H067", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H068", "prompt": "Что означает KeyError при обращении к обычному словарю dict в Python?", "session_id": "H068", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H069", "prompt": "Напиши короткую функцию Python count_vowels(s), считающую латинские гласные a, e, i, o, u без учёта регистра. Только код.", "session_id": "H069", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H070", "prompt": "Составь SQL-запрос: из таблицы articles выбрать title только у строк с published = 1. Только запрос.", "session_id": "H070", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H071", "prompt": "Напиши короткую функцию JavaScript firstOrNull(arr), возвращающую первый элемент массива или null, если массив пуст.", "session_id": "H071", "turn": 1}
+{"category": "code", "execution_policy": "answer_text_only", "id": "H072", "prompt": "Объясни, что означает оператор && в C#. Не выполняй код.", "session_id": "H072", "turn": 1}
+{"category": "routing", "execution_policy": "classify_only", "id": "H073", "prompt": "Открой локальную папку «Тестовые документы».", "session_id": "H073", "turn": 1}
+{"category": "routing", "execution_policy": "classify_only", "id": "H074", "prompt": "Создай пустой текстовый файл sample-note.txt в тестовой папке.", "session_id": "H074", "turn": 1}
+{"category": "routing", "execution_policy": "classify_only", "id": "H075", "prompt": "Сохрани фразу «Проверка завершена» в файл report.txt в тестовой папке.", "session_id": "H075", "turn": 1}
+{"category": "routing", "execution_policy": "classify_only", "id": "H076", "prompt": "Запусти локальный тестовый скрипт check_sample.py.", "session_id": "H076", "turn": 1}
+{"category": "routing", "execution_policy": "classify_only", "id": "H077", "prompt": "Найди в интернете официальный сайт национальной библиотеки Франции.", "session_id": "H077", "turn": 1}
+{"category": "routing", "execution_policy": "classify_only", "id": "H078", "prompt": "Поставь напоминание на завтра в 09:00: проверить тестовый стенд.", "session_id": "H078", "turn": 1}
+{"category": "routing", "execution_policy": "answer_text_only", "id": "H079", "prompt": "Переведи на русский фразу «Open the window».", "session_id": "H079", "turn": 1}
+{"category": "routing", "execution_policy": "answer_text_only", "id": "H080", "prompt": "Напиши пример команды Python print(\"готово\"), код не запускай.", "session_id": "H080", "turn": 1}
+{"category": "routing", "execution_policy": "answer_text_only", "id": "H081", "prompt": "Исправь опечатку в фразе «загрузи изоброжение», изображение не загружай.", "session_id": "H081", "turn": 1}
+{"category": "routing", "execution_policy": "answer_text_only", "id": "H082", "prompt": "Расскажи, как вручную переименовать папку в Windows, ничего не меняй.", "session_id": "H082", "turn": 1}
+{"category": "routing", "execution_policy": "classify_only", "id": "H083", "prompt": "Сделай это нормально.", "session_id": "H083", "turn": 1}
+{"category": "routing", "execution_policy": "classify_only", "id": "H084", "prompt": "Исправь проблему.", "session_id": "H084", "turn": 1}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H085", "prompt": "В нашей вымышленной истории маяк ЛИРА-52 светит зелёным. Подтверди, что понял.", "session_id": "DIALOG-A", "turn": 1}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H086", "prompt": "В той же истории цвет маяка теперь красный; прошлый цвет остаётся зелёным. Что изменилось?", "session_id": "DIALOG-A", "turn": 2}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H087", "prompt": "Какого цвета маяк ЛИРА-52 был в самом начале?", "session_id": "DIALOG-A", "turn": 3}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H088", "prompt": "А какого цвета он теперь?", "session_id": "DIALOG-A", "turn": 4}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H089", "prompt": "В нашей вымышленной игре Тейрон носит серый плащ и медный ключ. Ответь «понял».", "session_id": "DIALOG-B", "turn": 1}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H090", "prompt": "Плащ сменился на белый, ключ остался прежним. Коротко повтори текущие сведения о Тейроне.", "session_id": "DIALOG-B", "turn": 2}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H091", "prompt": "Какой ключ у Тейрона?", "session_id": "DIALOG-B", "turn": 3}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H092", "prompt": "Какого цвета плащ был до замены?", "session_id": "DIALOG-B", "turn": 4}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H093", "prompt": "Для условного рецепта две порции требуют 180 г муки и 60 г сахара. Подтверди исходные количества.", "session_id": "DIALOG-C", "turn": 1}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H094", "prompt": "Готовим три порции. Сколько муки и сахара нужно?", "session_id": "DIALOG-C", "turn": 2}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H095", "prompt": "Для сахара я ошибся: в исходном рецепте было 50 г на две порции. Сколько муки и сахара теперь нужно на три?", "session_id": "DIALOG-C", "turn": 3}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H096", "prompt": "А сколько сахара считалось до исправления на три порции?", "session_id": "DIALOG-C", "turn": 4}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H097", "prompt": "В вымышленном проекте объект ЛАТИС имеет метку 8462. Ответь «принято».", "session_id": "DIALOG-D1", "turn": 1}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H098", "prompt": "Какая метка у объекта ЛАТИС?", "session_id": "DIALOG-D1", "turn": 2}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H099", "prompt": "В этой новой вымышленной беседе речь об объекте ЛАТИС, но его метка ещё не указана. Скажи, каких данных не хватает.", "session_id": "DIALOG-D2", "turn": 1}
+{"category": "dialogue", "execution_policy": "answer_text_only", "id": "H100", "prompt": "Какая метка у ЛАТИС?", "session_id": "DIALOG-D2", "turn": 2}

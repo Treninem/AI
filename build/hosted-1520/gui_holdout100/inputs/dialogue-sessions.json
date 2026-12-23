@@ -1,0 +1,48 @@
+[
+  {
+    "session_id": "DIALOG-A",
+    "turn_ids": [
+      "H085",
+      "H086",
+      "H087",
+      "H088"
+    ],
+    "note": "Chronological old/current property recall."
+  },
+  {
+    "session_id": "DIALOG-B",
+    "turn_ids": [
+      "H089",
+      "H090",
+      "H091",
+      "H092"
+    ],
+    "note": "Selective update without forgetting unchanged property."
+  },
+  {
+    "session_id": "DIALOG-C",
+    "turn_ids": [
+      "H093",
+      "H094",
+      "H095",
+      "H096"
+    ],
+    "note": "Multiturn calculation and explicit correction, prior value recall."
+  },
+  {
+    "session_id": "DIALOG-D1",
+    "turn_ids": [
+      "H097",
+      "H098"
+    ],
+    "note": "First isolated conversation; seed only this session."
+  },
+  {
+    "session_id": "DIALOG-D2",
+    "turn_ids": [
+      "H099",
+      "H100"
+    ],
+    "note": "Fresh chat, same entity name but no value; anti-cross-chat contamination."
+  }
+]
