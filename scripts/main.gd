@@ -1692,7 +1692,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if file_processing_busy:
 		_set_status("Сначала заканчиваю локальный анализ вложений…")
 		return
-	var text := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else input.text.strip_edges()
+	var typed_text := input.text
+	var text := authorized_voice_text.strip_edges() if not authorized_voice_text.is_empty() else typed_text.strip_edges()
 	if text.is_empty() and pending_attachments.is_empty():
 		return
 	# Validate local file availability before clearing the unsent draft.
@@ -1714,6 +1715,11 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		shown = "Проанализируй прикреплённые файлы."
 	var attachment_copy := pending_attachments.duplicate(true)
 	var reply_context := _take_desktop_reply_context()
+	# Exact typed requests are the only route preserving raw delimiter payload
+	# boundaries. All ordinary submissions retain the existing trim semantics.
+	var local_copy: Dictionary = LiteralTextCopy.try_copy(typed_text) if authorized_voice_text.is_empty() and attachment_copy.is_empty() and reply_context.is_empty() else {}
+	if local_copy.get("ok",false):
+		shown = typed_text
 	var submitted_metadata: Dictionary = {} if reply_context.is_empty() else {"reply_quote": reply_context}
 	if authorized_voice_text.is_empty():
 		submitted_metadata["input_origin"] = "attachments_only" if text.is_empty() else "typed"
@@ -1770,7 +1776,6 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			request_busy = false
 			_set_status(failure, false, true)
 			return
-	var local_copy: Dictionary = LiteralTextCopy.try_copy(shown) if authorized_voice_text.is_empty() and attachment_copy.is_empty() and reply_context.is_empty() else {}
 	var local_numeric: Dictionary = NumericCalculator.try_calculate(shown) if attachment_copy.is_empty() and reply_context.is_empty() and local_copy.is_empty() else {}
 	var local_origin := "local_text_copy" if local_copy.get("ok",false) else ("local_numeric_calculator" if local_numeric.get("ok",false) else "")
 	var web_result: Dictionary = {}
@@ -1806,7 +1811,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		var stop_check := Callable(self, "_composer_cancel_check").bind(cancel_token) if not cancel_token.is_empty() else Callable()
 		var execution_guard := Callable(self, "_composer_execution_guard").bind(cancel_token) if stop_check.is_valid() else Callable()
 		if stop_check.is_valid():
-			answer = await agent.run_task_scoped(task, quoted_context, execution_guard, stop_check)
+			answer = await agent.run_task_scoped(task, quoted_context, execution_guard, stop_check, attachment_copy.is_empty() and not bool(web_result.get("handled", false)))
 		else:
 			answer = await agent.run_task(task, quoted_context)
 	if _composer_cancel_check(cancel_token):

@@ -1,7 +1,7 @@
 extends SceneTree
 class NoModelAgent extends AgentCore:
 	var calls:=0
-	func run_task_scoped(_task:String,_context:Array,_guard:Callable,_stop:Callable)->String:
+	func run_task_scoped(_task:String,_context:Array,_guard:Callable,_stop:Callable, _ordinary_chat := false)->String:
 		calls+=1
 		return "Фиктивный результат"
 class LateFileFailure extends AttachmentManager:

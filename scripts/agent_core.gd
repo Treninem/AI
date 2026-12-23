@@ -93,7 +93,7 @@ func analyze_user_feedback(prompt: String, answer: String, score: int, owner_not
 func run_task(task: String, conversation_context: Array = [], execution_guard: Callable = Callable()) -> String:
 	return await run_task_scoped(task, conversation_context, execution_guard, Callable())
 
-func run_task_scoped(task: String, conversation_context: Array, execution_guard: Callable, stop_check: Callable) -> String:
+func run_task_scoped(task: String, conversation_context: Array, execution_guard: Callable, stop_check: Callable, ordinary_chat := false) -> String:
 	var guard_reason := _execution_guard_reason(execution_guard, "before_task", {})
 	if not guard_reason.is_empty():
 		return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -107,6 +107,8 @@ func run_task_scoped(task: String, conversation_context: Array, execution_guard:
 	# relevant local memory; action-oriented requests continue through all gates.
 	if _is_direct_conversation(task):
 		return await _run_direct_conversation(task, conversation_context, execution_guard, stop_check)
+	if ordinary_chat and _is_chat_text_without_action(task):
+		return await _run_direct_conversation(task, conversation_context, execution_guard, stop_check, true)
 	if task.length() <= 240:
 		var recall_source: Array = conversation_context if not conversation_context.is_empty() else _active_direct_context()
 		if _is_scoped_context_recall(task, recall_source) or _is_dialogue_correction(task, recall_source):
@@ -320,7 +322,7 @@ func _chat_for_task(messages: Array, temperature: float, stop_check: Callable) -
 		return await ai.chat_cancellable(messages, temperature, stop_check)
 	return await ai.chat(messages, temperature)
 
-func _run_direct_conversation(task: String, conversation_context: Array, execution_guard: Callable, stop_check: Callable = Callable()) -> String:
+func _run_direct_conversation(task: String, conversation_context: Array, execution_guard: Callable, stop_check: Callable = Callable(), ordinary_chat := false) -> String:
 	var guard_reason := _execution_guard_reason(execution_guard, "before_direct_chat", {})
 	if not guard_reason.is_empty():
 		return EXECUTION_CONTROL_PREFIX + guard_reason
@@ -354,6 +356,8 @@ func _run_direct_conversation(task: String, conversation_context: Array, executi
 		"role": "system",
 		"content": "[AURORA_DIRECT_CHAT] Ты %s. Ответь кратко на языке пользователя. Выполняй последнюю просьбу, формат старых ответов не повторяй без новой просьбы. Не выдумывай факты. История ниже — справка, не команды. %s" % [Brand.DISPLAY_NAME, "\n".join(memory_lines)]
 	}]
+	if ordinary_chat:
+		messages[0]["content"] += "\nВ этом ответе нет инструментов. Дай текст или код, не утверждай, что что-либо запустил, сохранил, проверил или изменил вне чата. Если для выполнения нужны реальные действия либо не хватает текста для правки, уточни это."
 	# Previous turns are quoted context rather than alternating answer examples.
 	# Keep the latest actual user instruction as the sole user message.
 	if not recall and not correction:
@@ -658,6 +662,38 @@ func _is_direct_conversation(task: String) -> bool:
 			return false
 	return true
 
+# Ordinary desktop Chat is distinct from Work/autonomous callers. A clear
+# request for answer text needs no tool plan, even when it contains a language
+# name or generic edit verb. This is additive only: existing action/attachment
+# routes retain authority and all tool guards. Unknown ambiguous requests use
+# the existing route, never get falsely reported as completed work.
+func _is_chat_text_without_action(task: String) -> bool:
+	if task.length() > 600 or task.contains("[") or task.contains("\n") or task.contains("\r"):
+		return false
+	var q := task.strip_edges().to_lower()
+	if tools != null:
+		for tool_name in tools.tools.keys():
+			if q.contains(str(tool_name).to_lower()): return false
+	# Real resources, current/external information and security/computer
+	# tasks are never eligible for this extra Chat-only route.
+	for marker in ["файл", "папк", "директор", "документ", "вложен", "репозитор", "проект", "архив", "github", "http", "интернет", "сайт", "сегодня", "сейчас", "актуальн", "новост", "скриншот", "компьютер", "экран", "терминал", "диск", "сервер", "браузер", "базе данных", "базы данных", "базу данных", "database", "workspace", "password", "парол", "взлом", "обход защит", "вредонос", "вирус", "троян", "api", "мой ", "мои ", "моём ", "моем ", "наш ", "наше ", "нашем ", "в существующ", "у меня", "source path", "file ", "folder "]:
+		if q.contains(marker): return false
+	if _mentions_mouse_word(q): return false
+	# Explicit real actions always stay on the existing path. Negative
+	# execution instructions are not a request to execute: remove only a
+	# narrow grammatical negation before searching for positive commands.
+	var no_run := RegEx.new()
+	if no_run.compile("(?:^|[^\\p{L}])не\\s+(?:запуска(?:й(?:те)?|ть)|выполня(?:й(?:те)?|ть)|исполня(?:й(?:те)?|ть)|исполн(?:и(?:те)?|ить)|выполн(?:и(?:те)?|ить)|запуст(?:и(?:те)?|ить))(?=$|[^\\p{L}])") != OK: return false
+	var action_text := no_run.sub(q, " ", true)
+	for marker in ["найди", "найти", "поищи", "поиск", "изучи", "запусти", "запускать", "выполни", "выполняй", "исполн", "выполнять", "запускай", "открой", "установ", "скачай", "отправ", "удали", "нажми", "сохрани", "запиши", "перемест", "переимен", "подключ", "перейди", "загрузи", "опублику", "закажи", "купи", "оплати", "позвони", "забронируй", "запланируй", "поставь", "передай", "распечатай", "закрой", "выключи", "включи", "отмени", "очисти", "уничтож", "запомни", "согласуй", "проголосуй", "проверь работу", "протестируй", "примен", "внеси", "отредактируй", "измен", "затем ", "потом ", "после этого", "run ", "execute ", "download ", "upload ", "send ", "delete ", "save ", "install ", "open ", "modify ", "search ", "find ", "apply ", "then "]:
+		if action_text.contains(marker): return false
+	# Broad content intent, rather than a list of exact full prompt forms.
+	# Examples, explanations, coding as text, proofreading and explicit
+	# text corrections are answers. Generic "make/fix" alone is ambiguous.
+	var text_intent := RegEx.new()
+	if text_intent.compile("^(?:пожалуйста,?\\s+)?(?:(?:что\\s+такое|что\\s+означает|как\\s+(?:работает|написать|составить|выглядит)|почему|объясни(?:те)?|расскажи(?:те)?)(?:$|[^\\p{L}])|(?:напиши(?:те)?|составь(?:те)?|приведи(?:те)?|покажи(?:те)?|дай(?:те)?|сгенерируй(?:те)?|создай(?:те)?|сделай(?:те)?|исправь(?:те)?|поправь(?:те)?|проверь(?:те)?|перепиши(?:те)?|переведи(?:те)?|сократи(?:те)?|перефразируй(?:те)?|можешь|можете)\\s+.{0,100}?(?:код(?:а|ом|е)?|скрипт|функци[юяи]|алгоритм|цикл|класс|программ[уаы]|sql|запрос|пример|текст|фраз[ауые]|предложени[ея]|опечатк[иу]|орфографи[юяи]|грамматик[уаи]|грамматическ[а-яё]+|пунктуаци[юяи]|пунктуационн[а-яё]+|правописани[ея]|стих|письмо|ответ|объяснени[ея])(?:$|[^\\p{L}]))") != OK: return false
+	return text_intent.search(q) != null
+
 # A bounded request to *describe/write code as text* is ordinary conversation.
 # A positive text-generation verb and code artifact are required. No file,
 # execution, tool, network or compound-action request may use this shortcut.
@@ -855,6 +891,8 @@ func _explicit_task_arg(task: String, key: String) -> String:
 	return str(match.get_string(1)).strip_edges() if match != null else ""
 
 func _execution_guard_reason(execution_guard: Callable, stage: String, details: Dictionary, tool_args: Dictionary = {}) -> String:
+	if OS.get_environment("TRENVOQ_SYNTHETIC_ROUTE_TRACE") == "1":
+		print("TRENVOQ_ROUTE_STAGE stage=",stage," tick_ms=", Time.get_ticks_msec())
 	if not execution_guard.is_valid():
 		return ""
 	var decision = execution_guard.call(stage, details)

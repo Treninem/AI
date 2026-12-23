@@ -256,7 +256,13 @@ func _chat_with_core(model_path: String, messages: Array, options: Dictionary) -
 	# endpoint. Apply it only when the caller explicitly asks for strict JSON.
 	if structured_request:
 		payload["response_format"] = {"type": "json_object"}
+	var trace_route := OS.get_environment("TRENVOQ_SYNTHETIC_ROUTE_TRACE") == "1"
+	var trace_start := Time.get_ticks_msec()
+	if trace_route:
+		print("TRENVOQ_MODEL_REQUEST start_ms=",trace_start," terse=",terse_request," structured=",structured_request," max_tokens=",max_tokens," reasoning=",payload.get("reasoning_effort","default"))
 	var response := await _request_progress_json(payload, stall_timeout, total_timeout, response_bytes, PORT, stop_check)
+	if trace_route:
+		print("TRENVOQ_MODEL_REQUEST end_ms=", Time.get_ticks_msec(), " elapsed_ms=", Time.get_ticks_msec() - trace_start," ok=",bool(response.get("ok",false)))
 	if not bool(response.get("ok", false)): return response
 	var data: Dictionary = response.get("data", {})
 	var choices: Array = data.get("choices", [])
