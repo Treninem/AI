@@ -1,0 +1,143 @@
+name: TRENVOQ OPUS-MT translation independent DEV A-B 20261223
+on:
+  push:
+    branches:
+      - diagnostic/trenvoq-opus-ab-20261223
+    paths:
+      - '.github/workflows/trenvoq-opus-ab-20261223.yml'
+      - 'diagnostic/trenvoq-opus-ab/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-opus-ab-20261223
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/diagnostic/trenvoq-opus-ab-20261223'
+    name: CPU-only same-host bidirectional translation comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact diagnostic commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify branch, commit, test paths and disk
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_REF" = refs/heads/diagnostic/trenvoq-opus-ab-20261223
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(python3.12 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" = 3.12
+          (cd diagnostic/trenvoq-opus-ab && sha256sum --strict -c SHA256SUMS)
+          python3.12 -m py_compile diagnostic/trenvoq-opus-ab/{ab,prepare,worker}.py
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 7516192768
+          test "$(nproc)" -ge 2
+          mkdir -p "$RUNNER_TEMP/trenvoq-opus-runtime" "$RUNNER_TEMP/trenvoq-opus-meta"
+      - name: Install only SHA-locked CPU wheels in disposable venv
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-runtime"
+          python3.12 -m venv "$root/venv"
+          "$root/venv/bin/python" -m pip --disable-pip-version-check install --index-url https://pypi.org/simple --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r diagnostic/trenvoq-opus-ab/requirements.lock
+          "$root/venv/bin/python" -m pip check
+          "$root/venv/bin/python" - <<'PY'
+          import importlib.metadata as m
+          expected={'ctranslate2':'4.8.0','sentencepiece':'0.2.1','numpy':'2.2.6','PyYAML':'6.0.2','setuptools':'80.9.0'}
+          for k,v in expected.items(): assert m.version(k)==v
+          print('exact wheel versions verified', expected)
+          PY
+      - name: Download exact existing GGUF, engine and dated official Marian archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-runtime"
+          fetch () {
+            local url="$1" path="$2" bytes="$3" sha="$4"
+            curl --http1.1 -fLsS --retry 5 --retry-delay 2 --connect-timeout 20 --max-time 1200 -C - -o "$path.part" "$url"
+            test "$(stat -c%s "$path.part")" -eq "$bytes"
+            printf '%s  %s\n' "$sha" "$path.part" | sha256sum --strict -c -
+            mv "$path.part" "$path"
+          }
+          dated_opus () {
+            local url="$1" path="$2" bytes="$3" md5="$4"
+            # Official CSC object ETag/MD5 provenance, not a cryptographic signature.
+            head="$(curl --http1.1 -fIsS --max-time 30 "$url" | tr -d '\r')"
+            printf '%s\n' "$head" | grep -iFx "etag: \"$md5\""
+            printf '%s\n' "$head" | grep -iFx "content-length: $bytes"
+            curl --http1.1 -fLsS --retry 5 --retry-delay 2 --connect-timeout 20 --max-time 900 -H "If-Match: \"$md5\"" -C - -o "$path.part" "$url"
+            test "$(stat -c%s "$path.part")" -eq "$bytes"
+            printf '%s  %s\n' "$md5" "$path.part" | md5sum --strict -c -
+            # Compute SHA256 before extraction; prepare.py records exact digest again.
+            sha256sum "$path.part"
+            mv "$path.part" "$path"
+          }
+          fetch 'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf' "$root/old.gguf" 1282439264 d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5
+          test "$(head -c4 "$root/old.gguf")" = GGUF
+          fetch 'https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz' "$root/engine.tar.gz" 24501903 20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83
+          mkdir "$root/engine"
+          tar -xzf "$root/engine.tar.gz" -C "$root/engine"
+          mapfile -t engines < <(find "$root/engine" -type f -name llama-server)
+          test "${#engines[@]}" -eq 1
+          printf '%s  %s\n' '83e9fb9dc312deff07f9fc13b8d1d1bba6c0f4831e0120f48ce020832ab2b006' "${engines[0]}" | sha256sum --strict -c -
+          printf '%s' "${engines[0]}" > "$root/engine-path.txt"
+          dated_opus 'https://object.pouta.csc.fi/OPUS-MT-models/ru-en/opus-2020-02-26.zip' "$root/ru-en.zip" 284239842 ada32b5058e1d301d3af2cc99c0a041f
+          dated_opus 'https://object.pouta.csc.fi/OPUS-MT-models/en-ru/opus-2020-02-11.zip' "$root/en-ru.zip" 284142010 ba812daa2e8c2df5e2fa073df2ea75b8
+      - name: Safely extract numerical data and convert one direction at a time to INT8
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-runtime"
+          "$root/venv/bin/python" diagnostic/trenvoq-opus-ab/prepare.py --root "$root" --converter "$root/venv/bin/ct2-opus-mt-converter"
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 2147483648
+      - name: Run 160 genuine translations sequentially
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-runtime"
+          engine="$(cat "$root/engine-path.txt")"
+          threads="$(nproc)"; if [ "$threads" -gt 4 ]; then threads=4; fi
+          "$root/venv/bin/python" diagnostic/trenvoq-opus-ab/ab.py --engine "$engine" --old "$root/old.gguf" --opus-root "$root" --worker "$(pwd)/diagnostic/trenvoq-opus-ab/worker.py" --criteria diagnostic/trenvoq-opus-ab/cases.json --threads "$threads" --out "$RUNNER_TEMP/trenvoq-opus-results" --runtime-log-dir "$root/private-engine-logs"
+      - name: Preserve exact computed provenance even on conversion failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/trenvoq-opus-runtime"
+          meta="$RUNNER_TEMP/trenvoq-opus-meta"
+          mkdir -p "$meta"
+          for dir in ru-en en-ru; do
+            if [ -f "$root/$dir-provenance.json" ]; then cp "$root/$dir-provenance.json" "$meta/"; fi
+          done
+      - name: Validate artifact contains only synthetic and numeric evidence
+        id: safe_artifact
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          for out in "$RUNNER_TEMP/trenvoq-opus-results" "$RUNNER_TEMP/trenvoq-opus-meta"; do
+            if [ -d "$out" ]; then
+              test -z "$(find "$out" -type f ! -name '*.json' ! -name '*.jsonl' -print)"
+              test -z "$(find "$out" -type l -print)"
+              test -z "$(find "$out" -type f -size +5M -print)"
+            fi
+          done
+      - name: Upload diagnostics only, no original or converted weights
+        if: always() && steps.safe_artifact.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-OPUS-DEV-AB-160-results
+          path: |
+            ${{ runner.temp }}/trenvoq-opus-results/*.json
+            ${{ runner.temp }}/trenvoq-opus-results/*.jsonl
+            ${{ runner.temp }}/trenvoq-opus-meta/*.json
+          if-no-files-found: warn
+          retention-days: 7

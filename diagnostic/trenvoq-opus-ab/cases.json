@@ -1,0 +1,482 @@
+[
+  {
+    "id": "RU01",
+    "direction": "ru-en",
+    "category": "everyday",
+    "source": "Я оставил зонт у входа и забыл его забрать."
+  },
+  {
+    "id": "RU02",
+    "direction": "ru-en",
+    "category": "everyday",
+    "source": "Пожалуйста, передай мне чашку, которая стоит справа от чайника."
+  },
+  {
+    "id": "RU03",
+    "direction": "ru-en",
+    "category": "everyday",
+    "source": "Мы собирались прогуляться, но начался сильный дождь."
+  },
+  {
+    "id": "RU04",
+    "direction": "ru-en",
+    "category": "everyday",
+    "source": "Сегодня утром в автобусе было необычно тихо."
+  },
+  {
+    "id": "RU05",
+    "direction": "ru-en",
+    "category": "everyday",
+    "source": "Я не успела дочитать книгу до возвращения сестры."
+  },
+  {
+    "id": "RU06",
+    "direction": "ru-en",
+    "category": "everyday",
+    "source": "Куда ты положил ключи после того, как закрыл дверь?"
+  },
+  {
+    "id": "RU07",
+    "direction": "ru-en",
+    "category": "everyday",
+    "source": "Мама попросила купить хлеб, а не печенье."
+  },
+  {
+    "id": "RU08",
+    "direction": "ru-en",
+    "category": "everyday",
+    "source": "На кухне пахнет свежим яблочным пирогом."
+  },
+  {
+    "id": "RU09",
+    "direction": "ru-en",
+    "category": "numbers_names",
+    "source": "Поезд до Казани отправляется в 07:45 с платформы 3."
+  },
+  {
+    "id": "RU10",
+    "direction": "ru-en",
+    "category": "numbers_names",
+    "source": "Марина заказала 12 красных и 8 белых роз."
+  },
+  {
+    "id": "RU11",
+    "direction": "ru-en",
+    "category": "numbers_names",
+    "source": "В баке осталось 2,5 литра воды."
+  },
+  {
+    "id": "RU12",
+    "direction": "ru-en",
+    "category": "numbers_names",
+    "source": "Станок стоит 18 500 рублей без доставки."
+  },
+  {
+    "id": "RU13",
+    "direction": "ru-en",
+    "category": "numbers_names",
+    "source": "Пассажир Иванов едет из Тулы в Рязань."
+  },
+  {
+    "id": "RU14",
+    "direction": "ru-en",
+    "category": "numbers_names",
+    "source": "Встречу перенесли с 16 марта на 19 марта."
+  },
+  {
+    "id": "RU15",
+    "direction": "ru-en",
+    "category": "numbers_names",
+    "source": "На складе 47 коробок, из них 5 повреждены."
+  },
+  {
+    "id": "RU16",
+    "direction": "ru-en",
+    "category": "numbers_names",
+    "source": "Расстояние между опорами равно 0,75 метра."
+  },
+  {
+    "id": "RU17",
+    "direction": "ru-en",
+    "category": "meaning_negation",
+    "source": "Я не обещал, что смогу приехать завтра."
+  },
+  {
+    "id": "RU18",
+    "direction": "ru-en",
+    "category": "meaning_negation",
+    "source": "Если письмо не придёт до пятницы, позвони мне."
+  },
+  {
+    "id": "RU19",
+    "direction": "ru-en",
+    "category": "meaning_negation",
+    "source": "Она едва успела закрыть окно, прежде чем погас свет."
+  },
+  {
+    "id": "RU20",
+    "direction": "ru-en",
+    "category": "meaning_negation",
+    "source": "Не все участники согласились с этим решением."
+  },
+  {
+    "id": "RU21",
+    "direction": "ru-en",
+    "category": "meaning_negation",
+    "source": "Он мог бы помочь, если бы знал о проблеме."
+  },
+  {
+    "id": "RU22",
+    "direction": "ru-en",
+    "category": "meaning_negation",
+    "source": "Мы больше не пользуемся этим помещением."
+  },
+  {
+    "id": "RU23",
+    "direction": "ru-en",
+    "category": "meaning_negation",
+    "source": "Документ ещё не подписан, хотя его уже проверили."
+  },
+  {
+    "id": "RU24",
+    "direction": "ru-en",
+    "category": "meaning_negation",
+    "source": "Пока не появится зелёный сигнал, не переходите дорогу."
+  },
+  {
+    "id": "RU25",
+    "direction": "ru-en",
+    "category": "technical_placeholders",
+    "source": "Сохраните файл report.csv в папке Documents."
+  },
+  {
+    "id": "RU26",
+    "direction": "ru-en",
+    "category": "technical_placeholders",
+    "source": "Ошибка E-17 возникла после перезапуска приложения."
+  },
+  {
+    "id": "RU27",
+    "direction": "ru-en",
+    "category": "technical_placeholders",
+    "source": "Введите имя пользователя {user_name} в поле справа."
+  },
+  {
+    "id": "RU28",
+    "direction": "ru-en",
+    "category": "technical_placeholders",
+    "source": "Система показывает %s секунд до завершения."
+  },
+  {
+    "id": "RU29",
+    "direction": "ru-en",
+    "category": "technical_placeholders",
+    "source": "Проверьте, что напряжение не превышает 24 В."
+  },
+  {
+    "id": "RU30",
+    "direction": "ru-en",
+    "category": "technical_placeholders",
+    "source": "Запрос GET /status вернул код 204."
+  },
+  {
+    "id": "RU31",
+    "direction": "ru-en",
+    "category": "technical_placeholders",
+    "source": "Кэш очищается только после закрытия программы."
+  },
+  {
+    "id": "RU32",
+    "direction": "ru-en",
+    "category": "technical_placeholders",
+    "source": "Замените значение MAX_COUNT на 128, не меняя другие настройки."
+  },
+  {
+    "id": "RU33",
+    "direction": "ru-en",
+    "category": "natural_robustness",
+    "source": "Честно говоря, я немного растерялся, когда увидел результат."
+  },
+  {
+    "id": "RU34",
+    "direction": "ru-en",
+    "category": "natural_robustness",
+    "source": "Переживать заранее смысла нет, давай сначала разберёмся."
+  },
+  {
+    "id": "RU35",
+    "direction": "ru-en",
+    "category": "natural_robustness",
+    "source": "Мне кажется, мы говорим о разных вещах."
+  },
+  {
+    "id": "RU36",
+    "direction": "ru-en",
+    "category": "natural_robustness",
+    "source": "Я случайно отправил не тот фаил."
+  },
+  {
+    "id": "RU37",
+    "direction": "ru-en",
+    "category": "natural_robustness",
+    "source": "Пажалуйста, не закрывай окно."
+  },
+  {
+    "id": "RU38",
+    "direction": "ru-en",
+    "category": "natural_robustness",
+    "source": "Я забыл пароль, но электронная почта у меня доступна."
+  },
+  {
+    "id": "RU39",
+    "direction": "ru-en",
+    "category": "natural_robustness",
+    "source": "Мне нужно всего лишь пять минут, чтобы закончить."
+  },
+  {
+    "id": "RU40",
+    "direction": "ru-en",
+    "category": "natural_robustness",
+    "source": "После разговора с ней у меня словно камень с души свалился."
+  },
+  {
+    "id": "EN01",
+    "direction": "en-ru",
+    "category": "everyday",
+    "source": "I turned off the lamp before leaving the room."
+  },
+  {
+    "id": "EN02",
+    "direction": "en-ru",
+    "category": "everyday",
+    "source": "Could you lend me your umbrella until tomorrow?"
+  },
+  {
+    "id": "EN03",
+    "direction": "en-ru",
+    "category": "everyday",
+    "source": "The dog fell asleep under the kitchen table."
+  },
+  {
+    "id": "EN04",
+    "direction": "en-ru",
+    "category": "everyday",
+    "source": "We were sitting on the porch when the phone rang."
+  },
+  {
+    "id": "EN05",
+    "direction": "en-ru",
+    "category": "everyday",
+    "source": "I have left my gloves in the car again."
+  },
+  {
+    "id": "EN06",
+    "direction": "en-ru",
+    "category": "everyday",
+    "source": "She prefers tea without sugar, but with milk."
+  },
+  {
+    "id": "EN07",
+    "direction": "en-ru",
+    "category": "everyday",
+    "source": "The bakery was closed when we arrived."
+  },
+  {
+    "id": "EN08",
+    "direction": "en-ru",
+    "category": "everyday",
+    "source": "Can you tell me where the nearest bus stop is?"
+  },
+  {
+    "id": "EN09",
+    "direction": "en-ru",
+    "category": "numbers_names",
+    "source": "Anna booked two tickets to Samara for May 6."
+  },
+  {
+    "id": "EN10",
+    "direction": "en-ru",
+    "category": "numbers_names",
+    "source": "The workshop starts at 09:20 and lasts 45 minutes."
+  },
+  {
+    "id": "EN11",
+    "direction": "en-ru",
+    "category": "numbers_names",
+    "source": "The package weighs 3.2 kilograms, including the box."
+  },
+  {
+    "id": "EN12",
+    "direction": "en-ru",
+    "category": "numbers_names",
+    "source": "Sergey paid 1,250 rubles for the replacement part."
+  },
+  {
+    "id": "EN13",
+    "direction": "en-ru",
+    "category": "numbers_names",
+    "source": "The bus goes from Vladimir to Murom, not the other way round."
+  },
+  {
+    "id": "EN14",
+    "direction": "en-ru",
+    "category": "numbers_names",
+    "source": "There are 16 seats available, but we need only 9."
+  },
+  {
+    "id": "EN15",
+    "direction": "en-ru",
+    "category": "numbers_names",
+    "source": "The temperature dropped from 12 to 4 degrees Celsius."
+  },
+  {
+    "id": "EN16",
+    "direction": "en-ru",
+    "category": "numbers_names",
+    "source": "Add 0.6 liters of water and wait for 20 minutes."
+  },
+  {
+    "id": "EN17",
+    "direction": "en-ru",
+    "category": "meaning_negation",
+    "source": "I did not say that the problem was solved."
+  },
+  {
+    "id": "EN18",
+    "direction": "en-ru",
+    "category": "meaning_negation",
+    "source": "You don't have to reply until Monday."
+  },
+  {
+    "id": "EN19",
+    "direction": "en-ru",
+    "category": "meaning_negation",
+    "source": "Had we known about the delay, we would have left later."
+  },
+  {
+    "id": "EN20",
+    "direction": "en-ru",
+    "category": "meaning_negation",
+    "source": "Neither of the two keys opens this lock."
+  },
+  {
+    "id": "EN21",
+    "direction": "en-ru",
+    "category": "meaning_negation",
+    "source": "She has not received the parcel yet, although it was sent last week."
+  },
+  {
+    "id": "EN22",
+    "direction": "en-ru",
+    "category": "meaning_negation",
+    "source": "The old machine is no longer in use."
+  },
+  {
+    "id": "EN23",
+    "direction": "en-ru",
+    "category": "meaning_negation",
+    "source": "Unless the file is saved, the changes will be lost."
+  },
+  {
+    "id": "EN24",
+    "direction": "en-ru",
+    "category": "meaning_negation",
+    "source": "Please do not unplug the cable while the update is running."
+  },
+  {
+    "id": "EN25",
+    "direction": "en-ru",
+    "category": "technical_placeholders",
+    "source": "Open settings.json and check the value of timeout_ms."
+  },
+  {
+    "id": "EN26",
+    "direction": "en-ru",
+    "category": "technical_placeholders",
+    "source": "The route /health returned HTTP 503 after three attempts."
+  },
+  {
+    "id": "EN27",
+    "direction": "en-ru",
+    "category": "technical_placeholders",
+    "source": "Welcome, {display_name}, your session has started."
+  },
+  {
+    "id": "EN28",
+    "direction": "en-ru",
+    "category": "technical_placeholders",
+    "source": "The operation will finish in %d minutes."
+  },
+  {
+    "id": "EN29",
+    "direction": "en-ru",
+    "category": "technical_placeholders",
+    "source": "The motor must not run above 1500 rpm."
+  },
+  {
+    "id": "EN30",
+    "direction": "en-ru",
+    "category": "technical_placeholders",
+    "source": "Set the sampling rate to 44100 Hz without changing the channel count."
+  },
+  {
+    "id": "EN31",
+    "direction": "en-ru",
+    "category": "technical_placeholders",
+    "source": "The cache stores only the most recent response."
+  },
+  {
+    "id": "EN32",
+    "direction": "en-ru",
+    "category": "technical_placeholders",
+    "source": "Do not rename the folder DATA_07."
+  },
+  {
+    "id": "EN33",
+    "direction": "en-ru",
+    "category": "natural_robustness",
+    "source": "I was relieved to hear that everything was fine."
+  },
+  {
+    "id": "EN34",
+    "direction": "en-ru",
+    "category": "natural_robustness",
+    "source": "Let's not jump to conclusions before we check the facts."
+  },
+  {
+    "id": "EN35",
+    "direction": "en-ru",
+    "category": "natural_robustness",
+    "source": "That sounds reasonable, but I still have one question."
+  },
+  {
+    "id": "EN36",
+    "direction": "en-ru",
+    "category": "natural_robustness",
+    "source": "I accidentaly deleted the wrong photo."
+  },
+  {
+    "id": "EN37",
+    "direction": "en-ru",
+    "category": "natural_robustness",
+    "source": "Pleaze leave the door open."
+  },
+  {
+    "id": "EN38",
+    "direction": "en-ru",
+    "category": "natural_robustness",
+    "source": "He was running late, so he missed the beginning."
+  },
+  {
+    "id": "EN39",
+    "direction": "en-ru",
+    "category": "natural_robustness",
+    "source": "I can take care of it, provided you send me the address."
+  },
+  {
+    "id": "EN40",
+    "direction": "en-ru",
+    "category": "natural_robustness",
+    "source": "After the long walk, I was on my last legs."
+  }
+]
