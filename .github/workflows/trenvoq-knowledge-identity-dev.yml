@@ -15,7 +15,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 10
     env:
-      EXPECTED_PARENT: a54690f890e8c730c12a87a4c73b047575d6c737
+      EXPECTED_PARENT: 54a1e143be59d0c7990a1e4cb1cd726b08b1cf79
     steps:
       - name: Configure exact bytes
         shell: pwsh
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Exact source and scope
         shell: pwsh
@@ -37,7 +37,12 @@ jobs:
           $head=(git rev-parse HEAD).Trim(); if($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA){throw 'head'}
           $parent=(git rev-parse 'HEAD^').Trim(); if($LASTEXITCODE -ne 0 -or $parent -cne $env:EXPECTED_PARENT){throw 'parent'}
           $tree=(git rev-parse 'HEAD^{tree}').Trim();if($LASTEXITCODE -ne 0 -or $tree -cnotmatch '^[0-9a-f]{40}$'){throw 'tree'}
-          $expected=@('.github/workflows/trenvoq-knowledge-identity-dev.yml','tests/dev/knowledge_identity_windows.cpp');$actual=@(git diff --name-only --no-renames 'HEAD^' HEAD);if($LASTEXITCODE -ne 0 -or $actual.Count -ne 2 -or @(Compare-Object $expected $actual -CaseSensitive).Count){throw 'scope'}
+          $expected=@('.github/workflows/trenvoq-knowledge-identity-dev.yml');$actual=@(git diff --name-only --no-renames 'HEAD^' HEAD);if($LASTEXITCODE -ne 0 -or $actual.Count -ne 1 -or @(Compare-Object $expected $actual -CaseSensitive).Count){throw 'scope'}
+          $original=(git rev-parse 'HEAD^^').Trim()
+          if($LASTEXITCODE -ne 0 -or $original -cne 'a54690f890e8c730c12a87a4c73b047575d6c737'){throw 'frozen ancestor'}
+          $full=@(git diff --name-only --no-renames $original HEAD)
+          $two=@('.github/workflows/trenvoq-knowledge-identity-dev.yml','tests/dev/knowledge_identity_windows.cpp')
+          if($LASTEXITCODE -ne 0 -or $full.Count -ne 2 -or @(Compare-Object $two $full -CaseSensitive).Count){throw 'cumulative scope'}
           if(@(git status --porcelain).Count){throw 'dirty checkout'}
           $hash=(Get-FileHash tests/dev/knowledge_identity_windows.cpp -Algorithm SHA256).Hash.ToLowerInvariant()
           if($hash -cne '7a2347d353218d2ffbfe88583c565a66015e2d281e254054e2bc0e903c845a2d'){throw 'fixture hash mismatch'}
@@ -49,8 +54,21 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $vswhere=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $vs=(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
-          if($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($vs)){throw 'MSVC not present'}
+          if(!(Test-Path -LiteralPath $vswhere -PathType Leaf)){throw 'MSVC locator unavailable'}
+          Write-Output "vswhere=$vswhere"
+          (Get-Item -LiteralPath $vswhere).VersionInfo.FileVersion | Write-Output
+          $located=@(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+          $locatorExit=$LASTEXITCODE
+          Write-Output "vswhere_exit=$locatorExit lines=$($located.Count)"
+          $vs=($located | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+          Write-Output "vs_installation=$vs"
+          if($locatorExit -ne 0 -or [string]::IsNullOrWhiteSpace($vs)){
+            $inventory=@(& $vswhere -all -products '*' -format json -utf8)
+            $inventoryExit=$LASTEXITCODE
+            Write-Output "vswhere_inventory_exit=$inventoryExit"
+            $inventory | Write-Output
+            throw 'MSVC x64 unavailable'
+          }
           $vsCommand=Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
           if(-not (Test-Path -LiteralPath $vsCommand -PathType Leaf)){throw 'VS developer environment missing'}
           $b=Join-Path $env:RUNNER_TEMP 'trenvoq-knowledge-identity-build';New-Item -ItemType Directory -Path $b -ErrorAction Stop|Out-Null
