@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 3
+          fetch-depth: 8
           persist-credentials: false
       - name: Pin exact sources, official runtime and test-only additions
         shell: bash
@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
-          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
           expected=$(printf '%s\n' .github/workflows/trenvoq-1520-gui-pilot.yml build/hosted-1520/gui_pilot/gui_pilot.gd build/hosted-1520/gui_pilot/measure_processes.py build/hosted-1520/gui_pilot/prompts.json | sort)
           test "$(git diff --name-only "$CANDIDATE" HEAD | sort)" = "$expected"
           command -v xvfb-run
@@ -46,7 +46,7 @@ jobs:
           test "$(stat -c %s "$toolchain/model.gguf")" = 1282439264
           test "$(head -c4 "$toolchain/model.gguf")" = GGUF
           printf '%s  %s\n' d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5 "$toolchain/model.gguf" | sha256sum -c -
-          printf '%s  %s\n' 7c5c8829300db53eeef615c5bea6606ddfc09c06b859932b20be8baf3b39037 build/hosted-1520/gui_pilot/prompts.json | sha256sum -c -
+          printf '%s  %s\n' 7c5c8829300db53eeef615c5bea6606ddfc09c06b859932b020be8baf3b39037 build/hosted-1520/gui_pilot/prompts.json | sha256sum -c -
           git archive "$BASE" | tar -x -C "$RUNNER_TEMP/quality-baseline"
           echo "GODOT=$godot" >> "$GITHUB_ENV"
           echo "PINNED_RUNTIME=$toolchain" >> "$GITHUB_ENV"
