@@ -2,6 +2,7 @@ extends Control
 
 const Brand = preload("res://ui/display_brand.gd")
 const NumericCalculator = preload("res://scripts/local_numeric_calculator.gd")
+const LiteralTextCopy = preload("res://scripts/local_text_copy.gd")
 
 const InstalledKnowledgePackSmokeScript = preload("res://scripts/installed_knowledge_pack_smoke.gd")
 const InstalledProductionKnowledgePackSmokeScript = preload("res://scripts/installed_production_knowledge_pack_smoke.gd")
@@ -1297,10 +1298,13 @@ func _add_message_card(message: Dictionary) -> void:
 		_fit_desktop_card(card, content, bubble_width)
 	var metadata: Dictionary = message.get("metadata", {})
 	var origin_kind := str(metadata.get("response_origin", ""))
-	if not is_user and origin_kind in ["deterministic_ui_greeting", "local_numeric_calculator"]:
+	if not is_user and origin_kind in ["deterministic_ui_greeting", "local_numeric_calculator", "local_text_copy"]:
 		var origin := Label.new()
 		origin.name = "MessageOrigin"
-		origin.text = "Локальный калькулятор • модель не использовалась" if origin_kind == "local_numeric_calculator" else "Быстрый системный ответ • локальное ядро не использовалось"
+		match origin_kind:
+			"local_numeric_calculator": origin.text = "Локальный калькулятор • модель не использовалась"
+			"local_text_copy": origin.text = "Точное копирование текста • модель не использовалась"
+			_: origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
 		if adaptive:
 			origin.clip_text = true
 			origin.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1766,15 +1770,22 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			request_busy = false
 			_set_status(failure, false, true)
 			return
-	var local_numeric: Dictionary = NumericCalculator.try_calculate(shown) if attachment_copy.is_empty() and reply_context.is_empty() else {}
-	_set_status("Локальный калькулятор…" if local_numeric.get("ok",false) else "%s думает…" % Brand.DISPLAY_NAME)
+	var local_copy: Dictionary = LiteralTextCopy.try_copy(shown) if authorized_voice_text.is_empty() and attachment_copy.is_empty() and reply_context.is_empty() else {}
+	var local_numeric: Dictionary = NumericCalculator.try_calculate(shown) if attachment_copy.is_empty() and reply_context.is_empty() and local_copy.is_empty() else {}
+	var local_origin := "local_text_copy" if local_copy.get("ok",false) else ("local_numeric_calculator" if local_numeric.get("ok",false) else "")
 	var web_result: Dictionary = {}
-	if local_numeric.get("ok",false):
+	if local_origin == "local_text_copy":
+		_set_status("Точное копирование текста…")
+		_record_composer_activity("Локальное точное копирование текста")
+	elif local_origin == "local_numeric_calculator":
+		_set_status("Локальный калькулятор…")
 		_record_composer_activity("Локальный калькулятор: точный рациональный расчёт")
-	elif public_web.has_method("process_user_message_tracked"):
-		web_result = await public_web.call("process_user_message_tracked", shown, _record_web_activity)
 	else:
-		web_result = await public_web.process_user_message(shown)
+		_set_status("%s думает…" % Brand.DISPLAY_NAME)
+		if public_web.has_method("process_user_message_tracked"):
+			web_result = await public_web.call("process_user_message_tracked", shown, _record_web_activity)
+		else:
+			web_result = await public_web.process_user_message(shown)
 	if _composer_cancel_check(cancel_token):
 		_finish_stopped_composer(true)
 		return
@@ -1786,8 +1797,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		# consumed by the planner, intent routing or durable task memory.
 		quoted_context = agent._active_chat_context()
 		quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\n" + reply_context})
-	var answer := str(local_numeric.get("answer","")) if local_numeric.get("ok",false) else (_fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else "")
-	var response_origin := "local_numeric_calculator" if local_numeric.get("ok",false) else ("deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core")
+	var answer := str(local_copy.get("answer","")) if local_origin == "local_text_copy" else (str(local_numeric.get("answer","")) if local_origin == "local_numeric_calculator" else (_fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else ""))
+	var response_origin := local_origin if not local_origin.is_empty() else ("deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core")
 	var core_failed := false
 	var core_startup_failed := false
 	var core_unavailable := false
@@ -1801,7 +1812,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if _composer_cancel_check(cancel_token):
 		_finish_stopped_composer(true)
 		return
-	if answer.begins_with("Ошибка модели:"):
+	if response_origin == "aurorafox_core" and answer.begins_with("Ошибка модели:"):
 		core_failed = true
 		var core_error := answer.trim_prefix("Ошибка модели:").strip_edges()
 		core_startup_failed = _is_core_startup_failure(core_error)
@@ -1821,11 +1832,11 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		answer = _core_failure_message(core_error)
 	AuroraVoice.set_ai_working(false)
 	ai_working_finished.emit()
-	var runtime := {} if response_origin == "local_numeric_calculator" else ai.runtime_info()
+	var runtime := {} if not local_origin.is_empty() else ai.runtime_info()
 	chats.add_message("assistant", answer, [], {
 		"response_origin": response_origin,
-		"runtime": "local_numeric_calculator" if response_origin == "local_numeric_calculator" else str(runtime.get("runtime", "AuroraFox Core")),
-		"active_model": "" if response_origin == "local_numeric_calculator" else str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
+		"runtime": local_origin if not local_origin.is_empty() else str(runtime.get("runtime", "AuroraFox Core")),
+		"active_model": "" if not local_origin.is_empty() else str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
 		"app_version": _current_version(),
 		"core_failed": core_failed,
 		"composer_activity": _composer_activity_steps.duplicate()
@@ -1839,6 +1850,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			_set_status("Встроенный AI недоступен • текстовый интерфейс работает")
 		else:
 			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
+	elif response_origin == "local_text_copy":
+		_set_status("Точное копирование текста • модель не использовалась", true)
 	elif response_origin == "local_numeric_calculator":
 		_set_status("Локальный калькулятор • модель не использовалась", true)
 	elif response_origin == "deterministic_ui_greeting":

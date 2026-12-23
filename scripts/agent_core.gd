@@ -630,7 +630,7 @@ func _is_direct_conversation(task: String) -> bool:
 		return true
 	# A complete, explicitly delimited text-edit request is chat, not a
 	# filesystem action. Its quoted payload is data and this direct path has
-	# no tool execution. Unquoted/compound requests keep the conservative gate.
+	# no tool execution. Explicit linguistic text is accepted; compound tasks retain the gate.
 	if _is_bounded_quoted_text_edit(task) or _is_delimited_language_edit(task):
 		return true
 	if _mentions_mouse_word(q):
@@ -667,16 +667,23 @@ func _is_bounded_text_only_code_request(task: String) -> bool:
 	var body := task.strip_edges().to_lower()
 	var no_run := RegEx.new()
 	var no_file := RegEx.new()
-	if no_run.compile("(?:[.!?]\\s+|,\\s+)(?:(?:код|пример|запрос|скрипт)\\s+не\\s+(?:запускай(?:те)?|исполняй(?:те)?|выполняй(?:те)?)|не\\s+(?:запускай(?:те)?|исполняй(?:те)?|выполняй(?:те)?)\\s+(?:код|пример|запрос|скрипт))\\s*[.!]?$") != OK:
+	var text_only := RegEx.new()
+	if no_run.compile("(?:[.!?,;]\\s*|\\s+)(?:(?:код|пример|запрос|скрипт)\\s+не\\s+(?:запускай(?:те)?|исполняй(?:те)?|выполняй(?:те)?)|не\\s+(?:запускай(?:те)?|исполняй(?:те)?|выполняй(?:те)?)\\s+(?:код|пример|запрос|скрипт))\\s*[.!]?$") != OK:
 		return false
-	if no_file.compile("(?:[.!?]\\s+|,\\s+)(?:не\\s+создавай(?:те)?\\s+файл|файл\\s+не\\s+создавай(?:те)?|нигде\\s+не\\s+сохраняй(?:те)?)\\s*[.!]?$") != OK:
+	if no_file.compile("(?:[.!?,;]\\s*|\\s+)(?:не\\s+создавай(?:те)?\\s+файл|файл\\s+не\\s+создавай(?:те)?|нигде\\s+не\\s+сохраняй(?:те)?)\\s*[.!]?$") != OK:
 		return false
-	for _i in range(3):
+	if text_only.compile("(?:[.!?,;]\\s*|\\s+)(?:только\\s+(?:код|текст(?:ом)?|пример)|без\\s+(?:запуска|выполнения|исполнения)(?:\\s+(?:кода|скрипта|примера|запроса))?|(?:ничего\\s+)?не\\s+(?:запускай(?:те)?|исполняй(?:те)?|выполняй(?:те)?))\\s*[.!]?$") != OK:
+		return false
+	for _i in range(4):
 		var matched := no_run.search(body)
 		if matched != null:
 			body = body.left(matched.get_start()).strip_edges()
 			continue
 		matched = no_file.search(body)
+		if matched != null:
+			body = body.left(matched.get_start()).strip_edges()
+			continue
+		matched = text_only.search(body)
 		if matched != null:
 			body = body.left(matched.get_start()).strip_edges()
 			continue
@@ -686,9 +693,9 @@ func _is_bounded_text_only_code_request(task: String) -> bool:
 		body = body.left(-1).strip_edges()
 	var start := RegEx.new()
 	var code_kind := RegEx.new()
-	if start.compile("^(?:напиши(?:те)?|покажи(?:те)?|приведи(?:те)?|сгенерируй(?:те)?|составь(?:те)?)\\s+") != OK or start.search(body) == null:
+	if start.compile("^(?:(?:пожалуйста,?\\s+)?(?:напиши(?:те)?|покажи(?:те)?|приведи(?:те)?|сгенерируй(?:те)?|составь(?:те)?|дай(?:те)?)|(?:как|можешь|можете)\\s+(?:написать|показать|составить|сгенерировать))\\s+") != OK or start.search(body) == null:
 		return false
-	if code_kind.compile("(?:^|[^\\p{L}])(?:функци(?:ю|я|и)|код(?:а|у|ом|е)?|скрипт(?:а|ы|ов)?|пример|класс|метод|цикл|алгоритм|фрагмент|sql[- ]запрос(?:а|ы|ов)?)(?:$|[^\\p{L}])") != OK or code_kind.search(body) == null:
+	if code_kind.compile("(?:^|[^\\p{L}])(?:функци(?:ю|я|и)|код(?:а|у|ом|е)?|скрипт(?:а|ы|ов)?|пример|класс|метод|цикл|алгоритм|фрагмент|программ(?:у|а|ы)|sql[- ]запрос(?:а|ы|ов)?)(?:$|[^\\p{L}])") != OK or code_kind.search(body) == null:
 		return false
 	# Generic "example", "method", etc. alone are not coding requests.
 	if not _code_artifact_has_language(body):
@@ -697,7 +704,7 @@ func _is_bounded_text_only_code_request(task: String) -> bool:
 			return false
 	# Do not override an actual request to run/change/save a project, use
 	# the network, perform security/computer operations, or another task.
-	for marker in ["файл","папк","проект","репозитор","сайт","интернет","http","github","компьютер","скриншот","терминал","запусти","выполни","исполн","открой","отправ","удали","скачай","сохрани","создай","запиши","примени","установ","измени","исправь","взлом","обход","парол","вредонос","вирус","троян"]:
+	for marker in ["файл","папк","проект","репозитор","сайт","интернет","http","github","компьютер","скриншот","терминал","запусти","выполни","исполн","открой","отправ","удали","скачай","сохрани","создай","запиши","примени","установ","измени","исправь","взлом","обход","парол","вредонос","вирус","троян","нажми","переименуй","перемести","перейди","подключись","внеси","отредактируй","на диске","в консоли","на сервере"]:
 		if body.contains(marker):
 			return false
 	# Literal registered tools and English action verbs are not text-only.
@@ -705,7 +712,7 @@ func _is_bounded_text_only_code_request(task: String) -> bool:
 		for tool_name in tools.tools.keys():
 			if body.contains(str(tool_name).to_lower()):
 				return false
-	for marker in ["execute ", "run ", "save ", "write file", "delete ", "upload ", "download ", "send ", "install ", "open ", "modify ", "then ", "затем ", "потом ", "после этого", "и также", "и проверь", "и протестируй", "проверь работу", "на моём", "на моем"]:
+	for marker in ["execute ", "run ", "save ", "write file", "delete ", "upload ", "download ", "send ", "install ", "open ", "modify ", "then ", "затем ", "потом ", "после этого", "и также", "и проверь", "и протестируй", "проверь работу", "и сделай", "и примени", "и выполни", "на моём", "на моем"]:
 		if body.contains(marker):
 			return false
 	# Additional independent sentences or clauses remain action-oriented.
@@ -757,24 +764,42 @@ func _is_bounded_quoted_text_edit(task: String) -> bool:
 		return false
 	return pattern.search(task.to_lower()) != null
 
-# Unquoted natural-language correction is also text-only when the request
-# explicitly identifies a linguistic edit and the colon delimits the text.
-# A bare "fix" or a file/change request does not override the tool router.
+# Linguistic correction of a supplied phrase is text-only. Formal colon or
+# quotes are optional, but the operation and nonempty text must be explicit.
+# Generic "fix errors", references to other resources and compound actions
+# are deliberately not eligible for this shortcut.
 func _is_delimited_language_edit(task: String) -> bool:
 	if task.length() > 320 or task.contains("\n") or task.contains("\r") or task.contains("["):
 		return false
 	var q := task.strip_edges().to_lower()
 	var pattern := RegEx.new()
-	if pattern.compile("^(?:исправь(?:те)?|поправь(?:те)?)\\s+(?:только\\s+)?(?:орфографию|грамматику|пунктуацию|опечатки|ошибки|написание слов)(?:\\s+(?:в предложении|в тексте|в фразе))?\\s*:\\s*([^:]+)$") != OK:
+	if pattern.compile("^(?:исправь(?:те)?|поправь(?:те)?|проверь(?:те)?)\\s+(?:только\\s+)?(?:орфографию|грамматику|пунктуацию|опечатки|написание слов|(?:грамматические|орфографические|пунктуационные)\\s+ошибки|ошибки\\s+в\\s+(?:предложении|фразе|тексте)|ошибки(?=\\s*:)|предложение|фразу)(?:\\s+в\\s+(?:предложении|фразе|тексте))?(?:\\s*[:—–]\\s*|\\s+)(.+)$") != OK:
 		return false
 	var found := pattern.search(q)
 	if found == null:
 		return false
-	var payload := found.get_string(1)
-	for marker in ["файл", "документ", "сохрани", "отправ", "удали", "запусти", "скачай", "потом", "затем", "вложен", "репозитор", "проект", "интернет", "запиши", "измени", "http"]:
+	var payload := found.get_string(1).strip_edges()
+	for marker in ["файл", "документ", "сохрани", "отправ", "удали", "запусти", "скачай", "потом", "затем", "вложен", "репозитор", "проект", "интернет", "запиши", "измени", "http", "открой", "нажми", "перепиши", "переименуй", "примени", "создай", "установ", "выполни", "исполни", "перейди", "подключись", "сайт", "код", "скрипт", "сделай", "отредактируй", "на диске", "на сервере", "мой текст", "моём тексте", "моем тексте", "текущий текст", "этом тексте", "эту фразу", "этом предложении", "предыдущ", "выше", "ниже", "в чате"]:
 		if payload.contains(marker):
 			return false
-	return not payload.strip_edges().is_empty()
+	if tools != null:
+		for tool_name in tools.tools.keys():
+			if q.contains(str(tool_name).to_lower()):
+				return false
+	# If the supplied text is quoted, there must be exactly one literal
+	# and no command after it. Otherwise require a phrase, or an explicitly
+	# delimited single word; bare references are not accepted as text.
+	var literal := RegEx.new()
+	if literal.compile("^(?:«[^«»]+»|\\\"[^\\\"]+\\\")\\s*[.!?]?$" ) != OK:
+		return false
+	if payload.begins_with("«") or payload.begins_with("\""):
+		return literal.search(payload) != null
+	if payload.contains("«") or payload.contains("»") or payload.contains("\"") or payload.contains(";"):
+		return false
+	var reference := RegEx.new()
+	if reference.compile("^(?:(?:в|на|из|для)\\s+(?:мо[её]м|нашем|этом|другом|текущем|предыдущем|тексте|предложении|фразе)|этот|этом|эту|который|которая|которое|которые|тот|тексте|предложении|фразе)\\b") != OK or reference.search(payload) != null:
+		return false
+	return payload.contains(" ") or q.contains(":")
 
 func _complete_tool_args(task: String, tool_name: String, original_args: Dictionary, stop_check: Callable = Callable()) -> Dictionary:
 	var args := original_args.duplicate(true)
