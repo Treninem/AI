@@ -387,10 +387,14 @@ func ollama_status() -> Dictionary:
 	status["error"] = "Configured optional Ollama model is not installed"
 	return status
 
-func runtime_info() -> Dictionary:
+func runtime_info(include_knowledge := true) -> Dictionary:
 	var info := core_runtime.runtime_info()
 	info["platform"] = OS.get_name()
-	info["knowledge"] = knowledge_manager.stats()
+	if include_knowledge:
+		info["knowledge"] = knowledge_manager.stats()
+	else:
+		# Answer identity and readiness do not need a corpus statistics scan.
+		info["knowledge_stats_status"] = "not_requested"
 	info["learning_file_types"] = Array(knowledge.supported_import_extensions())
 	info["self_primary"] = true
 	info["external_ai_required"] = false

@@ -19,7 +19,7 @@ func _refresh_after_startup() -> void:
 		return
 	var ai: AIClient = ai_value
 	var status: Label = status_value
-	var info: Dictionary = ai.runtime_info()
+	var info: Dictionary = ai.runtime_info(false)
 	status.text = _status_text(info).replace("AuroraFox Core • ", "Локальное ядро • ")
 	_updated_once = true
 
