@@ -217,6 +217,7 @@ Publication publish(const Root&r,Staged&s,std::wstring_view final,uint64_t bytes
  if(!final_file.exact||!same||!root_ok)std::cerr<<"DIAG publication_postcheck exact="<<final_file.exact<<" identity="<<same<<" root="<<root_ok<<"\n";
  return final_file.exact&&same&&root_ok?Publication::verified:Publication::uncertain;
 }
+#include "native_model_import_contract_experimental.h"
 int failures=0,cases=0;
 void check(bool yes,const char*name){++cases;std::cout<<(yes?"PASS ":"FAIL ")<<name<<"\n";if(!yes)++failures;}
 }
@@ -260,6 +261,43 @@ int wmain(){
  auto after=inspect(r,L"default-sentinel.gguf",fixture_bytes,digest_c);check(after.exact&&same_file(before.info,after.info),"default_sentinel_unchanged");
  BY_HANDLE_FILE_INFORMATION orphan_after{};check(regular(orphan.h,r.id.dwVolumeSerialNumber,orphan_after)&&same_file(orphan_id,orphan_after)&&size_of(orphan_after)==2u*uint64_t(chunk_size),"orphan_identity_and_partial_bytes_retained");
  check(r.still_valid(),"root_identity_retained");
+
+ // Production-like admission contract, still a test-only whitelist.
+ using Registry=FixtureRegistryImport;using State=Registry::State;
+ Registry disabled(r), registry(r,true);
+ check(disabled.import_reviewed_id(L"fixture-alpha").state==State::disabled,"registry_disabled_by_default");
+ check(registry.import_reviewed_id(L"bundled_default").state==State::unknown_id&&
+       registry.import_reviewed_id(L"default-sentinel").state==State::unknown_id&&
+       registry.import_reviewed_id(L"../fixture-alpha").state==State::unknown_id&&
+       registry.import_reviewed_id(L"FIXTURE-ALPHA").state==State::unknown_id,"registry_reject_default_unknown_traversal_alias");
+ check(create_blob(r,L"inbox-fixture-alpha.gguf",0x21)&&create_blob(r,L"inbox-fixture-beta.gguf",0x42),"registry_fixed_inboxes");
+ auto admitted=registry.import_reviewed_id(L"fixture-alpha");
+ check(admitted.state==State::verified&&admitted.reviewed_id()==L"fixture-alpha"&&admitted.held_exact(),"registry_reviewed_a_verified_held");
+ auto a_exact=inspect(r,L"model-fixture-alpha.gguf",fixture_bytes,digest_a);
+ check(a_exact.exact&&!create_blob(r,L"model-fixture-alpha.gguf",0x42),"registry_held_a_no_overwrite");
+ auto repeat=registry.import_reviewed_id(L"fixture-alpha");
+ check(repeat.state==State::already_verified&&repeat.held_exact()&&same_file(a_exact.info,inspect(r,L"model-fixture-alpha.gguf",fixture_bytes,digest_a).info),"registry_idempotent_exact_identity");
+ auto admitted_b=registry.import_reviewed_id(L"fixture-beta");
+ check(admitted_b.state==State::verified&&admitted_b.held_exact()&&admitted.held_exact(),"registry_independent_b_preserves_held_a");
+ check(create_blob(r,L"inbox-fixture-conflict.gguf",0x21)&&create_blob(r,L"model-fixture-conflict.gguf",0x42),"registry_conflicting_destination_fixture");
+ auto conflicting=inspect(r,L"model-fixture-conflict.gguf",fixture_bytes,digest_b);
+ check(registry.import_reviewed_id(L"fixture-conflict").state==State::destination_conflict&&
+       conflicting.exact&&same_file(conflicting.info,inspect(r,L"model-fixture-conflict.gguf",fixture_bytes,digest_b).info),"registry_conflicting_id_refused_retained");
+ check(create_blob(r,L"inbox-fixture-cancel.gguf",0x21),"registry_cancel_fixture");
+ auto stopped=registry.import_reviewed_id(L"fixture-cancel",Registry::FixtureCancellation::after_two_chunks);
+ check(stopped.state==State::cancelled&&!stopped.held_exact()&&registry.fixture_cancel_orphan_retained(stopped),"registry_cancel_orphan_retained");
+ auto resumed=registry.import_reviewed_id(L"fixture-cancel");
+ check(resumed.state==State::verified&&resumed.held_exact(),"registry_fresh_attempt_no_orphan_promotion");
+ check(create_blob(r,L"inbox-fixture-bad.gguf",0x42)&&registry.import_reviewed_id(L"fixture-bad").state==State::source_or_stage_rejected&&
+       inspect(r,L"model-fixture-bad.gguf",fixture_bytes,digest_a).absent,"registry_wrong_sha_refused");
+ check(registry.import_reviewed_id(L"fixture-missing").state==State::source_or_stage_rejected&&
+       inspect(r,L"model-fixture-missing.gguf",fixture_bytes,digest_a).absent,"registry_missing_source_refused");
+ BOOL registry_link=CreateSymbolicLinkW(r.full(L"inbox-fixture-reparse.gguf").c_str(),r.full(L"inbox-fixture-alpha.gguf").c_str(),0x2u);
+ if(!registry_link)registry_link=CreateSymbolicLinkW(r.full(L"inbox-fixture-reparse.gguf").c_str(),r.full(L"inbox-fixture-alpha.gguf").c_str(),0u);
+ check(registry_link&&registry.import_reviewed_id(L"fixture-reparse").state==State::source_or_stage_rejected&&
+       inspect(r,L"model-fixture-reparse.gguf",fixture_bytes,digest_a).absent,"registry_reparse_source_refused");
+ check(admitted.held_exact()&&admitted_b.held_exact()&&inspect(r,L"default-sentinel.gguf",fixture_bytes,digest_c).exact&&same_file(before.info,inspect(r,L"default-sentinel.gguf",fixture_bytes,digest_c).info),"registry_final_default_and_lease_retained");
+
  // Leave all synthetic bytes/orphans in unique disposable runner temp root.
  std::cout<<"NATIVE_STAGED_IMPORT_FIXTURE_"<<(failures?"FAIL":"PASS")<<" cases="<<cases<<" failures="<<failures<<" no_model=true no_app_activation=true hostile_parent_race_proven=false\n";
  return failures?1:0;

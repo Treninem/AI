@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/trenvoq-native-model-import-fixture.yml
       - tests/native_model_import_windows_smoke.cpp
+      - tests/native_model_import_contract_experimental.h
 permissions:
   contents: read
 concurrency:
@@ -26,11 +27,11 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           submodules: false
           lfs: false
-      - name: Fail-closed exact repo branch parent tree and two test-only paths
+      - name: Fail-closed exact repo branch parent trees and three test-only paths
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -38,8 +39,10 @@ jobs:
           $baseTree = '146571b339cbf08f69880f5e351d70113643e5d9'
           $initial = '4cea7a2e2b3fc4d42a9f48b1cb7b71188569e6f4'
           $initialTree = '29b2f73443278c6f898d99af63e4859d18c1c2d7'
-          $prior = 'e8fc2124ccdd7afaa7d519e456fa55b38c63bc2a'
-          $priorTree = 'e2cc56338befe771c2ec7c8c652cc1f38ccb75ee'
+          $retry = 'e8fc2124ccdd7afaa7d519e456fa55b38c63bc2a'
+          $retryTree = 'e2cc56338befe771c2ec7c8c652cc1f38ccb75ee'
+          $prior = '3ab2a48e2577a133b11a199409d011e862ba6cc4'
+          $priorTree = '5e85c1a14258f9a11701b823ff13373da0c11904'
           $branch = 'refs/heads/work/trenvoq-v7-native-model-import-fixture'
           $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-import-evidence'
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
@@ -54,30 +57,36 @@ jobs:
           $priorActual = (& git rev-parse "$prior^{tree}").Trim()
           if ($LASTEXITCODE -ne 0 -or $priorActual -cne $priorTree) { throw 'Exact prior fixture tree mismatch' }
           $ancestry = (& git rev-list --parents -n 1 $prior).Trim()
-          if ($LASTEXITCODE -ne 0 -or $ancestry -cne "$prior $initial") { throw 'Prior fixture parent mismatch' }
+          if ($LASTEXITCODE -ne 0 -or $ancestry -cne "$prior $retry") { throw 'Prior fixture parent mismatch' }
+          $retryActual = (& git rev-parse "$retry^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $retryActual -cne $retryTree) { throw 'Retry fixture tree mismatch' }
+          $retryAncestry = (& git rev-list --parents -n 1 $retry).Trim()
+          if ($LASTEXITCODE -ne 0 -or $retryAncestry -cne "$retry $initial") { throw 'Retry fixture parent mismatch' }
           $initialActual = (& git rev-parse "$initial^{tree}").Trim()
           if ($LASTEXITCODE -ne 0 -or $initialActual -cne $initialTree) { throw 'Initial fixture tree mismatch' }
           $initialAncestry = (& git rev-list --parents -n 1 $initial).Trim()
           if ($LASTEXITCODE -ne 0 -or $initialAncestry -cne "$initial $base") { throw 'Initial fixture parent mismatch' }
           $autocrlf = (& git config --get core.autocrlf).Trim()
           if ($LASTEXITCODE -ne 0 -or $autocrlf -cne 'false') { throw 'Byte-exact checkout not configured' }
-          $expected = @('.github/workflows/trenvoq-native-model-import-fixture.yml','tests/native_model_import_windows_smoke.cpp')
+          $expected = @('.github/workflows/trenvoq-native-model-import-fixture.yml','tests/native_model_import_windows_smoke.cpp','tests/native_model_import_contract_experimental.h')
           $actual = @(& git diff --name-status --no-renames $base $head)
-          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $expected.Count) { throw 'Expected exactly two test additions' }
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $expected.Count) { throw 'Expected exactly three test additions' }
           $want = @($expected | ForEach-Object { "A`t$_" } | Sort-Object -CaseSensitive)
           $got = @($actual | Sort-Object -CaseSensitive)
           if (@(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Fixture path whitelist mismatch' }
           $delta = @(& git diff --name-status --no-renames $prior $head)
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count) { throw 'Expected exactly two test modifications' }
-          $deltaWant = @($expected | ForEach-Object { "M`t$_" } | Sort-Object -CaseSensitive)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count) { throw 'Expected exactly three test paths' }
+          $deltaWant = @("M`t.github/workflows/trenvoq-native-model-import-fixture.yml","M`ttests/native_model_import_windows_smoke.cpp","A`ttests/native_model_import_contract_experimental.h") | Sort-Object -CaseSensitive
           $deltaGot = @($delta | Sort-Object -CaseSensitive)
           if (@(Compare-Object -ReferenceObject $deltaWant -DifferenceObject $deltaGot -CaseSensitive).Count -ne 0) { throw 'Retry fixture delta mismatch' }
           & git diff --check $base $head
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failed' }
           $source = 'tests/native_model_import_windows_smoke.cpp'
           $digest = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($digest -cne '4add8f0e0ea0e4fcd0767b999cd6743701da38d78090cd50c15d586d46b70749') { throw 'Exact fixture source hash mismatch' }
-          @("base=$base","base_tree=$baseTree","head=$head","branch=$branch","source_sha256=$digest",'exact two new test-only paths; no product or model activation') | Set-Content -LiteralPath (Join-Path $evidence 'preflight.log') -Encoding utf8
+          if ($digest -cne '1cd1c5e52cd46647411f370b9959092dbfeaa5e6ba8cad7a74243aa78a8fe03f') { throw 'Exact fixture source hash mismatch' }
+          $header = (Get-FileHash -LiteralPath tests/native_model_import_contract_experimental.h -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($header -cne 'ea7299107f56725521f1165f6363d2fd60d435e58cba0d756dc5238fbc3bac4a') { throw 'Exact experimental header hash mismatch' }
+          @("header_sha256=$header","base=$base","base_tree=$baseTree","head=$head","branch=$branch","source_sha256=$digest",'exact three new test-only paths; no product or model activation') | Set-Content -LiteralPath (Join-Path $evidence 'preflight.log') -Encoding utf8
           Get-Content -LiteralPath (Join-Path $evidence 'preflight.log') | Write-Output
       - name: Compile strict native synthetic fixture and verify no-clobber publication
         shell: pwsh
@@ -113,7 +122,7 @@ jobs:
           Get-Content -LiteralPath $log | Write-Output
           if ($result -ne 0) { throw "Native synthetic fixture failed ($result)" }
           $output = Get-Content -LiteralPath $log -Raw
-          foreach ($marker in @('PASS exclusive_create_existing_refused_no_overwrite','PASS exact_streaming_stage_size_sha_magic','PASS atomic_no_replace_publish_a_postcheck','PASS no_replace_same_id_idempotent','PASS no_replace_conflicting_id_refused','PASS competing_destination_no_clobber','PASS cancel_orphan_retained_final_absent','PASS orphan_identity_and_partial_bytes_retained','PASS hardlink_rejected_by_owned_handle','PASS reparse_rejected_by_handle_no_follow','PASS default_sentinel_unchanged','NATIVE_STAGED_IMPORT_FIXTURE_PASS')) {
+          foreach ($marker in @('PASS exclusive_create_existing_refused_no_overwrite','PASS exact_streaming_stage_size_sha_magic','PASS atomic_no_replace_publish_a_postcheck','PASS no_replace_same_id_idempotent','PASS no_replace_conflicting_id_refused','PASS competing_destination_no_clobber','PASS cancel_orphan_retained_final_absent','PASS orphan_identity_and_partial_bytes_retained','PASS hardlink_rejected_by_owned_handle','PASS reparse_rejected_by_handle_no_follow','PASS default_sentinel_unchanged','PASS registry_disabled_by_default','PASS registry_reviewed_a_verified_held','PASS registry_idempotent_exact_identity','PASS registry_independent_b_preserves_held_a','PASS registry_conflicting_id_refused_retained','PASS registry_cancel_orphan_retained','PASS registry_fresh_attempt_no_orphan_promotion','PASS registry_wrong_sha_refused','PASS registry_reparse_source_refused','PASS registry_final_default_and_lease_retained','NATIVE_STAGED_IMPORT_FIXTURE_PASS cases=44 failures=0')) {
             if (-not $output.Contains($marker)) { throw "Missing exact proof marker: $marker" }
           }
           if (-not $output.Contains('no_model=true no_app_activation=true hostile_parent_race_proven=false')) { throw 'Missing honest scope marker' }
