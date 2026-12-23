@@ -13,17 +13,17 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Pin baseline and Godot
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 74070f34647a2fe9855b954b02dd5172691a685c
-          test "$(git rev-parse HEAD^^)" = 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
-          test "$(git rev-parse HEAD^^^{tree})" = 5efccf75ff66912e2c2436692ded8e557e226fcc
-          expected=$(printf '%s\n' .github/workflows/trenvoq-1520-caption-initial-refit.yml scripts/trenvoq_desktop_layout.gd scripts/trenvoq_window_chrome_preview.gd tests/desktop_caption_startup_smoke.gd tests/trenvoq_chat_edge_scrollbar_smoke.gd tests/trenvoq_native_layout_validation_smoke.gd | sort)
-          test "$(git diff --name-only HEAD^^ HEAD | sort)" = "$expected"
+          test "$(git rev-parse HEAD^)" = 98a4d3d1afbebf01661e37f970da1a4f459e27
+          test "$(git rev-parse HEAD^^^)" = 7329ff19fce3b0bbc46df1fb3ad8e1862579a8b7
+          test "$(git rev-parse HEAD^^^^{tree})" = 5efccf75ff66912e2c2436692ded8e557e226fcc
+          expected=$(printf '%s\n' .github/workflows/trenvoq-1520-caption-initial-refit.yml scripts/trenvoq_desktop_layout.gd scripts/trenvoq_window_chrome_preview.gd tests/desktop_caption_startup_smoke.gd tests/trenvoq_chat_edge_scrollbar_smoke.gd tests/trenvoq_native_layout_validation_smoke.gd tests/desktop_violet_smoke.gd | sort)
+          test "$(git diff --name-only HEAD^^^ HEAD | sort)" = "$expected"
           mkdir -p "$RUNNER_TEMP/caption-tool" "$RUNNER_TEMP/caption-evidence"
           curl -fL --retry 3 --max-time 240 https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o "$RUNNER_TEMP/caption-tool/godot.zip"
           printf '%s  %s\n' c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba "$RUNNER_TEMP/caption-tool/godot.zip" | sha256sum -c -

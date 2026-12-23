@@ -108,8 +108,13 @@ func _run() -> void:
 		return
 	print("CAPTION_NARROW ", bar.get_global_rect(), " ", group.get_global_rect(), " borderless=", root.borderless)
 	var sidebar := main.find_child("Sidebar", true, false) as Control
+	var toggle := row.get_node("DesktopSidebarToggle") as Button
+	var stable_icon := toggle.icon
+	var sidebar_before := sidebar.visible
 	Layout.toggle_sidebar(main, sidebar)
 	await _frames(8)
+	if not _require(sidebar.visible != sidebar_before and toggle.icon == stable_icon and stable_icon == Chrome.SIDEBAR_COLLAPSE, "Sidebar icon must stay identical while state changes"):
+		return
 	if not _require(Chrome.startup_controls_ready(main), "Opened compact sidebar hid custom caption"):
 		return
 	await _resize(main, Vector2i(1440, 900))

@@ -6,7 +6,6 @@ const MAXIMIZE_ICON := preload("res://assets/ui/caption/maximize.png")
 const RESTORE_ICON := preload("res://assets/ui/caption/restore.png")
 const CLOSE_ICON := preload("res://assets/ui/caption/close.png")
 const SIDEBAR_COLLAPSE := preload("res://assets/ui/caption/sidebar-collapse.svg")
-const SIDEBAR_EXPAND := preload("res://assets/ui/caption/sidebar-expand.svg")
 const RESIZE_EDGE_WIDTH := 8.0
 const WORK_AREA_RESTORE := &"trenvoq_caption_work_area_restore"
 
@@ -102,7 +101,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 	sidebar_toggle.custom_minimum_size = Vector2(30, 30)
 	sidebar_toggle.add_theme_constant_override(&"icon_max_width", 24)
 	var sync_sidebar_icon := func():
-		sidebar_toggle.icon = SIDEBAR_COLLAPSE if sidebar.visible else SIDEBAR_EXPAND
+		sidebar_toggle.icon = SIDEBAR_COLLAPSE
 		row.queue_sort()
 	sidebar.visibility_changed.connect(sync_sidebar_icon)
 	sync_sidebar_icon.call()

@@ -31,7 +31,6 @@ const SIDEBAR_RAIL_WIDTH := 36
 const SIDEBAR_COLLAPSED_LANE_WIDTH := 42
 const SIDEBAR_HEADER_GAP := 4
 const SIDEBAR_COLLAPSE_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_collapse.svg")
-const SIDEBAR_EXPAND_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_expand.svg")
 const SIDEBAR_SEARCH_ICON: Texture2D = preload("res://assets/ui/icon_search.svg")
 const SIDEBAR_HISTORY_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_history.svg")
 
@@ -299,7 +298,7 @@ static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
 	var update := func():
 		rail.visible = not sidebar.visible
 		toggle.position.x = 5.0 if sidebar.visible else (SIDEBAR_RAIL_WIDTH - toggle.size.x) * 0.5
-		toggle.icon = SIDEBAR_COLLAPSE_ICON if sidebar.visible else SIDEBAR_EXPAND_ICON
+		toggle.icon = SIDEBAR_COLLAPSE_ICON
 		toggle.tooltip_text = "Свернуть боковую панель" if sidebar.visible else "Развернуть боковую панель"
 		toggle.accessibility_name = toggle.tooltip_text
 	sidebar.visibility_changed.connect(update)
