@@ -367,6 +367,13 @@ func _is_direct_conversation(task: String) -> bool:
 	if task.length() > 600:
 		return false
 	var q := task.to_lower()
+	# A complete, explicitly delimited text-edit request is chat, not a
+	# filesystem action. Its quoted payload is data and this direct path has
+	# no tool execution. Unquoted/compound requests keep the conservative gate.
+	if _is_bounded_quoted_text_edit(task):
+		return true
+	if _mentions_mouse_word(q):
+		return false
 	var api_word := RegEx.new()
 	if api_word.compile("\\bapi\\b") == OK and api_word.search(q) != null:
 		return false
@@ -379,7 +386,7 @@ func _is_direct_conversation(task: String) -> bool:
 		"[вложение", "прикреп", "файл", "документ", "изображен", "архив",
 		"найди", "поищи", "интернет", "сайт", "сегодня", "сейчас", "актуальн",
 		"создай", "сделай", "измени", "исправ", "установ", "запусти", "открой",
-		"скачай", "отправ", "удали", "нажми", "компьютер", "экран", "мыш",
+		"скачай", "отправ", "удали", "нажми", "компьютер", "экран",
 		"код", "скрипт", "проект", "репозитор", "godot", "python", "javascript",
 		"typescript", "c++", "c#", "java", "rust", "sql", "проанализ",
 		"use ", "run ", "open ", "create ", "change ", "fix ", "install ",
@@ -389,6 +396,22 @@ func _is_direct_conversation(task: String) -> bool:
 		if q.contains(marker):
 			return false
 	return true
+
+# Match actual Russian forms of mouse as a standalone word rather than
+# unrelated stems (for example, "мышление" or "вымышленный").
+func _mentions_mouse_word(task: String) -> bool:
+	var pattern := RegEx.new()
+	if pattern.compile("(?i)(?:^|[^\\p{L}\\p{N}_])мыш(?:ь|и|ью|ей|ам|ами|ах|ка|ки|ку|кой|ек|кам|ками|ках)(?:$|[^\\p{L}\\p{N}_])") != OK:
+		return task.contains("мыш")
+	return pattern.search(task) != null
+
+func _is_bounded_quoted_text_edit(task: String) -> bool:
+	var pattern := RegEx.new()
+	# Require exactly one quoted literal and no trailing command. Do not
+	# silently route file edits, code changes, compound actions or new tools.
+	if pattern.compile("(?i)^\\s*(?:исправь|исправьте|поправь|поправьте)\\s+(?:только\\s+)?(?:написание\\s+слов|орфографию|опечатки|грамматику|пунктуацию)\\s*:\\s*(?:«[^«»]+»|\\\"[^\\\"]+\\\")\\s*[.!]?\\s*$") != OK:
+		return false
+	return pattern.search(task.to_lower()) != null
 
 func _complete_tool_args(task: String, tool_name: String, original_args: Dictionary) -> Dictionary:
 	var args := original_args.duplicate(true)
