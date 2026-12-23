@@ -1,0 +1,390 @@
+# Exact GitHub-hosted unsigned Windows EXE; no weights, signing, upload or product launch.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][string]$Repo,
+    [Parameter(Mandatory=$true)][string]$GodotSource,
+    [Parameter(Mandatory=$true)][string]$EditorZip,
+    [Parameter(Mandatory=$true)][string]$Python,
+    [Parameter(Mandatory=$true)][string]$Dotnet,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$DotnetSha256,
+    [Parameter(Mandatory=$true)][string]$PackageFeed,
+    [Parameter(Mandatory=$true)][string]$PackageInventory,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$PackageInventorySha256,
+    [ValidateRange(1,12)][int]$Jobs=4
+)
+$ErrorActionPreference='Stop'
+$Exact=$env:GITHUB_SHA
+$ApprovedOrdinaryMethods=@('append_managed_part','begin_managed_cache','close_managed_cache','confirm_ordinary_offer_custody','finish_managed_part','managed_part_offset','managed_update_ready','probe_ordinary_root_no_selector','owned_generation_core_asset_path','owned_generation_startup_state','preview_signed_ordinary_offer','report_owned_generation_main_health','run_owned_candidate_probation','scan_managed_install','verify_release_signature')
+$Godot='a13da4feb8d8aefc283c3763d33a2f170a18d541'
+$EditorSha='c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1'
+function Need([bool]$ok,[string]$reason) { if (-not $ok) { throw $reason } }
+function Sha([string]$p) { return (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
+function RequireHostedBuild {
+    Need ($env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -and
+          $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
+          $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1515-hosted-unsigned' -and
+          $env:GITHUB_EVENT_NAME -ceq 'push') 'Requires exact unsigned hosted Windows build job.'
+    foreach ($secretName in @('AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64','GH_TOKEN','GITHUB_TOKEN')) {
+        Need (![Environment]::GetEnvironmentVariable($secretName,'Process')) 'Credentials prohibited in hosted compiler process.'
+    }
+}
+function Get-ExactOrdinaryMethods([string]$Source,[string[]]$Expected) {
+    $ordinary=[regex]::Matches($Source,'(?ms)^class TrenvoqWindowsManagedNative : public Object \{\r?\n(.*?)^\};\r?\n(?=\r?\nstatic TrenvoqWindowsManagedNative \*managed_native = nullptr;)')
+    Need ($ordinary.Count -eq 1) 'Missing unique ordinary native registration class.'
+    $actual=@([regex]::Matches($ordinary[0].Groups[1].Value,'ClassDB::bind_method\(\s*D_METHOD\(\s*"([a-z0-9_]+)"') |
+        ForEach-Object {$_.Groups[1].Value})
+    $sorted=@($actual | Sort-Object -CaseSensitive -Unique)
+    $known=@($Expected | Sort-Object -CaseSensitive -Unique)
+    Need ($Expected.Count -eq 15 -and $known.Count -eq 15 -and $actual.Count -eq 15 -and
+          $sorted.Count -eq 15 -and ($sorted -join ",") -ceq ($known -join ",")) 'Exact ordinary 15-method native source ABI differs.'
+    return ,$sorted
+}
+function Get-FixedOrdinaryVersion([Diagnostics.FileVersionInfo]$Info) {
+    return [Version]::new($Info.FileMajorPart,$Info.FileMinorPart,$Info.FileBuildPart,$Info.FilePrivatePart)
+}
+function Write-CompilerFailure([string]$Stdout,[string]$Stderr) {
+    $rows=@(($Stdout+[Environment]::NewLine+$Stderr) -split '\r?\n')
+    $primary='(?i)(?:\b(?:fatal\s+)?error\s+(?:C|LNK|D|RC|MSB)[0-9]+\b|(?:^|\s)(?:fatal\s+)?error\s*:|\b(?:AccessDenied|ModuleNotFoundError)\b)'
+    $indexes=@(for ($i=0;$i -lt $rows.Count;$i++) {if($rows[$i] -match $primary){$i}})
+    if ($indexes.Count -gt 0) {
+        $first=[int]$indexes[0]
+        $begin=[Math]::Max(0,$first-2)
+        $end=[Math]::Min($rows.Count-1,$first+7)
+    } else {
+        $begin=[Math]::Max(0,$rows.Count-20)
+        $end=$rows.Count-1
+    }
+    Write-Host 'Bounded diagnostic excerpt from the failed test or compiler invocation:'
+    for ($i=$begin;$i -le $end;$i++){
+        $line=[regex]::Replace($rows[$i],'[\x00-\x1f\x7f-\x9f]',' ')
+        if($line -match '(?i)authorization|password|private[_ -]?key|gh[pousr]_|github_pat_|access[_ -]?token'){$line='[credential-like line withheld]'}
+        if($line.Length -gt 600){$line=$line.Substring(0,600)+'...'}
+        Write-Host ('[compiler] '+$line)
+    }
+}
+function Invoke-Bounded([string]$Exe,[string[]]$Arguments,[string]$Cwd,[string]$Log,[int]$seconds,[string]$Profile='', [int]$ExpectedExit=0) {
+    $psi=[Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName=$Exe; $psi.WorkingDirectory=$Cwd; $psi.UseShellExecute=$false
+    $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true
+    foreach($a in $Arguments){$psi.ArgumentList.Add($a)}
+    if($Profile) {
+        $null=[IO.Directory]::CreateDirectory($Profile)
+        foreach($key in @('APPDATA','LOCALAPPDATA','TEMP','TMP','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_CONFIG_HOME')) {
+            $psi.Environment[$key]=$Profile
+        }
+    }
+    $p=[Diagnostics.Process]::Start($psi)
+    try{
+        $o=$p.StandardOutput.ReadToEndAsync()
+        $e=$p.StandardError.ReadToEndAsync()
+        if(-not $p.WaitForExit($seconds*1000)) { $p.Kill($true); $null=$p.WaitForExit(3000); throw "Timed out: $Log" }
+        $stdout=$o.GetAwaiter().GetResult()
+        $stderr=$e.GetAwaiter().GetResult()
+        [IO.File]::WriteAllText($Log,$stdout+[Environment]::NewLine+$stderr)
+        if ($p.ExitCode -ne $ExpectedExit) {
+            Write-CompilerFailure $stdout $stderr
+        }
+        Need ($p.ExitCode -eq $ExpectedExit) "Exit $($p.ExitCode): $Log"
+        return @{pid=$p.Id;stdout=$stdout;stderr=$stderr}
+    } finally { $p.Dispose() }
+}
+function Archive-Exact([string]$From,[string]$Sha,[string]$Zip,[string]$To) {
+    # Never fetch a missing promisor blob or use a remote. The VM also has
+    # pull no Git objects over the network. A complete immutable local checkout is required.
+    Need ($env:GIT_NO_LAZY_FETCH -eq '1' -and $env:GIT_TERMINAL_PROMPT -eq '0') 'Local Git guards absent.'
+    $head=(& git -C $From rev-parse HEAD).Trim()
+    Need ($LASTEXITCODE -eq 0 -and $head -ceq $Sha) "Wrong source HEAD: $From"
+    # Do not let a Windows runner change LF source bytes during git archive.
+    & git -C $From -c core.autocrlf=false -c core.eol=lf archive --format=zip -o $Zip $Sha
+    Need ($LASTEXITCODE -eq 0) "Archive failed: $From"
+    Expand-Archive -LiteralPath $Zip -DestinationPath $To
+}
+function Use-ReleaseTemplate([string]$Preset,[string]$Template) {
+    $raw=[IO.File]::ReadAllText($Preset)
+    $windows=[regex]::new('(?ms)^\[preset\.0\]\s*\r?\n.*?(?=^\[preset\.1\]|\z)')
+    Need ($windows.Matches($raw).Count -eq 1) 'Ambiguous Windows preset.'
+    $m=$windows.Match($raw)
+    Need (!$Template.Contains('"') -and !$Template.Contains([char]13) -and !$Template.Contains([char]10)) 'Unsafe template path.'
+    foreach($setting in @('platform="Windows Desktop"','custom_features=""','binary_format/embed_pck=true','binary_format/architecture="x86_64"','codesign/enable=false')) {
+        Need ($m.Value.Contains($setting)) "Unsafe Windows build setting: $setting"
+    }
+    $slot=[regex]::new('(?m)^custom_template/release=""(?=\r?$)')
+    Need ($slot.Matches($m.Value).Count -eq 1) 'Expected sole empty Windows custom release template.'
+    $value='custom_template/release="'+$Template.Replace('\','/')+'"'
+    $edit=$slot.Replace($m.Value,{param($x)$value},1)
+    $featureSlot=[regex]::new('(?m)^custom_features=""(?=\r?$)')
+    Need ($featureSlot.Matches($edit).Count -eq 1) "Expected exactly one empty Windows custom feature slot."
+    $edit=$featureSlot.Replace($edit,'custom_features="trenvoq_component_candidate"',1)
+    foreach($setting in @('application/file_version','application/product_version','application/modify_resources')) {
+        Need ($edit -cnotmatch ('(?m)^'+[regex]::Escape($setting)+'=')) "Unexpected preexisting Win32 resource setting: $setting"
+    }
+    $edit=$edit.TrimEnd()+[Environment]::NewLine+'application/modify_resources=false'+[Environment]::NewLine+[Environment]::NewLine
+    [IO.File]::WriteAllText($Preset,$raw.Substring(0,$m.Index)+$edit+$raw.Substring($m.Index+$m.Length),[Text.UTF8Encoding]::new($false))
+}
+
+Need ($IsWindows -and $env:OS -eq 'Windows_NT' -and $PSVersionTable.PSVersion.Major -ge 7 -and [Environment]::Is64BitProcess -and $env:PROCESSOR_ARCHITECTURE -eq 'AMD64') 'Requires pwsh x64 on disposable Windows.'
+RequireHostedBuild
+foreach($name in @('SCONSFLAGS','SCONS_LIB_DIR','CL','_CL_','CFLAGS','CXXFLAGS','LDFLAGS','CPPFLAGS','GODOT_SCONS_CACHE','PYTHONPATH','PYTHONHOME')) {
+    if ([Environment]::GetEnvironmentVariable($name,'Process')) { throw "Refusing pre-existing build override: $name" }
+}
+Need (@(Get-ChildItem Env: | Where-Object { $_.Name -match '^(TRENVOQ_|AURORAFOX_INSTALLED_SMOKE_MODE)' }).Count -eq 0) 'Refusing fixture or runtime overrides.'
+Need ((Sha $EditorZip) -ceq $EditorSha) 'Wrong offline editor archive.'
+$guard=(& $Python -I -c 'import sys,SCons; print(str(sys.version_info.major)+"."+str(sys.version_info.minor)+"/"+SCons.__version__)').Trim()
+Need ($LASTEXITCODE -eq 0 -and $guard -ceq '3.12/4.9.1') 'Expected preloaded offline Python 3.12 and SCons 4.9.1.'
+Need ($env:RUNNER_TEMP -and [IO.Path]::IsPathFullyQualified($env:RUNNER_TEMP) -and [IO.Directory]::Exists($env:RUNNER_TEMP)) 'Exact disposable runner scratch is required.'
+$root=Join-Path $env:RUNNER_TEMP ('tq-release-local-'+[Guid]::NewGuid().ToString('N'))
+$null=[IO.Directory]::CreateDirectory($root)
+$engine=Join-Path $root 'engine'
+$app=Join-Path $root 'app'
+$editorRoot=Join-Path $root 'editor'
+$logs=Join-Path $root 'logs'
+$drop=Join-Path $root 'unsigned-review'
+$null=[IO.Directory]::CreateDirectory($logs)
+$null=[IO.Directory]::CreateDirectory($drop)
+$noFetch=$env:GIT_NO_LAZY_FETCH; $noPrompt=$env:GIT_TERMINAL_PROMPT
+try {
+    $env:GIT_NO_LAZY_FETCH='1'; $env:GIT_TERMINAL_PROMPT='0'
+    Archive-Exact $Repo $Exact (Join-Path $root 'app.zip') $app
+    Archive-Exact $GodotSource $Godot (Join-Path $root 'engine.zip') $engine
+} finally {
+    $env:GIT_NO_LAZY_FETCH=$noFetch; $env:GIT_TERMINAL_PROMPT=$noPrompt
+}
+Expand-Archive -LiteralPath $EditorZip -DestinationPath $editorRoot
+$editors=@(Get-ChildItem -LiteralPath $editorRoot -Recurse -Filter '*_console.exe')
+Need ($editors.Count -eq 1) 'Missing unambiguous pinned Godot console editor.'
+$editor=$editors[0].FullName
+Need ((& $editor --version) -cmatch '^4\.7\.1\.stable\.official\.a13da4feb$') 'Wrong official editor version.'
+$project=Join-Path $app 'project.godot'
+$sourceTree=(& git -C $Repo rev-parse "${Exact}^{tree}").Trim()
+Need ($LASTEXITCODE -eq 0 -and $sourceTree -cmatch '\A[0-9a-f]{40}\z') 'Wrong exact composite source tree.'
+$sourceProjectSha=Sha $project
+$config=[IO.File]::ReadAllText($project)
+Need ($config -cmatch '(?m)^config/version="1\.5\.1\.5"\r?$' -and
+      $config -cmatch '(?m)^run/main_scene\.windows="res://startup/windows_generation_boot\.tscn"\r?$' -and
+      $config -cmatch '(?m)^renderer/rendering_method="gl_compatibility"\r?$' -and
+      $config -cnotmatch 'TrenvoqFixture|StaticProductProviderProbe|EmbeddedDispatcherProbe') 'Wrong or fixture-mutated application config.'
+$null=Invoke-Bounded $editor @('--headless','--path',$app,'--editor','--import','--quit') $app (Join-Path $logs 'app-import.log') 900 (Join-Path $root 'editor-profile')
+$icon=Invoke-Bounded $editor @('--headless','--path',$app,'--script','tests/sidebar_update_icon_smoke.gd') $app (Join-Path $logs 'sidebar-icon.log') 90 (Join-Path $root 'editor-profile')
+Need ($icon.stdout.Contains('TRENVOQ_WINDOWS_DOWNLOAD_ICON_BUTTON_OK')) 'Actual sidebar download icon proof missing.'
+Write-Host 'TRENVOQ_WINDOWS_DOWNLOAD_ICON_BUTTON_OK'
+$progress=Invoke-Bounded $editor @('--headless','--path',$app,'--script','tests/sidebar_update_progress_smoke.gd') $app (Join-Path $logs 'sidebar-progress.log') 90 (Join-Path $root 'editor-profile')
+Need ($progress.stdout -match 'TRENVOQ_SIDEBAR_ACTUAL_BYTES_PROGRESS_OK') 'Measured sidebar progress smoke failed.'
+Write-Host 'TRENVOQ_SIDEBAR_ACTUAL_BYTES_PROGRESS_OK'
+$network=Invoke-Bounded $Python @((Join-Path $app 'tests/run_updater_network_resume_smoke.py'),'--godot',$editor) $app (Join-Path $logs 'sidebar-network-resume.log') 90 (Join-Path $root 'network-profile')
+Need ($network.stdout -match 'TRENVOQ_UPDATE_NETWORK_RESUME_OK') 'Accepted byte/resume transport smoke failed.'
+Write-Host 'TRENVOQ_UPDATE_NETWORK_RESUME_OK'
+
+$gates=[ordered]@{
+  'tests/windows_component_previous_smoke.gd'='WINDOWS_COMPONENT_PREVIOUS_SIGNED_INTENT_OK'
+  'tests/windows_component_direct_latest_smoke.gd'='WINDOWS_COMPONENT_DIRECT_LATEST_OK'
+  'tests/windows_latest_manual_fallback_smoke.gd'='TRENVOQ_WINDOWS_LATEST_MANUAL_FALLBACK_OK'
+  'tests/voice_setup_label_smoke.gd'='TRENVOQ_VOICE_LABELS_OK'
+  'tests/file_setup_label_smoke.gd'='TRENVOQ_FILE_LABELS_OK'
+  'tests/startup_deferred_project_probe_smoke.gd'='TRENVOQ_STARTUP_PROJECT_OBSERVATIONS_DEFERRED_OK'
+  'tests/trenvoq_chat_edge_scrollbar_smoke.gd'='TRENVOQ_CHAT_EDGE_SCROLLBAR_OK'
+  'tests/desktop_caption_startup_smoke.gd'='TRENVOQ_CAPTION_STARTUP_SMOKE_OK'
+  'tests/owner_1514_ui_regression.gd'='TRENVOQ_1514_OWNER_UI_REGRESSION_OK'
+  'tests/owner_1514_second_pass_probe.gd'='TRENVOQ_SECOND_PASS_REGRESSION_OK'
+  'tests/owner_1514_third_pass_probe.gd'='TRENVOQ_THIRD_PASS_REGRESSION_OK'
+  'tests/owner_1514_fourth_pass_probe.gd'='TRENVOQ_FOURTH_PASS_REGRESSION_OK'
+  'tests/owner_1514_fifth_pass_probe.gd'='TRENVOQ_FIFTH_PASS_REGRESSION_OK'
+  'tests/owner_1514_sixth_pass_probe.gd'='TRENVOQ_SIXTH_PASS_REGRESSION_OK'
+  'tests/owner_1514_seventh_pass_probe.gd'='TRENVOQ_SEVENTH_PASS_REGRESSION_OK'
+  'tests/owner_1514_eighth_pass_probe.gd'='TRENVOQ_EIGHTH_PASS_REGRESSION_OK'
+  'tests/owner_1514_minimum_window_probe.gd'='TRENVOQ_MINIMUM_WINDOW_STRESS_OK'
+  'tests/owner_1514_ninth_pass_probe.gd'='TRENVOQ_NINTH_PASS_REGRESSION_OK'
+  'tests/owner_1514_tenth_pass_probe.gd'='TRENVOQ_TENTH_PASS_REGRESSION_OK'
+  'tests/owner_1514_eleventh_pass_probe.gd'='TRENVOQ_ELEVENTH_PASS_REGRESSION_OK'
+  'tests/owner_1514_broad_edge_probe.gd'='TRENVOQ_BROAD_EDGE_REGRESSION_OK'
+  'tests/owner_1514_storage_concurrency_probe.gd'='TRENVOQ_STORAGE_CONCURRENCY_REGRESSION_OK'
+  'tests/owner_1514_third_broad_probe.gd'='TRENVOQ_THIRD_BROAD_REGRESSION_OK'
+  'tests/owner_1514_resilience_probe.gd'='TRENVOQ_RESILIENCE_REGRESSION_OK'
+  'tests/owner_1514_visual_review_probe.gd'='TRENVOQ_VISUAL_REVIEW_REGRESSION_OK'
+  'tests/owner_1514_request_lifecycle_probe.gd'='TRENVOQ_REQUEST_LIFECYCLE_OK'
+  'tests/owner_1514_status_scope_probe.gd'='TRENVOQ_STATUS_SCOPE_REGRESSION_OK'
+  'tests/desktop_branding_smoke.gd'='DESKTOP_BRANDING_SMOKE_OK'
+  'tests/desktop_violet_smoke.gd'='TRENVOQ_DESKTOP_VIOLET_SMOKE_OK'
+  'tests/desktop_responsive_window_smoke.gd'='TRENVOQ_RESPONSIVE_WINDOW_SMOKE_OK'
+  'tests/trenvoq_native_layout_validation_smoke.gd'='TRENVOQ_NATIVE_CLIENT_LAYOUT_PASS'
+  'tests/chat_deadline_status_smoke.gd'='CHAT_DEADLINE_STATUS_SMOKE_PASS'
+  'tests/feedback_owner_correction_smoke.gd'='TRENVOQ_OWNER_CORRECTION_OK'
+  'tests/desktop_composer_stop_smoke.gd'='TRENVOQ_DESKTOP_COMPOSER_STOP_PASS'
+  'tests/windows_sidebar_update_smoke.gd'='TRENVOQ_WINDOWS_SIDEBAR_UPDATE_SMOKE_OK'
+  'tests/chat_store_noop_save_smoke.gd'='TRENVOQ_CHAT_STORE_NOOP_SAVE_OK'
+  'tests/desktop_message_actions_smoke.gd'='TRENVOQ_DESKTOP_MESSAGE_ACTIONS_SMOKE_OK'
+  'tests/main_update_idle_gate_smoke.gd'='TRENVOQ_MAIN_UPDATE_GATE_OK'
+}
+foreach($test in $gates.Keys) {
+  $name=[IO.Path]::GetFileNameWithoutExtension($test)
+  $gate=Invoke-Bounded $editor @('--headless','--path',$app,'--script',$test) $app (Join-Path $logs ($name+'.log')) 120 (Join-Path $root ($name+'-profile'))
+  if (-not $gate.stdout.Contains($gates[$test])) { Write-CompilerFailure $gate.stdout $gate.stderr }
+  Need ($gate.stdout.Contains($gates[$test])) ('Startup/component gate failed: '+$name)
+  Write-Host $gates[$test]
+}
+$moduleBase=Join-Path $app 'native/godot_modules'
+$module=Join-Path $moduleBase 'trenvoq_windows_managed_native'
+$moduleFiles=@('SCsub','config.py','register_types.cpp','register_types.h','managed_inventory.cpp','managed_inventory.h','release_trust.cpp','release_trust.h')
+$moduleHashes=[ordered]@{}
+foreach($name in $moduleFiles) { $moduleHashes[$name]=Sha (Join-Path $module $name) }
+Need ((& git hash-object --no-filters (Join-Path $module 'register_types.cpp')).Trim() -ceq '3a3385e7e1e19a95da19d916ce2f486d829f4389') 'Native registration differs from independently approved source.'
+$sc=[IO.File]::ReadAllText((Join-Path $module 'SCsub'))
+Need ($sc -cnotmatch 'CPPDEFINES|FIXTURE|CXXFLAGS' -and $sc -cmatch 'register_types\.cpp.*release_trust\.cpp.*managed_inventory\.cpp') 'Unexpected module compile configuration.'
+Need ([IO.File]::ReadAllText((Join-Path $module 'register_types.cpp')) -cmatch 'bool managed_update_ready\(\) const \{ return false; \}') 'Provider readiness changed.'
+$approved=Get-ExactOrdinaryMethods ([IO.File]::ReadAllText((Join-Path $module 'register_types.cpp'))) $ApprovedOrdinaryMethods
+# This step modifies a fresh copy, before Godot appends the embedded PCK.
+# The same numeric reader is used for readback from the final exported image.
+Need ((Sha $Dotnet) -ceq $DotnetSha256) 'Wrong offline SDK host SHA256.'
+Need ((Sha $PackageInventory) -ceq $PackageInventorySha256) 'Wrong locally pinned package inventory SHA256.'
+$helperProject=Join-Path $app 'update/native/dispatcher/trenvoq_ordinary_retained_dispatcher.csproj'
+$helperProjectSha=Sha $helperProject
+$xml=[IO.File]::ReadAllText($helperProject)
+foreach($expected in @('<TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>',
+    '<RuntimeIdentifier>win-x64</RuntimeIdentifier>','<PublishAot>true</PublishAot>',
+    '<AssemblyName>TrenvoqManagedDispatcher</AssemblyName>',
+    '<StartupObject>Trenvoq.Update.Dispatcher.OrdinarySealedDispatcherEntry</StartupObject>')) {
+    Need ($xml.Contains($expected,[StringComparison]::Ordinal)) "Missing ordinary helper property: $expected"
+}
+Need ((& git hash-object --no-filters $helperProject).Trim() -ceq '230ef9e5a88f6f0899fb8dc9b6b04bd84452e634') 'Ordinary helper XML differs from approved exact source.'
+$defines=@(([xml]$xml).Project.PropertyGroup.DefineConstants)
+Need ($defines.Count -eq 1 -and $defines[0] -ceq '$(DefineConstants);TRENVOQ_NATIVE_ORDINARY_CACHE') 'Only exact ordinary cache compile define is permitted.'
+Need ($xml.Contains('<NuGetAudit>true</NuGetAudit>',[StringComparison]::Ordinal)) 'A real NuGet audit is mandatory.'
+# Provision the same exact offline restore graph into scratch. Use fresh
+# caches and local-only package feeds; the separately authorized official
+# read-only vulnerability audit remains on.
+$publicFeed=Join-Path $root 'pinned-local-nupkgs';[void][IO.Directory]::CreateDirectory($publicFeed)
+$rows=@(Get-Content -LiteralPath $PackageInventory)
+Need ($rows.Count -gt 0 -and $rows.Count -le 128) 'Unexpected offline dependency count.'
+$seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach($row in $rows) {
+    $m=[regex]::Match($row,'^([a-f0-9]{64})  ([a-z0-9][a-z0-9.\-]{1,140}\.nupkg)$')
+    Need ($m.Success -and $seen.Add($m.Groups[2].Value)) 'Invalid/duplicate package feed inventory row.'
+    $from=Join-Path $PackageFeed $m.Groups[2].Value
+    $to=Join-Path $publicFeed $m.Groups[2].Value
+    Need ((Sha $from) -ceq $m.Groups[1].Value) 'Offline dependency package hash mismatch.'
+    [IO.File]::Copy($from,$to,$false)
+    Need ((Sha $to) -ceq $m.Groups[1].Value) 'Scratch dependency package hash mismatch.'
+}
+$cfg=Join-Path $root 'NuGet.Config'
+$safeFeed=[Security.SecurityElement]::Escape($publicFeed)
+[IO.File]::WriteAllText($cfg,'<configuration><packageSources><clear/><add key="pinned" value="'+$safeFeed+'"/></packageSources><auditSources><clear/><add key="nuget-public-audit" value="https://api.nuget.org/v3/index.json"/></auditSources></configuration>')
+[IO.File]::WriteAllText((Join-Path $root 'global.json'),'{"sdk":{"version":"10.0.405","rollForward":"disable","allowPrerelease":false}}')
+$helperOut=Join-Path $root 'ordinary-dispatcher'
+$pkgCache=Join-Path $root 'fresh-packages'
+$oldCache=$env:NUGET_PACKAGES; $oldCli=$env:DOTNET_CLI_HOME; $oldTelemetry=$env:DOTNET_CLI_TELEMETRY_OPTOUT
+try {
+    $env:NUGET_PACKAGES=$pkgCache; $env:DOTNET_CLI_HOME=Join-Path $root 'dotnet-home'
+    $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
+    $sdk=Invoke-Bounded $Dotnet @('--version') $root (Join-Path $logs 'helper-sdk.log') 20
+    Need ($sdk.stdout.Trim() -ceq '10.0.405') 'Wrong exact .NET SDK in pinned compilation scope.'
+    $null=Invoke-Bounded $Dotnet @('restore',$helperProject,'--runtime','win-x64','--configfile',$cfg,'--no-http-cache','-p:NuGetAudit=true','-p:NuGetAuditMode=all') $root (Join-Path $logs 'helper-restore.log') 480
+    $null=Invoke-Bounded $Dotnet @('publish',$helperProject,'-c','Release','-r','win-x64','--self-contained','--no-restore','-o',$helperOut) $root (Join-Path $logs 'helper-publish.log') 1800
+} finally {
+    $env:NUGET_PACKAGES=$oldCache; $env:DOTNET_CLI_HOME=$oldCli; $env:DOTNET_CLI_TELEMETRY_OPTOUT=$oldTelemetry
+}
+$DispatcherExe=Join-Path $helperOut 'TrenvoqManagedDispatcher.exe'
+$DispatcherSha256=Sha $DispatcherExe
+RequireHostedBuild
+Add-Type -Path (Join-Path $PSScriptRoot 'ordinary_bridge_resource.cs')
+Add-Type -Path (Join-Path $PSScriptRoot 'ordinary_brand_icon.cs')
+$brandIcon=Join-Path $app 'assets/ui/trenvoq_windows.ico'
+Need ((Sha $brandIcon) -ceq 'f92f780cdd66ea8ab1aab9e48d5000eb9bdc966c960c7448665d0f7bcf197cc1') 'Exact approved brand ICO required.'
+$helper=[Trenvoq.Packaging.OrdinaryBridgeResource]::ReadPinnedHelper(
+    [IO.Path]::GetFullPath($DispatcherExe),$DispatcherSha256)
+# Only start expensive native linkage after exact SDK, package audit,
+# ordinary helper AOT, resource code and helper contents have passed.
+$args=@('-I','-m','SCons','platform=windows','arch=x86_64','target=template_release','d3d12=no',"custom_modules=$moduleBase","-j$Jobs")
+# Compile the three application-specific translation units first, using
+# the exact same engine tree, target, architecture, modules and toolchain.
+# A successful preflight flows automatically into the full release link.
+$nativeTargets=@(foreach($unit in @('register_types','release_trust','managed_inventory')) {
+    "bin/obj/external/trenvoq_windows_managed_native/$unit.windows.template_release.x86_64.o"
+})
+$nativeArgs=@($args + @('-k') + $nativeTargets)
+$null=Invoke-Bounded $Python $nativeArgs $engine (Join-Path $logs 'scons-native-preflight.log') 900
+$null=Invoke-Bounded $Python $args $engine (Join-Path $logs 'scons-release.log') 7200
+$template=Join-Path $engine 'bin/godot.windows.template_release.x86_64.exe'
+Need ([IO.File]::Exists($template)) 'No real module-linked release template.'
+$objects=[ordered]@{}
+foreach($unit in @('register_types','release_trust','managed_inventory')) {
+    $hits=@(Get-ChildItem -LiteralPath (Join-Path $engine 'bin/obj') -File -Recurse |
+        Where-Object { $_.Name -cmatch ('^'+$unit+'\.windows\.template_release\.x86_64\.(o|obj)$') -and $_.FullName -match 'trenvoq_windows_managed_native' })
+    Need ($hits.Count -eq 1 -and $hits[0].Length -gt 0) "No unique native release object: $unit"
+    $objects[$unit]=Sha $hits[0].FullName
+}
+$moduleHead=[IO.File]::ReadAllText((Join-Path $engine 'modules/modules_enabled.gen.h'))
+Need ($moduleHead -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Module absent from generated registration.'
+$originalTemplate=$template
+$template=Join-Path $root 'ordinary-linked-template.exe'
+[IO.File]::Copy($originalTemplate,$template,$false)
+[Trenvoq.Packaging.OrdinaryBridgeResource]::EmbedBeforeExport($template,$helper,$DispatcherSha256)
+[Trenvoq.Packaging.OrdinaryBrandIcon]::EmbedBeforeExport($template,$brandIcon)
+[Trenvoq.Packaging.OrdinaryBridgeResource]::AssertExactResourceAndVersion($template,$helper.Length,$DispatcherSha256)
+[Trenvoq.Packaging.OrdinaryBrandIcon]::AssertExact($template,$brandIcon)
+$exe=Join-Path $drop 'AuroraFox.exe'
+$preset=Join-Path $app 'export_presets.cfg'
+$originalPreset=Sha $preset
+Use-ReleaseTemplate $preset $template
+$null=Invoke-Bounded $editor @('--headless','--path',$app,'--export-release','Windows Desktop',$exe) $app (Join-Path $logs 'app-export.log') 300 (Join-Path $root 'editor-profile')
+Need ([IO.File]::Exists($exe) -and -not [IO.File]::Exists((Join-Path $drop 'AuroraFox.pck'))) 'Expected embedded PCK.'
+Need ((Sha $project) -ceq $sourceProjectSha) 'Application config changed.'
+[Trenvoq.Packaging.OrdinaryBridgeResource]::AssertExactResourceAndVersion($exe,$helper.Length,$DispatcherSha256)
+[Trenvoq.Packaging.OrdinaryBrandIcon]::AssertExact($exe,$brandIcon)
+$brandProof=Invoke-Bounded $Python @('-I',(Join-Path $PSScriptRoot 'verify_pe_icon.py'),$exe,$brandIcon) $app (Join-Path $logs 'brand-icon-proof.log') 60
+Need ($brandProof.stdout.Contains('BRAND_ICON_RESOURCE_EXACT')) 'Final exported Windows icon mismatch.'
+Write-Host 'BRAND_ICON_RESOURCE_EXACT'
+
+$ver=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+$fixedVersion=Get-FixedOrdinaryVersion $ver
+Need (((Get-AuthenticodeSignature -LiteralPath $exe).Status -eq 'NotSigned') -and $fixedVersion -eq [Version]'1.5.1.5') 'Unexpected signed image or Win32 version.'
+RequireHostedBuild
+$peScript=Join-Path $root 'compare_pe_text.py'
+@'
+import hashlib, struct, sys
+def text_hash(p):
+    with open(p,"rb") as f:
+        assert f.read(2)==b"MZ"
+        f.seek(60); where=int.from_bytes(f.read(4),"little")
+        assert 64<=where<1048576
+        f.seek(where)
+        sig,machine,n,_,_,_,opt,_=struct.unpack("<4sHHIIIHH",f.read(24))
+        assert sig==b"PE\0\0" and machine==0x8664 and 0<n<=32
+        f.seek(where+24+opt)
+        match=[]
+        for _ in range(n):
+            name,_,_,size,offset,*_=struct.unpack("<8sIIIIIIHHI",f.read(40))
+            if name.rstrip(b"\0")==b".text": match.append((size,offset))
+        assert len(match)==1
+        size,where=match[0]
+        assert 0<size<536870912 and where>0
+        f.seek(where)
+        h=hashlib.sha256()
+        while size:
+            b=f.read(min(size,1048576))
+            assert b
+            h.update(b); size-=len(b)
+        return h.hexdigest()
+t=[text_hash(p) for p in sys.argv[1:]]
+assert len(set(t))==1, t
+print(t[0])
+'@ | Set-Content -LiteralPath $peScript -Encoding utf8NoBOM
+$textHash=(& $Python -I $peScript $originalTemplate $template $exe).Trim()
+Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}\z') 'Packaged native executable section differs.'
+# Product launches and native singleton probe are reserved for later
+# isolated Windows qualification. This stage never starts the built app.
+$provenance=[ordered]@{
+  schema='trenvoq.windows.unsigned.hosted-review.v1'; maintenance_revision='1.5.1.5'; windows_custom_features='trenvoq_component_candidate'; ordinary_native_methods=$approved; helper_project_sha256=$helperProjectSha; sdk_version="10.0.405"; offline_package_inventory_sha256=$PackageInventorySha256; source_commit=$Exact; source_tree=$sourceTree; godot_commit=$Godot;
+  editor_zip_sha256=$EditorSha; editor_sha256=(Sha $editor); python_scons=$guard;
+  compile_args=$args; module_sources=$moduleHashes; module_objects=$objects;
+  template_sha256=(Sha $template); unmodified_template_sha256=(Sha $originalTemplate); pre_pck_resource='10:21585:0409'; dispatcher_sha256=$DispatcherSha256; dispatcher_bytes=$helper.Length; original_preset_sha256=$originalPreset; scratch_preset_sha256=(Sha $preset);
+  linked_pe_text_sha256=$textHash; brand_icon_sha256=(Sha $brandIcon); brand_icon_resource='exact_seven_images'; source_provider_ready=$false; runtime_provider_ready='unverified';
+  executable_sha256=(Sha $exe); executable_bytes=(Get-Item -LiteralPath $exe).Length; win32_file_version=$fixedVersion.ToString();
+  product_started=$false; ready_flag='source_pinned_false';
+  compile_log_sha256=(Sha (Join-Path $logs 'scons-release.log'));
+  dependency_audit_source='https://api.nuget.org/v3/index.json'; dependency_audit_mode='all';
+  dependency_audit_log_sha256=(Sha (Join-Path $logs 'helper-restore.log'));
+  signed_installed_go=$false; ordinary_signed_switch_rollback='not_exercised';
+  signed=$false; upload=$false; helper_launched=$false; weights_bundled=$false; full_setup=$false
+}
+$provenance | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $drop 'provenance.json') -Encoding utf8NoBOM
+Write-Host "TRENVOQ_UNSIGNED_WINDOWS_HOSTED_REVIEW_OK root=$drop sha256=$($provenance.executable_sha256) no_upload=true release_ready=false"
+[ordered]@{candidate_root=$drop}
