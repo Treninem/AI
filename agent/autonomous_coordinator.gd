@@ -81,7 +81,10 @@ func _bootstrap() -> void:
 	if not autonomous_enabled:
 		_record_event("automatic_startup_disabled", {"reason": "manual_opt_in_required"})
 		return
-	var report: Dictionary = await synchronize_all()
+	# Publish the same compatibility report from bound services first. Project
+	# probes may perform slow local server calls/full indexing; the first
+	# ordinary cycle repeats a full synchronization before any effects.
+	var report: Dictionary = await synchronize_all(false)
 	if not bool(report.get("compatible", false)):
 		_record_event("initial_sync_pending", {
 			"missing_components": report.get("missing_components", []),
@@ -209,9 +212,9 @@ func _setup_timer() -> void:
 	_timer.timeout.connect(_on_timer_timeout)
 	add_child(_timer)
 
-func synchronize_all() -> Dictionary:
+func synchronize_all(include_project_observations := true) -> Dictionary:
 	_bind_existing()
-	var observations: Dictionary = await _collect_observations()
+	var observations: Dictionary = await _collect_observations(include_project_observations)
 	var services := {
 		"platform": OS.get_name(),
 		"voice": get_node_or_null("/root/AuroraVoice") != null,
@@ -239,7 +242,7 @@ func synchronize_all() -> Dictionary:
 	synchronization_completed.emit(report)
 	return report
 
-func _collect_observations() -> Dictionary:
+func _collect_observations(include_project_observations := true) -> Dictionary:
 	var result := {
 		"timestamp_unix": int(Time.get_unix_time_from_system()),
 		"platform": OS.get_name(),
@@ -271,18 +274,30 @@ func _collect_observations() -> Dictionary:
 
 	if tools == null:
 		return result
-	if OS.get_name() == "Windows" and tools.tools.has("git_status"):
-		result["git_status"] = await tools.call_tool("git_status", {})
-	if OS.get_name() == "Windows" and tools.tools.has("project_index_status"):
-		var index_status: Variant = await tools.call_tool("project_index_status", {"path": "res://"})
-		result["project_index"] = index_status
-		if index_status is Dictionary and index_status.get("ok", false) and int(index_status.get("files", 0)) == 0 and tools.tools.has("index_project"):
-			result["project_index_refresh"] = await tools.call_tool("index_project", {"path": "res://", "max_files": OwnerResourcePolicy.value("coordinator_index_files"), "force": false})
+	if OS.get_name() == "Windows":
+		await _collect_windows_project_observations(result, include_project_observations)
 	if extensions != null:
 		result["runtime_extensions"] = extensions.list_extensions()
 	if agent_core != null:
 		result["recent_failures"] = agent_core.experience.recent_failures(5)
 	return result
+
+# Startup's deliberately limited compatibility report is explicit rather
+# than falsely reporting stale project inspection as fresh. All ordinary
+# All manual cycles retain the original probes before choosing or applying work.
+func _collect_windows_project_observations(result: Dictionary, include_project_observations: bool) -> void:
+	if not include_project_observations:
+		result["project_observations_deferred"] = true
+		return
+	if tools == null:
+		return
+	if tools.tools.has("git_status"):
+		result["git_status"] = await tools.call_tool("git_status", {})
+	if tools.tools.has("project_index_status"):
+		var index_status: Variant = await tools.call_tool("project_index_status", {"path": "res://"})
+		result["project_index"] = index_status
+		if index_status is Dictionary and index_status.get("ok", false) and int(index_status.get("files", 0)) == 0 and tools.tools.has("index_project"):
+			result["project_index_refresh"] = await tools.call_tool("index_project", {"path": "res://", "max_files": OwnerResourcePolicy.value("coordinator_index_files"), "force": false})
 
 func run_autonomous_cycle() -> Dictionary:
 	if _state_recovery_blocked:
