@@ -1,5 +1,4 @@
-# TEMPLATE ONLY: do not activate until signed-pins.json is reviewed and bound.
-name: TRENVOQ 1.6.0.0 private small-own-window diagnostic
+name: TRENVOQ 1.6.0.0 private signed native window with verified software OpenGL
 on:
   push:
     branches: [work/trenvoq-v1600-native-qualification]
@@ -27,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 7
+          fetch-depth: 8
           persist-credentials: false
       - name: Require exact immutable source, paths, script hashes and actual asset pins
         shell: pwsh
@@ -37,14 +36,14 @@ jobs:
           function Hash([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
           Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-native-qualification') 'Exact disposable workflow lane required'
           $commit=(& git rev-parse HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $commit -ceq $env:GITHUB_SHA) 'Wrong event checkout'
-          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' ba7427dac97c5341ab2a663125c545e248fdbb07')) 'Expected exact first-observation R3 parent'
-          $directTree=(& git rev-parse 'HEAD^1^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $directTree -ceq 'f2784b2bd6f16255c89154767cf4f848128fb4bc') 'Wrong exact first-observation R3 parent tree'
-          $ptree=(& git rev-parse 'HEAD~4^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $ptree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 ancestor tree'
-          $source=(& git rev-parse HEAD~6).Trim();Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong original source'
-          $tree=(& git rev-parse 'HEAD~6^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
-          $r2=(& git rev-parse HEAD~4).Trim();Need ($LASTEXITCODE -eq 0 -and $r2 -ceq '55bd6357a9cf6c6c1df57775086ab2f2250b863f') 'Wrong R2 ancestor'
-          $got=@(& git diff --no-renames --name-status HEAD~4 HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq 1 -and $got[0] -ceq "A`t.github/workflows/trenvoq-1600-private-first-paint.yml") 'Exact first-observation-only addition required'
-          $retry=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 1 -and $retry[0] -ceq "M`t.github/workflows/trenvoq-1600-private-first-paint.yml") 'Only first-observation diagnostic retry allowed'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 52d89fb00102a96200ac95cc9792e6c7c5314318')) 'Expected exact small-window R4 parent'
+          $directTree=(& git rev-parse 'HEAD^1^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $directTree -ceq '1f4260b77893b57c7c8db219e83f6e580cadbb13') 'Wrong exact small-window R4 tree'
+          $ptree=(& git rev-parse 'HEAD~5^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $ptree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 ancestor tree'
+          $source=(& git rev-parse HEAD~7).Trim();Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong original source'
+          $tree=(& git rev-parse 'HEAD~7^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
+          $r2=(& git rev-parse HEAD~5).Trim();Need ($LASTEXITCODE -eq 0 -and $r2 -ceq '55bd6357a9cf6c6c1df57775086ab2f2250b863f') 'Wrong R2 ancestor'
+          $got=@(& git diff --no-renames --name-status HEAD~5 HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq 5 -and $got -ccontains "A`t.github/workflows/trenvoq-1600-private-first-paint.yml" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/setup.ps1" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/observe.ps1" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/probe.cpp" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/r5-pins.json") 'Only exact isolated Mesa diagnostic paths allowed'
+          $retry=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 5 -and $retry -ccontains "M`t.github/workflows/trenvoq-1600-private-first-paint.yml" -and $retry -ccontains "A`tbuild/hosted-1600/mesa-visual/setup.ps1" -and $retry -ccontains "A`tbuild/hosted-1600/mesa-visual/observe.ps1" -and $retry -ccontains "A`tbuild/hosted-1600/mesa-visual/probe.cpp" -and $retry -ccontains "A`tbuild/hosted-1600/mesa-visual/r5-pins.json") 'Only exact isolated Mesa diagnostic paths allowed'
           $q='build/hosted-1600/private-qualification'
           $wt=Join-Path $env:RUNNER_TEMP ('tq1600-src-'+[Guid]::NewGuid().ToString('N'))
           & git -c core.autocrlf=false worktree add --detach $wt $commit
@@ -55,6 +54,10 @@ jobs:
             "$q/qualify_1600_clean_with_legacy.ps1"='87f3cf8f860073bb4192c160efafedde749eaa0d1bbc996fc4d70841279a6a18'
             "$q/legacy-pins.json"='8416684be47e8a3c97cfbb86a5b03957854226d064cb57e952b8993ba32df108'
             "$q/direct-pins.json"='e5ac91c089a8dec32777df2da9cfe13164318da7c4b3accc72fe577ee04afaa0'
+            'build/hosted-1600/mesa-visual/setup.ps1'='36e494caf5bf8679cb71440862217cc8713a11db4a2a9cf46dc7fc493a88e1d7'
+            'build/hosted-1600/mesa-visual/observe.ps1'='ea1cfebf2da622a57f9388d4b78a7a11fd81fcc5c09ff620318d82f6223eff54'
+            'build/hosted-1600/mesa-visual/probe.cpp'='29843b68ad009a9c72074ca4b510fcebcb1311e7d954aa957189470513e027e1'
+            'build/hosted-1600/mesa-visual/r5-pins.json'='09667e04cae5ab0c03e008cd852538a8d7255c31d366838ce11da9f9792a5ef0'
             'tests/windows_bounded_process.ps1'='59f89ef97ccef8c45c58ff90e841fe0b8f2f78a0093b5c9c0334967399c3e59a'
             'update/windows_component_apply_job.ps1'='3a107607033143d0fa967f3054338adfb08e23d07b311c606ec772709c8187dd'
             'update/windows_component_inventory.ps1'='8afe25a2c49c3e066310016e70e83b06ee9ee8fbdcfa1ecfec5e9ecaa05120b6'
@@ -76,7 +79,14 @@ jobs:
           Need ((Hash (Join-Path $wt "$q/signed-pins.json")) -ceq '1bf1f17bcc84b553728ea2a10aab4aee6a3a83e1b92e9b48f37cdf3b3fab4a0c') 'Exact signed pin JSON'
           "TQ_SIGNED_PINS_SHA=1bf1f17bcc84b553728ea2a10aab4aee6a3a83e1b92e9b48f37cdf3b3fab4a0c" >> $env:GITHUB_ENV
           "TQ_WORKTREE=$wt" >> $env:GITHUB_ENV
+          "TQ_MESA_SOURCE_ROOT=$wt" >> $env:GITHUB_ENV
           "TQ_FIXTURE_ROOT=$(Join-Path $env:RUNNER_TEMP ('tq1600-qual-'+[Guid]::NewGuid().ToString('N')))" >> $env:GITHUB_ENV
+      - name: Reproduce verified standalone local Mesa software WGL before any candidate install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GH_TOKEN -or $env:UPDATE_KEY_B64){throw 'No credential may reach Mesa setup'}
+          & (Join-Path $env:TQ_WORKTREE 'build/hosted-1600/mesa-visual/setup.ps1')
       - name: Acquire exact prior release assets and exact signed private offer
         shell: pwsh
         env:
@@ -124,256 +134,24 @@ jobs:
             signed_native_handoff_pass=$true;actual_button=$false;production_feed=$false
             genuine_predecessor_installer=$true;committed_predecessor=$false;headless_fixture=$true
           }|ConvertTo-Json -Compress|Set-Content -LiteralPath $summary -Encoding utf8NoBOM
-      - name: Diagnose small actual owned window without input or resize
+      - name: Observe actual signed native application with verified app-local Mesa
         shell: pwsh
-        timeout-minutes: 3
         run: |
           $ErrorActionPreference='Stop'
-          function Need([bool]$ok,[string]$why){if(-not $ok){throw $why}}
-          function Hash([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
-          Need ($IsWindows -and [Environment]::Is64BitProcess -and [Environment]::OSVersion.Version.Build -ge 26100 -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-native-qualification' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_JOB -ceq 'qualify' -and $env:GITHUB_SHA -cmatch '^[0-9a-f]{40}$' -and $env:TQ_BASE_VERSION -ceq '1.5.1.5' -and $env:TQ_MODE -ceq 'Commit' -and -not $env:GH_TOKEN -and -not $env:GITHUB_TOKEN -and -not $env:UPDATE_KEY_B64) 'Guard refused'
-          $tok=$null;$err=$null
-          $null=[Management.Automation.Language.Parser]::ParseFile($MyInvocation.MyCommand.Path,[ref]$tok,[ref]$err)
-          Need ($err.Count -eq 0) 'AST refused'
-          $runner=(Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path.TrimEnd('\')
-          $fixture=(Resolve-Path -LiteralPath $env:TQ_FIXTURE_ROOT).Path
-          Need ($fixture.StartsWith($runner+'\',[StringComparison]::OrdinalIgnoreCase) -and -not ((Get-Item -LiteralPath $fixture).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Fixture root refused'
-          $proof=Join-Path $fixture 'first-paint'
-          Need (-not(Test-Path -LiteralPath $proof)) 'Existing proof root refused'
-          [void][IO.Directory]::CreateDirectory($proof)
-          $png=Join-Path $proof 'own-window.png';$report=Join-Path $proof 'result.json'
-          $r=[ordered]@{schema='trenvoq.windows.small-own-window-diagnostic.v1';capture_scope='small_owned_window_only';normal_main_window_accepted=$false;status='BLOCKED';reason='not_completed';workflow_commit=$env:GITHUB_SHA;candidate_source='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';signed_artifact=17762453173;target_sha='b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2';headless=$false;input_or_resize=$false;desktop_capture=$false;window_capture=$false;compositor_pixels_proven=$false;actual_first_render_frame_proven=$false}
-          function SaveReport{$r|ConvertTo-Json -Depth 6 -Compress|Set-Content -LiteralPath $report -Encoding utf8NoBOM}
-          SaveReport
-          $p=$null;$bitmap=$null;$graphics=$null;$dc=[IntPtr]::Zero;$stage='native_receipt'
-          try{
-           $n=Get-Content -Raw -LiteralPath (Join-Path $fixture 'native-summary.json')|ConvertFrom-Json
-           Need ($n.signed_native_handoff_pass -eq $true -and $n.base_version -ceq '1.5.1.5' -and $n.mode -ceq 'Commit' -and $n.workflow_commit -ceq $env:GITHUB_SHA -and $n.source -ceq $r.candidate_source -and $n.signed_artifact -eq 17762453173 -and $n.signed_zip_sha -ceq '7942bc475aa63f39f61ba485b0c9576aedcfa4752a4104820279fd8771ec77f6' -and $n.target_sha -ceq $r.target_sha -and $n.target_bytes -eq 107855664) 'Receipt mismatch'
-           $stage='installed_identity'
-           $local=[Environment]::GetFolderPath('LocalApplicationData');$roaming=[Environment]::GetFolderPath('ApplicationData')
-           Need ($local -ieq $env:LOCALAPPDATA -and $roaming -ieq $env:APPDATA) 'Known folders required'
-           $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE-4FA3-A150-78C80829B6BF}_is1'
-           $install=(Get-ItemProperty -LiteralPath $reg).InstallLocation.TrimEnd('\')
-           Need ($install -ieq (Join-Path $local 'Programs/AuroraFox') -or $install -ieq (Join-Path $local 'Programs/TRENVOQ AI')) 'Wrong registry root'
-           $app=Join-Path $install 'AuroraFox.exe'
-           $file=Get-Item -LiteralPath $app
-           Need (-not($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $file.Length -eq 107855664 -and (Hash $app) -ceq $r.target_sha) 'Candidate image mismatch'
-           $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($app)
-           Need ($v.FileMajorPart -eq 1 -and $v.FileMinorPart -eq 6 -and $v.FileBuildPart -eq 0 -and $v.FilePrivatePart -eq 0) 'Version mismatch'
-           Need (@(Get-Process -Name AuroraFox -ErrorAction SilentlyContinue).Count -eq 0) 'Prior process remains'
-           $stage='isolated_profile'
-           $profile=Join-Path $roaming 'Godot/app_userdata/AuroraFox'
-           Need (-not((Get-Item -LiteralPath $profile).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Bad profile root'
-           $chat=Get-Content -Raw -LiteralPath (Join-Path $profile 'aurorafox_chats.json')|ConvertFrom-Json
-           Need (@($chat.chats).Count -eq 1 -and $chat.chats[0].id -ceq 'q1600-synthetic' -and $chat.chats[0].title -ceq 'Synthetic qualification' -and @($chat.chats[0].messages).Count -eq 0) 'Not the isolated synthetic chat'
-           $u=Get-Content -Raw -LiteralPath (Join-Path $profile 'aurora_update_settings.json')|ConvertFrom-Json
-           $a=Get-Content -Raw -LiteralPath (Join-Path $profile 'aurora_voice_settings.json')|ConvertFrom-Json
-           foreach($k in @('auto_check','auto_download','auto_apply')){Need ($u.$k -is [bool] -and -not $u.$k) 'Auto-update fixture disabled required'}
-           foreach($k in @('enabled','auto_speak','startup_greeting')){Need ($a.$k -is [bool] -and -not $a.$k) 'Voice fixture disabled required'}
-           Need ($a.mic_mode -ceq 'off') 'Microphone fixture disabled required'
-           $stage='desktop_read'
-           Add-Type -AssemblyName System.Drawing.Common
-           Add-Type -TypeDefinition @'
-          using System;
-          using System.Text;
-          using System.Runtime.InteropServices;
-          public static class OwnWindowFirstPaint {
-           [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
-           [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
-           private delegate bool EnumCallback(IntPtr hwnd,IntPtr data);
-           [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-           [DllImport("user32.dll")] private static extern IntPtr GetProcessWindowStation();
-           [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint id);
-           [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint f,bool inherit,uint access);
-           [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr h);
-           [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] private static extern bool GetUserObjectInformationW(IntPtr h,int index,StringBuilder text,uint size,out uint needed);
-           [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-           [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
-           [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
-           [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-           [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-           [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
-           [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flags);
-           [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
-           [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out Rect r);
-           [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref Point p);
-           [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr h,EnumCallback proc,IntPtr data);
-           [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
-           [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
-           [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
-           [DllImport("user32.dll",EntryPoint="SystemParametersInfoW")] public static extern bool ReadSystemParameters(uint action,uint arg,out Rect r,uint flags);
-           [DllImport("dwmapi.dll",EntryPoint="DwmGetWindowAttribute")] public static extern int Frame(IntPtr h,int attr,out Rect r,int size);
-           [DllImport("dwmapi.dll",EntryPoint="DwmGetWindowAttribute")] public static extern int Cloak(IntPtr h,int attr,out int value,int size);
-           [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
-           private static string Name(IntPtr h){var s=new StringBuilder(512);uint n;return h!=IntPtr.Zero&&GetUserObjectInformationW(h,2,s,1024,out n)?s.ToString():"";}
-           public static bool Interactive(){
-            if(!Environment.UserInteractive||Name(GetProcessWindowStation())!="WinSta0"||Name(GetThreadDesktop(GetCurrentThreadId()))!="Default")return false;
-            IntPtr d=OpenInputDesktop(0,false,1);if(d==IntPtr.Zero)return false;
-            bool def=false,closed=false;try{def=Name(d)=="Default";}finally{closed=CloseDesktop(d);}return def&&closed;
-           }
-           public static uint Owner(IntPtr h){uint p;return GetWindowThreadProcessId(h,out p)!=0?p:0;}
-           public static bool OwnChildren(IntPtr h,uint owner){
-            bool all=true;EnumChildWindows(h,(c,unused)=>{if(Owner(c)!=owner){all=false;return false;}return true;},IntPtr.Zero);return all;
-           }
-          }
-          '@ -Language CSharp
-           $self=[Diagnostics.Process]::GetCurrentProcess()
-           try{$session=$self.SessionId}finally{$self.Dispose()}
-           Need ($session -gt 0 -and [OwnWindowFirstPaint]::Interactive()) 'Interactive default desktop required'
-           $pre=[OwnWindowFirstPaint]::GetForegroundWindow()
-           $prePid=[OwnWindowFirstPaint]::Owner($pre)
-           Need ($pre -ne [IntPtr]::Zero -and $prePid -gt 0 -and $prePid -le [int]::MaxValue) 'Foreground missing'
-           $preProc=[Diagnostics.Process]::GetProcessById([int]$prePid)
-           try{Need ($preProc.SessionId -eq $session) 'Foreground session mismatch'}finally{$preProc.Dispose()}
-           Need ([OwnWindowFirstPaint]::GetForegroundWindow() -eq $pre -and [OwnWindowFirstPaint]::Owner($pre) -eq $prePid) 'Foreground unstable'
-           $stage='screen_geometry'
-           $sw=[OwnWindowFirstPaint]::GetSystemMetrics(0);$sh=[OwnWindowFirstPaint]::GetSystemMetrics(1)
-           $work=New-Object OwnWindowFirstPaint+Rect
-           Need ([OwnWindowFirstPaint]::GetSystemMetrics(80) -eq 1 -and $sw -gt 0 -and $sh -gt 0 -and [OwnWindowFirstPaint]::ReadSystemParameters(0x0030,0,[ref]$work,0) -and $work.Right -gt $work.Left -and $work.Bottom -gt $work.Top -and [OwnWindowFirstPaint]::GetDpiForSystem() -eq 96 -and [OwnWindowFirstPaint]::GetDpiForWindow($pre) -eq 96) 'Single ordinary 96-DPI screen required'
-           $r.desktop=@{session_id=$session;screen_width=$sw;screen_height=$sh;workarea=@($work.Left,$work.Top,$work.Right,$work.Bottom);system_context_dpi=96}
-           $stage='normal_launch'
-           $clock=[Diagnostics.Stopwatch]::StartNew()
-           $p=Start-Process -FilePath $app -WorkingDirectory $install -PassThru -RedirectStandardOutput (Join-Path $fixture 'first-paint-app.stdout') -RedirectStandardError (Join-Path $fixture 'first-paint-app.stderr')
-           $null=$p.Handle
-           $started=$p.StartTime
-           $diag=[ordered]@{polls=0;counts=[ordered]@{};last_own_geometry=$null;last_own_geometry_at_poll=0;last_own_flags=$null;last_own_flags_at_poll=0}
-           $r.snapshot_diagnostics=$diag
-           function Seen([string]$key){
-            if(-not $diag.counts.Contains($key)){$diag.counts[$key]=0}
-            $diag.counts[$key]=[int]$diag.counts[$key]+1
-           }
-           function Snapshot{
-            $diag.polls=[int]$diag.polls+1
-            try{
-             $p.Refresh()
-             if($p.HasExited){Seen 'process_exited';return $null}
-             Seen 'process_alive'
-             if($p.SessionId -ne $session -or $p.StartTime -ne $started -or $p.MainModule.FileName -ine $app){Seen 'process_identity_mismatch';return $null}
-             Seen 'process_identity_ok'
-             $fg=[OwnWindowFirstPaint]::GetForegroundWindow()
-             $fgOwn=($fg -ne [IntPtr]::Zero -and [OwnWindowFirstPaint]::Owner($fg) -eq [uint32]$p.Id)
-             if($fg -eq [IntPtr]::Zero){Seen 'foreground_missing'}elseif($fgOwn){Seen 'foreground_own'}else{Seen 'foreground_not_own'}
-             $h=$p.MainWindowHandle
-             if($h -eq [IntPtr]::Zero){Seen 'main_window_missing';return $null}
-             if(-not [OwnWindowFirstPaint]::IsWindow($h) -or [OwnWindowFirstPaint]::Owner($h) -ne [uint32]$p.Id){Seen 'main_window_not_verified_own';return $null}
-             Seen 'main_window_verified_own'
-             $mainForeground=($fgOwn -and $fg -eq $h)
-             if(-not $mainForeground){Seen 'main_window_not_foreground'}
-             $root=([OwnWindowFirstPaint]::GetAncestor($h,2) -eq $h)
-             $visible=[OwnWindowFirstPaint]::IsWindowVisible($h)
-             $iconic=[OwnWindowFirstPaint]::IsIconic($h)
-             $zoomed=[OwnWindowFirstPaint]::IsZoomed($h)
-             $dpi=[OwnWindowFirstPaint]::GetDpiForWindow($h)
-             $children=[OwnWindowFirstPaint]::OwnChildren($h,[uint32]$p.Id)
-             $diag.last_own_flags=[ordered]@{foreground_own=$fgOwn;main_foreground=$mainForeground;root=$root;visible=$visible;iconic=$iconic;zoomed=$zoomed;dpi=$dpi;own_children=$children}
-             $diag.last_own_flags_at_poll=$diag.polls
-             if(-not $root){Seen 'main_window_not_root'}
-             if(-not $visible){Seen 'main_window_not_visible'}
-             if($iconic){Seen 'main_window_iconic'}
-             if($zoomed){Seen 'main_window_zoomed'}
-             if($dpi -ne 96){Seen 'main_window_dpi_not_96'}
-             if(-not $children){Seen 'main_window_foreign_child'}
-             $wr=New-Object OwnWindowFirstPaint+Rect;$fr=New-Object OwnWindowFirstPaint+Rect;$cr=New-Object OwnWindowFirstPaint+Rect;$cp=New-Object OwnWindowFirstPaint+Point;[int]$cloaked=0
-             $wrOk=[OwnWindowFirstPaint]::GetWindowRect($h,[ref]$wr)
-             $crOk=[OwnWindowFirstPaint]::GetClientRect($h,[ref]$cr)
-             $cpOk=[OwnWindowFirstPaint]::ClientToScreen($h,[ref]$cp)
-             $frOk=([OwnWindowFirstPaint]::Frame($h,9,[ref]$fr,16) -eq 0)
-             $cloakOk=([OwnWindowFirstPaint]::Cloak($h,14,[ref]$cloaked,4) -eq 0)
-             if(-not $wrOk){Seen 'window_rect_unavailable'}
-             if(-not $crOk){Seen 'client_rect_unavailable'}
-             if(-not $cpOk){Seen 'client_origin_unavailable'}
-             if(-not $frOk){Seen 'visible_frame_unavailable'}
-             if(-not $cloakOk){Seen 'cloak_state_unavailable'}elseif($cloaked -ne 0){Seen 'main_window_cloaked'}
-             if(-not ($wrOk -and $crOk -and $cpOk -and $frOk -and $cloakOk)){return $null}
-             $w=$wr.Right-$wr.Left;$height=$wr.Bottom-$wr.Top;$cw=$cr.Right-$cr.Left;$ch=$cr.Bottom-$cr.Top
-             $geometry=[ordered]@{window=@($wr.Left,$wr.Top,$wr.Right,$wr.Bottom);visible_frame=@($fr.Left,$fr.Top,$fr.Right,$fr.Bottom);client_origin=@($cp.X,$cp.Y);client_size=@($cw,$ch);window_size=@($w,$height);window_dpi=$dpi;zoomed=$zoomed;iconic=$iconic}
-             # Recheck ownership before retaining measurements; never retain raw handles/PIDs.
-             if(-not [OwnWindowFirstPaint]::IsWindow($h) -or [OwnWindowFirstPaint]::Owner($h) -ne [uint32]$p.Id){Seen 'own_window_changed_during_read';return $null}
-             $diag.last_own_geometry=$geometry;$diag.last_own_geometry_at_poll=$diag.polls
-             $windowSizeOk=($w -ge 400 -and $height -ge 300 -and $w -le $sw -and $height -le $sh)
-             $clientSizeOk=($cw -ge 300 -and $ch -ge 200)
-             $smallSizeOk=($w -ge 250 -and $height -ge 100 -and $w -le $sw -and $height -le $sh -and $cw -ge 200 -and $ch -ge 70 -and -not ($windowSizeOk -and $clientSizeOk))
-             if(-not $smallSizeOk){Seen 'small_diagnostic_size_ineligible'}
-             $workFit=($fr.Left -ge $work.Left -and $fr.Top -ge $work.Top -and $fr.Right -le $work.Right -and $fr.Bottom -le $work.Bottom)
-             $frameFit=($fr.Left -ge $wr.Left -and $fr.Top -ge $wr.Top -and $fr.Right -le $wr.Right -and $fr.Bottom -le $wr.Bottom -and $fr.Right -gt $fr.Left -and $fr.Bottom -gt $fr.Top)
-             $clientFit=($cp.X -ge $wr.Left -and $cp.Y -ge $wr.Top -and $cp.X+$cw -le $wr.Right -and $cp.Y+$ch -le $wr.Bottom)
-             if(-not $windowSizeOk){Seen 'window_size_outside_bounds'}
-             if(-not $clientSizeOk){Seen 'client_size_below_minimum'}
-             if(-not $workFit){Seen 'visible_frame_outside_workarea'}
-             if(-not $frameFit){Seen 'visible_frame_outside_window_or_empty'}
-             if(-not $clientFit){Seen 'client_outside_window'}
-             $desktopOk=[OwnWindowFirstPaint]::Interactive()
-             $fgStable=([OwnWindowFirstPaint]::GetForegroundWindow() -eq $h -and [OwnWindowFirstPaint]::Owner($h) -eq [uint32]$p.Id)
-             if(-not $desktopOk){Seen 'interactive_desktop_lost'}
-             if(-not $fgStable){Seen 'foreground_not_same_own_at_end'}
-             if(-not ($mainForeground -and $root -and $visible -and -not $iconic -and -not $zoomed -and $dpi -eq 96 -and $children -and $cloaked -eq 0 -and $smallSizeOk -and $workFit -and $frameFit -and $clientFit -and $desktopOk -and $fgStable)){return $null}
-             Seen 'small_diagnostic_eligible_snapshot'
-             return @{handle=$h;size=@($w,$height);geometry=$geometry;stamp=($geometry|ConvertTo-Json -Compress)}
-            }catch{
-             Seen 'snapshot_api_exception'
-             return $null
-            }
-           }
-           $stage='first_stable_own_foreground'
-           $s=$null;$prev=$null
-           while($clock.ElapsedMilliseconds -lt 25000){
-            $now=Snapshot
-            if($now -and $prev -and $now.handle -eq $prev.handle -and $now.stamp -ceq $prev.stamp){Seen 'small_diagnostic_stable_eligible_pair';$s=$now;break}
-            if($now -and $prev){Seen 'eligible_pair_geometry_or_handle_changed'}
-            if($p.HasExited){break}
-            $prev=$now;Start-Sleep -Milliseconds 100
-           }
-           $diag.elapsed_ms=$clock.ElapsedMilliseconds
-           SaveReport
-           Need ($null -ne $s) 'No stable naturally foreground small own nonmaximized diagnostic window fitting workarea'
-           $stage='small_own_hwnd_printwindow'
-           $r.elapsed_ms_at_observation=$clock.ElapsedMilliseconds;$r.geometry=$s.geometry
-           SaveReport
-           $bitmap=[Drawing.Bitmap]::new([int]$s.size[0],[int]$s.size[1],[Drawing.Imaging.PixelFormat]::Format24bppRgb)
-           $graphics=[Drawing.Graphics]::FromImage($bitmap)
-           $graphics.Clear([Drawing.Color]::Black)
-           $check=Snapshot
-           Need ($check -and $check.handle -eq $s.handle -and $check.stamp -ceq $s.stamp) 'Window changed before capture'
-           $dc=$graphics.GetHdc()
-           try{$ok=[OwnWindowFirstPaint]::PrintWindow($s.handle,$dc,2)}finally{$graphics.ReleaseHdc($dc);$dc=[IntPtr]::Zero}
-           Need $ok 'PrintWindow failed'
-           $stage='post_capture_validation'
-           $after=Snapshot
-           Need ($after -and $after.handle -eq $s.handle -and $after.stamp -ceq $s.stamp -and (Hash $app) -ceq $r.target_sha) 'Window changed during capture'
-           # Sample client area only; reject uniform/blank results, not a visual-quality approval.
-           $colors=[Collections.Generic.HashSet[int]]::new()
-           $cx=[int]($s.geometry.client_origin[0]-$s.geometry.window[0]);$cy=[int]($s.geometry.client_origin[1]-$s.geometry.window[1])
-           $cw=[int]$s.geometry.client_size[0];$ch=[int]$s.geometry.client_size[1]
-           for($i=0;$i -lt 64;$i++){for($j=0;$j -lt 32;$j++){
-             $x=$cx+[int][Math]::Floor(($i+0.5)*$cw/64);$y=$cy+[int][Math]::Floor(($j+0.5)*$ch/32)
-             [void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())
-           }}
-           $r.client_sample_distinct_colors=$colors.Count
-           Need ($colors.Count -ge 16) 'Blank or low-information capture'
-           $stage='save_capture'
-           $bitmap.Save($png,[Drawing.Imaging.ImageFormat]::Png)
-           $r.status='DIAGNOSTIC_SMALL_OWN_WINDOW_CAPTURED_REVIEW_REQUIRED';$r.reason='none';$r.window_capture=$true;$r.capture_method='PrintWindow_PW_RENDERFULLCONTENT_own_HWND_only';$r.client_sample_distinct_colors=$colors.Count;$r.png_sha256=Hash $png;$r.png_bytes=(Get-Item -LiteralPath $png).Length
-           SaveReport
-          }catch{
-           $r.status='BLOCKED';$r.reason=$stage;$r.window_capture=$false
-           if(Test-Path -LiteralPath $png){Remove-Item -LiteralPath $png -Force}
-           SaveReport
-          }finally{
-           if($graphics){$graphics.Dispose()}
-           if($bitmap){$bitmap.Dispose()}
-           if($p){
-            try{if(-not $p.HasExited){$p.Kill();$null=$p.WaitForExit(5000)}}catch{}
-            $p.Dispose()
-           }
-          }
-          Write-Output ("TRENVOQ_SMALL_OWN_WINDOW_DIAGNOSTIC "+$r.status)
-          if($r.status -cne 'DIAGNOSTIC_SMALL_OWN_WINDOW_CAPTURED_REVIEW_REQUIRED'){exit 78}
+          & (Join-Path $env:TQ_WORKTREE 'build/hosted-1600/mesa-visual/observe.ps1')
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && env.TQ_FIXTURE_ROOT != '' }}
         with:
-          name: TRENVOQ-1600-Private-Small-Own-Window-Diagnostic
+          name: TRENVOQ-1600-Private-Native-Window-Mesa-Observation
           path: |
             ${{ env.TQ_FIXTURE_ROOT }}/first-paint/result.json
             ${{ env.TQ_FIXTURE_ROOT }}/first-paint/own-window.png
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.TQ_MESA_PROOF != ''
+        with:
+          name: TRENVOQ-1600-Mesa-Fresh-Standalone-Proof
+          path: ${{ env.TQ_MESA_PROOF }}/result.json
           if-no-files-found: error
           retention-days: 7
