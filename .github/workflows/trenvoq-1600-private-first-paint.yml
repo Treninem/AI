@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Require exact immutable source, paths, script hashes and actual asset pins
         shell: pwsh
@@ -37,11 +37,13 @@ jobs:
           function Hash([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
           Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-native-qualification') 'Exact disposable workflow lane required'
           $commit=(& git rev-parse HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $commit -ceq $env:GITHUB_SHA) 'Wrong event checkout'
-          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 55bd6357a9cf6c6c1df57775086ab2f2250b863f')) 'Expected exact R2 qualification parent'
-          $ptree=(& git rev-parse 'HEAD^1^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $ptree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 parent tree'
-          $source=(& git rev-parse HEAD^^^).Trim();Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong original source'
-          $tree=(& git rev-parse 'HEAD^^^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
-          $got=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq 1 -and $got[0] -ceq "A`t.github/workflows/trenvoq-1600-private-first-paint.yml") 'Exact first-observation-only addition required'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 4abc19f8a76df9a0428610c152d3d70ad1247696')) 'Expected exact first-observation R1 parent'
+          $ptree=(& git rev-parse 'HEAD~2^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $ptree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 ancestor tree'
+          $source=(& git rev-parse HEAD~4).Trim();Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong original source'
+          $tree=(& git rev-parse 'HEAD~4^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
+          $r2=(& git rev-parse HEAD~2).Trim();Need ($LASTEXITCODE -eq 0 -and $r2 -ceq '55bd6357a9cf6c6c1df57775086ab2f2250b863f') 'Wrong R2 ancestor'
+          $got=@(& git diff --no-renames --name-status HEAD~2 HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq 1 -and $got[0] -ceq "A`t.github/workflows/trenvoq-1600-private-first-paint.yml") 'Exact first-observation-only addition required'
+          $retry=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 1 -and $retry[0] -ceq "M`t.github/workflows/trenvoq-1600-private-first-paint.yml") 'Only first-observation preflight retry allowed'
           $q='build/hosted-1600/private-qualification'
           $wt=Join-Path $env:RUNNER_TEMP ('tq1600-src-'+[Guid]::NewGuid().ToString('N'))
           & git -c core.autocrlf=false worktree add --detach $wt $commit
