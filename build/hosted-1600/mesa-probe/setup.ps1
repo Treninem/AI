@@ -6,9 +6,9 @@ $base='C:\msys64'
 $bash=Join-Path $base 'usr\bin\bash.exe'
 Need (Test-Path -LiteralPath $bash -PathType Leaf) 'Expected preinstalled MSYS2 not found'
 $pkg='mingw-w64-ucrt-x86_64-mesa'
-$want='26.3.2-1'
+$want='26.3.3-1'
 $arc=Join-Path $base ('var\cache\pacman\pkg\'+$pkg+'-'+$want+'-any.pkg.tar.zst')
-$sha='d92824ecf6bd8ab0e9c66b443125d7b4bd54a0a86cd66530cf9be8e46133e075'
+$sha='7499acea27b94137fa23c21b3671a57e2ea9450810a804f80c3046cac27242d5'
 $work=Join-Path $env:RUNNER_TEMP ('tq-mesa-'+[Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($work)
 $proof=Join-Path $work 'proof';[void][IO.Directory]::CreateDirectory($proof)
@@ -18,23 +18,52 @@ function Save{$receipt|ConvertTo-Json -Depth 8 -Compress|Set-Content -LiteralPat
 Save
 try{
  $receipt.reason='package_signature_configuration';Save
- $sigLevel=@(& $bash -lc '/usr/bin/pacman-conf SigLevel')
- Need ($LASTEXITCODE -eq 0 -and ($sigLevel -join ' ') -match '(?i)(Required|PackageRequired)' -and ($sigLevel -join ' ') -notmatch '(?i)TrustAll|Never|PackageOptional') 'Package signature configuration refused'
+ $env:LC_ALL='C'
+ # Complete the hosted image's first-start initialization before reading security policy.
+ & $bash -lc 'true'
+ Need ($LASTEXITCODE -eq 0) 'MSYS2 login initialization failed'
+ $old=@(& $bash -lc '/usr/bin/pacman-conf SigLevel')
+ Write-Output ('Image signature policy: '+($old -join ' '))
+ # Use only an isolated config with official MSYS2 origin and mandatory trusted signatures.
+ # Do not edit the installed default config or relax trust.
+ $cfgname='trenvoq-mesa-probe-'+[Guid]::NewGuid().ToString('N')+'.conf'
+ $cfg=Join-Path $base ('tmp\'+$cfgname)
+ Need (Test-Path -LiteralPath (Join-Path $base 'tmp') -PathType Container) 'MSYS2 temporary directory missing'
+ $cfgUnix='/tmp/'+$cfgname
+ $config=@'
+[options]
+Architecture = auto
+SigLevel = Required
+LocalFileSigLevel = Required
+RemoteFileSigLevel = Required
+[ucrt64]
+Server = https://repo.msys2.org/mingw/ucrt64
+'@
+ [IO.File]::WriteAllText($cfg,($config.Replace([string][char]13,[string]::Empty)),[Text.UTF8Encoding]::new($false))
+ $sigLevel=@(& $bash -lc "/usr/bin/pacman-conf --config $cfgUnix SigLevel")
+ Need ($LASTEXITCODE -eq 0) 'Explicit global signature read failed'
+ $repoSig=@(& $bash -lc "/usr/bin/pacman-conf --config $cfgUnix --repo ucrt64 SigLevel")
+ Need ($LASTEXITCODE -eq 0) 'Explicit UCRT64 signature read failed'
+ foreach($policy in @(($sigLevel -join ' '),($repoSig -join ' '))){
+   Write-Output ('Explicit signature policy: '+$policy)
+   Need ($policy -match '(?i)\b(?:Required|PackageRequired)\b' -and $policy -notmatch '(?i)TrustAll|Never|PackageOptional') 'Package signature configuration refused'
+ }
+ $pac="/usr/bin/pacman --config $cfgUnix"
  # MSYS2 is installed in this disposable runner. No system graphics driver, registry or PATH changes.
  $receipt.reason='package_sync';Save
- & $bash -lc '/usr/bin/pacman -Sy --noconfirm'
+ & $bash -lc "$pac -Sy --noconfirm"
  Need ($LASTEXITCODE -eq 0) 'MSYS2 package database sync failed'
- $info=@(& $bash -lc "/usr/bin/pacman -Si $pkg")
- Need ($LASTEXITCODE -eq 0 -and ($info -join "`n") -match '(?m)^Version\s*:\s*26\.3\.2-1\s*$') 'Exact Mesa package version changed'
+ $info=@(& $bash -lc "$pac -Si $pkg")
+ Need ($LASTEXITCODE -eq 0 -and ($info -join "`n") -match '(?m)^Version\s*:\s*26\.3\.3-1\s*$') 'Exact Mesa package version changed'
  $receipt.reason='package_download';Save
- & $bash -lc "/usr/bin/pacman -Sw --noconfirm $pkg"
+ & $bash -lc "$pac -Sw --noconfirm $pkg"
  Need ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $arc -PathType Leaf)) 'Exact package download failed'
  Need ((Hash $arc) -ceq $sha) 'Mesa package checksum differs from pinned published value'
  $receipt.reason='package_install';Save
- & $bash -lc "/usr/bin/pacman -S --noconfirm --needed $pkg"
+ & $bash -lc "$pac -S --noconfirm --needed $pkg"
  Need ($LASTEXITCODE -eq 0 -and (Hash $arc) -ceq $sha) 'Signed package transaction failed'
- $installed=@(& $bash -lc "/usr/bin/pacman -Qi $pkg")
- Need ($LASTEXITCODE -eq 0 -and ($installed -join "`n") -match '(?m)^Version\s*:\s*26\.3\.2-1\s*$' -and ($installed -join "`n") -match '(?m)^Validated By\s*:\s*Signature\s*$') 'Installed package validation refused'
+ $installed=@(& $bash -lc "$pac -Qi $pkg")
+ Need ($LASTEXITCODE -eq 0 -and ($installed -join "`n") -match '(?m)^Version\s*:\s*26\.3\.3-1\s*$' -and ($installed -join "`n") -match '(?m)^Validated By\s*:\s*Signature\s*$') 'Installed package validation refused'
  $receipt.package_signature_verified=$true;Save
  $receipt.reason='native_build_tools';Save
  $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -65,13 +94,13 @@ try{
    $file=Join-Path $bin $name
    Need (Test-Path -LiteralPath $file -PathType Leaf) ('Missing dependency '+$name)
    Need (-not ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Reparse-point dependency refused'
-   $owner=@(& $bash -lc "/usr/bin/pacman -Qoq '/ucrt64/bin/$name'")
+   $owner=@(& $bash -lc "$pac -Qoq '/ucrt64/bin/$name'")
    Need ($LASTEXITCODE -eq 0 -and $owner.Count -eq 1 -and $owner[0] -match '^mingw-w64-ucrt-x86_64-[a-zA-Z0-9_.+\-]+$') ('Unowned dependency '+$name)
    $opkg=$owner[0].Trim()
    if($verified.Add($opkg)){
-     $pi=@(& $bash -lc "/usr/bin/pacman -Qi '$opkg'")
+     $pi=@(& $bash -lc "$pac -Qi '$opkg'")
      Need ($LASTEXITCODE -eq 0 -and ($pi -join "`n") -match '(?m)^Validated By\s*:\s*Signature\s*$') ('Unsigned installed package '+$opkg)
-     $ck=@(& $bash -lc "/usr/bin/pacman -Qkk '$opkg'")
+     $ck=@(& $bash -lc "$pac -Qkk '$opkg'")
      Need ($LASTEXITCODE -eq 0 -and ($ck -join "`n") -match '0 altered files') ('Package integrity check failed '+$opkg)
    }
    $dst=Join-Path $work $name
