@@ -1,0 +1,32 @@
+{
+  "run_id": 51574558585,
+  "commit": "35a6b0a5fc3465e26b5047e9fd947d02e713e215",
+  "tree": "b124b715efe29f6718ad9f754ba34c3b73ba60da",
+  "artifact_id": 17762453173,
+  "artifact_name": "TRENVOQ-1600-Private-Signed-Offer-Not-Published",
+  "artifact_size": 95180815,
+  "artifact_sha256": "7942bc475aa63f39f61ba485b0c9576aedcfa4752a4104820279fd8771ec77f6",
+  "job_names": [
+    "prepare-and-sign"
+  ],
+  "files": {
+    "TRENVOQ-AI-Windows-components.zip": {
+      "size": 47668385,
+      "sha256": "8627d7f72c2bfbe7503e27c939440d126724925c9ce4ffb474055f9282b14c56"
+    },
+    "TRENVOQ-AI-Windows-components.zip.chunk-000": {
+      "size": 47668385,
+      "sha256": "8627d7f72c2bfbe7503e27c939440d126724925c9ce4ffb474055f9282b14c56"
+    },
+    "update.json": {
+      "size": 10599,
+      "sha256": "a0f705da786d10f62c82695b7236dc97355b61bbcf00a350035d97c6dda27250"
+    },
+    "update.sig": {
+      "size": 512,
+      "sha256": "f7398efe54810c60c0d51e8f890f89939d3ab8b5797faf1c782da79f99d43678"
+    }
+  },
+  "target_size": 107855664,
+  "target_sha256": "b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2"
+}

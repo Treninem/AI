@@ -1,0 +1,129 @@
+# TEMPLATE ONLY: do not activate until signed-pins.json is reviewed and bound.
+name: TRENVOQ 1.6.0.0 private native signed handoff matrix
+on:
+  push:
+    branches: [work/trenvoq-v1600-native-qualification]
+    paths: [.github/workflows/trenvoq-1600-private-native.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1600-private-native-qualification
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-native-qualification'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        base: ['1.5.1.0','1.5.1.1','1.5.1.2','1.5.1.3','1.5.1.4','1.5.1.5']
+        mode: [Commit, Rollback]
+    env:
+      TQ_BASE_VERSION: ${{ matrix.base }}
+      TQ_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require exact immutable source, paths, script hashes and actual asset pins
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          function Need([bool]$ok,[string]$why){if(-not $ok){throw $why}}
+          function Hash([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
+          Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-native-qualification') 'Exact disposable workflow lane required'
+          $commit=(& git rev-parse HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $commit -ceq $env:GITHUB_SHA) 'Wrong event checkout'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647')) 'Expected exact single source parent'
+          $tree=(& git rev-parse 'HEAD^^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
+          $q='build/hosted-1600/private-qualification'
+          $allowed=@('.github/workflows/trenvoq-1600-private-native.yml',"$q/fetch_native_inputs.py","$q/legacy_base_chain.ps1","$q/qualify_1600_clean_with_legacy.ps1","$q/legacy-pins.json","$q/direct-pins.json","$q/signed-pins.json")
+          $got=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq $allowed.Count) 'Exact additions required'
+          $want=@($allowed|ForEach-Object {"A`t$_"});Need (@(Compare-Object ($want|Sort-Object -CaseSensitive) ($got|Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Wrong path/status'
+          $wt=Join-Path $env:RUNNER_TEMP ('tq1600-src-'+[Guid]::NewGuid().ToString('N'))
+          & git -c core.autocrlf=false worktree add --detach $wt $commit
+          Need ($LASTEXITCODE -eq 0) 'Exact LF worktree failed'
+          $pins=@{
+            "$q/fetch_native_inputs.py"='5b3266b905a70bc340fa5d00b767fb711b479a21cffad4de1f29e8018b259c33'
+            "$q/legacy_base_chain.ps1"='c217d4a89517c1339b8241fd472d744ac89d203daa4061f36dacec2dee244f9b'
+            "$q/qualify_1600_clean_with_legacy.ps1"='ac376c951eac4bbcb9da423ea66c1a92a0008aaed99d7d4f616aa7541cc4a43e'
+            "$q/legacy-pins.json"='8416684be47e8a3c97cfbb86a5b03957854226d064cb57e952b8993ba32df108'
+            "$q/direct-pins.json"='e5ac91c089a8dec32777df2da9cfe13164318da7c4b3accc72fe577ee04afaa0'
+            'tests/windows_bounded_process.ps1'='59f89ef97ccef8c45c58ff90e841fe0b8f2f78a0093b5c9c0334967399c3e59a'
+            'update/windows_component_apply_job.ps1'='3a107607033143d0fa967f3054338adfb08e23d07b311c606ec772709c8187dd'
+            'update/windows_component_inventory.ps1'='8afe25a2c49c3e066310016e70e83b06ee9ee8fbdcfa1ecfec5e9ecaa05120b6'
+            'update/windows_component_stage.ps1'='d395db1c687456245c73bfe2236c0049dd73675fe6b3b884b7bc2496b5b9b0dd'
+            'update/windows_component_replace.ps1'='26171a4747f86e6791e096a2726eafb8283e103521a2577ac750231c9c307b58'
+            'update/release_public.pub'='32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          }
+          foreach($p in $pins.Keys){Need ((Hash (Join-Path $wt $p)) -ceq $pins[$p]) ('Wrong reviewed file '+$p)}
+          foreach($p in @($pins.Keys|Where-Object {$_ -like '*.ps1'})){
+            $tokens=$null;$errors=$null
+            $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $wt $p),[ref]$tokens,[ref]$errors)
+            Need ($errors.Count -eq 0) ('PowerShell AST failure '+$p)
+          }
+          & py -3 -c 'import ast,pathlib,sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))' (Join-Path $wt "$q/fetch_native_inputs.py")
+          Need ($LASTEXITCODE -eq 0) 'Acquisition Python AST'
+          # Intentionally unbound. Root replaces ONLY this throw with:
+          # literal SHA validation of immutable signed-pins.json + set TQ_SIGNED_PINS_SHA in GITHUB_ENV.
+          # No execution allowed before actual private signed run and exact signed ZIP/member SHA reviewed.
+          Need ((Hash (Join-Path $wt "$q/signed-pins.json")) -ceq '1bf1f17bcc84b553728ea2a10aab4aee6a3a83e1b92e9b48f37cdf3b3fab4a0c') 'Exact signed pin JSON'
+          "TQ_SIGNED_PINS_SHA=1bf1f17bcc84b553728ea2a10aab4aee6a3a83e1b92e9b48f37cdf3b3fab4a0c" >> $env:GITHUB_ENV
+          "TQ_WORKTREE=$wt" >> $env:GITHUB_ENV
+          "TQ_FIXTURE_ROOT=$(Join-Path $env:RUNNER_TEMP ('tq1600-qual-'+[Guid]::NewGuid().ToString('N')))" >> $env:GITHUB_ENV
+      - name: Acquire exact prior release assets and exact signed private offer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $q=Join-Path $env:TQ_WORKTREE 'build/hosted-1600/private-qualification'
+          $latest=(& gh api repos/Treninem/AI/releases/latest --jq .id).Trim()
+          if($LASTEXITCODE -ne 0 -or $latest -cne '494427878'){throw 'Stable release changed'}
+          & py -3 (Join-Path $q 'fetch_native_inputs.py') --base $env:TQ_BASE_VERSION --legacy-pins (Join-Path $q 'legacy-pins.json') --direct-pins (Join-Path $q 'direct-pins.json') --signed-pins (Join-Path $q 'signed-pins.json') --signed-pins-sha $env:TQ_SIGNED_PINS_SHA --root $env:TQ_FIXTURE_ROOT
+          if($LASTEXITCODE -ne 0){throw 'Exact private inputs acquisition failed'}
+      - name: Actual genuine installer and signed native handoff, no public button claim
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GH_TOKEN -or $env:UPDATE_KEY_B64){throw 'No credential may reach installer step'}
+          $q=Join-Path $env:TQ_WORKTREE 'build/hosted-1600/private-qualification'
+          $pinsPath=Join-Path $q 'signed-pins.json'
+          if((Get-FileHash -LiteralPath $pinsPath).Hash.ToLowerInvariant() -cne $env:TQ_SIGNED_PINS_SHA){throw 'Signed pins changed'}
+          $p=Get-Content -Raw -LiteralPath $pinsPath|ConvertFrom-Json
+          $o=$p.files
+          $common=@{
+            Mode=$env:TQ_MODE;BaseVersion=$env:TQ_BASE_VERSION;OfferDir=(Join-Path $env:TQ_FIXTURE_ROOT 'offer')
+            ManifestSha=$o.'update.json'.sha256;ManifestBytes=[long]$o.'update.json'.size
+            SignatureSha=$o.'update.sig'.sha256;OverlaySha=$o.'TRENVOQ-AI-Windows-components.zip'.sha256
+            OverlayBytes=[long]$o.'TRENVOQ-AI-Windows-components.zip'.size;TargetSha=$p.target_sha256;TargetBytes=[long]$p.target_size
+          }
+          if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:TQ_FIXTURE_ROOT)).AvailableFreeSpace -lt 6GB){throw 'Insufficient space for genuine full installation'}
+          if($env:TQ_BASE_VERSION -cin @('1.5.1.0','1.5.1.1','1.5.1.2')){
+            & (Join-Path $q 'qualify_1600_clean_with_legacy.ps1') @common -LegacyInputDir (Join-Path $env:TQ_FIXTURE_ROOT 'input') -LegacyPinsPath (Join-Path $q 'legacy-pins.json') -LegacyPinsSha '8416684be47e8a3c97cfbb86a5b03957854226d064cb57e952b8993ba32df108' -PriorManifest (Join-Path $env:TQ_FIXTURE_ROOT 'prior/update.json') -PriorSignature (Join-Path $env:TQ_FIXTURE_ROOT 'prior/update.sig')
+          }else{
+            $d=Get-Content -Raw -LiteralPath (Join-Path $q 'direct-pins.json')|ConvertFrom-Json
+            $b=@($d.bases|Where-Object {$_.tag -ceq ('v'+$env:TQ_BASE_VERSION)})
+            if($b.Count -ne 1){throw 'No exact direct full setup'}
+            $f=$b[0].full_setup
+            & (Join-Path $q 'qualify_1600_clean_with_legacy.ps1') @common -SetupPath (Join-Path (Join-Path $env:TQ_FIXTURE_ROOT 'input') $f.name) -SetupSha $f.sha256 -SetupBytes ([long]$f.size)
+          }
+          if(-not $?){throw 'Private native qualification failed'}
+          $summary=Join-Path $env:TQ_FIXTURE_ROOT 'native-summary.json'
+          [ordered]@{
+            schema='trenvoq.private.native-handoff.v1';base_version=$env:TQ_BASE_VERSION;mode=$env:TQ_MODE
+            source='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';workflow_commit=$env:GITHUB_SHA
+            signed_run=$p.run_id;signed_artifact=$p.artifact_id;signed_zip_sha=$p.artifact_sha256
+            target_sha=$p.target_sha256;target_bytes=$p.target_size
+            signed_native_handoff_pass=$true;actual_button=$false;production_feed=$false
+            genuine_predecessor_installer=$true;committed_predecessor=$false;headless_fixture=$true
+          }|ConvertTo-Json -Compress|Set-Content -LiteralPath $summary -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1600-Private-Native-${{ matrix.base }}-${{ matrix.mode }}
+          path: ${{ env.TQ_FIXTURE_ROOT }}/native-summary.json
+          if-no-files-found: error
+          retention-days: 7
