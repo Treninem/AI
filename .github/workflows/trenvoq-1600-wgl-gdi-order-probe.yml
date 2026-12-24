@@ -1,4 +1,4 @@
-name: TRENVOQ private native WGL pixel format ordering diagnosis
+name: TRENVOQ private native WGL pixel format ordering diagnosis R2 exact startup styles
 on:
   push:
     branches: [work/trenvoq-v1600-wgl-gdi-order-probe]
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Gate exact source, diagnostic additions, bytes and PowerShell AST
         shell: pwsh
@@ -28,19 +28,27 @@ jobs:
           $head=(& git rev-parse HEAD).Trim()
           Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout'
           $parent=(& git rev-list --parents -n1 HEAD).Trim()
-          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647')) 'Wrong exact candidate parent'
-          $tree=(& git rev-parse 'HEAD~1^{tree}').Trim()
+          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' 80d8fd4d8f845f4eb54eebbc5931648d2becf451')) 'Wrong exact R1 parent'
+          $base=(& git rev-parse HEAD~2).Trim()
+          Need ($LASTEXITCODE -eq 0 -and $base -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong candidate ancestor'
+          $r1tree=(& git rev-parse 'HEAD~1^{tree}').Trim()
+          Need ($LASTEXITCODE -eq 0 -and $r1tree -ceq 'cc9b605af4e4c0a8880c57d90648ecf629595f5c') 'Wrong R1 tree'
+          $tree=(& git rev-parse 'HEAD~2^{tree}').Trim()
           Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact candidate tree'
           $expected=@('.github/workflows/trenvoq-1600-wgl-gdi-order-probe.yml','build/hosted-1600/wgl-gdi-order/probe.cpp','build/hosted-1600/wgl-gdi-order/setup.ps1','build/hosted-1600/wgl-gdi-order/r5-pins.json','build/hosted-1600/wgl-gdi-order/order.cpp','build/hosted-1600/wgl-gdi-order/matrix.ps1')
-          $changes=@(& git diff --no-renames --name-status HEAD~1 HEAD)
+          $changes=@(& git diff --no-renames --name-status HEAD~2 HEAD)
           Need ($LASTEXITCODE -eq 0 -and $changes.Count -eq $expected.Count) 'Only six diagnostic additions permitted'
           foreach($p in $expected){Need ($changes -ccontains ('A'+[char]9+$p)) ('Missing diagnostic path '+$p)}
+          $retry=@(& git diff --no-renames --name-status HEAD~1 HEAD)
+          $rpaths=@('.github/workflows/trenvoq-1600-wgl-gdi-order-probe.yml','build/hosted-1600/wgl-gdi-order/order.cpp','build/hosted-1600/wgl-gdi-order/matrix.ps1')
+          Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq $rpaths.Count) 'Only three reviewed diagnostic changes'
+          foreach($p in $rpaths){Need ($retry -ccontains ('M'+[char]9+$p)) ('Wrong R2 path '+$p)}
           $wt=Join-Path $env:RUNNER_TEMP ('tq-wgl-order-source-'+[Guid]::NewGuid().ToString('N'))
           & git -c core.autocrlf=false worktree add --detach $wt $head
           Need ($LASTEXITCODE -eq 0) 'Exact worktree failed'
           "TQ_MESA_SOURCE_ROOT=$wt" >> $env:GITHUB_ENV
           $path=Join-Path $wt 'build/hosted-1600/wgl-gdi-order'
-          $pins=[ordered]@{'probe.cpp'='29843b68ad009a9c72074ca4b510fcebcb1311e7d954aa957189470513e027e1';'setup.ps1'='5e2df080a845fc0a37d0b0bcc0f457cd1bdec429886d4ae836be289d256d7cdf';'r5-pins.json'='09667e04cae5ab0c03e008cd852538a8d7255c31d366838ce11da9f9792a5ef0';'order.cpp'='7d240847010a8b419c65394fbd3d046d1ca79f416895af6f381a5eb98727a805';'matrix.ps1'='cc2cffda5793aa8207512cbfbf5a67e9efa9a8b99fbe0a3e17993fe8dc97f3be'}
+          $pins=[ordered]@{'probe.cpp'='29843b68ad009a9c72074ca4b510fcebcb1311e7d954aa957189470513e027e1';'setup.ps1'='5e2df080a845fc0a37d0b0bcc0f457cd1bdec429886d4ae836be289d256d7cdf';'r5-pins.json'='09667e04cae5ab0c03e008cd852538a8d7255c31d366838ce11da9f9792a5ef0';'order.cpp'='1f35a7babf08a7e0542ced24ce51c1c61e7f461b19993cf5fd7df075f0a17e7a';'matrix.ps1'='21edcb62c5006832e512f02ebf9623e061709509264f8f9cbf1f532b6583e877'}
           foreach($name in $pins.Keys){Need ((Hash (Join-Path $path $name)) -ceq $pins[$name]) ('Source SHA '+$name)}
           foreach($name in @('setup.ps1','matrix.ps1')){
             $tok=$null;$err=$null
@@ -61,7 +69,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && env.TQ_MESA_PROOF != ''
         with:
-          name: TRENVOQ-private-native-WGL-order-matrix
+          name: TRENVOQ-private-native-WGL-order-matrix-R2
           path: |
             ${{ env.TQ_MESA_PROOF }}/result.json
             ${{ env.TQ_MESA_PROOF }}/matrix.json

@@ -7,7 +7,7 @@ $proof=$env:TQ_MESA_PROOF
 Need ($proof -and (Test-Path -LiteralPath $proof -PathType Container)) 'Missing R5 work proof dir'
 $work=Split-Path -Parent $proof
 Need ((Split-Path -Parent $work) -ieq $env:RUNNER_TEMP -and (Split-Path -Leaf $proof) -ceq 'proof' -and (Split-Path -Leaf $work) -match '^tq-mesa-[0-9a-f]{32}$') 'Only owned runner directory'
-$report=[ordered]@{schema='trenvoq.windows.wgl-order.matrix.v1';status='MATRIX_NOT_COMPLETED';reason='preflight';workflow_commit=$env:GITHUB_SHA;product_candidate='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';godot_ref='4.7.1-stable';godot_gl_manager_blob='3323be114336743a75bccce16bee8353a8bd1947';godot_display_server_blob='f416e502bfb316a814ae4a1a299a045a12834652';candidate_installed=$false;actual_gui=$false;registry_changed=$false;system_graphics_changed=$false;injection=$false;mesa_exact=$false;matrix=@()}
+$report=[ordered]@{schema='trenvoq.windows.wgl-order.matrix.v1';status='MATRIX_NOT_COMPLETED';reason='preflight';workflow_commit=$env:GITHUB_SHA;product_candidate='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';godot_ref='4.7.1-stable';godot_gl_manager_blob='3323be114336743a75bccce16bee8353a8bd1947';godot_display_server_blob='f416e502bfb316a814ae4a1a299a045a12834652';startup_window_style='WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN|WS_CLIPSIBLINGS';startup_window_ex_style='WS_EX_WINDOWEDGE|WS_EX_APPWINDOW|WS_EX_ACCEPTFILES';hidden_window=$true;candidate_installed=$false;actual_gui=$false;registry_changed=$false;system_graphics_changed=$false;injection=$false;mesa_exact=$false;matrix=@()}
 function Save{$report|ConvertTo-Json -Depth 12 -Compress|Set-Content -LiteralPath (Join-Path $proof 'matrix.json') -Encoding utf8NoBOM}
 Save
 try{
@@ -34,7 +34,7 @@ try{
  $cl=(Get-Command cl.exe -ErrorAction Stop).Source
  $dumpbin=(Get-Command dumpbin.exe -ErrorAction Stop).Source
  $source=Join-Path $path 'order.cpp'
- Need ((Hash $source) -ceq '7d240847010a8b419c65394fbd3d046d1ca79f416895af6f381a5eb98727a805') 'Matrix source hash'
+ Need ((Hash $source) -ceq '1f35a7babf08a7e0542ced24ce51c1c61e7f461b19993cf5fd7df075f0a17e7a') 'Matrix source hash'
  $exe=Join-Path $work 'order.exe';$obj=Join-Path $work 'order.obj'
  Need (-not (Test-Path -LiteralPath $exe) -and -not (Test-Path -LiteralPath $obj)) 'Probe output already exists'
  & $cl /nologo /EHsc /O2 /W4 /wd4191 /MT "/Fe:$exe" "/Fo:$obj" $source /link user32.lib gdi32.lib
@@ -46,7 +46,7 @@ try{
  $env:GALLIUM_DRIVER='llvmpipe';$env:LIBGL_ALWAYS_SOFTWARE='true'
  $origins=@('absent','app_local','system32','other','unresolved')
  $incomplete=$false
- foreach($mode in @('mesa_once','mesa_twice','gdi_once','gdi_twice','gdi_preload_twice')){
+ foreach($mode in @('mesa_once','mesa_twice','gdi_once','gdi_twice','gdi_preload_once','gdi_preload_twice')){
   foreach($bits in @(24,32)){
    $report.reason=$mode+'_'+$bits;Save
    $out=Join-Path $work ($report.reason+'.stdout.json')
@@ -79,8 +79,8 @@ try{
    Write-Output ('WGL_ORDER_RESULT '+$mode+' color='+$bits+' observation='+$row.observation+' context='+$row.result.status+' stage='+$row.result.stage+' opengl='+$row.result.loaded_opengl_origin+' gallium='+$row.result.gallium_origin)
   }
  }
- Need ($report.matrix.Count -eq 10) 'Expected ten distinct separate process probes'
+ Need ($report.matrix.Count -eq 12) 'Expected twelve distinct separate process probes'
  if($incomplete){$report.status='MATRIX_INCOMPLETE';$report.reason='unreported_process';Save;throw 'One or more owned probes did not report'}
  $report.status='MATRIX_OBSERVED_NOT_PRODUCT_VALIDATION';$report.reason='none';Save
- Write-Output 'TRENVOQ_WGL_ORDER_MATRIX_OBSERVED roles=10 product_not_launched=true graphics_registry_untouched=true'
+ Write-Output 'TRENVOQ_WGL_ORDER_MATRIX_OBSERVED roles=12 product_not_launched=true graphics_registry_untouched=true'
 }catch{Save;throw}

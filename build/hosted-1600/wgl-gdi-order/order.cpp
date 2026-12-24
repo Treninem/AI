@@ -98,14 +98,14 @@ struct Probe{
         sys.assign(sd,sn);sys+=L"\\";
         snap("entry");
         const bool mesa=mode=="mesa_once"||mode=="mesa_twice";
-        const bool preload=mesa||mode=="gdi_preload_twice";
-        const bool twice=mode!="mesa_once"&&mode!="gdi_once";
+        const bool preload=mesa||mode=="gdi_preload_once"||mode=="gdi_preload_twice";
+        const bool twice=mode!="mesa_once"&&mode!="gdi_once"&&mode!="gdi_preload_once";
         if(preload&&!load_absolute())return false;
         WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.style=CS_OWNDC|CS_DBLCLKS;wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=klass;
         SetLastError(0);
         if(!RegisterClassExW(&wc))return stop("register_class",GetLastError());
         SetLastError(0);
-        wnd=CreateWindowExW(WS_EX_APPWINDOW,klass,L"TRENVOQ hidden WGL-order probe",WS_OVERLAPPEDWINDOW,0,0,400,300,nullptr,nullptr,wc.hInstance,nullptr);
+        wnd=CreateWindowExW(WS_EX_WINDOWEDGE|WS_EX_APPWINDOW|WS_EX_ACCEPTFILES,klass,L"TRENVOQ hidden WGL-order probe",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,0,0,400,300,nullptr,nullptr,wc.hInstance,nullptr);
         if(!wnd)return stop("window",GetLastError());
         SetLastError(0);dc=GetDC(wnd);if(!dc)return stop("get_dc",GetLastError());
         snap("before_pixel_1");
@@ -175,7 +175,7 @@ int wmain(int argc,wchar_t** argv){
     const std::wstring m(argv[1]);
     if(m==L"mesa_once")p.mode="mesa_once";else if(m==L"mesa_twice")p.mode="mesa_twice";
     else if(m==L"gdi_once")p.mode="gdi_once";else if(m==L"gdi_twice")p.mode="gdi_twice";
-    else if(m==L"gdi_preload_twice")p.mode="gdi_preload_twice";else return 64;
+    else if(m==L"gdi_preload_once")p.mode="gdi_preload_once";else if(m==L"gdi_preload_twice")p.mode="gdi_preload_twice";else return 64;
     const std::wstring b(argv[2]);if(b==L"24"){p.bits=24;p.alpha=0;}else if(b==L"32"){p.bits=32;p.alpha=8;}else return 64;
     const bool ok=p.run();p.print(ok);return 0;
 }
