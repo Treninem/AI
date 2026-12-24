@@ -1,152 +1,302 @@
 [
   {
-    "id": "HMT-001",
+    "id": "HMT2-001",
     "target_language": "English",
-    "source_text": "Мне так и не удалось различить надпись на дальней вывеске."
+    "source_text": "Мне было бы проще разобраться, если бы эти схемы были подписаны."
   },
   {
-    "id": "HMT-002",
+    "id": "HMT2-002",
     "target_language": "English",
-    "source_text": "Они не собираются отменять встречу, пока не узнают причину задержки."
+    "source_text": "Оказалось, что ни один из двух ключей не подходит к этому замку."
   },
   {
-    "id": "HMT-003",
+    "id": "HMT2-003",
     "target_language": "English",
-    "source_text": "Я бы на твоём месте заранее предупредил всех об изменении маршрута."
+    "source_text": "К тому моменту, когда открылась касса, очередь уже вышла за пределы холла."
   },
   {
-    "id": "HMT-004",
+    "id": "HMT2-004",
     "target_language": "English",
-    "source_text": "На прошлой неделе мы трижды пытались собрать эту головоломку, но каждый раз останавливались на одном и том же месте."
+    "source_text": "Я намеренно оставил этот вопрос без ответа, а не просто забыл о нём."
   },
   {
-    "id": "HMT-005",
+    "id": "HMT2-005",
     "target_language": "English",
-    "source_text": "Ей не обязательно знать, чей это велосипед."
+    "source_text": "Свободно: 7 мест | Занято: 13 мест | Общая вместимость: 20 мест"
   },
   {
-    "id": "HMT-006",
+    "id": "HMT2-006",
     "target_language": "English",
-    "source_text": "С тех пор как они переехали, мы разговариваем по телефону намного реже."
+    "source_text": "Расположение пробного образца: {name} | Длина: 14,5 мм | Допуск: ±0,2 мм"
   },
   {
-    "id": "HMT-007",
+    "id": "HMT2-007",
     "target_language": "English",
-    "source_text": "Вместо того чтобы спорить о мелочах, давай сначала уточним, что мы оба имели в виду."
+    "source_text": "В комнате было гораздо тише, чем я ожидал, поэтому мне удалось сосредоточиться."
   },
   {
-    "id": "HMT-008",
+    "id": "HMT2-008",
     "target_language": "English",
-    "source_text": "Пока мы ждали начала спектакля, она рассказывала мне о своём новом увлечении."
+    "source_text": "Скажите, пожалуйста, не осталось ли у вас копии предыдущего выпуска?"
   },
   {
-    "id": "HMT-009",
+    "id": "HMT2-009",
     "target_language": "English",
-    "source_text": "В каталоге указаны габариты изделия: 28 сантиметров в длину и 14 сантиметров в ширину."
+    "source_text": "Когда гости разошлись, оказалось, что мы забыли сделать общую фотографию."
   },
   {
-    "id": "HMT-010",
+    "id": "HMT2-010",
     "target_language": "English",
-    "source_text": "Я не знал, что эту дорожку закрыли ещё до нашего приезда."
+    "source_text": "Она пообещала дать знать, как только разберётся в причине ошибки."
   },
   {
-    "id": "HMT-011",
-    "target_language": "English",
-    "source_text": "Мы чуть было не выбрали неправильную платформу."
-  },
-  {
-    "id": "HMT-012",
-    "target_language": "English",
-    "source_text": "Его объяснение звучало убедительно, хотя в нём не было ни одного примера."
-  },
-  {
-    "id": "HMT-013",
+    "id": "HMT2-011",
     "target_language": "Russian",
-    "source_text": "The new shelves arrived two days earlier than we had been told."
+    "source_text": "We couldn't make up our minds about which design to keep."
   },
   {
-    "id": "HMT-014",
+    "id": "HMT2-012",
     "target_language": "Russian",
-    "source_text": "I didn't mean to interrupt you; I thought you had finished."
+    "source_text": "The lamp was still on, even though everyone had gone home."
   },
   {
-    "id": "HMT-015",
+    "id": "HMT2-013",
     "target_language": "Russian",
-    "source_text": "Would you mind taking your shoes off at the entrance?"
+    "source_text": "Please note that these figures are estimates, not actual measurements."
   },
   {
-    "id": "HMT-016",
+    "id": "HMT2-014",
     "target_language": "Russian",
-    "source_text": "We were halfway through the book when the library asked us to return it."
+    "source_text": "File count: %s | Completed: 9 of 12 | Pending: 3"
   },
   {
-    "id": "HMT-017",
+    "id": "HMT2-015",
     "target_language": "Russian",
-    "source_text": "Neither the red marker nor the blue one belongs to me."
+    "source_text": "He had his coat shortened before the wedding."
   },
   {
-    "id": "HMT-018",
+    "id": "HMT2-016",
     "target_language": "Russian",
-    "source_text": "She managed to find her earrings under a pile of old magazines."
+    "source_text": "Neither of us felt like going out once it started snowing."
   },
   {
-    "id": "HMT-019",
+    "id": "HMT2-017",
     "target_language": "Russian",
-    "source_text": "If the instructions are unclear, don't guess what the author intended."
+    "source_text": "Section A: glossary | Section B: reference tables | Section C: exercises"
   },
   {
-    "id": "HMT-020",
+    "id": "HMT2-018",
     "target_language": "Russian",
-    "source_text": "I'm afraid we've run into a problem with the timetable."
+    "source_text": "I thought I'd put the notebook away, but it was still lying on the desk."
   },
   {
-    "id": "HMT-021",
+    "id": "HMT2-019",
     "target_language": "Russian",
-    "source_text": "By the end of the summer, he will have collected all 24 cards in the series."
+    "source_text": "It wasn't until the third attempt that we got the pattern right."
   },
   {
-    "id": "HMT-022",
+    "id": "HMT2-020",
     "target_language": "Russian",
-    "source_text": "The display shows the average temperature over the last six hours."
+    "source_text": "Sample volume: 0.75 L | Room temperature: 22 °C | Reading interval: 30 s"
   },
   {
-    "id": "HMT-023",
-    "target_language": "Russian",
-    "source_text": "No sooner had we sat down than the lights went out."
-  },
-  {
-    "id": "HMT-024",
-    "target_language": "Russian",
-    "source_text": "He gave me a hand with the boxes, even though he was in a hurry himself."
-  },
-  {
-    "id": "HMT-025",
-    "target_language": "Russian",
-    "source_text": "Obwohl der Laden klein ist, findet man dort fast alles."
-  },
-  {
-    "id": "HMT-026",
-    "target_language": "Russian",
-    "source_text": "Ich habe den Termin verschoben, weil ich am Donnerstag keine Zeit habe."
-  },
-  {
-    "id": "HMT-027",
+    "id": "HMT2-021",
     "target_language": "German",
-    "source_text": "Мы ещё не решили, поедем ли на выставку на поезде."
+    "source_text": "Мы успели закончить обсуждение до того, как выключили свет."
   },
   {
-    "id": "HMT-028",
+    "id": "HMT2-022",
     "target_language": "Russian",
-    "source_text": "Il restait seulement quinze minutes avant le début du concert."
+    "source_text": "Die Tür bleibt geschlossen, bis das Zeichen auf Grün wechselt."
   },
   {
-    "id": "HMT-029",
-    "target_language": "Russian",
-    "source_text": "Elle m'a prêté son dictionnaire, mais je dois le lui rendre demain."
-  },
-  {
-    "id": "HMT-030",
+    "id": "HMT2-023",
     "target_language": "French",
-    "source_text": "Если будет достаточно времени, мы осмотрим оба зала."
+    "source_text": "Если я правильно понял, нам не нужно занимать места заранее."
+  },
+  {
+    "id": "HMT2-024",
+    "target_language": "Russian",
+    "source_text": "Je n'ai pas pu terminer le dessin faute de papier."
+  },
+  {
+    "id": "HMT2-025",
+    "target_language": "Spanish",
+    "source_text": "Версия: 4.2 | Язык интерфейса: {name} | Режим: только чтение"
+  },
+  {
+    "id": "HMT2-026",
+    "target_language": "Russian",
+    "source_text": "No me di cuenta de que el reloj llevaba una hora adelantado."
+  },
+  {
+    "id": "HMT2-027",
+    "target_language": "Italian",
+    "source_text": "У нас оставалось всего два дня, чтобы подготовиться к ярмарке."
+  },
+  {
+    "id": "HMT2-028",
+    "target_language": "Russian",
+    "source_text": "Non appena avremo finito, potremo parlarne con calma."
+  },
+  {
+    "id": "HMT2-029",
+    "target_language": "French",
+    "source_text": "Количество упаковок: 6 | Масса одной упаковки: 250 г | Общая масса: 1,5 кг"
+  },
+  {
+    "id": "HMT2-030",
+    "target_language": "Russian",
+    "source_text": "Estado: en revisión | Elemento: %s | Resultado: pendiente"
+  },
+  {
+    "id": "HMT2-031",
+    "target_language": "English",
+    "source_text": "Заказ {name} | Статус: ожидает проверки | Осталось: 6 из 18 позиций"
+  },
+  {
+    "id": "HMT2-032",
+    "target_language": "English",
+    "source_text": "Едва я успел убрать документы в шкаф, как снова раздался звонок."
+  },
+  {
+    "id": "HMT2-033",
+    "target_language": "English",
+    "source_text": "Если бы я доверился первому впечатлению, то, скорее всего, отказался бы от этой возможности."
+  },
+  {
+    "id": "HMT2-034",
+    "target_language": "English",
+    "source_text": "Для крепления панели нужны два винта длиной 12 мм, а расстояние между отверстиями составляет 45 мм."
+  },
+  {
+    "id": "HMT2-035",
+    "target_language": "English",
+    "source_text": "Он не возражал против новой идеи, но попросил сначала обдумать её последствия."
+  },
+  {
+    "id": "HMT2-036",
+    "target_language": "English",
+    "source_text": "Мне кажется, она нарочно обошла этот вопрос стороной, чтобы не смущать остальных."
+  },
+  {
+    "id": "HMT2-037",
+    "target_language": "English",
+    "source_text": "Не удалось открыть файл %s: формат не поддерживается. Повторите попытку после преобразования файла."
+  },
+  {
+    "id": "HMT2-038",
+    "target_language": "English",
+    "source_text": "Я настолько увлёкся чтением, что не заметил, как в комнате стало темно."
+  },
+  {
+    "id": "HMT2-039",
+    "target_language": "English",
+    "source_text": "Нас предупредили, что за пределами посёлка связь может время от времени пропадать."
+  },
+  {
+    "id": "HMT2-040",
+    "target_language": "English",
+    "source_text": "Шаг 1: налейте 250 мл воды | Шаг 2: подождите 3 минуты | Шаг 3: перемешайте содержимое."
+  },
+  {
+    "id": "HMT2-041",
+    "target_language": "Russian",
+    "source_text": "She almost missed the announcement because she was busy looking for an empty seat."
+  },
+  {
+    "id": "HMT2-042",
+    "target_language": "Russian",
+    "source_text": "Inventory | In stock: 42 units | Reserved: 9 units | Updated at 08:15"
+  },
+  {
+    "id": "HMT2-043",
+    "target_language": "Russian",
+    "source_text": "I wish you had told me about the change before I bought the tickets."
+  },
+  {
+    "id": "HMT2-044",
+    "target_language": "Russian",
+    "source_text": "He had no intention of taking credit for a decision that the whole team had made."
+  },
+  {
+    "id": "HMT2-045",
+    "target_language": "Russian",
+    "source_text": "However carefully we checked the list, there always seemed to be something missing."
+  },
+  {
+    "id": "HMT2-046",
+    "target_language": "Russian",
+    "source_text": "The outer diameter is 32 mm; the inner diameter is 26 mm. Allow a tolerance of ±0.5 mm."
+  },
+  {
+    "id": "HMT2-047",
+    "target_language": "Russian",
+    "source_text": "We didn't realise how steep the path was until we had already walked halfway up."
+  },
+  {
+    "id": "HMT2-048",
+    "target_language": "Russian",
+    "source_text": "The manager offered to put us up for the night, provided we could leave by seven in the morning."
+  },
+  {
+    "id": "HMT2-049",
+    "target_language": "Russian",
+    "source_text": "Hello, {name}. Your draft was saved. | Version: 2.4 | Files remaining: 3"
+  },
+  {
+    "id": "HMT2-050",
+    "target_language": "Russian",
+    "source_text": "By the time the rain eased off, the last bus had already left the village."
+  },
+  {
+    "id": "HMT2-051",
+    "target_language": "German",
+    "source_text": "Мы договорились встретиться у главного входа, если внутри не окажется свободных мест."
+  },
+  {
+    "id": "HMT2-052",
+    "target_language": "Russian",
+    "source_text": "Date d’expédition : mardi | Quantité : 12 | Poids total : 4,8 kg"
+  },
+  {
+    "id": "HMT2-053",
+    "target_language": "French",
+    "source_text": "Она объяснила, почему не смогла забрать свои вещи до закрытия магазина."
+  },
+  {
+    "id": "HMT2-054",
+    "target_language": "Russian",
+    "source_text": "Aunque el camino parecía corto, tardamos casi una hora en llegar."
+  },
+  {
+    "id": "HMT2-055",
+    "target_language": "Italian",
+    "source_text": "Я предпочёл бы отложить прогулку, пока не станет немного теплее."
+  },
+  {
+    "id": "HMT2-056",
+    "target_language": "Russian",
+    "source_text": "Nachdem wir den Schlüssel abgegeben hatten, bemerkten wir, dass das Fenster noch offen war."
+  },
+  {
+    "id": "HMT2-057",
+    "target_language": "Spanish",
+    "source_text": "Попроси её перезвонить мне, когда она закончит разговор с врачом."
+  },
+  {
+    "id": "HMT2-058",
+    "target_language": "Russian",
+    "source_text": "Non mi aspettavo che la stanza fosse così luminosa in una giornata nuvolosa."
+  },
+  {
+    "id": "HMT2-059",
+    "target_language": "German",
+    "source_text": "До начала собрания у нас ещё есть время, чтобы проверить список участников."
+  },
+  {
+    "id": "HMT2-060",
+    "target_language": "French",
+    "source_text": "Она не стала брать зонт, потому что прогноз обещал ясное небо до вечера."
   }
 ]

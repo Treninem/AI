@@ -1,4 +1,4 @@
-name: TRENVOQ Windows raw Hy-MT translation DEV
+name: TRENVOQ Windows raw Hy-MT HMT60 confirm DEV
 on:
   push:
     branches: [diagnostic/trenvoq-hy-mt-20261224]
@@ -17,7 +17,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     env:
-      TRENVOQ_HY_MT_INPUT_SHA256: '340eec165507cc7e5e41f088a26149da95679cfd9a8c2874aec49ef3bfa4b046'
+      TRENVOQ_HY_MT_INPUT_SHA256: 'b5068611c5478854dc728537f7482b4f111287f31a093c7c968c81be493e3d4d'
     steps:
       - name: Byte-exact checkout configuration
         shell: pwsh
@@ -29,35 +29,45 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           submodules: false
           lfs: false
-      - name: Fail-closed exact repo branch parent and only three added files
+      - name: Fail-closed exact previous parent and exact diagnostic delta vs stable
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $base = 'a4b180325ca82b3d4d18bcf3dd6344ebd750c913'
+          $previous = '05e0caba4807cb1905d099e19e00b40bb8912266'
           if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne 'refs/heads/diagnostic/trenvoq-hy-mt-20261224' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_EVENT_NAME -cne 'push') { throw 'Wrong fixture environment' }
           $head = (& git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -cnotmatch '^[0-9a-f]{40}$') { throw 'Wrong head SHA' }
+          $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if ($event.forced -ne $false -or $event.before -cne $previous -or $event.after -cne $head) { throw 'Expected exact non-force push from previous diagnostic commit' }
           $parent = (& git rev-list --parents -n 1 HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $parent -cne "$head $base") { throw 'Wrong exact parent' }
+          if ($LASTEXITCODE -ne 0 -or $parent -cne "$head $previous") { throw 'Wrong exact previous parent' }
+          $previousParent = (& git rev-list --parents -n 1 $previous).Trim()
+          if ($LASTEXITCODE -ne 0 -or $previousParent -cne "$previous $base") { throw 'Wrong exact previous ancestry' }
+          $previousTree = (& git rev-parse "$previous^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $previousTree -cne '9df38997fefb4a56864c5b462f4f83ea055245db') { throw 'Wrong frozen previous tree' }
           $tree = (& git rev-parse "$base^{tree}").Trim()
           if ($LASTEXITCODE -ne 0 -or $tree -cne '40521110a789c07429dd21d6f924109c67fcb245') { throw 'Wrong frozen parent tree' }
           $want = @("A`t.github/workflows/trenvoq-hy-mt-20261224.yml","A`tdiagnostic/trenvoq-hy-mt/run.py","A`tdiagnostic/trenvoq-hy-mt/input.json") | Sort-Object -CaseSensitive
           $got = @(& git diff --name-status --no-renames $base $head | Sort-Object -CaseSensitive)
-          if ($LASTEXITCODE -ne 0 -or $got.Count -ne 3 -or @(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Exact three diagnostic paths mismatch' }
+          if ($LASTEXITCODE -ne 0 -or $got.Count -ne 3 -or @(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Exact three added diagnostic paths vs stable mismatch' }
+          $wantModified = @("M`t.github/workflows/trenvoq-hy-mt-20261224.yml","M`tdiagnostic/trenvoq-hy-mt/run.py","M`tdiagnostic/trenvoq-hy-mt/input.json") | Sort-Object -CaseSensitive
+          $gotModified = @(& git diff --name-status --no-renames $previous $head | Sort-Object -CaseSensitive)
+          if ($LASTEXITCODE -ne 0 -or $gotModified.Count -ne 3 -or @(Compare-Object -ReferenceObject $wantModified -DifferenceObject $gotModified -CaseSensitive).Count -ne 0) { throw 'Exact three modified diagnostic paths vs previous mismatch' }
           & git diff --check $base $head
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failure' }
           $dirty = @(& git status --porcelain --untracked-files=all)
           if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Checkout not clean' }
-          if ((Get-FileHash -LiteralPath 'diagnostic/trenvoq-hy-mt/run.py' -Algorithm SHA256).Hash.ToLowerInvariant() -cne '50e0fd599bc4e1ad02ab486faf493c77e93a31e399408dba90760046f515c809') { throw 'Diagnostic source hash mismatch' }
+          if ((Get-FileHash -LiteralPath 'diagnostic/trenvoq-hy-mt/run.py' -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'bec628b523c23a6860718e7b69f0fe5d888b0fb11fcd5e488074c24b95f469e3') { throw 'Diagnostic source hash mismatch' }
           if ($env:TRENVOQ_HY_MT_INPUT_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath 'diagnostic/trenvoq-hy-mt/input.json' -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:TRENVOQ_HY_MT_INPUT_SHA256) { throw 'Synthetic input hash mismatch' }
-          & python -c "import ast,json,pathlib; p=pathlib.Path('diagnostic/trenvoq-hy-mt/run.py'); s=p.read_text(encoding='utf-8'); ast.parse(s); compile(s,str(p),'exec'); r=json.loads(pathlib.Path('diagnostic/trenvoq-hy-mt/input.json').read_text(encoding='utf-8')); assert isinstance(r,list) and len(r)==30 and all(isinstance(x,dict) and set(x)=={'id','target_language','source_text'} for x in r); print('STATIC_PREFLIGHT_PASS')"
+          & python -c "import ast,json,pathlib; p=pathlib.Path('diagnostic/trenvoq-hy-mt/run.py'); s=p.read_text(encoding='utf-8'); ast.parse(s); compile(s,str(p),'exec'); r=json.loads(pathlib.Path('diagnostic/trenvoq-hy-mt/input.json').read_text(encoding='utf-8')); assert isinstance(r,list) and len(r)==60 and all(isinstance(x,dict) and set(x)=={'id','target_language','source_text'} for x in r) and len({x['id'] for x in r})==60; print('STATIC_PREFLIGHT_PASS')"
           if ($LASTEXITCODE -ne 0) { throw 'Static fixture validation failed' }
-          Write-Host "WINDOWS_HY_MT_PREFLIGHT_PASS head=$head parent=$base parent_tree=$tree"
-      - name: Raw pinned model comparison, optional STQ last
+          Write-Host "WINDOWS_HY_MT_PREFLIGHT_PASS head=$head previous=$previous previous_tree=$previousTree stable=$base stable_tree=$tree"
+      - name: Raw pinned HMT60 comparison and Qwen3 reverse switch metrics only
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -66,12 +76,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Raw Hy-MT fixture failed ($LASTEXITCODE)" }
           $out = Join-Path $env:RUNNER_TEMP 'trenvoq-hy-mt-results'
           $summary = Get-Content -LiteralPath (Join-Path $out 'completion-summary.json') -Raw | ConvertFrom-Json
-          if ($summary.mandatory_blocks_complete -ne 3 -or $summary.mandatory_answers -ne 90 -or -not $summary.all_owned_processes_exited -or -not $summary.all_ports_free -or -not $summary.one_owned_model_at_time -or -not $summary.no_model_artifact -or $summary.app_activation -or -not $summary.raw_only -or -not $summary.windows4gb_not_tested) { throw 'Mandatory completion evidence mismatch' }
-          if ($summary.optional_status -ceq 'loaded_and_evaluated') {
-            if ($summary.optional_answers -ne 30) { throw 'Optional answer count mismatch' }
-          } elseif ($summary.optional_status -cnotin @('rejected_load','load_failed_unclassified','transfer_failed') -or $summary.optional_answers -ne 0) {
-            throw 'Optional compatibility evidence mismatch'
-          }
+          if ($summary.mandatory_blocks_complete -ne 3 -or $summary.mandatory_answers -ne 180 -or -not $summary.all_owned_processes_exited -or -not $summary.all_ports_free -or -not $summary.one_owned_model_at_time -or -not $summary.no_model_artifact -or $summary.app_activation -or -not $summary.raw_only -or -not $summary.windows4gb_not_tested -or -not $summary.stq_not_repeated) { throw 'Mandatory completion evidence mismatch' }
+          if (-not $summary.reverse_block_complete -or $summary.reverse_answers -ne 10 -or $summary.reverse_quality_rows -ne 0 -or -not $summary.reverse_same_first10) { throw 'Reverse switch completion evidence mismatch' }
+          $baseline = $summary.qwen3_baseline_first10
+          $returned = $summary.qwen3_return_first10
+          if (@($baseline.ids).Count -ne 10 -or @($returned.ids).Count -ne 10 -or @($baseline.payload_sha256).Count -ne 10 -or @($returned.payload_sha256).Count -ne 10 -or ($baseline.ids -join ",") -cne ($returned.ids -join ",") -or ($baseline.payload_sha256 -join ",") -cne ($returned.payload_sha256 -join ",")) { throw 'Reverse prompts mismatch' }
       - name: Guard artifact exact diagnostic-only names
         if: always()
         id: artifact_guard
@@ -80,7 +89,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'trenvoq-hy-mt-results'
           $names = @('config.json','engine-summary.json','engine-transfer-summary.json','completion-summary.json')
-          foreach ($b in @('qwen3','mt2','mt3','mt2_stq')) { $names += "$b-transfer-summary.json","$b-rows.jsonl","$b-summary.json","$b-memory.json" }
+          foreach ($b in @('qwen3','mt2','mt3')) { $names += "$b-transfer-summary.json","$b-rows.jsonl","$b-summary.json","$b-memory.json" }
+          $names += "qwen3_return-rows.jsonl","qwen3_return-summary.json","qwen3_return-memory.json"
           if (Test-Path -LiteralPath $out) {
             $rootItem = Get-Item -LiteralPath $out -Force
             if (-not $rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe artifact root' }
@@ -93,7 +103,7 @@ jobs:
         if: always() && steps.artifact_guard.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: trenvoq-hy-mt-raw-${{ github.sha }}
+          name: trenvoq-hy-mt-hmt60-${{ github.sha }}
           path: |
             ${{ runner.temp }}/trenvoq-hy-mt-results/*.json
             ${{ runner.temp }}/trenvoq-hy-mt-results/*.jsonl

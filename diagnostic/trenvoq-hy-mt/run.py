@@ -12,15 +12,15 @@ PIN={
  "qwen3":("https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf",1282439264,"d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5"),
  "mt2":("https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/b27182d810fa3ceb6ed04e7c324c54e35c0d209c/Hy-MT2-1.8B-Q4_K_M.gguf",1133080448,"dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699"),
  "mt3":("https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/cf2fb495b0d94a690c1ebda5ca4763d6aa306b57/Hy-MT3-1.8B-Q4_K_M.gguf",1348432160,"bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942"),
- "mt2_stq":("https://huggingface.co/tencent/Hy-MT2-1.8B-1.25Bit-GGUF/resolve/9df5c824a00a744fb0512a29c640466f4d97dfb0/Hy-MT2-1.8B-1.25Bit.gguf",461860800,"cc497fe8f033b52b3b8b00a7669e9661435432f9d4cd43f7ed24400c01507a93"),
  "engine":("https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cpu-x64.zip",27446602,"6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f")
 }
-INPUT_SHA256="340eec165507cc7e5e41f088a26149da95679cfd9a8c2874aec49ef3bfa4b046"
-LANGUAGES=("Russian","English","German","French")
+INPUT_SHA256="b5068611c5478854dc728537f7482b4f111287f31a093c7c968c81be493e3d4d"
+LANGUAGES=("Russian","English","German","French","Spanish","Italian")
 ORDER=("qwen3","mt2","mt3")
-OPTIONAL="mt2_stq"
+RETURN_BLOCK="qwen3_return"
+RETURN_ROWS=10
 MAX_TOKENS=192
-INSTRUCTION="Translate the source text into {target_language}. Return only the translation, without explanations, notes, or surrounding quotation marks.\n\nSource text:\n{source_text}"
+INSTRUCTION="Translate the source text into {target_language}. Return only the translation, without explanations, notes, surrounding quotation marks, or added content. Preserve every placeholder such as {{name}} and %s exactly, preserve | separators, and keep all numeric values and units unchanged in meaning. Natural localization of units' names, symbols, and number formatting is allowed without changing their values or adding content.\n\nSource text:\n{source_text}"
 def fail(s): raise RuntimeError(s)
 def need(x,s):
  if not x: fail(s)
@@ -155,7 +155,7 @@ def engine_env(exe):
 def load_rows(path,expected):
  need(expected==INPUT_SHA256 and path.is_file() and path.stat().st_size<=65536,"input path or pinned SHA invalid")
  raw=path.read_bytes();need(hashlib.sha256(raw).hexdigest()==INPUT_SHA256,"input SHA mismatch")
- rows=json.loads(raw.decode("utf-8"));need(isinstance(rows,list) and len(rows)==30,"expected exactly 30 synthetic rows")
+ rows=json.loads(raw.decode("utf-8"));need(isinstance(rows,list) and len(rows)==60,"expected exactly 60 synthetic rows")
  seen=set()
  for r in rows:
   need(isinstance(r,dict) and set(r)=={"id","target_language","source_text"},"unexpected input fields")
@@ -174,35 +174,17 @@ def bounded_numeric_map(value,keys):
  if not isinstance(value,dict):return {}
  return {k:value[k] for k in keys if k in value and isinstance(value[k],(int,float)) and not isinstance(value[k],bool) and math.isfinite(value[k]) and abs(value[k])<=10**12}
 
-def narrow_load_diagnostic(path):
- # Read private engine log only after it has closed; never upload it. Return
- # only bounded literal diagnostic fragments from known loader error families.
- if not path.is_file():return []
- with path.open("rb") as f:
-  f.seek(max(0,path.stat().st_size-2*1024*1024));data=f.read(2*1024*1024).decode("utf-8","replace")
- patterns=(
-  r"(?i)(?:unknown|invalid|unsupported|unrecognized|unrecognised) (?:ggml|tensor|quantization|quantisation|model) type(?:[ :]+[0-9]{1,6})?(?:[ ]*\([A-Za-z0-9_]{1,24}\))?",
-  r"(?i)(?:ggml|tensor|quantization|quantisation) type[ :]+(?:[0-9]{1,6}|STQ[A-Za-z0-9_]{0,12})[ ]+(?:is )?(?:not supported|unsupported|invalid|unknown)",
-  r"(?i)(?:unknown|unsupported) model architecture(?:[ :]+[A-Za-z0-9_-]{1,30})?",
-  r"(?i)(?:unknown|unsupported|invalid) (?:quantization|quantisation)(?: type)?",
-  r"(?i)(?:failed to load model|error loading model|failed to load GGUF)"
- )
- fragments=[]
- for pattern in patterns:
-  for match in re.finditer(pattern,data):
-   fragment=match.group(0)
-   if fragment not in fragments:fragments.append(fragment)
-   if len(fragments)>=8:return fragments
- return fragments
-
-def block(win,name,model,exe,hashes,root,out,previous_stop_start,rows_input,optional=False):
- summary={"block":name,"expected_rows":len(rows_input),"complete":False,"rows":0,"optional":optional}
+def block(win,name,model,exe,hashes,root,out,previous_stop_start,rows_input):
+ return_probe=name==RETURN_BLOCK
+ need(name in (*ORDER,RETURN_BLOCK),"invalid block name")
+ model_key="qwen3" if return_probe else name
+ summary={"block":name,"model_pin_key":model_key,"expected_rows":len(rows_input),"complete":False,"rows":0,"quality_counted":not return_probe,"reverse_switch_metrics_only":return_probe}
  rows=[];first_finished=None;samples=[];sample_errors=[];stop=threading.Event()
  proc=None;thread=None;t0=now();stage="preverify"
  log_path=root/(name+"-private-engine.log")
  try:
   need(win.free_port() and not win.pids(),"prior listener/process not clear")
-  preverify=now();need(model.stat().st_size==PIN[name][1] and sha_file(model)==PIN[name][2],"model changed")
+  preverify=now();need(model.stat().st_size==PIN[model_key][1] and sha_file(model)==PIN[model_key][2],"model changed")
   for path,digest in hashes.items():
    candidate=root/"engine"/Path(path);need(sha_file(candidate)==digest,"engine package member changed")
   summary["verify_ms"]=ms(now()-preverify);summary["host_before"]=win.memory()
@@ -255,19 +237,17 @@ def block(win,name,model,exe,hashes,root,out,previous_stop_start,rows_input,opti
       rec={"id":row["id"],"target_language":row["target_language"],"answer":text,"ok":True,"elapsed_ms":ms(now()-t),"usage":bounded_numeric_map(ans.get("usage"),("prompt_tokens","completion_tokens","total_tokens")),"finish_reason":finish if finish in ("stop","length","content_filter","tool_calls") else None,"timings":bounded_numeric_map(ans.get("timings"),("cache_n","prompt_n","prompt_ms","prompt_per_token_ms","prompt_per_second","predicted_n","predicted_ms","predicted_per_token_ms","predicted_per_second")),"payload_sha256":obj_sha(payload)}
      except Exception as e:rec={"id":row["id"],"target_language":row["target_language"],"ok":False,"elapsed_ms":ms(now()-t),"error_type":type(e).__name__}
      if first_finished is None:first_finished=now()
+     rec["quality_counted"]=not return_probe
      rows.append(rec);fp.write(json.dumps(rec,ensure_ascii=False)+"\n");fp.flush()
      print(name,row["id"],rec["ok"],rec["elapsed_ms"],flush=True)
      need(rec["ok"],"response failed; subsequent rows unrun")
    summary.update({"complete":True,"rows":len(rows),"first_reply_ms":rows[0]["elapsed_ms"],"startup_plus_first_ms":ms(first_finished-started),"switch_stop_start_to_first_reply_ms":None if previous_stop_start is None else ms(first_finished-previous_stop_start),"warm_median_ms":statistics.median(r["elapsed_ms"] for r in rows[1:]),"host_ready_or_after":win.memory(handle)})
-   if optional:summary["compatibility"]="loaded_and_evaluated"
+   first10=rows[:RETURN_ROWS]
+   need(len(first10)==RETURN_ROWS,"first-ten metric rows incomplete")
+   summary["first10"]={"ids":[r["id"] for r in first10],"payload_sha256":[r["payload_sha256"] for r in first10],"first_reply_ms":first10[0]["elapsed_ms"],"median_ms":statistics.median(r["elapsed_ms"] for r in first10),"warm_median_ms":statistics.median(r["elapsed_ms"] for r in first10[1:])}
  except Exception as e:
   summary.update({"complete":False,"rows":len(rows),"error_type":type(e).__name__,"failure_stage":stage})
-  # Optional compatibility probe only: an actual owned process that exited
-  # during loading is a load rejection, not a translation result. No patched engine.
-  if optional and stage=="loading" and proc is not None and proc.poll() is not None:
-   fragments=narrow_load_diagnostic(log_path)
-   summary.update({"compatibility":"rejected_load" if fragments else "load_failed_unclassified","load_exit_code":proc.returncode,"loader_diagnostic_fragments":fragments,"no_translation_result":True})
-  else:raise
+  raise
  finally:
   stop.set()
   if thread:thread.join(3)
@@ -309,7 +289,7 @@ def main():
  root=Path(tempfile.mkdtemp(prefix="trenvoq-hy-mt-private-",dir=runner))
  win=Win();need(win.free_port() and not win.pids(),"initial process/listener not free")
  need(__import__("shutil").disk_usage(root).free>=8*1024**3,"insufficient disk headroom")
- write(out/"config.json",{"official_archive_pin":PIN["engine"],"model_pins":{k:PIN[k] for k in (*ORDER,OPTIONAL)},"threads":4,"context":4096,"parallel":1,"batch":64,"ubatch":32,"seed":418,"temperature":.2,"max_tokens":MAX_TOKENS,"host":platform.platform(),"logical_cpus":os.cpu_count(),"host_initial":win.memory(),"fixture_rows":len(rows_input),"input_sha256":INPUT_SHA256,"rows_sha256":obj_sha(rows_input),"prompt_template_sha256":hashlib.sha256(INSTRUCTION.encode()).hexdigest(),"order":ORDER,"optional_after_mandatory":OPTIONAL,"user_only":True,"raw_only":True,"not_owner_installed_engine":True,"windows4gb_not_tested":True,"os_cache_uncontrolled":True,"mandatory_models_prefetched_before_timed_sequence":True,"optional_switch_time_not_measured":True,"descendant_containment_not_proven":True})
+ write(out/"config.json",{"official_archive_pin":PIN["engine"],"model_pins":{k:PIN[k] for k in ORDER},"threads":4,"context":4096,"parallel":1,"batch":64,"ubatch":32,"seed":418,"temperature":.2,"max_tokens":MAX_TOKENS,"host":platform.platform(),"logical_cpus":os.cpu_count(),"host_initial":win.memory(),"fixture_rows":len(rows_input),"input_sha256":INPUT_SHA256,"rows_sha256":obj_sha(rows_input),"prompt_template_sha256":hashlib.sha256(INSTRUCTION.encode()).hexdigest(),"order":(*ORDER,RETURN_BLOCK),"reverse_probe_rows":RETURN_ROWS,"reverse_probe_policy":"same first ten Qwen3 baseline prompts; metrics only, not new quality","user_only":True,"raw_only":True,"not_owner_installed_engine":True,"windows4gb_not_tested":True,"os_cache_uncontrolled":True,"mandatory_models_prefetched_before_timed_sequence":True,"reverse_switch_after_mt3":True,"stq_not_repeated":True,"descendant_containment_not_proven":True})
  engine_meta=fetch("engine",root/"engine.zip");write(out/"engine-transfer-summary.json",engine_meta)
  exe,hashes=unpack(root/"engine.zip",root/"engine")
  exe_sha=sha_file(exe);need(hashes[exe.relative_to(root/"engine").as_posix()]==exe_sha,"exe member mismatch")
@@ -321,27 +301,22 @@ def main():
  # Stage all mandatory pinned files before the timed sequence. Otherwise
  # model-to-model switch measurements would include network download time.
  models={name:transfer_model(name,root,out) for name in ORDER}
- previous=None;mandatory={}
+ previous=None;mandatory={};baseline=None
  for name in ORDER:
   previous,summary=block(win,name,models[name],exe,hashes,root,out,previous,rows_input)
-  need(summary["complete"] and summary["rows"]==len(rows_input),"mandatory block incomplete")
+  need(summary["complete"] and summary["rows"]==len(rows_input) and summary["quality_counted"],"mandatory block incomplete")
   mandatory[name]=summary["rows"]
- need(set(mandatory)==set(ORDER) and sum(mandatory.values())==90,"mandatory comparison incomplete")
- # Optional STQ compatibility only after all three mandatory blocks and cleanup.
+  if name=="qwen3":baseline=summary["first10"]
+ need(set(mandatory)==set(ORDER) and sum(mandatory.values())==180 and baseline is not None,"mandatory comparison incomplete")
+ # Reverse switch: use the already prefetched, reverified identical Qwen3
+ # file and the exact first ten baseline prompts; no duplicate quality count.
  need(win.free_port() and not win.pids(),"mandatory cleanup not clear")
- optional_rows=0
- try:
-  model=transfer_model(OPTIONAL,root,out)
- except Exception as e:
-  optional_status="transfer_failed"
-  write(out/(OPTIONAL+"-summary.json"),{"block":OPTIONAL,"optional":True,"complete":False,"rows":0,"compatibility":optional_status,"error_type":type(e).__name__})
- else:
-  previous,summary=block(win,OPTIONAL,model,exe,hashes,root,out,None,rows_input,optional=True)
-  optional_status=summary["compatibility"];optional_rows=summary["rows"]
-  need((optional_status=="loaded_and_evaluated" and summary["complete"] and optional_rows==30) or (optional_status in ("rejected_load","load_failed_unclassified") and not summary["complete"] and optional_rows==0),"optional compatibility evidence inconsistent")
+ previous,reverse=block(win,RETURN_BLOCK,models["qwen3"],exe,hashes,root,out,previous,rows_input[:RETURN_ROWS])
+ need(reverse["complete"] and reverse["rows"]==RETURN_ROWS and not reverse["quality_counted"] and reverse["model_pin_key"]=="qwen3","reverse switch incomplete")
+ need(reverse["first10"]["ids"]==baseline["ids"] and reverse["first10"]["payload_sha256"]==baseline["payload_sha256"],"reverse switch prompts not identical to baseline")
  need(win.free_port() and not win.pids(),"final process/listener not clear")
- write(out/"completion-summary.json",{"mandatory_blocks_complete":3,"mandatory_answers":90,"optional_status":optional_status,"optional_answers":optional_rows,"raw_only":True,"no_execution":True,"all_owned_processes_exited":True,"all_ports_free":True,"one_owned_model_at_time":True,"no_model_artifact":True,"app_activation":False,"not_owner_installed_engine":True,"windows4gb_not_tested":True})
- print("WINDOWS_HY_MT_RAW_DONE mandatory=90 optional_status="+optional_status+" optional_answers="+str(optional_rows)+" no_app_activation=true",flush=True)
+ write(out/"completion-summary.json",{"mandatory_blocks_complete":3,"mandatory_answers":180,"reverse_block_complete":True,"reverse_answers":RETURN_ROWS,"reverse_quality_rows":0,"reverse_same_first10":True,"qwen3_baseline_first10":baseline,"qwen3_return_first10":reverse["first10"],"reverse_startup_ms":reverse["startup_ms"],"reverse_switch_stop_start_to_ready_ms":reverse["switch_stop_start_to_ready_ms"],"reverse_switch_stop_start_to_first_reply_ms":reverse["switch_stop_start_to_first_reply_ms"],"raw_only":True,"no_execution":True,"all_owned_processes_exited":True,"all_ports_free":True,"one_owned_model_at_time":True,"no_model_artifact":True,"app_activation":False,"not_owner_installed_engine":True,"windows4gb_not_tested":True,"stq_not_repeated":True})
+ print("WINDOWS_HY_MT_RAW_DONE mandatory=180 reverse_metrics_only=10 no_app_activation=true",flush=True)
 if __name__=="__main__":
  try:main()
  except Exception as e:
