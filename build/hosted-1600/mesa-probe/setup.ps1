@@ -64,7 +64,9 @@ Server = https://repo.msys2.org/mingw/ucrt64
  & $bash -lc "$pac -S --noconfirm --needed $pkg"
  Need ($LASTEXITCODE -eq 0 -and (Hash $arc) -ceq $sha) 'Signed package transaction failed'
  $installed=@(& $bash -lc "$pac -Qi $pkg")
- Need ($LASTEXITCODE -eq 0 -and ($installed -join "`n") -match '(?m)^Version\s*:\s*26\.3\.3-1\s*$' -and ($installed -join "`n") -match '(?m)^Validated By\s*:\s*Signature\s*$') 'Installed package validation refused'
+ $installQueryExit=$LASTEXITCODE
+ $installed | Where-Object { $_ -match '^(Name|Version|Validated By)[ \t]*:' } | ForEach-Object { Write-Output $_ }
+ Need ($installQueryExit -eq 0 -and ($installed -join "`n") -match '(?m)^Version\s*:\s*26\.3\.3-1\s*$' -and ($installed -join "`n") -match '(?m)^Validated By[ \t]*:[ \t]*(?:(?:MD5 Sum|SHA-256 Sum)[ \t]+)*Signature(?:[ \t]+(?:MD5 Sum|SHA-256 Sum))*[ \t]*$') 'Installed package validation refused'
  $receipt.package_signature_verified=$true;Save
  $receipt.reason='native_build_tools';Save
  $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -100,7 +102,9 @@ Server = https://repo.msys2.org/mingw/ucrt64
    $opkg=$owner[0].Trim()
    if($verified.Add($opkg)){
      $pi=@(& $bash -lc "$pac -Qi '$opkg'")
-     Need ($LASTEXITCODE -eq 0 -and ($pi -join "`n") -match '(?m)^Validated By\s*:\s*Signature\s*$') ('Unsigned installed package '+$opkg)
+     $piExit=$LASTEXITCODE
+     $pi | Where-Object { $_ -match '^(Name|Version|Validated By)[ \t]*:' } | ForEach-Object { Write-Output $_ }
+     Need ($piExit -eq 0 -and ($pi -join "`n") -match '(?m)^Validated By[ \t]*:[ \t]*(?:(?:MD5 Sum|SHA-256 Sum)[ \t]+)*Signature(?:[ \t]+(?:MD5 Sum|SHA-256 Sum))*[ \t]*$') ('Unsigned installed package '+$opkg)
      $ck=@(& $bash -lc "$pac -Qkk '$opkg'")
      Need ($LASTEXITCODE -eq 0 -and ($ck -join "`n") -match '0 altered files') ('Package integrity check failed '+$opkg)
    }
