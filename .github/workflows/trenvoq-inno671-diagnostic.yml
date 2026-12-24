@@ -1,0 +1,50 @@
+name: Inno 6.7.1 compiler-only identity diagnostic
+on:
+  push:
+    branches: [work/trenvoq-inno671-diagnostic]
+    paths: [.github/workflows/trenvoq-inno671-diagnostic.yml]
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-inno671-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-inno671-diagnostic'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, portable]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/workflows/trenvoq-inno671-diagnostic.yml
+            /build/compiler-diagnostic/probe.ps1
+          sparse-checkout-cone-mode: false
+      - name: Require exact immutable parent and diagnostic-only path set
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA -or (git rev-list --parents -n 1 HEAD).Trim().Split(' ').Count -ne 2 -or (git rev-parse 'HEAD^1').Trim() -cne '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647' -or (git rev-parse 'HEAD^1^{tree}').Trim() -cne '0ee76bb83716b96eede6fc4eeead60d05724e806') { throw 'Diagnostic source parent mismatch' }
+          $paths=@('.github/workflows/trenvoq-inno671-diagnostic.yml','build/compiler-diagnostic/probe.ps1')
+          $changed=@(git diff-tree --no-commit-id --name-status -r HEAD)
+          if ($changed.Count -ne 2 -or @($changed|Where-Object {(-not $_.StartsWith("A`t")) -or $_.Substring(2) -cnotin $paths}).Count -ne 0) { throw 'Unexpected source delta' }
+          $script=Join-Path $env:RUNNER_TEMP 'inno671-probe-reviewed.ps1'
+          if (Test-Path -LiteralPath $script) { throw 'Expected fresh exact script path' }
+          $p=Start-Process -FilePath git.exe -ArgumentList @('cat-file','blob','HEAD:build/compiler-diagnostic/probe.ps1') -RedirectStandardOutput $script -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Raw script acquisition failed' }
+          if ((Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash.ToLowerInvariant() -cne '2205bf986252df4d1ea7d3eb8897d0ea4687a77efadcf0f5355fd5962e1fde63') { throw 'Exact diagnostic script mismatch' }
+          $tokens=$null;$errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+      - name: Diagnose only official pinned compiler installer
+        shell: pwsh
+        env:
+          DIAGNOSTIC_MODE: ${{ matrix.mode }}
+        run: |
+          & (Join-Path $env:RUNNER_TEMP 'inno671-probe-reviewed.ps1') -Mode $env:DIAGNOSTIC_MODE
+# No candidate, model, package, compiler launch, signing, release or artifact upload.
