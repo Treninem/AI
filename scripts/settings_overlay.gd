@@ -26,6 +26,14 @@ const GREEN := Color("64ff9d")
 const MUTED := Color("bfb2d3")
 const WHITE := Color("f3f6ff")
 const WARNING := Color("ffbd75")
+# Retain search discoverability for renamed controls without visible duplicate labels.
+const SETTINGS_SEARCH_ALIASES := {
+	"обновить состояние ии и голоса": "проверить локальный ии и голос",
+	"создать ярлык trenvoq ai": "исправить старый ярлык",
+	"разбор файлов": "file intelligence",
+	"проверить начало файла…": "проверить выбранный файл…",
+	"стабильный канал": "stable-канал"
+}
 const DESKTOP_NAV_ICONS := {
 	"general": preload("res://assets/ui/trenvoq_kit/icon_settings_clean.svg"),
 	"voice": preload("res://assets/ui/trenvoq_kit/icon_microphone.svg"),
@@ -36,6 +44,30 @@ const DESKTOP_NAV_ICONS := {
 	"developer": preload("res://assets/ui/trenvoq_kit/icon_developer_code.svg"),
 	"account": preload("res://assets/ui/trenvoq_kit/icon_profile_outline.svg"),
 }
+
+# Existing four transparent 64px icons have larger internal margins than the
+# other navigation glyphs. Crop only their unused canvas at the Settings
+# texture level, without altering the shared images or the button-row theme.
+const DESKTOP_NAV_ICON_CROPS := {
+	"general": Rect2(10, 10, 44, 44),
+	"voice": Rect2(12, 13, 39, 39),
+	"files": Rect2(14, 12, 40, 40),
+	"autonomy": Rect2(14, 14, 36, 36)
+}
+var _desktop_nav_icon_cache := {}
+
+func _desktop_nav_icon(key: String) -> Texture2D:
+	var source := DESKTOP_NAV_ICONS.get(key) as Texture2D
+	if source == null or not DESKTOP_NAV_ICON_CROPS.has(key):
+		return source
+	if _desktop_nav_icon_cache.has(key):
+		return _desktop_nav_icon_cache[key] as Texture2D
+	var normalized := AtlasTexture.new()
+	normalized.atlas = source
+	normalized.region = DESKTOP_NAV_ICON_CROPS[key]
+	normalized.filter_clip = true
+	_desktop_nav_icon_cache[key] = normalized
+	return normalized
 
 var popup: Window
 var _settings_search: LineEdit
@@ -207,7 +239,7 @@ func _fit_popup() -> void:
 			# A 112px navigation lane must preserve complete words; the familiar
 			# icons return when space is available instead of wrapping a word by one letter.
 			for i in range(nav_buttons.size()):
-				nav_buttons[i].icon = null if bounds.size.x < 500 else DESKTOP_NAV_ICONS.get(nav_keys[i])
+				nav_buttons[i].icon = null if bounds.size.x < 500 else _desktop_nav_icon(nav_keys[i])
 
 
 func _desktop_visibility_changed() -> void:
@@ -488,7 +520,7 @@ func _add_nav_button(parent: Container, key: String, text: String) -> void:
 	button.text = text
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.custom_minimum_size = Vector2(0, 31)
-	button.icon = DESKTOP_NAV_ICONS.get(key)
+	button.icon = _desktop_nav_icon(key)
 	button.expand_icon = true
 	button.add_theme_constant_override(&"icon_max_width", 14)
 	button.add_theme_constant_override(&"h_separation", 7)
@@ -625,7 +657,8 @@ func _refresh_settings_search(query_text: String) -> void:
 			if caption.is_empty() and control is Button and not control is OptionButton and not control is MenuButton:
 				caption = (control as Button).text
 			var title := _settings_search_normalize(caption)
-			if title.is_empty() or not query in title:
+			var old_caption := str(SETTINGS_SEARCH_ALIASES.get(title, ""))
+			if title.is_empty() or (not query in title and not query in old_caption):
 				continue
 			hits += 1
 			var result := Button.new()
@@ -781,24 +814,24 @@ func _build_general_page(page: VBoxContainer) -> void:
 	var core := _add_card(page, "Локальный ИИ TRENVOQ AI", "Встроенная модель отвечает на устройстве без внешнего API.")
 	core_status = Label.new()
 	core_status.name = "SettingsCoreStatus"
-	core_status.text = "Проверяю локальный Core…"
+	core_status.text = "Обновляю состояние локального ИИ…"
 	core_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	core.add_child(core_status)
 
-	var local := _add_card(page, "Локальные модули", "Если дополнительный модуль недоступен, основной чат продолжает работать через локальный ИИ.")
+	var local := _add_card(page, "Локальные модули", "Если дополнительный модуль недоступен, основной чат продолжает работать через локальный ИИ. Кнопка обновляет сведения о состоянии; новый ответ ИИ и звук не проверяются.")
 	voice_status = Label.new()
 	voice_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	local.add_child(voice_status)
 	var refresh := Button.new()
-	refresh.text = "Проверить локальный ИИ и голос"
+	refresh.text = "Обновить состояние ИИ и голоса"
 	refresh.pressed.connect(_refresh_local_status)
 	local.add_child(refresh)
 
 	if OS.get_name() == "Windows" and not OS.has_feature("editor"):
-		var shortcut := _add_card(page, "Ярлык на рабочем столе", "Создаёт новый ярлык TRENVOQ AI для этой установки. Старый ярлык не меняется.")
+		var shortcut := _add_card(page, "Ярлык на рабочем столе", "Если найден подходящий старый ярлык, создаёт новый ярлык для этой установки. Старый не меняется.")
 		var repair := Button.new()
 		repair.name = "SettingsRepairDesktopShortcut"
-		repair.text = "Исправить старый ярлык"
+		repair.text = "Создать ярлык TRENVOQ AI"
 		var result := Label.new()
 		result.name = "SettingsDesktopShortcutResult"
 		result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -897,7 +930,7 @@ func _build_voice_page(page: VBoxContainer) -> void:
 	mic.add_child(prepare)
 
 func _build_files_page(page: VBoxContainer) -> void:
-	var files := _add_card(page, "File Intelligence", "Локальный разбор документов, таблиц, презентаций и других поддерживаемых файлов.")
+	var files := _add_card(page, "Разбор файлов", "Локальный разбор документов, таблиц, презентаций и других поддерживаемых файлов (File Intelligence).")
 	file_status = Label.new()
 	file_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	files.add_child(file_status)
@@ -910,7 +943,7 @@ func _build_files_page(page: VBoxContainer) -> void:
 	prepare_files.visible = _desktop_features()
 	prepare_files.disabled = OS.get_name() != "Windows"
 	if prepare_files.disabled:
-		prepare_files.tooltip_text = "Установщик File Intelligence доступен в Windows."
+		prepare_files.tooltip_text = "Установщик модуля разбора файлов доступен в Windows."
 	prepare_files.pressed.connect(func(): _show_setup_node("FileSetup"))
 	file_buttons.add_child(prepare_files)
 	var clear_files := Button.new()
@@ -935,7 +968,7 @@ func _build_files_page(page: VBoxContainer) -> void:
 	file_buttons.add_child(refresh_files)
 	var verify_file := Button.new()
 	verify_file.name = "SettingsLocalFileCheck"
-	verify_file.text = "Проверить выбранный файл…"
+	verify_file.text = "Проверить начало файла…"
 	file_buttons.add_child(verify_file)
 	var result_label := Label.new()
 	result_label.name = "SettingsLocalFileCheckResult"
@@ -1429,7 +1462,7 @@ func _build_updates_page(page: VBoxContainer) -> void:
 		var raw = updater.call("get_settings")
 		if raw is Dictionary:
 			update_settings = raw
-	var card := _add_card(page, "Stable-канал", "Пакеты проходят проверку целостности и доверия. Ошибка сети не мешает работе текущей локальной версии.")
+	var card := _add_card(page, "Стабильный канал", "Пакеты проходят проверку целостности и доверия. Ошибка сети не мешает работе текущей локальной версии.")
 	if updater == null:
 		var unavailable := Label.new()
 		unavailable.text = "Модуль обновлений сейчас не подключён. Текущая локальная версия продолжает работать."
@@ -1466,7 +1499,7 @@ func _build_updates_page(page: VBoxContainer) -> void:
 		install_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		card.add_child(install_hint)
 	update_status = Label.new()
-	update_status.text = "Канал: stable" if updater != null else "Модуль обновлений не подключён"
+	update_status.text = "Канал: стабильный (stable)" if updater != null else "Модуль обновлений не подключён"
 	update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	update_status.add_theme_color_override("font_color", MUTED)
 	card.add_child(update_status)
@@ -1489,7 +1522,7 @@ func _sync_update_switches(value: Dictionary) -> void:
 			update_status.text = warning
 			update_status.add_theme_color_override("font_color", WARNING)
 		elif not _last_update_settings_warning.is_empty() and update_status.text == _last_update_settings_warning:
-			update_status.text = "Канал: stable"
+			update_status.text = "Канал: стабильный (stable)"
 			update_status.add_theme_color_override("font_color", MUTED)
 	_last_update_settings_warning = warning
 
@@ -1617,7 +1650,7 @@ func _refresh_file_status() -> void:
 		return
 	var manager = main.get("attachments")
 	if not manager is AttachmentManager:
-		file_status.text = "File Intelligence: менеджер не подключён"
+		file_status.text = "Разбор файлов: модуль не подключён"
 		return
 	var result: Dictionary = await manager.intelligence.health()
 	if bool(result.get("standby", false)):
@@ -1633,9 +1666,9 @@ func _refresh_file_status() -> void:
 				file_status.text = "В этой сборке Linux чат читает обычные текстовые вложения (например, TXT, Markdown и CSV). Расширенный разбор вложений недоступен. База знаний работает отдельно."
 		return
 	if not _desktop_features():
-		file_status.text = "File Intelligence: Android native • PDF/DOCX/XLSX/PPTX/ZIP • image-only OCR пока ограничен"
+		file_status.text = "Разбор файлов: модуль Android • PDF/DOCX/XLSX/PPTX/ZIP • распознавание текста на изображениях пока ограничено"
 	else:
-		file_status.text = "File Intelligence: готов • vision %s • voice/STT %s" % [
+		file_status.text = "Разбор файлов: готов • изображения — %s • распознавание речи — %s" % [
 			"подключено" if result.get("vision_online", false) else "не подключено",
 			"подключено" if result.get("voice_online", false) else "не подключено"
 		]
@@ -1822,23 +1855,92 @@ func _build_core_wait_limits(page: VBoxContainer) -> void:
 	card.add_child(cancel)
 
 
+# 1.6 local diagnostic: group the existing resource controls by purpose.
+# No limits, defaults, persistence keys or policy logic change.
+const OWNER_RESOURCE_GROUPS := {
+	"chat": "Ответы, контекст и личная память",
+	"knowledge": "Данные, база знаний и файлы",
+	"voice": "Голос",
+	"work": "Работа и программирование",
+	"computer": "Компьютер и песочница",
+	"projects": "Проекты и индексация кода",
+	"research": "Исследования",
+	"evolution": "Автономное развитие и обучение",
+	"other": "Другие технические пределы",
+}
+
+static func _owner_resource_group(key: String) -> String:
+	if key.begins_with("tool_computer_"):
+		return "computer"
+	if key.begins_with("project_index_"):
+		return "projects"
+	if key.begins_with("agent_history_") or key.begins_with("agent_recent_") or key == "agent_retrieval_items":
+		return "chat"
+	var prefix := key.get_slice("_", 0)
+	if prefix in ["chat", "terse", "direct", "memory", "context", "core", "feedback"]:
+		return "chat"
+	if prefix in ["knowledge", "attachment", "android", "json", "index", "vector", "dedupe"]:
+		return "knowledge"
+	if prefix in ["voice", "speech"]:
+		return "voice"
+	if prefix in ["agent", "tool", "work", "experience", "code", "task", "reflection", "verification", "skill"]:
+		return "work"
+	if prefix in ["computer", "sandbox", "workspace"]:
+		return "computer"
+	if prefix == "research":
+		return "research"
+	if prefix in ["candidate", "hot", "learning", "evolution", "coordinator", "improvement"]:
+		return "evolution"
+	return "other"
+
+func _resource_group_fold(parent: VBoxContainer, group: String) -> VBoxContainer:
+	var toggle := Button.new()
+	toggle.name = "SettingsOwnerGroup_" + group
+	toggle.text = str(OWNER_RESOURCE_GROUPS[group])
+	toggle.toggle_mode = true
+	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	parent.add_child(toggle)
+	var details := VBoxContainer.new()
+	details.name = "SettingsOwnerGroupDetails_" + group
+	details.visible = false
+	details.add_theme_constant_override("separation", 9)
+	details.set_meta(&"settings_search_fold_toggle", toggle)
+	toggle.toggled.connect(func(expanded: bool) -> void: details.visible = expanded)
+	parent.add_child(details)
+	return details
+
 func _build_owner_resource_limits(page: VBoxContainer) -> void:
 	var card := _add_card(page, "Ресурсные пределы", "Ноль отключает предел там, где он доступен. Пакет индексации и защитные пределы Android XLS — положительные значения. Большие значения увеличивают расход памяти и контекста модели. Уменьшение лимита записей может удалить старые записи при следующем добавлении; уже удалённое не восстанавливается. Настройки применяются к последующим операциям.")
 	var details := VBoxContainer.new()
+	details.name = "SettingsOwnerResourceDetails"
 	details.visible = false
 	var toggle := Button.new()
+	toggle.name = "SettingsOwnerResourceToggle"
 	toggle.text = "Показать ресурсные пределы"
-	toggle.pressed.connect(func():
-		details.visible = not details.visible
-		toggle.text = "Скрыть ресурсные пределы" if details.visible else "Показать ресурсные пределы"
+	toggle.toggle_mode = true
+	details.set_meta(&"settings_search_fold_toggle", toggle)
+	toggle.toggled.connect(func(expanded: bool) -> void:
+		details.visible = expanded
+		toggle.text = "Скрыть ресурсные пределы" if expanded else "Показать ресурсные пределы"
 	)
 	card.add_child(toggle)
 	card.add_child(details)
 	var values := OwnerResourcePolicy.limits()
 	var fields := {}
+	var group_fields := {}
 	for key in OwnerResourcePolicy.DEFAULTS:
 		if key in ["chat_max_tokens", "terse_max_tokens"] and not _desktop_features(): continue
-		fields[key] = _owner_number_row(details, str(OwnerResourcePolicy.LABELS[key]), float(values[key]), OwnerResourcePolicy.minimum(str(key)), 1)
+		var group := _owner_resource_group(str(key))
+		if not group_fields.has(group): group_fields[group] = []
+		group_fields[group].append(key)
+	for group in OWNER_RESOURCE_GROUPS:
+		if not group_fields.has(group): continue
+		var group_box := _resource_group_fold(details, str(group))
+		for key in group_fields[group]:
+			var field := _owner_number_row(group_box, str(OwnerResourcePolicy.LABELS[key]), float(values[key]), OwnerResourcePolicy.minimum(str(key)), 1)
+			field.name = "SettingsOwnerResource_" + str(key)
+			field.set_meta(&"owner_resource_key", key)
+			fields[key] = field
 	var state := Label.new()
 	state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_child(state)

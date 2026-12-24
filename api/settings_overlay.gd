@@ -807,6 +807,8 @@ func _style(fill: Color, border: Color = BORDER, radius := 14) -> StyleBoxFlat:
 func _button(text: String, accent := false) -> Button:
 	var button := Button.new()
 	button.text = text
+	button.clip_text = false
+	button.set_meta(&"api_action_label", true)
 	button.custom_minimum_size.y = 40
 	var border := Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.82) if accent else BORDER
 	button.add_theme_stylebox_override("normal", _style(SURFACE, border, 11))
@@ -829,6 +831,7 @@ func _build_popup() -> void:
 	else:
 		popup = PersistentDialog.create(layer, "API и интеграции", Vector2i(720, 680), panel_style)
 
+	popup.name = "ApiSettingsPopup"
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
@@ -845,11 +848,23 @@ func _build_popup() -> void:
 	title.add_theme_color_override("font_color", WHITE)
 	root.add_child(title)
 
+	# The complete content scrolls at narrow/short sizes, while Close stays
+	# visible below. Key actions and their labels are never compacted away.
+	var content_scroll := ScrollContainer.new()
+	content_scroll.name = "ApiSettingsContentScroll"
+	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(content_scroll)
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	content_scroll.add_child(body)
+
 	var description := Label.new()
 	description.text = "Подключай Telegram/VK-ботов, сайты и приложения к тому же AgentCore, памяти и инструментам TRENVOQ AI. API-диалоги и feedback участвуют в обучении."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	description.add_theme_color_override("font_color", Color("cbd4e8"))
-	root.add_child(description)
+	body.add_child(description)
 
 	enabled_toggle = CheckButton.new()
 	enabled_toggle.text = "Запускать локальный API вместе с TRENVOQ AI"
@@ -858,17 +873,18 @@ func _build_popup() -> void:
 	if enabled_toggle.disabled:
 		enabled_toggle.tooltip_text = "Автозапуск локального API доступен только на Windows."
 	enabled_toggle.toggled.connect(_on_enabled_toggled)
-	root.add_child(enabled_toggle)
+	body.add_child(enabled_toggle)
 
 	var endpoint_row := HBoxContainer.new()
 	endpoint_row.add_theme_constant_override("separation", 8)
-	root.add_child(endpoint_row)
+	body.add_child(endpoint_row)
 	var endpoint_title := Label.new()
 	endpoint_title.text = "Адрес"
 	endpoint_title.custom_minimum_size.x = 80
 	endpoint_row.add_child(endpoint_title)
 	url_label = Label.new()
 	url_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	url_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	url_label.add_theme_color_override("font_color", GREEN)
 	endpoint_row.add_child(url_label)
 	port_box = SpinBox.new()
@@ -882,24 +898,24 @@ func _build_popup() -> void:
 
 	status_label = Label.new()
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(status_label)
+	body.add_child(status_label)
 
 	var note := Label.new()
 	note.text = "По умолчанию API слушает только 127.0.0.1. Для сайта/бота на другом сервере позже можно включить защищённый relay, не открывая порт ПК напрямую."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 12)
 	note.add_theme_color_override("font_color", MUTED)
-	root.add_child(note)
-	root.add_child(HSeparator.new())
+	body.add_child(note)
+	body.add_child(HSeparator.new())
 
 	var key_title := Label.new()
 	key_title.text = "API-ключи"
 	key_title.add_theme_font_size_override("font_size", 19)
-	root.add_child(key_title)
+	body.add_child(key_title)
 
 	var create_row := HBoxContainer.new()
 	create_row.add_theme_constant_override("separation", 8)
-	root.add_child(create_row)
+	body.add_child(create_row)
 	key_name = LineEdit.new()
 	key_name.placeholder_text = "Например: Telegram VoxLyra"
 	key_name.text = "Моя интеграция"
@@ -911,7 +927,7 @@ func _build_popup() -> void:
 
 	var token_row := HBoxContainer.new()
 	token_row.add_theme_constant_override("separation", 8)
-	root.add_child(token_row)
+	body.add_child(token_row)
 	token_output = LineEdit.new()
 	token_output.placeholder_text = "Новый ключ появится здесь один раз"
 	token_output.editable = false
@@ -927,15 +943,12 @@ func _build_popup() -> void:
 	scope_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	scope_hint.add_theme_font_size_override("font_size", 12)
 	scope_hint.add_theme_color_override("font_color", MUTED)
-	root.add_child(scope_hint)
+	body.add_child(scope_hint)
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root.add_child(scroll)
 	keys_box = VBoxContainer.new()
 	keys_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	keys_box.add_theme_constant_override("separation", 6)
-	scroll.add_child(keys_box)
+	body.add_child(keys_box)
 
 	var close := _button("Закрыть")
 	close.pressed.connect(_close_popup)
@@ -1067,6 +1080,7 @@ func _refresh_keys() -> void:
 	if not result.get("ok", false):
 		var label := Label.new()
 		label.text = "Ключи станут доступны после подготовки API runtime."
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.add_theme_color_override("font_color", MUTED)
 		keys_box.add_child(label)
 		return

@@ -11,3 +11,4 @@
 [2026-10-12T17:48:00Z] V1.5.0.2 - Owner-approved V1.5.0.2: release Windows install-directory lock and fail-closed runtime preservation fixes together; keep signed Windows and Android update continuity.
 [2026-12-18T03:22:58Z] V1.5.0.3 - Windows preview candidate: TRENVOQ visual and installer icon, Knowledge deduplication, idle resource improvements, resumable downloads and guarded automatic-update hand-off. Not a signed stable release.
 [2026-12-19T00:24:33Z] V1.5.0.4 - TRENVOQ Windows transition candidate: direct full installer and tested component-update groundwork, not a published release
+[2026-12-24T08:04:14Z] V1.6.0.0 - Windows 1.6 UI candidate: initial self-reflow of top panel with bounded native fallback, unified caption geometry, settings redesign and transparent profile/folder icons. Model and production release unchanged; unsigned hosted build, not for release.

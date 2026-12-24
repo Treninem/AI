@@ -814,8 +814,8 @@ func _bubble_width() -> float:
 		return maxf(240.0, available * 0.90)
 	return minf(780.0, maxf(320.0, available * 0.72))
 
-const CLOSED_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_folder.png")
-const OPEN_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_folder_open.png")
+const CLOSED_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_folder_closed_clean.svg")
+const OPEN_FOLDER_ICON: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_work_folder_bright.svg")
 const MESSAGE_ACTION_LIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_like.svg")
 const MESSAGE_ACTION_DISLIKE: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_dislike.svg")
 const MESSAGE_ACTION_REPLY: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_reply.svg")

@@ -1,0 +1,35 @@
+name: TRENVOQ 1.6.0.0 isolated unsigned Windows build
+on:
+  push:
+    branches: [work/trenvoq-v1600-hosted-unsigned]
+    paths: [.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1600-hosted-unsigned
+  cancel-in-progress: true
+jobs:
+  compile:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-hosted-unsigned'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Compile pinned unsigned EXE; no weights, signing, or installs
+        id: compile
+        shell: pwsh
+        run: ./build/hosted-1600/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Retain unsigned candidate and exact provenance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.6.0.0-Windows-Unsigned-Not-For-Release
+          path: |
+            ${{ steps.compile.outputs.artifact_dir }}/AuroraFox.exe
+            ${{ steps.compile.outputs.artifact_dir }}/provenance.json
+          if-no-files-found: error
+          retention-days: 7

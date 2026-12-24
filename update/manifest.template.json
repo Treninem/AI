@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "version": "1.5.1.5",
+  "version": "1.6.0.0",
   "channel": "stable",
   "mandatory": false,
   "published_at": "",
-  "notes": "Windows UI maintenance: responsive Settings, individual setting search, compact operation status, and updated visible product labels. Model unchanged.",
+  "notes": "Windows 1.6 UI candidate: initial self-reflow of top panel with bounded native fallback, unified caption geometry, settings redesign and transparent profile/folder icons. Model and production release unchanged; unsigned hosted build, not for release.",
   "compatibility": {
     "legacy_manifest": true,
     "legacy_manifest_readable": true,

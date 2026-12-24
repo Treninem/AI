@@ -3,6 +3,7 @@ extends RefCounted
 const WORDMARK: Texture2D = preload("res://assets/ui/trenvoq_desktop_wordmark.png")
 const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
+const STYLED_CAPTION_GEOMETRY := &"trenvoq_styled_caption_geometry"
 
 const KIT_UPDATE: Texture2D = preload("res://assets/ui/trenvoq_kit/sidebar_update_download.svg")
 const KIT_ATTACHMENT: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_attachment.svg")
@@ -298,7 +299,6 @@ static func _install_sidebar_toggle(main: Control, body: HBoxContainer) -> void:
 	var update := func():
 		rail.visible = not sidebar.visible
 		toggle.position.x = 5.0 if sidebar.visible else (SIDEBAR_RAIL_WIDTH - toggle.size.x) * 0.5
-		toggle.icon = SIDEBAR_COLLAPSE_ICON
 		toggle.tooltip_text = "Свернуть боковую панель" if sidebar.visible else "Развернуть боковую панель"
 		toggle.accessibility_name = toggle.tooltip_text
 	sidebar.visibility_changed.connect(update)
@@ -338,7 +338,7 @@ static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tools.add_child(spacer)
-	var profile := _rail_button(tools, "SidebarIconProfile", "Меню аккаунта", KIT_PROFILE)
+	var profile := _rail_button(tools, "SidebarIconProfile", "Меню аккаунта", preload("res://assets/ui/caption/account-owner-clear.png"))
 	var updater := _sidebar_updater(main)
 	if updater != null:
 		var update := _make_update_button(main, updater, "DesktopRailUpdateButton", Vector2(32, 34))
@@ -695,20 +695,41 @@ static func fit(main: Control, viewport: Vector2) -> void:
 	if subtitle != null:
 		subtitle.custom_minimum_size.x = welcome_subtitle_width(main, viewport)
 	var bar := main.find_child("TrenvoqTitleBar", true, false) as PanelContainer
-	if bar != null:
+	var styled := bar != null and bool(bar.get_meta(STYLED_CAPTION_GEOMETRY, false))
+	if bar != null and not styled:
 		bar.custom_minimum_size.y = clampi(roundi(viewport.y * 0.0531), 42, 52)
 	var tiny := viewport.x < 600.0
 	var wordmark := main.find_child("TrenvoqWordmark", true, false) as TextureRect
-	if wordmark != null:
+	if wordmark != null and not styled:
 		wordmark.custom_minimum_size.x = 76 if tiny else 188
 	var title_row := main.find_child("TrenvoqTitleRow", true, false) as HBoxContainer
 	if title_row != null:
-		title_row.add_theme_constant_override(&"separation", 3 if tiny else 12)
+		if not styled:
+			title_row.add_theme_constant_override(&"separation", 3 if tiny else 12)
 		var status := title_row.get_node_or_null("MainStatus") as Label
 		if status != null:
 			status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			status.visible = not tiny
+	if styled:
+		fit_styled_caption_geometry(bar, title_row, wordmark, viewport)
 	sync_compact_status(main)
+
+# A styled custom caption must use one logical-coordinate geometry policy,
+# regardless of whether the window or the root viewport emitted resize first.
+static func fit_styled_caption_geometry(bar: Control, row: HBoxContainer, mark: TextureRect, viewport: Vector2) -> void:
+	if not is_instance_valid(bar) or not is_instance_valid(row) or not is_instance_valid(mark):
+		return
+	bar.custom_minimum_size.y = 34.0
+	row.add_theme_constant_override(&"separation", 3)
+	mark.custom_minimum_size = Vector2(92 if viewport.x < 600.0 else 112, 27)
+	var gap := row.get_node_or_null("PreviewStatusTrailingGap") as Control
+	if gap == null:
+		return
+	var status := row.get_node_or_null("MainStatus") as Label
+	var blank := status == null or not status.visible
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL if blank else Control.SIZE_FILL
+	gap.visible = blank or (status != null and status.visible and viewport.x > 600.0)
+	gap.custom_minimum_size.x = 0.0 if blank else roundf(52.0 * clampf((viewport.x - 600.0) / 300.0, 0.0, 1.0))
 
 static func sync_compact_status(main: Control) -> void:
 	var status := main.find_child("MainStatus", true, false) as Label

@@ -51,6 +51,9 @@ func _remove_temporary_avatar_art(node: Node) -> void:
 	if avatar_slot != null:
 		avatar_slot.visible = false
 		avatar_slot.custom_minimum_size = Vector2.ZERO
+	_remove_temporary_avatar_descendants(node)
+
+func _remove_temporary_avatar_descendants(node: Node) -> void:
 	for child in node.get_children():
 		if child is TextureRect:
 			var rect := child as TextureRect
@@ -59,7 +62,7 @@ func _remove_temporary_avatar_art(node: Node) -> void:
 				rect.custom_minimum_size = Vector2.ZERO
 				rect.queue_free()
 				continue
-		_remove_temporary_avatar_art(child)
+		_remove_temporary_avatar_descendants(child)
 
 func _remove_redundant_quick_controls() -> void:
 	for node_name in ["VoiceSpeakButton", "VoiceSettingsButton", "KnowledgeBaseButton", "ComputerAgentButton", "UpdateStatusButton"]:
@@ -154,7 +157,7 @@ func _apply_safe_button_styles(node: Node) -> void:
 				button.add_theme_stylebox_override(state, DESKTOP_THEME.get_stylebox(state, &"Button"))
 			for state in BUTTON_COLOR_STATES:
 				button.add_theme_color_override(state, DESKTOP_THEME.get_color(state, &"Button"))
-			if button.get_parent() is HFlowContainer:
+			if button.get_parent() is HFlowContainer or (button.get_parent() is HBoxContainer and button.has_meta(&"api_action_label")):
 				_preserve_flow_button_label(button)
 			elif button.name in ["WorkNewProjectButton", "WorkCloseButton"]:
 				# Header actions shrink to their text width; clipping erases that

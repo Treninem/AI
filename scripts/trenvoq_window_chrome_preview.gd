@@ -7,6 +7,7 @@ const RESTORE_ICON := preload("res://assets/ui/caption/restore.png")
 const CLOSE_ICON := preload("res://assets/ui/caption/close.png")
 const SIDEBAR_COLLAPSE := preload("res://assets/ui/caption/sidebar-collapse.svg")
 const RESIZE_EDGE_WIDTH := 8.0
+const DesktopLayout := preload("res://scripts/trenvoq_desktop_layout.gd")
 const WORK_AREA_RESTORE := &"trenvoq_caption_work_area_restore"
 
 static func _background(color: Color) -> StyleBoxFlat:
@@ -48,6 +49,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 		return false
 	row.set_meta(&"trenvoq_chrome_installed", true)
 	if custom_caption:
+		bar.set_meta(DesktopLayout.STYLED_CAPTION_GEOMETRY, true)
 		# Keep native caption controls available until the custom row has been
 		# built and settled in the viewport. An interrupted startup must never
 		# leave the window without either set of controls.
@@ -100,8 +102,8 @@ static func install(main: Control, custom_caption := true) -> bool:
 	sidebar_toggle.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	sidebar_toggle.custom_minimum_size = Vector2(30, 30)
 	sidebar_toggle.add_theme_constant_override(&"icon_max_width", 24)
+	sidebar_toggle.icon = SIDEBAR_COLLAPSE
 	var sync_sidebar_icon := func():
-		sidebar_toggle.icon = SIDEBAR_COLLAPSE
 		row.queue_sort()
 	sidebar.visibility_changed.connect(sync_sidebar_icon)
 	sync_sidebar_icon.call()
@@ -115,7 +117,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 			rail.add_theme_stylebox_override(&"panel", frame)
 	var menu_font = preload("res://assets/fonts/settings/Jura-500.ttf")
 	var active_menu_font = preload("res://assets/fonts/settings/Jura-700.ttf")
-	for menu_name in ["DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
+	for menu_name in ["DesktopSidebarToggle", "DesktopFileMenu", "DesktopEditMenu", "DesktopViewMenu", "DesktopHelpMenu"]:
 		var menu := row.get_node_or_null(menu_name) as MenuButton
 		if menu != null:
 			menu.add_theme_font_override(&"font", menu_font)
@@ -153,14 +155,20 @@ static func install(main: Control, custom_caption := true) -> bool:
 		# When the status label is hidden in compact mode the flexible space
 		# must not vanish with it: it is the blank draggable header beside
 		# Help and keeps all three caption buttons against the right edge.
-		var blank_caption := custom_caption and (status == null or not status.visible)
-		status_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL if blank_caption else Control.SIZE_FILL
-		status_gap.visible = blank_caption or (status != null and status.visible and window.size.x > 600)
-		status_gap.custom_minimum_size.x = 0.0 if blank_caption else roundf((52.0 if custom_caption else 145.0) * clampf((window.size.x - 600.0) / 300.0, 0.0, 1.0))
+		if custom_caption and not bool(bar.get_meta(&"trenvoq_native_caption_policy",false)):
+			if main.is_inside_tree() and main.get_viewport() != null:
+				DesktopLayout.fit_styled_caption_geometry(bar, row, mark, main.get_viewport_rect().size)
+			return
+		status_gap.size_flags_horizontal = Control.SIZE_FILL
+		status_gap.visible = status != null and status.visible and window.size.x > 600
+		status_gap.custom_minimum_size.x = roundf(145.0 * clampf((window.size.x - 600.0) / 300.0, 0.0, 1.0))
 	if status != null:
 		status.visibility_changed.connect(fit_status_gap)
 	var resize_bar := func() -> void:
 		if not main.is_inside_tree() or main.get_viewport() == null:
+			return
+		if custom_caption and not bool(bar.get_meta(&"trenvoq_native_caption_policy",false)):
+			fit_status_gap.call()
 			return
 		bar.custom_minimum_size.y = 34.0
 		row.add_theme_constant_override(&"separation", 3)
@@ -178,6 +186,9 @@ static func install(main: Control, custom_caption := true) -> bool:
 	if custom_caption:
 		var pending := {"drag": false, "start": Vector2.ZERO}
 		row.gui_input.connect(func(event: InputEvent) -> void:
+			if not window.borderless or bool(bar.get_meta(&"trenvoq_native_caption_policy",false)):
+				pending.drag = false
+				return
 			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 				if not event.pressed:
 					pending.drag = false
@@ -224,6 +235,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 		group.add_child(zoom)
 		var resize_edges := _install_resize_grips(main, window)
 		var sync_zoom := func():
+			if not is_instance_valid(zoom) or not is_instance_valid(resize_edges): return
 			var maximized := is_caption_maximized(window)
 			_sync_maximize_icon(zoom, maximized)
 			var allow_resize := window.borderless and window.mode == Window.MODE_WINDOWED and not maximized and not window.unresizable
@@ -237,7 +249,7 @@ static func install(main: Control, custom_caption := true) -> bool:
 		, CONNECT_ONE_SHOT)
 		sync_zoom.call()
 		group.add_child(_button(CLOSE_ICON, "Закрыть", func(): window.close_requested.emit()))
-		_guard_caption_layout(main, window, bar, row, group, resize_bar)
+		_guard_caption_layout(main, window, bar, row, group, resize_edges, resize_bar)
 	var bar_margin := row.get_parent() as MarginContainer
 	bar_margin.add_theme_constant_override(&"margin_left", 7)
 	bar_margin.add_theme_constant_override(&"margin_right", 9) # Move the caption group right by half a visible glyph.
@@ -281,79 +293,121 @@ static func _caption_layout_ready(bar: Control, row: Control, group: Control) ->
 		controls.append(caption)
 	for control in controls:
 		var rect := control.get_global_rect()
-		if not control.is_visible_in_tree() or rect.size.x < 20.0 or rect.size.y < 20.0 or not bounds.encloses(rect) or not row_rect.grow(1.0).encloses(rect):
+		if not control.is_visible_in_tree() or (control is BaseButton and (control as BaseButton).disabled) or control.mouse_filter == Control.MOUSE_FILTER_IGNORE or rect.size.x < 20.0 or rect.size.y < 20.0 or not bounds.encloses(rect) or not row_rect.grow(1.0).encloses(rect):
 			return false
+	return true
+
+# Native client and logical viewport are different coordinate spaces. Compare
+# only the root Window size with the platform's client-size report, not a
+# stretched logical viewport with physical pixels.
+static func _native_client_geometry_ready(window: Window) -> bool:
+	if DisplayServer.get_name() == "headless":
+		return true
+	if window == null or window.unresizable:
+		return false
+	var native_size := DisplayServer.window_get_size(window.get_window_id())
+	return native_size.x > 0 and native_size.y > 0 and absi(native_size.x-window.size.x) <= 2 and absi(native_size.y-window.size.y) <= 2
+
+static func _native_menu_ready(main: Control, bar: Control, row: Control) -> bool:
+	if not is_instance_valid(bar) or not is_instance_valid(row) or not bar.is_visible_in_tree() or not row.is_visible_in_tree(): return false
+	var window := main.get_window()
+	if window == null or window.borderless or not _native_client_geometry_ready(window): return false
+	var group := main.find_child("PreviewCaptionControls",true,false) as Control
+	var grips := main.find_child("TrenvoqCaptionResizeGrips",true,false) as Control
+	if (group != null and group.is_visible_in_tree()) or (grips != null and grips.is_visible_in_tree()):return false
+	var viewport := bar.get_viewport_rect();var br := bar.get_global_rect();var rr := row.get_global_rect()
+	if br.size.y < 30.0 or br.position.y > viewport.position.y+16.0 or not viewport.grow(1.0).encloses(br) or not br.grow(1.0).encloses(rr):return false
+	for name in ["DesktopSidebarToggle","DesktopFileMenu","DesktopEditMenu","DesktopViewMenu","DesktopHelpMenu"]:
+		var button := row.get_node_or_null(name) as BaseButton
+		if button==null or not button.is_visible_in_tree() or button.disabled or button.mouse_filter==Control.MOUSE_FILTER_IGNORE:return false
+		var rect:=button.get_global_rect()
+		if rect.size.x<20.0 or rect.size.y<20.0 or not rr.grow(1.0).encloses(rect):return false
 	return true
 
 static func startup_controls_ready(main: Control) -> bool:
 	var bar := main.find_child("TrenvoqTitleBar", true, false) as Control
 	var row := main.find_child("TrenvoqTitleRow", true, false) as Control
+	if not is_instance_valid(bar) or bool(bar.get_meta(&"trenvoq_caption_transition_pending",false)):return false
+	if bool(bar.get_meta(&"trenvoq_native_caption_policy",false)):return _native_menu_ready(main,bar,row)
 	var group := main.find_child("PreviewCaptionControls", true, false) as Control
-	return _caption_layout_ready(bar, row, group) and not bool(bar.get_meta(&"trenvoq_caption_transition_pending", false))
+	return _caption_layout_ready(bar, row, group) and _native_client_geometry_ready(main.get_window())
 
-static func _guard_caption_layout(main: Control, window: Window, bar: Control, row: Control, group: Control, resize_bar: Callable) -> void:
+static func _guard_caption_layout(main: Control, window: Window, bar: Control, row: Control, group: Control, resize_edges: Control, resize_bar: Callable) -> void:
 	var tree := main.get_tree()
-	var state := {"good": 0, "bad": 0, "disabled": false, "refit": false}
-	bar.set_meta(&"trenvoq_caption_transition_pending", true)
+	var state := {"phase":"native_start","good":0,"bad":0,"refit":false,"retries":0,"last_check":0}
+	bar.set_meta(&"trenvoq_caption_transition_pending",true)
+	bar.set_meta(&"trenvoq_caption_phase","native_start")
 	var refit := func() -> void:
-		if not main.is_inside_tree() or not is_instance_valid(bar) or not is_instance_valid(row):
-			return
-		# Removing/restoring native decorations on Windows can require a real
-		# client reflow even if the viewport size_changed signal is coalesced.
-		# In particular, do this AFTER the native transition, not merely when
-		# the controls were constructed.
-		if main.has_method("_on_viewport_resized"):
-			main.call("_on_viewport_resized")
+		if not main.is_inside_tree() or not is_instance_valid(bar) or not is_instance_valid(row):return
+		# An ordinary window must have its app menu. This runs before any
+		# successful-layout assumption; the previous guard never retried an
+		# initially invalid native-framed menu until the user resized it.
+		if bar.get_parent() is CanvasItem and (bar.get_parent() as CanvasItem).is_visible_in_tree():
+			bar.show()
+			row.show()
+		if main.has_method("_on_viewport_resized"):main.call("_on_viewport_resized")
 		resize_bar.call()
-		bar.update_minimum_size()
-		bar.queue_sort()
-		row.queue_sort()
+		bar.update_minimum_size();bar.queue_sort();row.queue_sort()
 		_queue_caption_redraw(bar)
-		bar.set_meta(&"trenvoq_caption_refit_count", int(bar.get_meta(&"trenvoq_caption_refit_count", 0)) + 1)
+		bar.set_meta(&"trenvoq_caption_refit_count",int(bar.get_meta(&"trenvoq_caption_refit_count",0))+1)
 	var settle := func() -> void:
-		bar.set_meta(&"trenvoq_caption_transition_pending", true)
-		state.refit = true
+		if state.refit or not main.is_inside_tree():return
+		state.refit=true;state.good=0;state.bad=0
+		bar.set_meta(&"trenvoq_caption_transition_pending",true)
 		refit.call_deferred()
-		# Allow native non-client layout and sorting to settle, then redraw
-		# once more. This is bounded per transition, never a per-frame redraw.
 		await tree.process_frame
-		if not main.is_inside_tree() or not is_instance_valid(bar):
-			return
+		if not main.is_inside_tree() or not is_instance_valid(bar):return
 		refit.call()
 		await tree.process_frame
-		if not main.is_inside_tree() or not is_instance_valid(bar):
-			return
-		bar.set_meta(&"trenvoq_caption_transition_pending", false)
-		state.refit = false
+		if not main.is_inside_tree() or not is_instance_valid(bar):return
+		state.refit=false;state.good=0;state.bad=0
+	var fallback := func() -> void:
+		state.phase="native_fallback";state.good=0;state.bad=0;state.retries=0
+		bar.set_meta(&"trenvoq_caption_phase","native_fallback")
+		bar.set_meta(&"trenvoq_native_caption_policy",true)
+		bar.set_meta(DesktopLayout.STYLED_CAPTION_GEOMETRY,false)
+		bar.set_meta(&"trenvoq_caption_transition_pending",true)
+		window.borderless=false
+		if is_instance_valid(group):group.hide();group.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		if is_instance_valid(resize_edges):resize_edges.hide();resize_edges.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		settle.call()
+		push_warning("TRENVOQ_CUSTOM_CAPTION_INCOMPLETE: restored one OS frame and app menu")
 	var check := func():
-		if state.disabled or not is_instance_valid(window) or not main.is_inside_tree():
+		if not is_instance_valid(window) or not main.is_inside_tree() or state.refit:return
+		if DisplayServer.get_name() != "headless" and window.mode in [Window.MODE_MINIMIZED,Window.MODE_FULLSCREEN,Window.MODE_EXCLUSIVE_FULLSCREEN]:
+			state.good=0;state.bad=0;return
+		var ready:=_native_menu_ready(main,bar,row) if state.phase=="native_fallback" else (_caption_layout_ready(bar,row,group) and _native_client_geometry_ready(window))
+		if ready:
+			state.good+=1;state.bad=0
+			if state.good>=2:
+				if state.phase=="native_start":
+					state.phase="custom";state.retries=0;bar.set_meta(&"trenvoq_caption_phase","custom")
+					if DisplayServer.get_name()!="headless":window.borderless=true
+					settle.call()
+				else:
+					bar.set_meta(&"trenvoq_caption_transition_pending",false)
+					state.retries=0
 			return
-		# A minimized/fullscreen window has no meaningful title geometry.
-		if DisplayServer.get_name() != "headless" and window.mode in [Window.MODE_MINIMIZED, Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
-			state.good = 0
-			state.bad = 0
-			return
-		if _caption_layout_ready(bar, row, group):
-			state.good += 1
-			state.bad = 0
-			if state.good == 2 and not state.refit and (bool(bar.get_meta(&"trenvoq_caption_transition_pending", true)) or (DisplayServer.get_name() != "headless" and not window.borderless)):
-				if DisplayServer.get_name() != "headless" and not window.borderless:
-					window.borderless = true
-				settle.call()
-		else:
-			state.good = 0
-			state.bad += 1
-			if state.bad >= 3 and window.borderless and not state.refit:
-				# Do not flap between decorations if both geometries differ.
-				state.disabled = true
-				window.borderless = false
-				settle.call()
-				push_warning("TRENVOQ_CUSTOM_CAPTION_INCOMPLETE: restored OS frame")
+		state.good=0;state.bad+=1
+		bar.set_meta(&"trenvoq_caption_transition_pending",true)
+		if state.bad>=3:
+			if state.retries<2:
+				state.retries+=1;settle.call()
+			elif state.phase!="native_fallback":fallback.call()
+			# If the OS-framed menu itself remains invalid, do not flap or
+			# declare readiness. A later real resize can recover it.
+	var on_resize := func():
+		if not main.is_inside_tree() or state.refit:return
+		state.good=0;state.bad=0;state.retries=0
+		settle.call_deferred()
+	window.size_changed.connect(on_resize)
 	tree.process_frame.connect(check)
 	main.tree_exiting.connect(func():
-		if is_instance_valid(tree) and tree.process_frame.is_connected(check):
-			tree.process_frame.disconnect(check)
-	, CONNECT_ONE_SHOT)
+		if is_instance_valid(tree) and tree.process_frame.is_connected(check):tree.process_frame.disconnect(check)
+		if is_instance_valid(window) and window.size_changed.is_connected(on_resize):window.size_changed.disconnect(on_resize)
+	,CONNECT_ONE_SHOT)
+	# Unconditional bounded initial reflow, independent of successful geometry.
+	settle.call_deferred()
 
 static func _queue_caption_redraw(node: Node) -> void:
 	if node is CanvasItem:

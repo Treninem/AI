@@ -2,6 +2,7 @@ class_name AuroraVoiceSetupWizard
 extends Node
 
 const STATE_PATH := "user://aurora_voice_setup_state.json"
+const DEAD_SETUP_POLLS_LIMIT := 3
 
 const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
 var popup: Window
@@ -12,6 +13,9 @@ var install_button: Button
 var advanced_button: Button
 var setup_pid := 0
 var poll_timer := 0.0
+var _setup_dead_polls := 0
+var _setup_state_path := ""
+var _setup_ui_epoch := 0
 var shown := false
 var xtts_file_dialog: FileDialog
 var xtts_agreement: ConfirmationDialog
@@ -36,7 +40,21 @@ func show_setup() -> void:
 	if popup == null:
 		return
 	shown = true
+	_setup_ui_epoch += 1
 	PersistentDialog.open(popup, get_window(), Vector2i(650, 440), Vector2i(450, 340))
+
+# The wizard is an embedded Window on ordinary desktops. If its host is
+# resized while the wizard remains open, keep the full action row inside the
+# host. Native windows keep their own placement/size.
+func _refit_open_embedded_popup() -> void:
+	if not is_instance_valid(popup) or not popup.visible or not popup.is_embedded():
+		return
+	var host := get_window()
+	if host == null:
+		return
+	var room := (host.size - Vector2i(40, 40)).max(Vector2i.ONE)
+	popup.size = Vector2i(650, 440).min(room)
+	popup.position = (host.size - popup.size) / 2
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -44,6 +62,10 @@ func _build_ui() -> void:
 	add_child(layer)
 	var theme := preload("res://ui/themes/AuroraFoxTheme.tres")
 	popup = PersistentDialog.create(layer, "Подготовка голосового модуля", Vector2i(650, 440), theme.get_stylebox(&"panel", &"PopupPanel") as StyleBoxFlat)
+	popup.visibility_changed.connect(func(): _setup_ui_epoch += 1)
+	var host := get_window()
+	if not host.size_changed.is_connected(_refit_open_embedded_popup):
+		host.size_changed.connect(_refit_open_embedded_popup)
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
@@ -152,14 +174,33 @@ func _confirm_xtts_install() -> void:
 	if pending_xtts_wav.is_empty(): return
 	_start_install(pending_xtts_wav, true)
 
+# Separate seams for a synthetic, no-installer liveness fixture.
+func _setup_process_running(pid:int) -> bool:
+	return OS.is_process_running(pid)
+
+func _launch_setup_process(args:PackedStringArray) -> int:
+	return OS.create_process("powershell.exe",args,false)
+
+func _start_ready_backend() -> void:
+	AuroraVoice.bridge.call("_start_backend_if_installed")
+
 func _start_install(xtts_wav: String = "", enable_xtts := false) -> void:
+	if setup_pid > 0:
+		return
+	# Any explicit retry, even a failed launch, supersedes a prior auto-close.
+	_setup_ui_epoch += 1
 	var installer := _installer_path()
 	if installer.is_empty():
 		stage_label.text = "Установщик не найден"
 		detail_label.text = "Запусти voice/install_voice.ps1 из исходного проекта или пересобери Windows-пакет."
 		return
-	var state_abs := ProjectSettings.globalize_path(STATE_PATH)
-	if FileAccess.file_exists(STATE_PATH): DirAccess.remove_absolute(state_abs)
+	# Each explicit attempt owns a fresh state path; never consume stale terminal
+	# records from an older process. Leave existing user records untouched.
+	var attempt_path := STATE_PATH.trim_suffix(".json") + "-" + str(Time.get_ticks_usec()) + "-" + Crypto.new().generate_random_bytes(12).hex_encode() + ".json"
+	var state_abs := ProjectSettings.globalize_path(attempt_path)
+	if FileAccess.file_exists(attempt_path) or DirAccess.dir_exists_absolute(state_abs):
+		stage_label.text = "Не удалось создать путь состояния установки"
+		return
 	var args := PackedStringArray([
 		"-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
 		"-File", installer, "-StateFile", state_abs
@@ -169,38 +210,81 @@ func _start_install(xtts_wav: String = "", enable_xtts := false) -> void:
 		args.append("-AcceptXttsCpml")
 		args.append("-XttsSpeakerWav")
 		args.append(xtts_wav)
-	setup_pid = OS.create_process("powershell.exe", args, false)
+	setup_pid = _launch_setup_process(args)
 	if setup_pid <= 0:
 		stage_label.text = "Не удалось запустить установщик"
 		return
+	_setup_state_path = attempt_path
+	_setup_dead_polls = 0
+	poll_timer = 0.0
+	progress.value = 0.0
 	install_button.disabled = true
 	advanced_button.disabled = true
 	stage_label.text = "Запуск установки…"
 	detail_label.text = "Ожидаю первый реальный этап."
 
+func _read_attempt_state() -> Dictionary:
+	if _setup_state_path.is_empty(): return {}
+	var f := FileAccess.open(_setup_state_path,FileAccess.READ)
+	if f == null: return {}
+	if f.get_length()>65536:
+		f.close()
+		return {}
+	var parser := JSON.new()
+	var parse_error := parser.parse(f.get_as_text())
+	f.close()
+	if parse_error != OK: return {}
+	var data:Variant = parser.data
+	if not data is Dictionary: return {}
+	var stage:Variant = data.get("stage")
+	var message:Variant = data.get("message")
+	var percent:Variant = data.get("progress")
+	if not stage is String or not message is String or not (percent is float or percent is int):
+		return {}
+	if not is_finite(float(percent)) or float(percent)<0.0 or float(percent)>100.0:
+		return {}
+	if stage=="ready" and float(percent)!=100.0:
+		return {}
+	return data
+
 func _read_real_state() -> void:
-	var f := FileAccess.open(STATE_PATH, FileAccess.READ)
-	if f == null: return
-	var data = JSON.parse_string(f.get_as_text())
-	if not data is Dictionary: return
-	var stage := str(data.get("stage", ""))
-	var percent := clampi(int(data.get("progress", 0)), 0, 100)
-	var message := str(data.get("message", ""))
-	progress.value = percent
-	stage_label.text = _stage_title(stage)
-	detail_label.text = message
-	if stage == "ready":
-		setup_pid = 0
-		install_button.disabled = false
-		advanced_button.disabled = false
-		AuroraVoice.bridge.call("_start_backend_if_installed")
-		stage_label.text = "Голосовой модуль проверен. Запускаю backend…"
-		await get_tree().create_timer(1.5).timeout
-		popup.hide()
-	elif stage == "error":
-		setup_pid = 0
-		install_button.disabled = false
-		advanced_button.disabled = false
+	if setup_pid <= 0: return
+	var data := _read_attempt_state()
+	if not data.is_empty():
+		var stage := str(data.stage)
+		progress.value = int(data.progress)
+		stage_label.text = _stage_title(stage)
+		detail_label.text = str(data.message)
+		# A valid terminal record wins even if the process has already exited.
+		if stage == "ready" or stage == "error":
+			setup_pid = 0
+			_setup_dead_polls = 0
+			install_button.disabled = false
+			advanced_button.disabled = false
+			if stage == "ready":
+				var ready_popup := popup
+				var ready_epoch := _setup_ui_epoch
+				var was_visible := is_instance_valid(ready_popup) and ready_popup.visible
+				_start_ready_backend()
+				stage_label.text = "Голосовой модуль проверен. Запускаю backend…"
+				await get_tree().create_timer(1.5).timeout
+				if was_visible and is_instance_valid(ready_popup) and popup == ready_popup and ready_popup.visible and _setup_ui_epoch == ready_epoch and setup_pid <= 0:
+					ready_popup.hide()
+			return
+	# Missing/transient corrupt/intermediate file while live is not a failure.
+	# Wait for bounded terminal write settling only after observed process exit.
+	if _setup_process_running(setup_pid):
+		_setup_dead_polls = 0
+		return
+	_setup_dead_polls += 1
+	if _setup_dead_polls < DEAD_SETUP_POLLS_LIMIT:
+		return
+	setup_pid = 0
+	_setup_dead_polls = 0
+	install_button.disabled = false
+	advanced_button.disabled = false
+	stage_label.text = "Установщик завершился без результата"
+	detail_label.text = "Подготовка не подтверждена. Повторите попытку."
 
 func _stage_title(stage: String) -> String:
 	return {
@@ -240,7 +324,8 @@ func _voice_roots() -> Array[String]:
 	]
 
 func _on_backend_status(ready: bool, _info: Dictionary) -> void:
-	if ready and popup != null and popup.visible:
+	# A backend connection is not proof that the current installer completed.
+	if ready and setup_pid <= 0 and is_instance_valid(popup) and popup.visible:
 		progress.value = 100
 		stage_label.text = "Голосовой backend подключён"
 		detail_label.text = "Локальный voice backend отвечает на health-проверку."
