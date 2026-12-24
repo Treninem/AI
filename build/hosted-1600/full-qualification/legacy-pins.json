@@ -1,0 +1,63 @@
+{
+  "assets": [
+    {
+      "role": "part00",
+      "name": "TRENVOQ-1.5.0.5-Windows-Setup.exe.part-00",
+      "tag": "v1.5.0.5",
+      "release_id": 492089983,
+      "asset_id": 918856396,
+      "size": 1572864000,
+      "sha256": "a189adee77d2ef9ef4e0dfb43d719f939847e80bd5aae4463dc95dd54ecca635"
+    },
+    {
+      "role": "part01",
+      "name": "TRENVOQ-1.5.0.5-Windows-Setup.exe.part-01",
+      "tag": "v1.5.0.5",
+      "release_id": 492089983,
+      "asset_id": 918856389,
+      "size": 1182463326,
+      "sha256": "1d592004abbe055e3fb2c97e7538c9e14f1b8b0a5d8ea2643325370ab8dbe0b4"
+    },
+    {
+      "role": "sums",
+      "name": "TRENVOQ-1.5.0.5-Windows-Setup.sha256",
+      "tag": "v1.5.0.5",
+      "release_id": 492089983,
+      "asset_id": 918856387,
+      "size": 316,
+      "sha256": "4ee9bcad635361d5054173ee30b5facfc8a511bf07b16cd5f45e902d1cfe1302"
+    },
+    {
+      "role": "maint1510",
+      "name": "TRENVOQ-1.5.1.0-Windows-Maintenance.exe",
+      "tag": "v1.5.1.0",
+      "release_id": 492698812,
+      "asset_id": 921217683,
+      "size": 37953404,
+      "sha256": "a67fa59882d9f742b64131460120a7111432da48410d83df9733f3538442bafb"
+    },
+    {
+      "role": "maint1511",
+      "name": "TRENVOQ-1.5.1.1-Windows-Maintenance.exe",
+      "tag": "v1.5.1.1",
+      "release_id": 493046920,
+      "asset_id": 922283012,
+      "size": 37955525,
+      "sha256": "d7dd9d69ea7a1ed1fdcbc761a198dcfb1815381e29781810f0db86b4e1ef306a"
+    },
+    {
+      "role": "maint1512",
+      "name": "TRENVOQ-1.5.1.2-Windows-Maintenance.exe",
+      "tag": "v1.5.1.2",
+      "release_id": 493172338,
+      "asset_id": 922680917,
+      "size": 37960049,
+      "sha256": "69a3127ad06f0936637fd5fa2ff0917a15b8f4f9a8bd595427d0733ecc3ba3ef"
+    }
+  ],
+  "full_setup": {
+    "name": "TRENVOQ-1.5.0.5-Windows-Setup.exe",
+    "size": 2755327326,
+    "sha256": "e7bf6d262aab6ad72765df5a7bf30fea5631a160419a31f966cecaa062fa193e"
+  }
+}

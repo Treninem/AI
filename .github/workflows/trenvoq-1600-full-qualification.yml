@@ -1,0 +1,92 @@
+name: TRENVOQ 1.6.0.0 private full qualification
+on:
+  push:
+    branches: [work/trenvoq-v1600-full-qualification]
+    paths: [.github/workflows/trenvoq-1600-full-qualification.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1600-full-qualification
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-full-qualification'
+    runs-on: windows-2025
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Clean, Inplace, Terminal]
+    env:
+      TQ_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require exact immutable package lineage and reviewed scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          function Need([bool]$ok,[string]$why){if(-not $ok){throw $why}}
+          function Hash([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
+          Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-full-qualification') 'Exact disposable workflow lane required'
+          $commit=(& git rev-parse HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $commit -ceq $env:GITHUB_SHA) 'Wrong event checkout'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 1e017d479dde52279a3e9e5d6741738ed52690f5')) 'Expected exact package source parent'
+          $tree=(& git rev-parse 'HEAD^1^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '674b57f7302e7900fcf6d9557220f69f92bad211') 'Wrong exact package source tree'
+          $q='build/hosted-1600/full-qualification'
+          $allowed=@('.github/workflows/trenvoq-1600-full-qualification.yml',"$q/acquire.py","$q/qualify.ps1","$q/establish_prior.ps1","$q/legacy_base_chain.ps1","$q/legacy-pins.json","$q/direct-pins.json")
+          $got=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq $allowed.Count) 'Exact additions required'
+          $want=@($allowed|ForEach-Object {"A`t$_"});Need (@(Compare-Object ($want|Sort-Object -CaseSensitive) ($got|Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Wrong path/status'
+          $wt=Join-Path $env:RUNNER_TEMP ('tq-full1600-src-'+[Guid]::NewGuid().ToString('N'))
+          & git -c core.autocrlf=false worktree add --detach $wt $commit
+          Need ($LASTEXITCODE -eq 0) 'Exact LF worktree failed'
+          $pins=@{
+            "$q/acquire.py"='d714ec73314c62f82e6510746eb42b8db2e57a20d875620509fdd9c6b93532c1'
+            "$q/qualify.ps1"='ffe9c548b5896f52884c457d4efec4e72afccf9a9b296debb08e30e03c76cfd6'
+            "$q/establish_prior.ps1"='437399e3ab519c667b2d8f3d0b0787eb63167dfca7e153341c10a5d4f79f6260'
+            "$q/legacy_base_chain.ps1"='9d0475af3a70387c9755b3733afad4cefa13286a7d5209164cb4476af43566bf'
+            "$q/legacy-pins.json"='8416684be47e8a3c97cfbb86a5b03957854226d064cb57e952b8993ba32df108'
+            "$q/direct-pins.json"='e5ac91c089a8dec32777df2da9cfe13164318da7c4b3accc72fe577ee04afaa0'
+            'tests/windows_bounded_process.ps1'='59f89ef97ccef8c45c58ff90e841fe0b8f2f78a0093b5c9c0334967399c3e59a'
+            'update/windows_component_apply_job.ps1'='3a107607033143d0fa967f3054338adfb08e23d07b311c606ec772709c8187dd'
+            'update/windows_component_inventory.ps1'='8afe25a2c49c3e066310016e70e83b06ee9ee8fbdcfa1ecfec5e9ecaa05120b6'
+            'update/windows_component_stage.ps1'='d395db1c687456245c73bfe2236c0049dd73675fe6b3b884b7bc2496b5b9b0dd'
+            'update/windows_component_replace.ps1'='26171a4747f86e6791e096a2726eafb8283e103521a2577ac750231c9c307b58'
+            'update/release_public.pub'='32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          }
+          foreach($p in $pins.Keys){Need ((Hash (Join-Path $wt $p)) -ceq $pins[$p]) ('Wrong reviewed file '+$p)}
+          foreach($p in @($pins.Keys|Where-Object {$_ -like '*.ps1'})){
+            $tokens=$null;$errors=$null
+            $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $wt $p),[ref]$tokens,[ref]$errors)
+            Need ($errors.Count -eq 0) ('PowerShell AST failure '+$p)
+          }
+          & py -3 -c 'import ast,pathlib,sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))' (Join-Path $wt "$q/acquire.py")
+          Need ($LASTEXITCODE -eq 0) 'Acquisition Python AST'
+          "TQ_WORKTREE=$wt" >> $env:GITHUB_ENV
+          "TQ_FIXTURE_ROOT=$(Join-Path $env:RUNNER_TEMP ('tq-full1600-qual-'+[Guid]::NewGuid().ToString('N')))" >> $env:GITHUB_ENV
+      - name: Acquire exact completed full package output and genuine prior release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $q=Join-Path $env:TQ_WORKTREE 'build/hosted-1600/full-qualification'
+          $latest=(& gh api repos/Treninem/AI/releases/latest --jq .id).Trim()
+          if($LASTEXITCODE -ne 0 -or $latest -cne '494427878'){throw 'Stable release changed'}
+          & py -3 (Join-Path $q 'acquire.py') --mode $env:TQ_MODE --legacy-pins (Join-Path $q 'legacy-pins.json') --direct-pins (Join-Path $q 'direct-pins.json') --root $env:TQ_FIXTURE_ROOT
+          if($LASTEXITCODE -ne 0){throw 'Exact full inputs acquisition failed'}
+      - name: Genuine installer and signed predecessor qualification, no actual public button or visual claim
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:UPDATE_KEY_B64){throw 'No credential may reach installer step'}
+          $q=Join-Path $env:TQ_WORKTREE 'build/hosted-1600/full-qualification'
+          $scratchRequired=if($env:TQ_MODE -ceq 'Terminal'){3GB}else{1GB}
+          if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:TQ_FIXTURE_ROOT)).AvailableFreeSpace -lt $scratchRequired){throw 'Insufficient scratch space for genuine prior reconstruction'}
+          $local=[Environment]::GetFolderPath('LocalApplicationData')
+          $required=if($env:TQ_MODE -ceq 'Terminal'){10GB}else{6GB}
+          if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($local)).AvailableFreeSpace -lt $required){throw 'Insufficient install-volume space for genuine lineage'}
+          & (Join-Path $q 'qualify.ps1') -Mode $env:TQ_MODE -InputRoot $env:TQ_FIXTURE_ROOT
+# No signing, publication, raw model artifact or actual visual/button claim.
