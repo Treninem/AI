@@ -1,0 +1,69 @@
+name: TRENVOQ private native WGL pixel format ordering diagnosis
+on:
+  push:
+    branches: [work/trenvoq-v1600-wgl-gdi-order-probe]
+    paths: [.github/workflows/trenvoq-1600-wgl-gdi-order-probe.yml]
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-1600-wgl-gdi-order-probe
+  cancel-in-progress: false
+jobs:
+  order-matrix:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-wgl-gdi-order-probe'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Gate exact source, diagnostic additions, bytes and PowerShell AST
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          function Need([bool]$ok,[string]$why){if(-not $ok){throw $why}}
+          function Hash([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
+          Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-wgl-gdi-order-probe') 'Wrong runner'
+          $head=(& git rev-parse HEAD).Trim()
+          Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim()
+          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647')) 'Wrong exact candidate parent'
+          $tree=(& git rev-parse 'HEAD~1^{tree}').Trim()
+          Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact candidate tree'
+          $expected=@('.github/workflows/trenvoq-1600-wgl-gdi-order-probe.yml','build/hosted-1600/wgl-gdi-order/probe.cpp','build/hosted-1600/wgl-gdi-order/setup.ps1','build/hosted-1600/wgl-gdi-order/r5-pins.json','build/hosted-1600/wgl-gdi-order/order.cpp','build/hosted-1600/wgl-gdi-order/matrix.ps1')
+          $changes=@(& git diff --no-renames --name-status HEAD~1 HEAD)
+          Need ($LASTEXITCODE -eq 0 -and $changes.Count -eq $expected.Count) 'Only six diagnostic additions permitted'
+          foreach($p in $expected){Need ($changes -ccontains ('A'+[char]9+$p)) ('Missing diagnostic path '+$p)}
+          $wt=Join-Path $env:RUNNER_TEMP ('tq-wgl-order-source-'+[Guid]::NewGuid().ToString('N'))
+          & git -c core.autocrlf=false worktree add --detach $wt $head
+          Need ($LASTEXITCODE -eq 0) 'Exact worktree failed'
+          "TQ_MESA_SOURCE_ROOT=$wt" >> $env:GITHUB_ENV
+          $path=Join-Path $wt 'build/hosted-1600/wgl-gdi-order'
+          $pins=[ordered]@{'probe.cpp'='29843b68ad009a9c72074ca4b510fcebcb1311e7d954aa957189470513e027e1';'setup.ps1'='5e2df080a845fc0a37d0b0bcc0f457cd1bdec429886d4ae836be289d256d7cdf';'r5-pins.json'='09667e04cae5ab0c03e008cd852538a8d7255c31d366838ce11da9f9792a5ef0';'order.cpp'='7d240847010a8b419c65394fbd3d046d1ca79f416895af6f381a5eb98727a805';'matrix.ps1'='cc2cffda5793aa8207512cbfbf5a67e9efa9a8b99fbe0a3e17993fe8dc97f3be'}
+          foreach($name in $pins.Keys){Need ((Hash (Join-Path $path $name)) -ceq $pins[$name]) ('Source SHA '+$name)}
+          foreach($name in @('setup.ps1','matrix.ps1')){
+            $tok=$null;$err=$null
+            $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $path $name),[ref]$tok,[ref]$err)
+            if($err.Count){$err|ForEach-Object{Write-Output ($_.Message+' line '+$_.Extent.StartLineNumber)}}
+            Need ($err.Count -eq 0) ('PowerShell parse '+$name)
+          }
+      - name: Reproduce exact signed Mesa R5 standalone control
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & (Join-Path $env:TQ_MESA_SOURCE_ROOT 'build/hosted-1600/wgl-gdi-order/setup.ps1')
+      - name: Observe isolated native GDI versus Mesa pixel configuration matrix
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & (Join-Path $env:TQ_MESA_SOURCE_ROOT 'build/hosted-1600/wgl-gdi-order/matrix.ps1')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.TQ_MESA_PROOF != ''
+        with:
+          name: TRENVOQ-private-native-WGL-order-matrix
+          path: |
+            ${{ env.TQ_MESA_PROOF }}/result.json
+            ${{ env.TQ_MESA_PROOF }}/matrix.json
+          if-no-files-found: error
+          retention-days: 7
