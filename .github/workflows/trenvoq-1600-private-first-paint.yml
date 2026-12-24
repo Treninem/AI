@@ -1,5 +1,5 @@
 # TEMPLATE ONLY: do not activate until signed-pins.json is reviewed and bound.
-name: TRENVOQ 1.6.0.0 private own-window first observation
+name: TRENVOQ 1.6.0.0 private small-own-window diagnostic
 on:
   push:
     branches: [work/trenvoq-v1600-native-qualification]
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
       - name: Require exact immutable source, paths, script hashes and actual asset pins
         shell: pwsh
@@ -37,13 +37,13 @@ jobs:
           function Hash([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
           Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-native-qualification') 'Exact disposable workflow lane required'
           $commit=(& git rev-parse HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $commit -ceq $env:GITHUB_SHA) 'Wrong event checkout'
-          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 33c02ae1a80fdc2e4ea3c52e6b5e8c5b2f8e209f')) 'Expected exact first-observation R2 parent'
-          $directTree=(& git rev-parse 'HEAD^1^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $directTree -ceq '8f849397197847cdd67741bdb96e8db3ccb76829') 'Wrong exact first-observation R2 parent tree'
-          $ptree=(& git rev-parse 'HEAD~3^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $ptree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 ancestor tree'
-          $source=(& git rev-parse HEAD~5).Trim();Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong original source'
-          $tree=(& git rev-parse 'HEAD~5^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
-          $r2=(& git rev-parse HEAD~3).Trim();Need ($LASTEXITCODE -eq 0 -and $r2 -ceq '55bd6357a9cf6c6c1df57775086ab2f2250b863f') 'Wrong R2 ancestor'
-          $got=@(& git diff --no-renames --name-status HEAD~3 HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq 1 -and $got[0] -ceq "A`t.github/workflows/trenvoq-1600-private-first-paint.yml") 'Exact first-observation-only addition required'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' ba7427dac97c5341ab2a663125c545e248fdbb07')) 'Expected exact first-observation R3 parent'
+          $directTree=(& git rev-parse 'HEAD^1^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $directTree -ceq 'f2784b2bd6f16255c89154767cf4f848128fb4bc') 'Wrong exact first-observation R3 parent tree'
+          $ptree=(& git rev-parse 'HEAD~4^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $ptree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 ancestor tree'
+          $source=(& git rev-parse HEAD~6).Trim();Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong original source'
+          $tree=(& git rev-parse 'HEAD~6^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
+          $r2=(& git rev-parse HEAD~4).Trim();Need ($LASTEXITCODE -eq 0 -and $r2 -ceq '55bd6357a9cf6c6c1df57775086ab2f2250b863f') 'Wrong R2 ancestor'
+          $got=@(& git diff --no-renames --name-status HEAD~4 HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq 1 -and $got[0] -ceq "A`t.github/workflows/trenvoq-1600-private-first-paint.yml") 'Exact first-observation-only addition required'
           $retry=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 1 -and $retry[0] -ceq "M`t.github/workflows/trenvoq-1600-private-first-paint.yml") 'Only first-observation diagnostic retry allowed'
           $q='build/hosted-1600/private-qualification'
           $wt=Join-Path $env:RUNNER_TEMP ('tq1600-src-'+[Guid]::NewGuid().ToString('N'))
@@ -124,7 +124,7 @@ jobs:
             signed_native_handoff_pass=$true;actual_button=$false;production_feed=$false
             genuine_predecessor_installer=$true;committed_predecessor=$false;headless_fixture=$true
           }|ConvertTo-Json -Compress|Set-Content -LiteralPath $summary -Encoding utf8NoBOM
-      - name: Observe actual installed candidate without input or resize
+      - name: Diagnose small actual owned window without input or resize
         shell: pwsh
         timeout-minutes: 3
         run: |
@@ -142,7 +142,7 @@ jobs:
           Need (-not(Test-Path -LiteralPath $proof)) 'Existing proof root refused'
           [void][IO.Directory]::CreateDirectory($proof)
           $png=Join-Path $proof 'own-window.png';$report=Join-Path $proof 'result.json'
-          $r=[ordered]@{schema='trenvoq.windows.own-window-first-observation.v1';status='BLOCKED';reason='not_completed';workflow_commit=$env:GITHUB_SHA;candidate_source='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';signed_artifact=17762453173;target_sha='b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2';headless=$false;input_or_resize=$false;desktop_capture=$false;window_capture=$false;compositor_pixels_proven=$false;actual_first_render_frame_proven=$false}
+          $r=[ordered]@{schema='trenvoq.windows.small-own-window-diagnostic.v1';capture_scope='small_owned_window_only';normal_main_window_accepted=$false;status='BLOCKED';reason='not_completed';workflow_commit=$env:GITHUB_SHA;candidate_source='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';signed_artifact=17762453173;target_sha='b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2';headless=$false;input_or_resize=$false;desktop_capture=$false;window_capture=$false;compositor_pixels_proven=$false;actual_first_render_frame_proven=$false}
           function SaveReport{$r|ConvertTo-Json -Depth 6 -Compress|Set-Content -LiteralPath $report -Encoding utf8NoBOM}
           SaveReport
           $p=$null;$bitmap=$null;$graphics=$null;$dc=[IntPtr]::Zero;$stage='native_receipt'
@@ -292,6 +292,8 @@ jobs:
              $diag.last_own_geometry=$geometry;$diag.last_own_geometry_at_poll=$diag.polls
              $windowSizeOk=($w -ge 400 -and $height -ge 300 -and $w -le $sw -and $height -le $sh)
              $clientSizeOk=($cw -ge 300 -and $ch -ge 200)
+             $smallSizeOk=($w -ge 250 -and $height -ge 100 -and $w -le $sw -and $height -le $sh -and $cw -ge 200 -and $ch -ge 70 -and -not ($windowSizeOk -and $clientSizeOk))
+             if(-not $smallSizeOk){Seen 'small_diagnostic_size_ineligible'}
              $workFit=($fr.Left -ge $work.Left -and $fr.Top -ge $work.Top -and $fr.Right -le $work.Right -and $fr.Bottom -le $work.Bottom)
              $frameFit=($fr.Left -ge $wr.Left -and $fr.Top -ge $wr.Top -and $fr.Right -le $wr.Right -and $fr.Bottom -le $wr.Bottom -and $fr.Right -gt $fr.Left -and $fr.Bottom -gt $fr.Top)
              $clientFit=($cp.X -ge $wr.Left -and $cp.Y -ge $wr.Top -and $cp.X+$cw -le $wr.Right -and $cp.Y+$ch -le $wr.Bottom)
@@ -304,8 +306,8 @@ jobs:
              $fgStable=([OwnWindowFirstPaint]::GetForegroundWindow() -eq $h -and [OwnWindowFirstPaint]::Owner($h) -eq [uint32]$p.Id)
              if(-not $desktopOk){Seen 'interactive_desktop_lost'}
              if(-not $fgStable){Seen 'foreground_not_same_own_at_end'}
-             if(-not ($mainForeground -and $root -and $visible -and -not $iconic -and -not $zoomed -and $dpi -eq 96 -and $children -and $cloaked -eq 0 -and $windowSizeOk -and $clientSizeOk -and $workFit -and $frameFit -and $clientFit -and $desktopOk -and $fgStable)){return $null}
-             Seen 'eligible_snapshot'
+             if(-not ($mainForeground -and $root -and $visible -and -not $iconic -and -not $zoomed -and $dpi -eq 96 -and $children -and $cloaked -eq 0 -and $smallSizeOk -and $workFit -and $frameFit -and $clientFit -and $desktopOk -and $fgStable)){return $null}
+             Seen 'small_diagnostic_eligible_snapshot'
              return @{handle=$h;size=@($w,$height);geometry=$geometry;stamp=($geometry|ConvertTo-Json -Compress)}
             }catch{
              Seen 'snapshot_api_exception'
@@ -316,15 +318,15 @@ jobs:
            $s=$null;$prev=$null
            while($clock.ElapsedMilliseconds -lt 25000){
             $now=Snapshot
-            if($now -and $prev -and $now.handle -eq $prev.handle -and $now.stamp -ceq $prev.stamp){Seen 'stable_eligible_pair';$s=$now;break}
+            if($now -and $prev -and $now.handle -eq $prev.handle -and $now.stamp -ceq $prev.stamp){Seen 'small_diagnostic_stable_eligible_pair';$s=$now;break}
             if($now -and $prev){Seen 'eligible_pair_geometry_or_handle_changed'}
             if($p.HasExited){break}
             $prev=$now;Start-Sleep -Milliseconds 100
            }
            $diag.elapsed_ms=$clock.ElapsedMilliseconds
            SaveReport
-           Need ($null -ne $s) 'No stable naturally foreground own nonmaximized window fitting workarea'
-           $stage='own_hwnd_printwindow'
+           Need ($null -ne $s) 'No stable naturally foreground small own nonmaximized diagnostic window fitting workarea'
+           $stage='small_own_hwnd_printwindow'
            $r.elapsed_ms_at_observation=$clock.ElapsedMilliseconds;$r.geometry=$s.geometry
            SaveReport
            $bitmap=[Drawing.Bitmap]::new([int]$s.size[0],[int]$s.size[1],[Drawing.Imaging.PixelFormat]::Format24bppRgb)
@@ -342,14 +344,15 @@ jobs:
            $colors=[Collections.Generic.HashSet[int]]::new()
            $cx=[int]($s.geometry.client_origin[0]-$s.geometry.window[0]);$cy=[int]($s.geometry.client_origin[1]-$s.geometry.window[1])
            $cw=[int]$s.geometry.client_size[0];$ch=[int]$s.geometry.client_size[1]
-           for($i=0;$i -lt 20;$i++){for($j=0;$j -lt 20;$j++){
-             $x=$cx+[int][Math]::Floor(($i+0.5)*$cw/20);$y=$cy+[int][Math]::Floor(($j+0.5)*$ch/20)
+           for($i=0;$i -lt 64;$i++){for($j=0;$j -lt 32;$j++){
+             $x=$cx+[int][Math]::Floor(($i+0.5)*$cw/64);$y=$cy+[int][Math]::Floor(($j+0.5)*$ch/32)
              [void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())
            }}
+           $r.client_sample_distinct_colors=$colors.Count
            Need ($colors.Count -ge 16) 'Blank or low-information capture'
            $stage='save_capture'
            $bitmap.Save($png,[Drawing.Imaging.ImageFormat]::Png)
-           $r.status='OWN_WINDOW_RENDER_CAPTURED_REVIEW_REQUIRED';$r.reason='none';$r.window_capture=$true;$r.capture_method='PrintWindow_PW_RENDERFULLCONTENT_own_HWND_only';$r.client_sample_distinct_colors=$colors.Count;$r.png_sha256=Hash $png;$r.png_bytes=(Get-Item -LiteralPath $png).Length
+           $r.status='DIAGNOSTIC_SMALL_OWN_WINDOW_CAPTURED_REVIEW_REQUIRED';$r.reason='none';$r.window_capture=$true;$r.capture_method='PrintWindow_PW_RENDERFULLCONTENT_own_HWND_only';$r.client_sample_distinct_colors=$colors.Count;$r.png_sha256=Hash $png;$r.png_bytes=(Get-Item -LiteralPath $png).Length
            SaveReport
           }catch{
            $r.status='BLOCKED';$r.reason=$stage;$r.window_capture=$false
@@ -363,12 +366,12 @@ jobs:
             $p.Dispose()
            }
           }
-          Write-Output ("TRENVOQ_FIRST_OWN_WINDOW_OBSERVATION "+$r.status)
-          if($r.status -cne 'OWN_WINDOW_RENDER_CAPTURED_REVIEW_REQUIRED'){exit 78}
+          Write-Output ("TRENVOQ_SMALL_OWN_WINDOW_DIAGNOSTIC "+$r.status)
+          if($r.status -cne 'DIAGNOSTIC_SMALL_OWN_WINDOW_CAPTURED_REVIEW_REQUIRED'){exit 78}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && env.TQ_FIXTURE_ROOT != '' }}
         with:
-          name: TRENVOQ-1600-Private-Own-Window-First-Observation
+          name: TRENVOQ-1600-Private-Small-Own-Window-Diagnostic
           path: |
             ${{ env.TQ_FIXTURE_ROOT }}/first-paint/result.json
             ${{ env.TQ_FIXTURE_ROOT }}/first-paint/own-window.png
