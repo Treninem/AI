@@ -1,0 +1,13 @@
+{
+  "artifact_id": 17761509982,
+  "artifact_name": "TRENVOQ-1.6.0.0-Windows-Unsigned-Not-For-Release",
+  "artifact_size": 48526787,
+  "artifact_sha256": "0f8d463bd16563e30b6f37fd42e8c47fb459492abd9848ab4bff8e7f5172dde7",
+  "executable_size": 107855664,
+  "executable_sha256": "b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2",
+  "provenance_size": 4296,
+  "provenance_sha256": "b99f02cbc5f735871e5f02880c146f09110f167adb360eaaa2efadb46cd06a99",
+  "job_names": [
+    "compile"
+  ]
+}

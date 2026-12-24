@@ -1,0 +1,70 @@
+# TEMPLATE ONLY: do not place in .github/workflows until root freezes actual pins.
+name: TRENVOQ 1.6.0.0 private unsigned offer prepare
+on:
+  push:
+    branches: [work/trenvoq-v1600-private-offer]
+    paths: [.github/workflows/trenvoq-1600-private-unsigned.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1600-private-unsigned
+  cancel-in-progress: false
+jobs:
+  prepare-only:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-private-offer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Gate exact direct child and reviewed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/work/trenvoq-v1600-private-offer
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647"
+          test "$(git rev-parse HEAD^^{tree})" = 0ee76bb83716b96eede6fc4eeead60d05724e806
+          test "$(git diff --no-renames --name-status HEAD^ HEAD | LC_ALL=C sort)" = "$(printf 'A\t%s\n' .github/workflows/trenvoq-1600-private-unsigned.yml build/hosted-1600/private-qualification/prepare_1600.py build/hosted-1600/private-qualification/candidate-pins.json | LC_ALL=C sort)"
+          test "$(sha256sum build/hosted-1600/private-qualification/prepare_1600.py | cut -d' ' -f1)" = 06c7d8200d8c18a490925337aff4774d1ff26d8545058cf3c0130606f3e798ba
+          test "$(sha256sum update/release_public.pub | cut -d' ' -f1)" = 32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36
+          python3 -c 'import ast; ast.parse(open("build/hosted-1600/private-qualification/prepare_1600.py").read())'
+          # Pins must be committed as immutable files after actual run/artifact verification.
+          # Root must bind reviewed candidate-pins.json  byte hashes
+          # as workflow literals before activation. Unbound workflow is intentionally inert.
+          test "$(sha256sum build/hosted-1600/private-qualification/candidate-pins.json | cut -d' ' -f1)" = 207cf9a4f3a134b109a024940345a02f0f3f6a7b89dfd4e2d73696f3ae156696
+      - name: Acquire exact public predecessor and exact compile artifact, not latest names
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cfg=build/hosted-1600/private-qualification/candidate-pins.json
+          id="$(jq -er '.artifact_id | if type=="number" and .>0 and floor==. then tostring else error("invalid artifact id") end' "$cfg")"
+          api=repos/Treninem/AI
+          mkdir .ci1600
+          test "$(gh api "$api/releases/latest" --jq .id)" = 494427878
+          gh api "$api/actions/runs/51568296559" > .ci1600/run.json
+          gh api "$api/actions/runs/51568296559/jobs?per_page=100" > .ci1600/jobs.json
+          gh api "$api/git/commits/62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647" > .ci1600/commit.json
+          gh api "$api/actions/artifacts/$id" > .ci1600/artifact.json
+          # Validate before fetching; full script verifies same again and validates ZIP members/provenance.
+          jq -e --arg sha 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647 '.status=="completed" and .conclusion=="success" and .head_sha==$sha' .ci1600/run.json >/dev/null
+          jq -e --slurpfile p "$cfg" '.id==$p[0].artifact_id and .name==$p[0].artifact_name and .size_in_bytes==$p[0].artifact_size and .digest==("sha256:"+$p[0].artifact_sha256) and .expired==false and .workflow_run.id==51568296559 and .workflow_run.head_sha=="62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647"' .ci1600/artifact.json >/dev/null
+          gh api "$api/actions/artifacts/$id/zip" > .ci1600/candidate.zip
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/927443157" > .ci1600/previous.json
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/927443154" > .ci1600/previous.sig
+          python3 build/hosted-1600/private-qualification/prepare_1600.py --pins "$cfg" --run-metadata .ci1600/run.json --jobs-metadata .ci1600/jobs.json --commit-metadata .ci1600/commit.json --artifact-metadata .ci1600/artifact.json --candidate-zip .ci1600/candidate.zip --prior-manifest .ci1600/previous.json --prior-signature .ci1600/previous.sig --key update/release_public.pub --out .ci1600/offer
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1600-Unsigned-Offer-Not-For-Publication
+          path: |
+            .ci1600/offer/update.json
+            .ci1600/offer/TRENVOQ-AI-Windows-components.zip
+            .ci1600/offer/TRENVOQ-AI-Windows-components.zip.chunk-000
+          if-no-files-found: error
+          retention-days: 7
