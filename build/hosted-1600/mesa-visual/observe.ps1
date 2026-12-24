@@ -12,8 +12,8 @@ $proof=Join-Path $fixture 'first-paint'
 Need (-not(Test-Path -LiteralPath $proof)) 'Existing proof root refused'
 [void][IO.Directory]::CreateDirectory($proof)
 $png=Join-Path $proof 'own-window.png';$report=Join-Path $proof 'result.json'
-$r=[ordered]@{schema='trenvoq.windows.mesa-own-window-observation.v1';mesa_app_local=$false;mesa_modules_verified=$false;normal_main_window_accepted=$false;software_graphics_only=$true;status='BLOCKED';reason='not_completed';workflow_commit=$env:GITHUB_SHA;candidate_source='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';signed_artifact=17762453173;target_sha='b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2';headless=$false;input_or_resize=$false;desktop_capture=$false;window_capture=$false;compositor_pixels_proven=$false;actual_first_render_frame_proven=$false}
-function SaveReport{$r|ConvertTo-Json -Depth 6 -Compress|Set-Content -LiteralPath $report -Encoding utf8NoBOM}
+$r=[ordered]@{schema='trenvoq.windows.mesa-module-window-diagnostic.v2';mesa_app_local=$false;mesa_modules_verified=$false;normal_main_window_accepted=$false;software_graphics_only=$true;status='BLOCKED';reason='not_completed';workflow_commit=$env:GITHUB_SHA;candidate_source='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';signed_artifact=17762453173;target_sha='b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2';headless=$false;input_or_resize=$false;desktop_capture=$false;window_capture=$false;compositor_pixels_proven=$false;actual_first_render_frame_proven=$false}
+function SaveReport{$r|ConvertTo-Json -Depth 12 -Compress|Set-Content -LiteralPath $report -Encoding utf8NoBOM}
 SaveReport
 $p=$null;$bitmap=$null;$graphics=$null;$dc=[IntPtr]::Zero;$stage='native_receipt'
 try{
@@ -78,6 +78,24 @@ try{
      if($mods.Count -ne 1 -or $pin.Count -ne 1 -or $mods[0].FileName -ine (Join-Path $install $name) -or (Hash $mods[0].FileName) -cne $pin[0].sha256){return $false}
    }
    return $true
+ }
+ function SelectedGraphicsModules {
+   $out=[ordered]@{}
+   try {
+    $p.Refresh()
+    if($p.HasExited){return @{status='exited'}}
+    $sys=[Environment]::SystemDirectory
+    foreach($name in @('opengl32.dll','libgallium_wgl.dll','libEGL.dll','libGLESv2.dll','d3d11.dll','d3d12.dll','dxgi.dll','vulkan-1.dll')){
+     $mods=@($p.Modules|Where-Object {$_.ModuleName -ieq $name})
+     $o=@()
+     foreach($m in $mods){
+       $origin=if($m.FileName -ieq (Join-Path $install $name)){'app_local'}elseif($m.FileName -ieq (Join-Path $sys $name)){'system32'}else{'other'}
+       $o+=@{origin=$origin}
+     }
+     $out[$name]=$o
+    }
+    return @{status='observed';modules=$out}
+   }catch{return @{status='unavailable'}}
  }
  $stage='desktop_read'
  Add-Type -AssemblyName System.Drawing.Common
@@ -146,6 +164,8 @@ public static class OwnWindowFirstPaint {
  $started=$p.StartTime
  $diag=[ordered]@{polls=0;counts=[ordered]@{};last_own_geometry=$null;last_own_geometry_at_poll=0;last_own_flags=$null;last_own_flags_at_poll=0}
  $r.snapshot_diagnostics=$diag
+ $diag.graphics_module_samples=@()
+ $diag.last_graphics_modules=$null
  function Seen([string]$key){
   if(-not $diag.counts.Contains($key)){$diag.counts[$key]=0}
   $diag.counts[$key]=[int]$diag.counts[$key]+1
@@ -158,6 +178,13 @@ public static class OwnWindowFirstPaint {
    Seen 'process_alive'
    if($p.SessionId -ne $session -or $p.StartTime -ne $started -or $p.MainModule.FileName -ine $app){Seen 'process_identity_mismatch';return $null}
    Seen 'process_identity_ok'
+   if($diag.polls -le 20 -or $diag.polls % 10 -eq 0){
+    $sample=SelectedGraphicsModules
+    $encoded=$sample|ConvertTo-Json -Depth 6 -Compress
+    if($encoded -cne $diag.last_graphics_modules -and $diag.graphics_module_samples.Count -lt 12){
+     $diag.graphics_module_samples+=@{at_ms=$clock.ElapsedMilliseconds;observation=$sample};$diag.last_graphics_modules=$encoded
+    }
+   }
    $fg=[OwnWindowFirstPaint]::GetForegroundWindow()
    $fgOwn=($fg -ne [IntPtr]::Zero -and [OwnWindowFirstPaint]::Owner($fg) -eq [uint32]$p.Id)
    if($fg -eq [IntPtr]::Zero){Seen 'foreground_missing'}elseif($fgOwn){Seen 'foreground_own'}else{Seen 'foreground_not_own'}
@@ -200,6 +227,8 @@ public static class OwnWindowFirstPaint {
    $diag.last_own_geometry=$geometry;$diag.last_own_geometry_at_poll=$diag.polls
    $windowSizeOk=($w -ge 400 -and $height -ge 300 -and $w -le $sw -and $height -le $sh)
    $clientSizeOk=($cw -ge 300 -and $ch -ge 200)
+   $smallSizeOk=($w -ge 250 -and $height -ge 100 -and $w -le $sw -and $height -le $sh -and $cw -ge 200 -and $ch -ge 70 -and -not ($windowSizeOk -and $clientSizeOk))
+   $normalSizeOk=($windowSizeOk -and $clientSizeOk)
    $workFit=($fr.Left -ge $work.Left -and $fr.Top -ge $work.Top -and $fr.Right -le $work.Right -and $fr.Bottom -le $work.Bottom)
    $frameFit=($fr.Left -ge $wr.Left -and $fr.Top -ge $wr.Top -and $fr.Right -le $wr.Right -and $fr.Bottom -le $wr.Bottom -and $fr.Right -gt $fr.Left -and $fr.Bottom -gt $fr.Top)
    $clientFit=($cp.X -ge $wr.Left -and $cp.Y -ge $wr.Top -and $cp.X+$cw -le $wr.Right -and $cp.Y+$ch -le $wr.Bottom)
@@ -212,9 +241,9 @@ public static class OwnWindowFirstPaint {
    $fgStable=([OwnWindowFirstPaint]::GetForegroundWindow() -eq $h -and [OwnWindowFirstPaint]::Owner($h) -eq [uint32]$p.Id)
    if(-not $desktopOk){Seen 'interactive_desktop_lost'}
    if(-not $fgStable){Seen 'foreground_not_same_own_at_end'}
-   if(-not ($mainForeground -and $root -and $visible -and -not $iconic -and -not $zoomed -and $dpi -eq 96 -and $children -and $cloaked -eq 0 -and $windowSizeOk -and $clientSizeOk -and $workFit -and $frameFit -and $clientFit -and $desktopOk -and $fgStable)){return $null}
+   if(-not ($mainForeground -and $root -and $visible -and -not $iconic -and -not $zoomed -and $dpi -eq 96 -and $children -and $cloaked -eq 0 -and ($normalSizeOk -or ($smallSizeOk -and $clock.ElapsedMilliseconds -ge 10000)) -and $workFit -and $frameFit -and $clientFit -and $desktopOk -and $fgStable)){return $null}
    Seen 'eligible_snapshot'
-   return @{handle=$h;size=@($w,$height);geometry=$geometry;stamp=($geometry|ConvertTo-Json -Compress)}
+   return @{handle=$h;size=@($w,$height);geometry=$geometry;small=$smallSizeOk;stamp=($geometry|ConvertTo-Json -Compress)}
   }catch{
    Seen 'snapshot_api_exception'
    return $null
@@ -231,10 +260,25 @@ public static class OwnWindowFirstPaint {
  }
  $diag.elapsed_ms=$clock.ElapsedMilliseconds
  SaveReport
+ $r.graphics_modules_at_observation=SelectedGraphicsModules
+ $r.stderr_known_markers=@{opengl33=$false;angle=$false;egl=$false;initialize=$false}
+ foreach($logname in @('first-paint-app.stdout','first-paint-app.stderr')){
+   $logpath=Join-Path $fixture $logname
+   try{if((Test-Path -LiteralPath $logpath) -and (Get-Item -LiteralPath $logpath).Length -le 1048576){
+     $msg=Get-Content -Raw -LiteralPath $logpath
+     if($msg){if($msg -match 'OpenGL 3[.]3'){$r.stderr_known_markers.opengl33=$true}
+      if($msg -match 'ANGLE'){$r.stderr_known_markers.angle=$true}
+      if($msg -match 'EGL'){$r.stderr_known_markers.egl=$true}
+      if($msg -match 'Unable to initialize video driver'){$r.stderr_known_markers.initialize=$true}}
+   }}catch{}
+ }
+ SaveReport
  Need ($null -ne $s) 'No stable naturally foreground own nonmaximized window fitting workarea'
  $stage='actual_app_mesa_modules'
- Need (ConfirmMesaModules) 'Actual app did not load validated Mesa DLLs'
- $r.mesa_modules_verified=$true;SaveReport
+ try{$r.mesa_modules_verified=ConfirmMesaModules}catch{$r.mesa_modules_verified=$false}
+ if(-not $s.small){Need $r.mesa_modules_verified 'Actual app did not load validated Mesa DLLs'}
+ $r.capture_scope=if($s.small){'small_owned_diagnostic_only'}else{'normal_sized_owned_window_review_required'}
+ SaveReport
  $stage='own_hwnd_printwindow'
  $r.elapsed_ms_at_observation=$clock.ElapsedMilliseconds;$r.geometry=$s.geometry
  SaveReport
@@ -248,7 +292,7 @@ public static class OwnWindowFirstPaint {
  Need $ok 'PrintWindow failed'
  $stage='post_capture_validation'
  $after=Snapshot
- Need ($after -and $after.handle -eq $s.handle -and $after.stamp -ceq $s.stamp -and (Hash $app) -ceq $r.target_sha -and (ConfirmMesaModules)) 'Window changed during capture'
+ Need ($after -and $after.handle -eq $s.handle -and $after.stamp -ceq $s.stamp -and (Hash $app) -ceq $r.target_sha -and ($s.small -or (ConfirmMesaModules))) 'Window changed during capture'
  # Sample client area only; reject uniform/blank results, not a visual-quality approval.
  $colors=[Collections.Generic.HashSet[int]]::new()
  $cx=[int]($s.geometry.client_origin[0]-$s.geometry.window[0]);$cy=[int]($s.geometry.client_origin[1]-$s.geometry.window[1])
@@ -260,7 +304,7 @@ public static class OwnWindowFirstPaint {
  Need ($colors.Count -ge 16) 'Blank or low-information capture'
  $stage='save_capture'
  $bitmap.Save($png,[Drawing.Imaging.ImageFormat]::Png)
- $r.status='MESA_OWN_WINDOW_CAPTURED_REVIEW_REQUIRED';$r.reason='none';$r.window_capture=$true;$r.capture_method='PrintWindow_PW_RENDERFULLCONTENT_own_HWND_only';$r.client_sample_distinct_colors=$colors.Count;$r.png_sha256=Hash $png;$r.png_bytes=(Get-Item -LiteralPath $png).Length
+ $r.status=if($s.small){'MESA_SMALL_OWN_WINDOW_DIAGNOSTIC_CAPTURED'}else{'MESA_OWN_WINDOW_CAPTURED_REVIEW_REQUIRED'};$r.reason='none';$r.window_capture=$true;$r.capture_method='PrintWindow_PW_RENDERFULLCONTENT_own_HWND_only';$r.client_sample_distinct_colors=$colors.Count;$r.png_sha256=Hash $png;$r.png_bytes=(Get-Item -LiteralPath $png).Length
  SaveReport
 }catch{
  $r.status='BLOCKED';$r.reason=$stage;$r.window_capture=$false

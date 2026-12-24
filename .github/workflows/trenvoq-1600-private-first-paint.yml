@@ -1,4 +1,4 @@
-name: TRENVOQ 1.6.0.0 private signed native window with verified software OpenGL
+name: TRENVOQ 1.6.0.0 private signed native Mesa module diagnosis
 on:
   push:
     branches: [work/trenvoq-v1600-native-qualification]
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 8
+          fetch-depth: 9
           persist-credentials: false
       - name: Require exact immutable source, paths, script hashes and actual asset pins
         shell: pwsh
@@ -36,14 +36,14 @@ jobs:
           function Hash([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
           Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-native-qualification') 'Exact disposable workflow lane required'
           $commit=(& git rev-parse HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $commit -ceq $env:GITHUB_SHA) 'Wrong event checkout'
-          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 52d89fb00102a96200ac95cc9792e6c7c5314318')) 'Expected exact small-window R4 parent'
-          $directTree=(& git rev-parse 'HEAD^1^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $directTree -ceq '1f4260b77893b57c7c8db219e83f6e580cadbb13') 'Wrong exact small-window R4 tree'
-          $ptree=(& git rev-parse 'HEAD~5^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $ptree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 ancestor tree'
-          $source=(& git rev-parse HEAD~7).Trim();Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong original source'
-          $tree=(& git rev-parse 'HEAD~7^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
-          $r2=(& git rev-parse HEAD~5).Trim();Need ($LASTEXITCODE -eq 0 -and $r2 -ceq '55bd6357a9cf6c6c1df57775086ab2f2250b863f') 'Wrong R2 ancestor'
-          $got=@(& git diff --no-renames --name-status HEAD~5 HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq 5 -and $got -ccontains "A`t.github/workflows/trenvoq-1600-private-first-paint.yml" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/setup.ps1" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/observe.ps1" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/probe.cpp" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/r5-pins.json") 'Only exact isolated Mesa diagnostic paths allowed'
-          $retry=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 5 -and $retry -ccontains "M`t.github/workflows/trenvoq-1600-private-first-paint.yml" -and $retry -ccontains "A`tbuild/hosted-1600/mesa-visual/setup.ps1" -and $retry -ccontains "A`tbuild/hosted-1600/mesa-visual/observe.ps1" -and $retry -ccontains "A`tbuild/hosted-1600/mesa-visual/probe.cpp" -and $retry -ccontains "A`tbuild/hosted-1600/mesa-visual/r5-pins.json") 'Only exact isolated Mesa diagnostic paths allowed'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' fe7f5786300cdafbe8ed22404cb777d154474c7e')) 'Expected exact Mesa first-paint R6 parent'
+          $directTree=(& git rev-parse 'HEAD^1^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $directTree -ceq 'f4cd23efe636a39663fc3bb948ad39ad5450a1a7') 'Wrong exact Mesa first-paint R6 tree'
+          $ptree=(& git rev-parse 'HEAD~6^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $ptree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 ancestor tree'
+          $source=(& git rev-parse HEAD~8).Trim();Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong original source'
+          $tree=(& git rev-parse 'HEAD~8^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
+          $r2=(& git rev-parse HEAD~6).Trim();Need ($LASTEXITCODE -eq 0 -and $r2 -ceq '55bd6357a9cf6c6c1df57775086ab2f2250b863f') 'Wrong R2 ancestor'
+          $got=@(& git diff --no-renames --name-status HEAD~6 HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq 5 -and $got -ccontains "A`t.github/workflows/trenvoq-1600-private-first-paint.yml" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/setup.ps1" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/observe.ps1" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/probe.cpp" -and $got -ccontains "A`tbuild/hosted-1600/mesa-visual/r5-pins.json") 'Only exact isolated Mesa diagnostic paths allowed'
+          $retry=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 2 -and $retry -ccontains "M`t.github/workflows/trenvoq-1600-private-first-paint.yml" -and $retry -ccontains "M`tbuild/hosted-1600/mesa-visual/observe.ps1") 'Only exact two diagnostic modifications allowed'
           $q='build/hosted-1600/private-qualification'
           $wt=Join-Path $env:RUNNER_TEMP ('tq1600-src-'+[Guid]::NewGuid().ToString('N'))
           & git -c core.autocrlf=false worktree add --detach $wt $commit
@@ -55,7 +55,7 @@ jobs:
             "$q/legacy-pins.json"='8416684be47e8a3c97cfbb86a5b03957854226d064cb57e952b8993ba32df108'
             "$q/direct-pins.json"='e5ac91c089a8dec32777df2da9cfe13164318da7c4b3accc72fe577ee04afaa0'
             'build/hosted-1600/mesa-visual/setup.ps1'='36e494caf5bf8679cb71440862217cc8713a11db4a2a9cf46dc7fc493a88e1d7'
-            'build/hosted-1600/mesa-visual/observe.ps1'='ea1cfebf2da622a57f9388d4b78a7a11fd81fcc5c09ff620318d82f6223eff54'
+            'build/hosted-1600/mesa-visual/observe.ps1'='2c24a0bb03cf9f59a229d58f02020aa3edf6a19e23b98d1ef8c171a1603e3b24'
             'build/hosted-1600/mesa-visual/probe.cpp'='29843b68ad009a9c72074ca4b510fcebcb1311e7d954aa957189470513e027e1'
             'build/hosted-1600/mesa-visual/r5-pins.json'='09667e04cae5ab0c03e008cd852538a8d7255c31d366838ce11da9f9792a5ef0'
             'tests/windows_bounded_process.ps1'='59f89ef97ccef8c45c58ff90e841fe0b8f2f78a0093b5c9c0334967399c3e59a'
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && env.TQ_FIXTURE_ROOT != '' }}
         with:
-          name: TRENVOQ-1600-Private-Native-Window-Mesa-Observation
+          name: TRENVOQ-1600-Private-Native-Mesa-Module-Diagnosis
           path: |
             ${{ env.TQ_FIXTURE_ROOT }}/first-paint/result.json
             ${{ env.TQ_FIXTURE_ROOT }}/first-paint/own-window.png
