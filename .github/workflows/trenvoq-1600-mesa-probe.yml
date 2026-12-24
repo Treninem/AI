@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify exact candidate ancestry and standalone files
         shell: pwsh
@@ -28,11 +28,15 @@ jobs:
           $head=(& git rev-parse HEAD).Trim()
           Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout'
           $parent=(& git rev-list --parents -n1 HEAD).Trim()
-          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647')) 'Wrong exact candidate parent'
-          $tree=(& git rev-parse 'HEAD^1^{tree}').Trim()
+          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' eeb79053ee90269ccb9367a6cd75ee22d854ffa9')) 'Wrong R1 parent'
+          $tree=(& git rev-parse 'HEAD~2^{tree}').Trim()
           Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact parent tree'
-          $paths=@(& git diff --no-renames --name-status HEAD^ HEAD)
+          $paths=@(& git diff --no-renames --name-status HEAD~2 HEAD)
           Need ($LASTEXITCODE -eq 0 -and $paths.Count -eq 3 -and $paths -ccontains "A`t.github/workflows/trenvoq-1600-mesa-probe.yml" -and $paths -ccontains "A`tbuild/hosted-1600/mesa-probe/probe.cpp" -and $paths -ccontains "A`tbuild/hosted-1600/mesa-probe/setup.ps1") 'Only three diagnostic additions allowed'
+          $source=(& git rev-parse HEAD~2).Trim()
+          Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong exact candidate ancestor'
+          $retry=@(& git diff --no-renames --name-status HEAD^ HEAD)
+          Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 1 -and $retry[0] -ceq "M`t.github/workflows/trenvoq-1600-mesa-probe.yml") 'Only probe workflow may change'
           $wt=Join-Path $env:RUNNER_TEMP ('tq-mesa-source-'+[Guid]::NewGuid().ToString('N'))
           & git -c core.autocrlf=false worktree add --detach $wt $head
           Need ($LASTEXITCODE -eq 0) 'Exact LF worktree failed'
@@ -42,7 +46,8 @@ jobs:
           Need ((Hash "$path/probe.cpp") -ceq '29843b68ad009a9c72074ca4b510fcebcb1311e7d954aa957189470513e027e1') 'Probe source hash'
           Need ((Hash "$path/setup.ps1") -ceq 'f06d20f4285109eee559969a7c605b8f1adbf2868cab59db6d2d5b28dd2f98bc') 'Probe PowerShell hash'
           $tok=$null;$err=$null
-          $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $env:GITHUB_WORKSPACE "$path/setup.ps1"),[ref]$tok,[ref]$err)
+          $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $path "setup.ps1"),[ref]$tok,[ref]$err)
+          if($err.Count){$err|ForEach-Object{Write-Output ($_.Message+' line '+$_.Extent.StartLineNumber)}}
           Need ($err.Count -eq 0) 'PowerShell parse'
       - name: Install signed Mesa only into disposable runner and verify owned WGL core probe
         shell: pwsh
