@@ -1,6 +1,9 @@
 #ifndef TRENVOQ_OWNED_CORE_HTTP_WINDOWS_H
 #define TRENVOQ_OWNED_CORE_HTTP_WINDOWS_H
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include "owned_core_worker_listener_windows.h"
 #include "owned_core_http_contract.h"
 namespace trenvoq_core_worker {

@@ -98,7 +98,7 @@ public:
                     if(!parse_header()){state_=State::bad;break;}scratch_.clear();
                 }
             }else if(state_==State::length_body||state_==State::chunk_body){
-                const size_t count=std::min(remaining_,input.size()-at);
+                const size_t count=(std::min)(remaining_,input.size()-at);
                 if(count>cap_-body_){state_=State::bad;break;}
                 decoded.append(input.substr(at,count));at+=count;body_+=count;remaining_-=count;
                 if(remaining_==0)state_=state_==State::length_body?State::done:State::chunk_cr;

@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $base = '3afee90585187d8276a6eaa52505776630df869c'
+          $base = '23bf3521a2ef276e52b0406ea229d6d78544f4b0'
           $branch = 'refs/heads/work/trenvoq-v7-native-owned-transport-fixture'
           $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-owned-http-evidence'
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
@@ -56,21 +56,18 @@ jobs:
           $expected = @(
             '.github/workflows/trenvoq-v7-native-owned-transport-fixture.yml',
             'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_contract.h',
-            'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_windows.h',
-            'tests/owned_core_http_contract_smoke.cpp',
-            'tests/owned_core_http_windows_smoke.cpp',
-            'tests/run_owned_core_http_windows_smoke.ps1'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_windows.h'
           )
           $actual = @(& git diff --name-status --no-renames $base $head)
           if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $expected.Count) { throw 'Fixture diff path count mismatch' }
-          $want = @($expected | ForEach-Object { "A`t$_" } | Sort-Object -CaseSensitive)
+          $want = @($expected | ForEach-Object { "M`t$_" } | Sort-Object -CaseSensitive)
           $got = @($actual | Sort-Object -CaseSensitive)
-          if (@(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Expected exactly six new fixture paths, no product modifications' }
+          if (@(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Expected exactly three scoped compile-fix modifications' }
           & git diff --check $base $head
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failed' }
           $hashes = [ordered]@{
-            'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_contract.h' = 'c7a16935b457f2cdf3f3f1a8bf024a95934295ed81f6140ddb5bc6c2a0a6b8e6'
-            'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_windows.h' = 'ccde63b50a1d2e70d532c8f851f30dd64b8ae10fd1d6affe5bc6232670bca9c9'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_contract.h' = '5be217ed602957b8a415a96af191680c5330761060c1898c9a58e0972f4fe285'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_windows.h' = '308df81256f8cf858db2162c5e07d07e684241f5f312bb1c063565ce4c7df34d'
             'tests/owned_core_http_contract_smoke.cpp' = '62fd45a6dfae25229729ac085215b49effaf9ce977773c35b37400dd6647b1fd'
             'tests/owned_core_http_windows_smoke.cpp' = 'b96b7df7c56041ba81f6cf2e8320162f556eed5bbeb50d6c7b19abdc1e5ca9e1'
             'tests/run_owned_core_http_windows_smoke.ps1' = '071e64c543a61b314ee9dd116f8f365d87ecbfd0a86b4695b4593fbebb506ede'
@@ -78,7 +75,7 @@ jobs:
             'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_windows.h' = '60592fd21d02b2848b47d55539efae0ec55a4a712f21d4c65a21ef278c15416d'
             'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_listener_windows.h' = 'b77d68866a7f9a7ff3e1846c4699ea5535289e7881162c10b2916ed935b840cb'
           }
-          $notes = @("base=$base", "head=$head", "branch=$branch", 'six additions only; no model, installer, release or source modifications')
+          $notes = @("base=$base", "head=$head", "branch=$branch", 'three scoped compile-fix modifications only; no model, installer or release')
           foreach ($path in $hashes.Keys) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing exact fixture $path" }
             $computed = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
