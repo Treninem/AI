@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Verify exact candidate ancestry and standalone files
         shell: pwsh
@@ -28,12 +28,12 @@ jobs:
           $head=(& git rev-parse HEAD).Trim()
           Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout'
           $parent=(& git rev-list --parents -n1 HEAD).Trim()
-          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' fea4d441c65e39d24c12628bac97d57a93292b75')) 'Wrong R2 parent'
-          $tree=(& git rev-parse 'HEAD~3^{tree}').Trim()
+          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' 0f3a0d46de1729143df79729b535ca7fdabf8d9d')) 'Wrong R3 parent'
+          $tree=(& git rev-parse 'HEAD~4^{tree}').Trim()
           Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact parent tree'
-          $paths=@(& git diff --no-renames --name-status HEAD~3 HEAD)
+          $paths=@(& git diff --no-renames --name-status HEAD~4 HEAD)
           Need ($LASTEXITCODE -eq 0 -and $paths.Count -eq 3 -and $paths -ccontains "A`t.github/workflows/trenvoq-1600-mesa-probe.yml" -and $paths -ccontains "A`tbuild/hosted-1600/mesa-probe/probe.cpp" -and $paths -ccontains "A`tbuild/hosted-1600/mesa-probe/setup.ps1") 'Only three diagnostic additions allowed'
-          $source=(& git rev-parse HEAD~3).Trim()
+          $source=(& git rev-parse HEAD~4).Trim()
           Need ($LASTEXITCODE -eq 0 -and $source -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Wrong exact candidate ancestor'
           $retry=@(& git diff --no-renames --name-status HEAD^ HEAD)
           Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 2 -and $retry -ccontains "M`t.github/workflows/trenvoq-1600-mesa-probe.yml" -and $retry -ccontains "M`tbuild/hosted-1600/mesa-probe/setup.ps1") 'Only diagnostic setup and workflow may change'
@@ -44,7 +44,7 @@ jobs:
           $path=Join-Path $wt 'build/hosted-1600/mesa-probe'
           # Worktree newline transformations are refused; compare blob bytes if necessary without running them.
           Need ((Hash "$path/probe.cpp") -ceq '29843b68ad009a9c72074ca4b510fcebcb1311e7d954aa957189470513e027e1') 'Probe source hash'
-          Need ((Hash "$path/setup.ps1") -ceq '811cc28de116c22ff55e89273089ec85fc7e7c1cd989cb7db74b4042d580acad') 'Probe PowerShell hash'
+          Need ((Hash "$path/setup.ps1") -ceq '3d6ddb81d7556bee65c1c46e5141533d4393d12af047771ddc1d68e0894ce08a') 'Probe PowerShell hash'
           $tok=$null;$err=$null
           $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $path "setup.ps1"),[ref]$tok,[ref]$err)
           if($err.Count){$err|ForEach-Object{Write-Output ($_.Message+' line '+$_.Extent.StartLineNumber)}}

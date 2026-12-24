@@ -37,6 +37,7 @@ SigLevel = Required
 LocalFileSigLevel = Required
 RemoteFileSigLevel = Required
 [ucrt64]
+SigLevel = Required
 Server = https://repo.msys2.org/mingw/ucrt64
 '@
  [IO.File]::WriteAllText($cfg,($config.Replace([string][char]13,[string]::Empty)),[Text.UTF8Encoding]::new($false))
