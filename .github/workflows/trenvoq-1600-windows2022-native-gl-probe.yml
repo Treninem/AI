@@ -1,0 +1,60 @@
+name: TRENVOQ Windows2022 stock native WGL baseline
+on:
+  push:
+    branches: [work/trenvoq-v1600-windows2022-native-gl-probe]
+    paths: [.github/workflows/trenvoq-1600-windows2022-native-gl-probe.yml]
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-v1600-windows2022-native-gl-probe
+  cancel-in-progress: false
+jobs:
+  native-only:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-windows2022-native-gl-probe'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Gate exact source, diagnostic additions, bytes and PowerShell AST
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          function Need([bool]$ok,[string]$why){if(-not $ok){throw $why}}
+          function Hash([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
+          Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and [Environment]::OSVersion.Version.Build -eq 20348 -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-windows2022-native-gl-probe') 'Wrong runner'
+          $head=(& git rev-parse HEAD).Trim()
+          Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim()
+          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647')) 'Wrong exact candidate parent'
+          $tree=(& git rev-parse 'HEAD~1^{tree}').Trim()
+          Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact candidate tree'
+          $expected=@('.github/workflows/trenvoq-1600-windows2022-native-gl-probe.yml','build/hosted-1600/windows2022-native-gl/probe.cpp','build/hosted-1600/windows2022-native-gl/probe.ps1')
+          $changes=@(& git diff --no-renames --name-status HEAD~1 HEAD)
+          Need ($LASTEXITCODE -eq 0 -and $changes.Count -eq $expected.Count) 'Only three diagnostic additions permitted'
+          foreach($p in $expected){Need ($changes -ccontains ('A'+[char]9+$p)) ('Missing diagnostic path '+$p)}
+          $wt=Join-Path $env:RUNNER_TEMP ('tq-win2022-source-'+[Guid]::NewGuid().ToString('N'))
+          & git -c core.autocrlf=false worktree add --detach $wt $head
+          Need ($LASTEXITCODE -eq 0) 'Exact worktree failed'
+          "TQ_WGL_SOURCE_ROOT=$wt" >> $env:GITHUB_ENV
+          $path=Join-Path $wt 'build/hosted-1600/windows2022-native-gl'
+          Need ((Hash (Join-Path $path 'probe.cpp')) -ceq '2fa56cf5bff1dca92572c1b66e6ee996e98f0cb4a4076f477254690b4e99f677') 'Probe source hash'
+          Need ((Hash (Join-Path $path 'probe.ps1')) -ceq 'b606d85c45eedc67744dfd4724f90485318e72b4f254a65779714a486d3b4227') 'Probe PowerShell hash'
+          $tok=$null;$err=$null
+          $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $path 'probe.ps1'),[ref]$tok,[ref]$err)
+          if($err.Count){$err|ForEach-Object{Write-Output ($_.Message+' line '+$_.Extent.StartLineNumber)}}
+          Need ($err.Count -eq 0) 'PowerShell parse'
+      - name: Observe stock native WGL only, no Mesa, installer or graphics settings
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & (Join-Path $env:TQ_WGL_SOURCE_ROOT 'build/hosted-1600/windows2022-native-gl/probe.ps1')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.TW22_PROOF_ROOT != ''
+        with:
+          name: TRENVOQ-private-Windows2022-native-WGL-baseline
+          path: ${{ env.TW22_PROOF_ROOT }}/native-baseline.json
+          if-no-files-found: error
+          retention-days: 7
