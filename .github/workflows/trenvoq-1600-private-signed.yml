@@ -1,0 +1,121 @@
+# TEMPLATE ONLY: do not place in .github/workflows until root freezes actual pins.
+name: TRENVOQ 1.6.0.0 private offer prepare and sign
+on:
+  push:
+    branches: [work/trenvoq-v1600-signed-qualification]
+    paths: [.github/workflows/trenvoq-1600-private-signed.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1600-private-signed
+  cancel-in-progress: false
+jobs:
+  prepare-and-sign:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-signed-qualification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Gate exact direct child and reviewed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/work/trenvoq-v1600-signed-qualification
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647"
+          test "$(git rev-parse HEAD^^{tree})" = 0ee76bb83716b96eede6fc4eeead60d05724e806
+          test "$(git diff --no-renames --name-status HEAD^ HEAD | LC_ALL=C sort)" = "$(printf 'A\t%s\n' .github/workflows/trenvoq-1600-private-signed.yml build/hosted-1600/private-qualification/prepare_1600.py build/hosted-1600/private-qualification/candidate-pins.json build/hosted-1600/private-qualification/offer-pins.json | LC_ALL=C sort)"
+          test "$(sha256sum build/hosted-1600/private-qualification/prepare_1600.py | cut -d' ' -f1)" = 06c7d8200d8c18a490925337aff4774d1ff26d8545058cf3c0130606f3e798ba
+          test "$(sha256sum update/release_public.pub | cut -d' ' -f1)" = 32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36
+          python3 -c 'import ast; ast.parse(open("build/hosted-1600/private-qualification/prepare_1600.py").read())'
+          # Pins must be committed as immutable files after actual run/artifact verification.
+          # Root must bind reviewed candidate-pins.json and offer-pins.json byte hashes
+          # as workflow literals before activation. Unbound workflow is intentionally inert.
+          test "$(sha256sum build/hosted-1600/private-qualification/candidate-pins.json | cut -d' ' -f1)" = 207cf9a4f3a134b109a024940345a02f0f3f6a7b89dfd4e2d73696f3ae156696
+          test "$(sha256sum build/hosted-1600/private-qualification/offer-pins.json | cut -d' ' -f1)" = 591d164d5907c90ec340936797755e5c8c04a00e80b4952ce9596fff67263390
+      - name: Acquire exact public predecessor and exact compile artifact, not latest names
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cfg=build/hosted-1600/private-qualification/candidate-pins.json
+          id="$(jq -er '.artifact_id | if type=="number" and .>0 and floor==. then tostring else error("invalid artifact id") end' "$cfg")"
+          api=repos/Treninem/AI
+          mkdir .ci1600
+          test "$(gh api "$api/releases/latest" --jq .id)" = 494427878
+          gh api "$api/actions/runs/51568296559" > .ci1600/run.json
+          gh api "$api/actions/runs/51568296559/jobs?per_page=100" > .ci1600/jobs.json
+          gh api "$api/git/commits/62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647" > .ci1600/commit.json
+          gh api "$api/actions/artifacts/$id" > .ci1600/artifact.json
+          # Validate before fetching; full script verifies same again and validates ZIP members/provenance.
+          jq -e --arg sha 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647 '.status=="completed" and .conclusion=="success" and .head_sha==$sha' .ci1600/run.json >/dev/null
+          jq -e --slurpfile p "$cfg" '.id==$p[0].artifact_id and .name==$p[0].artifact_name and .size_in_bytes==$p[0].artifact_size and .digest==("sha256:"+$p[0].artifact_sha256) and .expired==false and .workflow_run.id==51568296559 and .workflow_run.head_sha=="62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647"' .ci1600/artifact.json >/dev/null
+          gh api "$api/actions/artifacts/$id/zip" > .ci1600/candidate.zip
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/927443157" > .ci1600/previous.json
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/927443154" > .ci1600/previous.sig
+          python3 build/hosted-1600/private-qualification/prepare_1600.py --pins "$cfg" --run-metadata .ci1600/run.json --jobs-metadata .ci1600/jobs.json --commit-metadata .ci1600/commit.json --artifact-metadata .ci1600/artifact.json --candidate-zip .ci1600/candidate.zip --prior-manifest .ci1600/previous.json --prior-signature .ci1600/previous.sig --key update/release_public.pub --out .ci1600/offer
+      - name: Require actual independently verified unsigned workflow and artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=repos/Treninem/AI
+          gh api "$api/actions/runs/51574014096" | jq -e '.status=="completed" and .conclusion=="success" and .head_sha=="d174100b1ab1e79d6ba0eac6aea9d84d1f04dec6" and .head_branch=="work/trenvoq-v1600-private-offer"' >/dev/null
+          gh api "$api/actions/runs/51574014096/jobs?per_page=100" | jq -e '.total_count==1 and .jobs[0].name=="prepare-only" and .jobs[0].status=="completed" and .jobs[0].conclusion=="success" and .jobs[0].head_sha=="d174100b1ab1e79d6ba0eac6aea9d84d1f04dec6"' >/dev/null
+          gh api "$api/actions/artifacts/17762298802" | jq -e '.id==17762298802 and .name=="TRENVOQ-1600-Unsigned-Offer-Not-For-Publication" and .size_in_bytes==95180186 and .digest=="sha256:197bc0170991ad55fc3c449a66c345ab7b963be0d57266659a458c04cc607f92" and .expired==false and .workflow_run.id==51574014096 and .workflow_run.head_sha=="d174100b1ab1e79d6ba0eac6aea9d84d1f04dec6"' >/dev/null
+          test "$(gh api "$api/releases/latest" --jq .id)" = 494427878
+      - name: Require independently pinned exact unsigned offer bytes before secret is exposed
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          o=Path(".ci1600/offer")
+          pins=json.loads(Path("build/hosted-1600/private-qualification/offer-pins.json").read_text())
+          names={"update.json","TRENVOQ-AI-Windows-components.zip","TRENVOQ-AI-Windows-components.zip.chunk-000"}
+          if set(pins)!=names or {x.name for x in o.iterdir()}!=names: raise SystemExit("exact three unsigned files required")
+          for n in names:
+              p=o/n; r=pins[n]
+              if set(r)!={"size","sha256"} or type(r["size"]) is not int or p.stat().st_size!=r["size"]:raise SystemExit("size pin")
+              with p.open("rb") as f: h=hashlib.file_digest(f,"sha256").hexdigest()
+              if h!=r["sha256"]:raise SystemExit("digest pin")
+          if pins["TRENVOQ-AI-Windows-components.zip"]!=pins["TRENVOQ-AI-Windows-components.zip.chunk-000"]: raise SystemExit("one chunk identity")
+          PY
+      - name: Sign immutable private update manifest only
+        shell: bash
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$UPDATE_KEY_B64"
+          key="$(mktemp "$RUNNER_TEMP/tq1600-key.XXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$UPDATE_KEY_B64" | base64 --decode > "$key"
+          unset UPDATE_KEY_B64
+          expected=c56aeaf050bec45fe6d6133c9d3384207a3eb07b221c4957c640e9fa7fca27b3
+          test "$(openssl pkey -pubin -in update/release_public.pub -outform DER | sha256sum | cut -d' ' -f1)" = "$expected"
+          test "$(openssl pkey -in "$key" -pubout -outform DER | sha256sum | cut -d' ' -f1)" = "$expected"
+          openssl dgst -sha256 -sign "$key" -out .ci1600/offer/update.sig .ci1600/offer/update.json
+          openssl dgst -sha256 -verify update/release_public.pub -signature .ci1600/offer/update.sig .ci1600/offer/update.json
+          test "$(wc -c < .ci1600/offer/update.sig)" -eq 512
+          sha256sum .ci1600/offer/*
+          echo PRIVATE_1600_SIGNED_OFFER_NOT_PUBLISHED
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1600-Private-Signed-Offer-Not-Published
+          path: |
+            .ci1600/offer/update.json
+            .ci1600/offer/update.sig
+            .ci1600/offer/TRENVOQ-AI-Windows-components.zip
+            .ci1600/offer/TRENVOQ-AI-Windows-components.zip.chunk-000
+          if-no-files-found: error
+          retention-days: 7

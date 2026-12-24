@@ -1,0 +1,14 @@
+{
+  "update.json": {
+    "size": 10599,
+    "sha256": "a0f705da786d10f62c82695b7236dc97355b61bbcf00a350035d97c6dda27250"
+  },
+  "TRENVOQ-AI-Windows-components.zip": {
+    "size": 47668385,
+    "sha256": "8627d7f72c2bfbe7503e27c939440d126724925c9ce4ffb474055f9282b14c56"
+  },
+  "TRENVOQ-AI-Windows-components.zip.chunk-000": {
+    "size": 47668385,
+    "sha256": "8627d7f72c2bfbe7503e27c939440d126724925c9ce4ffb474055f9282b14c56"
+  }
+}
