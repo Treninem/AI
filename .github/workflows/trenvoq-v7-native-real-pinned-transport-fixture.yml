@@ -1,15 +1,10 @@
-name: TRENVOQ V7 native real pinned Qwen transport fixture (test only)
+name: TRENVOQ V7 native real pinned Qwen transport fixture locator retry (test only)
 on:
   push:
     branches:
       - work/trenvoq-v7-native-real-pinned-transport-fixture
     paths:
       - .github/workflows/trenvoq-v7-native-real-pinned-transport-fixture.yml
-      - native/godot_modules/trenvoq_windows_managed_native/owned_core_http_contract.h
-      - tests/owned_core_http_contract_slots_smoke.cpp
-      - tests/owned_core_real_pinned_transport_windows.cpp
-      - tests/run_owned_core_real_pinned_transport_windows.ps1
-      - tests/verify_owned_core_real_transport.py
 permissions:
   contents: read
 concurrency:
@@ -35,12 +30,12 @@ jobs:
           persist-credentials: false
           submodules: false
           lfs: false
-      - name: Fail-closed exact repo branch parent tree six paths and source hashes
+      - name: Fail-closed exact failed parent tree workflow-only retry and inherited hashes
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $base = 'c88d1d20868e98e33500d8c2e163e6732b4ddd24'
-          $baseTree = '5c4eb399cc228e6b6bba45adfffc0e56a1c3690e'
+          $base = '51c5b9ee5bf2e40a1ae46f410c41629bc5da3ed4'
+          $baseTree = 'f7ee50d7f1ba70ef41cdf71cc026611b4d55234e'
           $branch = 'refs/heads/work/trenvoq-v7-native-real-pinned-transport-fixture'
           $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-real-evidence'
           if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne $branch -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_EVENT_NAME -cne 'push') { throw 'Incorrect dedicated runner or branch' }
@@ -52,21 +47,14 @@ jobs:
           $head = (& git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $base) { throw 'Unchecked or wrong checkout SHA' }
           $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
-          if ($event.after -cne $head -or $event.ref -cne $branch -or $event.forced -ne $false -or ($event.before -cne $base -and ($event.before -cne ('0' * 40) -or $event.created -ne $true))) { throw 'Expected exact non-force push from verified base or new branch' }
+          if ($event.after -cne $head -or $event.ref -cne $branch -or $event.forced -ne $false -or $event.before -cne $base) { throw 'Expected exact non-force retry from failed fixture head' }
           $parent = (& git rev-list --parents -n 1 HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $parent -cne "$head $base") { throw 'Expected one exact verified HTTP-success parent' }
+          if ($LASTEXITCODE -ne 0 -or $parent -cne "$head $base") { throw 'Expected one exact failed real-fixture parent' }
           $tree = (& git rev-parse "$base^{tree}").Trim()
           if ($LASTEXITCODE -ne 0 -or $tree -cne $baseTree) { throw 'Wrong frozen parent tree' }
-          $want = @(
-            "A`t.github/workflows/trenvoq-v7-native-real-pinned-transport-fixture.yml",
-            "M`tnative/godot_modules/trenvoq_windows_managed_native/owned_core_http_contract.h",
-            "A`ttests/owned_core_http_contract_slots_smoke.cpp",
-            "A`ttests/owned_core_real_pinned_transport_windows.cpp",
-            "A`ttests/run_owned_core_real_pinned_transport_windows.ps1",
-            "A`ttests/verify_owned_core_real_transport.py"
-          ) | Sort-Object -CaseSensitive
+          $want = @("M`t.github/workflows/trenvoq-v7-native-real-pinned-transport-fixture.yml")
           $got = @(& git diff --name-status --no-renames $base $head | Sort-Object -CaseSensitive)
-          if ($LASTEXITCODE -ne 0 -or $got.Count -ne 6 -or @(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Exact six scoped path/status delta mismatch' }
+          if ($LASTEXITCODE -ne 0 -or $got.Count -ne 1 -or $got[0] -cne $want[0]) { throw 'Expected exactly one workflow modification' }
           & git diff --check $base $head
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failed' }
           $dirty = @(& git status --porcelain --untracked-files=all)
@@ -85,7 +73,7 @@ jobs:
             'update/release_public.pub' = '32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
           }
           if ($hashes.Count -ne 11) { throw 'Expected all six headers, four tests and public key' }
-          $notes = @("base=$base", "base_tree=$tree", "head=$head", "branch=$branch", 'six scoped paths only; no install, sign, stable app or provider grant')
+          $notes = @("base=$base", "base_tree=$tree", "head=$head", "branch=$branch", 'one workflow modification only; inherited 11 pins unchanged; no install, sign, stable app or provider grant')
           foreach ($path in $hashes.Keys) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing exact fixture $path" }
             $item = Get-Item -LiteralPath $path -Force
@@ -111,12 +99,79 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP ('trenvoq-native-real-precompile-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $work | Out-Null
           try {
+            $locatorLog = Join-Path $evidence 'vswhere-locator.log'
+            function Write-Locator([string]$line) {
+              Add-Content -LiteralPath $locatorLog -Value $line -Encoding utf8
+              Write-Host $line
+            }
+            function Safe-Field($value) {
+              $s = [string]$value
+              if ($s.Length -eq 0 -or $s.Length -gt 300 -or $s -match '[\x00-\x1f\x7f]') { return '<invalid-or-empty>' }
+              return $s
+            }
             $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
-            if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'MSVC locator missing' }
-            $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
-            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($vs)) { throw 'MSVC x86-64 unavailable' }
-            $vsCommand = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
-            if (-not (Test-Path -LiteralPath $vsCommand -PathType Leaf)) { throw 'VS developer environment missing' }
+            if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { Write-Locator 'vswhere_missing=true'; throw 'MSVC locator missing' }
+            $locatorItem = Get-Item -LiteralPath $vswhere -Force
+            if ($locatorItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'MSVC locator reparse point' }
+            Write-Locator ("vswhere_file_version=" + (Safe-Field $locatorItem.VersionInfo.FileVersion))
+            function Write-BoundedVswhereDiagnostic {
+              # Read-only query, never a fallback or authorization to execute a path.
+              $prior = $PSNativeCommandUseErrorActionPreference
+              try {
+                $PSNativeCommandUseErrorActionPreference = $false
+                $diag = @(& $vswhere -all -products '*' -format json -utf8)
+                $diagExit = $LASTEXITCODE
+              } finally { $PSNativeCommandUseErrorActionPreference = $prior }
+              Write-Locator "vswhere_diagnostic_exit=$diagExit lines=$($diag.Count)"
+              if ($diagExit -ne 0) { return }
+              $jsonText = $diag -join "`n"
+              if ($jsonText.Length -gt 16384) { Write-Locator 'vswhere_diagnostic_omitted=oversize'; return }
+              try { $items = @(ConvertFrom-Json -InputObject $jsonText) } catch { Write-Locator 'vswhere_diagnostic_invalid_json=true'; return }
+              Write-Locator "vswhere_diagnostic_installations=$($items.Count)"
+              foreach ($item in @($items | Select-Object -First 6)) {
+                Write-Locator ("vswhere_diagnostic_installation path=" + (Safe-Field $item.installationPath) + " version=" + (Safe-Field $item.installationVersion) + " complete=" + (Safe-Field $item.isComplete) + " launchable=" + (Safe-Field $item.isLaunchable))
+              }
+            }
+            # Capture the proven query directly, no early-terminating stdout pipeline.
+            # Temporarily capture native status ourselves, then enforce it explicitly.
+            $priorNative = $PSNativeCommandUseErrorActionPreference
+            try {
+              $PSNativeCommandUseErrorActionPreference = $false
+              $vsOutput = @(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+              $vsExit = $LASTEXITCODE
+            } finally { $PSNativeCommandUseErrorActionPreference = $priorNative }
+            $vsPaths = @($vsOutput | Where-Object { $_ -is [string] -and -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+            Write-Locator "vswhere_exit=$vsExit stdout_count=$($vsOutput.Count) nonempty_path_count=$($vsPaths.Count)"
+            if ($vsExit -ne 0 -or $vsPaths.Count -ne 1 -or $vsOutput.Count -gt 4 -or @($vsOutput | Where-Object { $_ -isnot [string] }).Count -ne 0) {
+              Write-BoundedVswhereDiagnostic
+              throw 'MSVC x86-64 unavailable: locator status or path count invalid'
+            }
+            $reportedPath = $vsPaths[0]
+            if ($reportedPath.Length -gt 300 -or $reportedPath -cnotmatch '^[A-Za-z]:\\[^"%!&|<>^\r\n]+$' -or -not [IO.Path]::IsPathFullyQualified($reportedPath) -or -not (Test-Path -LiteralPath $reportedPath -PathType Container)) {
+              Write-Locator 'vswhere_selected_path_invalid=true'
+              Write-BoundedVswhereDiagnostic
+              throw 'MSVC installation path invalid'
+            }
+            $vsItem = Get-Item -LiteralPath $reportedPath -Force
+            if ($vsItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'MSVC installation reparse point' }
+            $vs = (Resolve-Path -LiteralPath $reportedPath).Path.TrimEnd('\')
+            if (-not $vs.Equals([IO.Path]::GetFullPath($reportedPath).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)) { throw 'MSVC canonical installation mismatch' }
+            Write-Locator ("vswhere_selected_path=" + $vs)
+            function Assert-InstallationLeaf([string]$path) {
+              if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Verified VS installation missing required file' }
+              $item = Get-Item -LiteralPath $path -Force
+              $resolved = (Resolve-Path -LiteralPath $path).Path
+              if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $resolved.StartsWith($vs + '\',[StringComparison]::OrdinalIgnoreCase) -or $resolved -match '["%!&|<>^\r\n]') { throw 'Unsafe VS installation member path' }
+              return $resolved
+            }
+            $vsCommand = Assert-InstallationLeaf (Join-Path $vs 'Common7/Tools/VsDevCmd.bat')
+            $defaultVersion = Assert-InstallationLeaf (Join-Path $vs 'VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt')
+            $toolset = (Get-Content -LiteralPath $defaultVersion -Raw).Trim()
+            if ($toolset -cnotmatch '^14\.[0-9]+\.[0-9]+$') { throw 'Unexpected VS default x64 toolset version' }
+            $clPath = Assert-InstallationLeaf (Join-Path $vs ("VC/Tools/MSVC/$toolset/bin/Hostx64/x64/cl.exe"))
+            Write-Locator ("vsdevcmd_path=" + $vsCommand)
+            Write-Locator ("msvc_toolset=" + $toolset + " cl_file_version=" + (Safe-Field (Get-Item -LiteralPath $clPath).VersionInfo.FileVersion) + " cl_path=" + $clPath)
+            Write-Locator 'TRENVOQ_NATIVE_MSVC_LOCATOR_PASS exit=0 one_path=true installation_verified=true vsdevcmd_verified=true x64_cl_verified=true'
             $slots = (Resolve-Path -LiteralPath 'tests/owned_core_http_contract_slots_smoke.cpp').Path
             $real = (Resolve-Path -LiteralPath 'tests/owned_core_real_pinned_transport_windows.cpp').Path
             $bat = Join-Path $work 'precompile.cmd'
@@ -125,9 +180,9 @@ jobs:
               ('call "'+$vsCommand+'" -no_logo -arch=x64'),
               'if errorlevel 1 exit /b 2',
               ('cd /d "'+$work+'"'),
-              ('cl /nologo /std:c++17 /EHsc /W4 /WX /utf-8 "'+$slots+'" /Fe:slots.exe /link iphlpapi.lib ws2_32.lib bcrypt.lib'),
+              ('"'+$clPath+'" /nologo /std:c++17 /EHsc /W4 /WX /utf-8 "'+$slots+'" /Fe:slots.exe /link iphlpapi.lib ws2_32.lib bcrypt.lib'),
               'if errorlevel 1 exit /b 3',
-              ('cl /nologo /std:c++17 /EHsc /W4 /WX /utf-8 "'+$real+'" /Fe:real.exe /link iphlpapi.lib ws2_32.lib bcrypt.lib'),
+              ('"'+$clPath+'" /nologo /std:c++17 /EHsc /W4 /WX /utf-8 "'+$real+'" /Fe:real.exe /link iphlpapi.lib ws2_32.lib bcrypt.lib'),
               'if errorlevel 1 exit /b 4',
               'slots.exe',
               'if errorlevel 1 exit /b 5',
@@ -152,6 +207,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-real-evidence'
+          $locator = Get-Content -LiteralPath (Join-Path $evidence 'vswhere-locator.log') -Raw
+          if (-not $locator.Contains('TRENVOQ_NATIVE_MSVC_LOCATOR_PASS exit=0 one_path=true installation_verified=true vsdevcmd_verified=true x64_cl_verified=true')) { throw 'Verified compiler locator proof missing; download forbidden' }
           $pre = Get-Content -LiteralPath (Join-Path $evidence 'precompile.log') -Raw
           if (-not $pre.Contains('TRENVOQ_NATIVE_REAL_PRECOMPILE_PASS both_msvc_w4_wx=true before_download=true slots_smoke=true')) { throw 'Predownload compile proof missing' }
           $script = (Resolve-Path -LiteralPath 'tests/run_owned_core_real_pinned_transport_windows.ps1').Path
@@ -185,7 +242,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-real-evidence'
-          $names = @('preflight.log','precompile.log','runner.log','compile.log','asset-evidence.log','native-real-transport.log','runtime-inventory.json','health.json','restart-health.json','slots.json','chat.sse','stop.sse','next.sse','verified-sse-summary.json')
+          $names = @('preflight.log','vswhere-locator.log','precompile.log','runner.log','compile.log','asset-evidence.log','native-real-transport.log','runtime-inventory.json','health.json','restart-health.json','slots.json','chat.sse','stop.sse','next.sse','verified-sse-summary.json')
           if (Test-Path -LiteralPath $evidence) {
             $rootItem = Get-Item -LiteralPath $evidence -Force
             if (-not $rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe evidence root' }
@@ -200,6 +257,7 @@ jobs:
           name: trenvoq-v7-native-real-pinned-transport-${{ github.sha }}
           path: |
             ${{ runner.temp }}/trenvoq-native-real-evidence/preflight.log
+            ${{ runner.temp }}/trenvoq-native-real-evidence/vswhere-locator.log
             ${{ runner.temp }}/trenvoq-native-real-evidence/precompile.log
             ${{ runner.temp }}/trenvoq-native-real-evidence/runner.log
             ${{ runner.temp }}/trenvoq-native-real-evidence/compile.log
