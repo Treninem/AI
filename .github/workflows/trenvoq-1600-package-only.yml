@@ -1,0 +1,108 @@
+name: TRENVOQ 1.6.0.0 private package build only
+on:
+  push:
+    branches: [work/trenvoq-v1600-package-qualification-r2]
+    paths: [.github/workflows/trenvoq-1600-package-only.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1600-package-only
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-package-qualification-r2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require immutable source and green raw/prior artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 2
+          test "$(git rev-parse HEAD^1)" = 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 0ee76bb83716b96eede6fc4eeead60d05724e806
+          diff -u <(printf 'A\t%s\n' .github/workflows/trenvoq-1600-package-only.yml build/full1600/full.iss build/maintenance1600/maintenance.iss build/package1600/package.ps1 | sort) <(git diff-tree --no-commit-id --name-status -r HEAD | sort)
+          printf '%s\n' \
+            '20a2b445de688950eb7acbfd8e493078b8fd636d44091f28dc3dea2e4849a6df  build/full1600/full.iss' \
+            '2a80162907af08f2f7870e6fe581d55fd02af692379191ff0d42c89de946de2b  build/maintenance1600/maintenance.iss' \
+            '31d8942676b77e627367333824f1b23625e9532df3a7cae156f587a5e648900f  build/package1600/package.ps1' \
+            '59f89ef97ccef8c45c58ff90e841fe0b8f2f78a0093b5c9c0334967399c3e59a  tests/windows_bounded_process.ps1' \
+            'f92f780cdd66ea8ab1aab9e48d5000eb9bdc966c960c7448665d0f7bcf197cc1  assets/ui/trenvoq_windows.ico' | sha256sum -c -
+          api=repos/Treninem/AI
+          gh api "$api/actions/runs/51568296559" | jq -e '.status=="completed" and .conclusion=="success" and .head_sha=="62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647" and .head_branch=="work/trenvoq-v1600-hosted-unsigned"' >/dev/null
+          gh api "$api/actions/runs/51568296559/jobs" | jq -e '(.jobs|length)==1 and all(.jobs[]; .name=="compile" and .conclusion=="success")' >/dev/null
+          gh api "$api/actions/artifacts/17761509982" | jq -e '.name=="TRENVOQ-1.6.0.0-Windows-Unsigned-Not-For-Release" and .size_in_bytes==48526787 and .digest=="sha256:0f8d463bd16563e30b6f37fd42e8c47fb459492abd9848ab4bff8e7f5172dde7" and .expired==false and .workflow_run.id==51568296559 and .workflow_run.head_sha=="62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647"' >/dev/null
+          gh api "$api/actions/runs/51265514143" | jq -e '.status=="completed" and .conclusion=="success" and .head_sha=="fd203fba5890f3244dcfb043cc6b2e74c08c8e02"' >/dev/null
+          gh api "$api/actions/runs/51265514143/jobs" | jq -e '([.jobs[].name]|sort)==(["preflight","package","qualify (Clean)","qualify (Inplace)","qualify (Terminal)"]|sort) and all(.jobs[]; .conclusion=="success")' >/dev/null
+          gh api "$api/actions/artifacts/17635829436" | jq -e '.name=="TRENVOQ-1.5.1.5-Windows-Full-Setup-Qualification" and .size_in_bytes==2755492069 and .digest=="sha256:7e39d8a8d8c81e099eafb7763b79dd36f738f53949794ebdc32be1ed7d2ff8c1" and .expired==false and .workflow_run.id==51265514143 and .workflow_run.head_sha=="fd203fba5890f3244dcfb043cc6b2e74c08c8e02"' >/dev/null
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v1.5.1.5
+  package:
+    needs: preflight
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-package-qualification-r2'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [full, maintenance]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact LF materialization and PowerShell AST
+        shell: pwsh
+        run: |
+          # Read raw committed blobs through .NET byte streams, independent of .gitattributes/CRLF checkout.
+          foreach($file in @('build/package1600/package.ps1','build/full1600/full.iss','build/maintenance1600/maintenance.iss','tests/windows_bounded_process.ps1')){
+            $psi=[Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName='git.exe';$psi.UseShellExecute=$false;$psi.RedirectStandardOutput=$true
+            $psi.ArgumentList.Add('cat-file');$psi.ArgumentList.Add('blob');$psi.ArgumentList.Add('HEAD:'+$file)
+            $proc=[Diagnostics.Process]::Start($psi)
+            $dst=[IO.File]::Open((Resolve-Path -LiteralPath $file).Path,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try{$proc.StandardOutput.BaseStream.CopyTo($dst)}finally{$dst.Dispose()}
+            $proc.WaitForExit()
+            if($proc.ExitCode -ne 0){throw ('Raw committed source materialization failed: '+$file)}
+            $proc.Dispose()
+          }
+          if ((Get-FileHash -LiteralPath 'build/package1600/package.ps1' -Algorithm SHA256).Hash.ToLowerInvariant() -cne '31d8942676b77e627367333824f1b23625e9532df3a7cae156f587a5e648900f') { throw 'Package script SHA mismatch' }
+          foreach($file in @('build/package1600/package.ps1','tests/windows_bounded_process.ps1')){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $file).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+          }
+      - name: Package exact reviewed candidate without launching it
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_KIND: ${{ matrix.kind }}
+        run: ./build/package1600/package.ps1 -Kind $env:PACKAGE_KIND
+      - if: matrix.kind == 'full'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.6.0.0-Windows-Full-Setup-Package-Only
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          path: |
+            build/full1600/out/TRENVOQ-1.6.0.0-Windows-Full-Setup.exe
+            build/full1600/out/TRENVOQ-1.6.0.0-Windows-Full-Setup.exe.sha256
+      - if: matrix.kind == 'maintenance'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1.6.0.0-Windows-Maintenance-Package-Only
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          path: |
+            build/maintenance1600/out/TRENVOQ-1.6.0.0-Windows-Maintenance.exe
+            build/maintenance1600/out/TRENVOQ-1.6.0.0-Windows-Maintenance.exe.sha256
+# No qualification conclusion, no production secrets, no raw model artifact.
