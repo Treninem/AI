@@ -17,7 +17,12 @@ Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow check
 $sourceCommit=$head
 $baseCommit='a4b180325ca82b3d4d18bcf3dd6344ebd750c913'
 Need ((& git -C $Repo rev-parse "$baseCommit^{tree}").Trim() -ceq '40521110a789c07429dd21d6f924109c67fcb245') 'Wrong exact 1515 base tree.'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $baseCommit) 'Wrong reviewed parent.'
+$reviewedParent='ed0cfa1536fa6b48350cb5c702632a4d68acbc8e'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $reviewedParent) 'Wrong reviewed parent.'
+Need ((& git -C $Repo rev-parse "$reviewedParent^{tree}").Trim() -ceq '3d0776c36bc538ad2eb455903b142a3cf773a681') 'Wrong reviewed parent tree.'
+$retryAllowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml','build/hosted-1600/provision-and-build.ps1')
+$retryChanged=@(& git -C $Repo diff --no-renames --name-only $reviewedParent HEAD)
+Need ($LASTEXITCODE -eq 0 -and $retryChanged.Count -eq $retryAllowed.Count -and @(Compare-Object -ReferenceObject ($retryAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($retryChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected retry delta.'
 $allowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml',
     'CHANGELOG.md',
     'api/settings_overlay.gd',
@@ -46,12 +51,15 @@ Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
 $scratch=Join-Path $env:RUNNER_TEMP ('tq-hosted-inputs-'+[Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($scratch)
 $source=Join-Path $scratch 'source'
-& git -C $Repo worktree add --detach $source $sourceCommit
+& git -c core.autocrlf=false -C $Repo worktree add --detach $source $sourceCommit
 Need ($LASTEXITCODE -eq 0) 'Could not materialize reviewed source.'
 & (Join-Path $source 'tests/version_sync_test.ps1')
 $numeric=(Get-Content -LiteralPath (Join-Path $source 'project/version.json') -Raw|ConvertFrom-Json).numeric
 Need ($numeric -ceq '1.6.0.0') 'Unexpected canonical candidate version.'
-$policyPath=Join-Path $source 'native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h'
+$policyRelative='native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h'
+$policyPin='c4c0c9affa2e8cd93a2ca65435391397acf7e5c2'
+Need ((& git -C $Repo rev-parse "${baseCommit}:$policyRelative").Trim() -ceq $policyPin -and (& git -C $Repo rev-parse "${sourceCommit}:$policyRelative").Trim() -ceq $policyPin) 'Native startup admission Git blob changed; refuse build.'
+$policyPath=Join-Path $source $policyRelative
 Need ((Sha $policyPath) -ceq '99cb5f94fa8ecd52ce8f6702373c03c595b23b950fd1b43eb86ddd627872adb7') 'Native startup admission policy changed; refuse build.'
 Write-Host 'TRENVOQ_1600_NATIVE_POLICY_UNCHANGED_COMPILE_ONLY'
 

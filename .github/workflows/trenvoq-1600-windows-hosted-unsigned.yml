@@ -1,3 +1,4 @@
+# Retry: exact LF worktree, pinned original policy blob and SHA256.
 name: TRENVOQ 1.6.0.0 isolated unsigned Windows build
 on:
   push:
