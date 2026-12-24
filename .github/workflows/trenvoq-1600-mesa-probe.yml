@@ -1,0 +1,58 @@
+name: TRENVOQ private standalone software OpenGL feasibility
+on:
+  push:
+    branches: [work/trenvoq-v1600-mesa-probe]
+    paths: [.github/workflows/trenvoq-1600-mesa-probe.yml]
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-1600-mesa-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-mesa-probe'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate ancestry and standalone files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          function Need([bool]$ok,[string]$why){if(-not $ok){throw $why}}
+          function Hash([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
+          Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-mesa-probe') 'Wrong runner'
+          $head=(& git rev-parse HEAD).Trim()
+          Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim()
+          Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($head+' 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647')) 'Wrong exact candidate parent'
+          $tree=(& git rev-parse 'HEAD^1^{tree}').Trim()
+          Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact parent tree'
+          $paths=@(& git diff --no-renames --name-status HEAD^ HEAD)
+          Need ($LASTEXITCODE -eq 0 -and $paths.Count -eq 3 -and $paths -ccontains "A`t.github/workflows/trenvoq-1600-mesa-probe.yml" -and $paths -ccontains "A`tbuild/hosted-1600/mesa-probe/probe.cpp" -and $paths -ccontains "A`tbuild/hosted-1600/mesa-probe/setup.ps1") 'Only three diagnostic additions allowed'
+          $wt=Join-Path $env:RUNNER_TEMP ('tq-mesa-source-'+[Guid]::NewGuid().ToString('N'))
+          & git -c core.autocrlf=false worktree add --detach $wt $head
+          Need ($LASTEXITCODE -eq 0) 'Exact LF worktree failed'
+          "TQ_MESA_SOURCE_ROOT=$wt" >> $env:GITHUB_ENV
+          $path=Join-Path $wt 'build/hosted-1600/mesa-probe'
+          # Worktree newline transformations are refused; compare blob bytes if necessary without running them.
+          Need ((Hash "$path/probe.cpp") -ceq '29843b68ad009a9c72074ca4b510fcebcb1311e7d954aa957189470513e027e1') 'Probe source hash'
+          Need ((Hash "$path/setup.ps1") -ceq 'f06d20f4285109eee559969a7c605b8f1adbf2868cab59db6d2d5b28dd2f98bc') 'Probe PowerShell hash'
+          $tok=$null;$err=$null
+          $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $env:GITHUB_WORKSPACE "$path/setup.ps1"),[ref]$tok,[ref]$err)
+          Need ($err.Count -eq 0) 'PowerShell parse'
+      - name: Install signed Mesa only into disposable runner and verify owned WGL core probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & (Join-Path $env:TQ_MESA_SOURCE_ROOT 'build/hosted-1600/mesa-probe/setup.ps1')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.TQ_MESA_PROOF != ''
+        with:
+          name: TRENVOQ-private-mesa-WGL-software-probe
+          path: ${{ env.TQ_MESA_PROOF }}/result.json
+          if-no-files-found: error
+          retention-days: 7
