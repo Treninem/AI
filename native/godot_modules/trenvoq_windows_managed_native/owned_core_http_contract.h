@@ -7,23 +7,24 @@
 #include <string_view>
 namespace trenvoq_core_worker {
 // No raw URL/method/headers accepted. Key remains internal to owned worker.
-enum class CoreEndpoint { health,chat,apply_template,tokenize };
+enum class CoreEndpoint { health,chat,apply_template,tokenize,slots };
 inline bool fixed_core_request(CoreEndpoint endpoint,unsigned port,std::string_view key,std::string_view json,std::string &out) {
     out.clear();
     if(port==0||port>65535||key.size()!=64||key.find_first_not_of("0123456789abcdef")!=std::string_view::npos||json.size()>512u*1024u)return false;
     std::string_view path,method="POST";
     switch(endpoint){
         case CoreEndpoint::health:path="/health";method="GET";if(!json.empty())return false;break;
+        case CoreEndpoint::slots:path="/slots";method="GET";if(!json.empty())return false;break;
         case CoreEndpoint::chat:path="/v1/chat/completions";break;
         case CoreEndpoint::apply_template:path="/apply-template";break;
         case CoreEndpoint::tokenize:path="/tokenize";break;
         default:return false;
     }
-    if(endpoint!=CoreEndpoint::health&&(json.empty()||json.front()!='{'||json.back()!='}'||json.find('\0')!=std::string_view::npos))return false;
+    if(method!="GET"&&(json.empty()||json.front()!='{'||json.back()!='}'||json.find('\0')!=std::string_view::npos))return false;
     // JSON body is framed by exact bytes. Caller is responsible for JSON
     // semantic schema/permission checks, never a generic HTTP API.
     out=std::string(method)+" "+std::string(path)+" HTTP/1.1\r\nHost: 127.0.0.1:"+std::to_string(port)+"\r\nAuthorization: Bearer "+std::string(key)+"\r\nConnection: keep-alive\r\nAccept: application/json, text/event-stream\r\n";
-    if(endpoint!=CoreEndpoint::health)out+="Content-Type: application/json\r\nContent-Length: "+std::to_string(json.size())+"\r\n";
+    if(method!="GET")out+="Content-Type: application/json\r\nContent-Length: "+std::to_string(json.size())+"\r\n";
     out+="\r\n";out.append(json);return true;
 }
 inline std::string lower_ascii(std::string_view v){std::string out(v);for(char &c:out)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');return out;}

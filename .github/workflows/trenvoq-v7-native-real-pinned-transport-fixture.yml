@@ -1,0 +1,217 @@
+name: TRENVOQ V7 native real pinned Qwen transport fixture (test only)
+on:
+  push:
+    branches:
+      - work/trenvoq-v7-native-real-pinned-transport-fixture
+    paths:
+      - .github/workflows/trenvoq-v7-native-real-pinned-transport-fixture.yml
+      - native/godot_modules/trenvoq_windows_managed_native/owned_core_http_contract.h
+      - tests/owned_core_http_contract_slots_smoke.cpp
+      - tests/owned_core_real_pinned_transport_windows.cpp
+      - tests/run_owned_core_real_pinned_transport_windows.ps1
+      - tests/verify_owned_core_real_transport.py
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-v7-native-real-pinned-transport-fixture
+  cancel-in-progress: false
+jobs:
+  windows-native-real-fixture:
+    if: ${{ github.event_name == 'push' && github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v7-native-real-pinned-transport-fixture' }}
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - name: Disable checkout line-ending conversion
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot configure byte-exact checkout' }
+      - name: Checkout exact pushed fixture commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Fail-closed exact repo branch parent tree six paths and source hashes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'c88d1d20868e98e33500d8c2e163e6732b4ddd24'
+          $baseTree = '5c4eb399cc228e6b6bba45adfffc0e56a1c3690e'
+          $branch = 'refs/heads/work/trenvoq-v7-native-real-pinned-transport-fixture'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-real-evidence'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne $branch -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_EVENT_NAME -cne 'push') { throw 'Incorrect dedicated runner or branch' }
+          if (Test-Path -LiteralPath $evidence) { throw 'Evidence directory must be new' }
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          $autocrlf = (& git config --get core.autocrlf).Trim()
+          if ($LASTEXITCODE -ne 0 -or $autocrlf -cne 'false') { throw 'Checkout line-ending conversion not disabled' }
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid event SHA' }
+          $head = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $base) { throw 'Unchecked or wrong checkout SHA' }
+          $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if ($event.after -cne $head -or $event.ref -cne $branch -or $event.forced -ne $false -or ($event.before -cne $base -and ($event.before -cne ('0' * 40) -or $event.created -ne $true))) { throw 'Expected exact non-force push from verified base or new branch' }
+          $parent = (& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $parent -cne "$head $base") { throw 'Expected one exact verified HTTP-success parent' }
+          $tree = (& git rev-parse "$base^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $baseTree) { throw 'Wrong frozen parent tree' }
+          $want = @(
+            "A`t.github/workflows/trenvoq-v7-native-real-pinned-transport-fixture.yml",
+            "M`tnative/godot_modules/trenvoq_windows_managed_native/owned_core_http_contract.h",
+            "A`ttests/owned_core_http_contract_slots_smoke.cpp",
+            "A`ttests/owned_core_real_pinned_transport_windows.cpp",
+            "A`ttests/run_owned_core_real_pinned_transport_windows.ps1",
+            "A`ttests/verify_owned_core_real_transport.py"
+          ) | Sort-Object -CaseSensitive
+          $got = @(& git diff --name-status --no-renames $base $head | Sort-Object -CaseSensitive)
+          if ($LASTEXITCODE -ne 0 -or $got.Count -ne 6 -or @(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Exact six scoped path/status delta mismatch' }
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failed' }
+          $dirty = @(& git status --porcelain --untracked-files=all)
+          if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Checkout must be clean' }
+          $hashes = [ordered]@{
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_contract.h' = 'dbec547c9e854064ddb4e3bd63e6d80eadaa4ebfda680dfc71e29098283d0e02'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_http_windows.h' = '308df81256f8cf858db2162c5e07d07e684241f5f312bb1c063565ce4c7df34d'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_commandline.h' = 'dbb054cf6190a816c8f2626345cf16b2913f85a2d90cb19e6bba73e1389bf602'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_launch_contract.h' = 'ca677f22faf23e728f95d24de5dbb2eeee893a3401873d39b5c7ca3044a77466'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_listener_windows.h' = 'b77d68866a7f9a7ff3e1846c4699ea5535289e7881162c10b2916ed935b840cb'
+            'native/godot_modules/trenvoq_windows_managed_native/owned_core_worker_windows.h' = '60592fd21d02b2848b47d55539efae0ec55a4a712f21d4c65a21ef278c15416d'
+            'tests/owned_core_http_contract_slots_smoke.cpp' = '1f2b303e86273f351dc43124d8b435218e989b310804030102504892fc16fedb'
+            'tests/owned_core_real_pinned_transport_windows.cpp' = 'ed1027e9cf73b81b490858429f671f8ae90c750025f9fc4662c45e76175a0931'
+            'tests/run_owned_core_real_pinned_transport_windows.ps1' = 'a50f7cc5ae70d1cd0436161283d5f5923f944e066c20891481c7182488178d57'
+            'tests/verify_owned_core_real_transport.py' = 'd09a0e4a978a7e48f7106a8cdd476659d115e5180fc73982a607951035575107'
+            'update/release_public.pub' = '32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          }
+          if ($hashes.Count -ne 11) { throw 'Expected all six headers, four tests and public key' }
+          $notes = @("base=$base", "base_tree=$tree", "head=$head", "branch=$branch", 'six scoped paths only; no install, sign, stable app or provider grant')
+          foreach ($path in $hashes.Keys) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing exact fixture $path" }
+            $item = Get-Item -LiteralPath $path -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected source reparse point: $path" }
+            $computed = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($computed -cne $hashes[$path]) { throw "Fixture hash mismatch: $path" }
+            $notes += "$computed  $path"
+          }
+          $script = (Resolve-Path -LiteralPath 'tests/run_owned_core_real_pinned_transport_windows.ps1').Path
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+          if ($null -ne $errors -and $errors.Count -ne 0) { throw 'PowerShell fixture AST parse failed' }
+          & python.exe -c "import ast,pathlib; p=pathlib.Path('tests/verify_owned_core_real_transport.py'); s=p.read_text(encoding='utf-8'); ast.parse(s); compile(s,str(p),'exec'); print('PYTHON_AST_COMPILE_PASS')"
+          if ($LASTEXITCODE -ne 0) { throw 'Python fixture AST/compile failed' }
+          $notes += 'PowerShell fixture AST and Python AST/compile passed'
+          $notes | Set-Content -LiteralPath (Join-Path $evidence 'preflight.log') -Encoding utf8
+          $notes | Write-Output
+      - name: Strict MSVC compile both fixtures before any download
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-real-evidence'
+          $work = Join-Path $env:RUNNER_TEMP ('trenvoq-native-real-precompile-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $work | Out-Null
+          try {
+            $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+            if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'MSVC locator missing' }
+            $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($vs)) { throw 'MSVC x86-64 unavailable' }
+            $vsCommand = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+            if (-not (Test-Path -LiteralPath $vsCommand -PathType Leaf)) { throw 'VS developer environment missing' }
+            $slots = (Resolve-Path -LiteralPath 'tests/owned_core_http_contract_slots_smoke.cpp').Path
+            $real = (Resolve-Path -LiteralPath 'tests/owned_core_real_pinned_transport_windows.cpp').Path
+            $bat = Join-Path $work 'precompile.cmd'
+            $commands = @(
+              '@echo off',
+              ('call "'+$vsCommand+'" -no_logo -arch=x64'),
+              'if errorlevel 1 exit /b 2',
+              ('cd /d "'+$work+'"'),
+              ('cl /nologo /std:c++17 /EHsc /W4 /WX /utf-8 "'+$slots+'" /Fe:slots.exe /link iphlpapi.lib ws2_32.lib bcrypt.lib'),
+              'if errorlevel 1 exit /b 3',
+              ('cl /nologo /std:c++17 /EHsc /W4 /WX /utf-8 "'+$real+'" /Fe:real.exe /link iphlpapi.lib ws2_32.lib bcrypt.lib'),
+              'if errorlevel 1 exit /b 4',
+              'slots.exe',
+              'if errorlevel 1 exit /b 5',
+              'echo TRENVOQ_NATIVE_REAL_PRECOMPILE_PASS both_msvc_w4_wx=true before_download=true slots_smoke=true',
+              'exit /b 0'
+            )
+            [IO.File]::WriteAllLines($bat,$commands,[Text.Encoding]::ASCII)
+            $log = Join-Path $evidence 'precompile.log'
+            & $env:ComSpec /d /c $bat *> $log
+            $result = $LASTEXITCODE
+            Get-Content -LiteralPath $log | Write-Output
+            if ($result -ne 0) { throw "Strict precompile failed ($result); download forbidden" }
+            $text = Get-Content -LiteralPath $log -Raw
+            foreach ($marker in @('OWNED_CORE_HTTP_CONTRACT_PASS fixed_endpoints=true auth_header=true fragmented_length_chunked=true limits=true malformed_refused=true','TRENVOQ_NATIVE_REAL_PRECOMPILE_PASS both_msvc_w4_wx=true before_download=true slots_smoke=true')) {
+              if (-not $text.Contains($marker)) { throw "Missing predownload proof marker: $marker" }
+            }
+          } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force
+          }
+      - name: Verified public pinned assets and real native SSE transport
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-real-evidence'
+          $pre = Get-Content -LiteralPath (Join-Path $evidence 'precompile.log') -Raw
+          if (-not $pre.Contains('TRENVOQ_NATIVE_REAL_PRECOMPILE_PASS both_msvc_w4_wx=true before_download=true slots_smoke=true')) { throw 'Predownload compile proof missing' }
+          $script = (Resolve-Path -LiteralPath 'tests/run_owned_core_real_pinned_transport_windows.ps1').Path
+          $pwsh = (Get-Command pwsh.exe -ErrorAction Stop).Source
+          $runnerLog = Join-Path $evidence 'runner.log'
+          & $pwsh -NoLogo -NoProfile -File $script -EvidencePath $evidence *> $runnerLog
+          $result = $LASTEXITCODE
+          Get-Content -LiteralPath $runnerLog | Write-Output
+          if ($result -ne 0) { throw "Native real pinned fixture failed ($result)" }
+          $native = Get-Content -LiteralPath (Join-Path $evidence 'native-real-transport.log') -Raw
+          foreach ($marker in @('NATIVE_REAL_PINNED_TRANSPORT_PASS authenticated_same_tuple=true actual_model=true sse=true stop_next=true owned_retired=true no_managed_provider_grant=true','NATIVE_REAL_CHAT_OK','NATIVE_REAL_STOP_OK','NATIVE_REAL_NEXT_OK')) {
+            if (-not $native.Contains($marker)) { throw "Missing exact native proof marker: $marker" }
+          }
+          $runnerText = Get-Content -LiteralPath $runnerLog -Raw
+          $pattern = '(?m)^TRENVOQ_NATIVE_REAL_SSE_VERIFIED full_answers=2 partial_cancel=1 stop_next=true recovery=(same_worker_idle|retired_then_restarted) exact_first=(true|false) exact_next=(true|false) transport_only=true\r?$'
+          $verified = [regex]::Matches($runnerText,$pattern)
+          if ($verified.Count -ne 1) { throw 'Missing or repeated exact Python SSE proof marker' }
+          $assetText = Get-Content -LiteralPath (Join-Path $evidence 'asset-evidence.log') -Raw
+          foreach ($marker in @('signed1515_verified=true','managed_provider_grant=false','runtime_zip_sha256=6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f','engine_sha256=489ac235aecb3e3778bc2d42dec27d9eb06079cffbd9471a3d20dc97dd68fae2','model_sha256=d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5','no_install=true no_release=true synthetic_only=true')) {
+            if (-not $assetText.Contains($marker)) { throw "Missing exact asset proof marker: $marker" }
+          }
+          $summary = Get-Content -LiteralPath (Join-Path $evidence 'verified-sse-summary.json') -Raw | ConvertFrom-Json
+          if ($summary.managed_provider_grant -isnot [bool] -or $summary.managed_provider_grant -ne $false -or $summary.transport_only -isnot [bool] -or $summary.transport_only -ne $true -or $summary.recovery -cnotin @('same_worker_idle','retired_then_restarted') -or $summary.recovery -cne $verified[0].Groups[1].Value -or $summary.recovery_ms -lt 0) { throw 'Transport-only summary mismatch' }
+          if ($summary.first.done -ne 1 -or $summary.stop.done -ne 0 -or $summary.next.done -ne 1 -or $summary.first.events -le 0 -or $summary.stop.events -le 0 -or $summary.next.events -le 0 -or [string]::IsNullOrWhiteSpace($summary.first.answer) -or [string]::IsNullOrWhiteSpace($summary.stop.answer) -or [string]::IsNullOrWhiteSpace($summary.next.answer)) { throw 'Full/cancel/next SSE evidence mismatch' }
+          if ($summary.exact_first_answer -isnot [bool] -or $summary.exact_next_answer -isnot [bool] -or $summary.exact_first_answer.ToString().ToLowerInvariant() -cne $verified[0].Groups[2].Value -or $summary.exact_next_answer.ToString().ToLowerInvariant() -cne $verified[0].Groups[3].Value) { throw 'Exact response marker mismatch' }
+          Write-Host 'TRENVOQ_NATIVE_REAL_HOSTED_PROOF_PASS transport_only=true no_managed_provider_grant=true'
+      - name: Guard exact evidence-only artifact allowlist
+        if: always()
+        id: artifact_guard
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'trenvoq-native-real-evidence'
+          $names = @('preflight.log','precompile.log','runner.log','compile.log','asset-evidence.log','native-real-transport.log','runtime-inventory.json','health.json','restart-health.json','slots.json','chat.sse','stop.sse','next.sse','verified-sse-summary.json')
+          if (Test-Path -LiteralPath $evidence) {
+            $rootItem = Get-Item -LiteralPath $evidence -Force
+            if (-not $rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe evidence root' }
+            foreach ($f in @(Get-ChildItem -LiteralPath $evidence -Force)) {
+              if ($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Name -cnotin $names -or $f.Length -gt 8388608) { throw 'Unexpected evidence artifact path or size' }
+            }
+          }
+      - name: Upload fixture-only evidence, no weights or runtime executables
+        if: always() && steps.artifact_guard.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-v7-native-real-pinned-transport-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/trenvoq-native-real-evidence/preflight.log
+            ${{ runner.temp }}/trenvoq-native-real-evidence/precompile.log
+            ${{ runner.temp }}/trenvoq-native-real-evidence/runner.log
+            ${{ runner.temp }}/trenvoq-native-real-evidence/compile.log
+            ${{ runner.temp }}/trenvoq-native-real-evidence/asset-evidence.log
+            ${{ runner.temp }}/trenvoq-native-real-evidence/native-real-transport.log
+            ${{ runner.temp }}/trenvoq-native-real-evidence/runtime-inventory.json
+            ${{ runner.temp }}/trenvoq-native-real-evidence/health.json
+            ${{ runner.temp }}/trenvoq-native-real-evidence/restart-health.json
+            ${{ runner.temp }}/trenvoq-native-real-evidence/slots.json
+            ${{ runner.temp }}/trenvoq-native-real-evidence/chat.sse
+            ${{ runner.temp }}/trenvoq-native-real-evidence/stop.sse
+            ${{ runner.temp }}/trenvoq-native-real-evidence/next.sse
+            ${{ runner.temp }}/trenvoq-native-real-evidence/verified-sse-summary.json
+          if-no-files-found: warn
+          retention-days: 3
