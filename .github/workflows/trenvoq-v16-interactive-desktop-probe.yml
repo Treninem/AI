@@ -1,0 +1,183 @@
+name: TRENVOQ 1.6 Windows 2025 interactive desktop prerequisite probe (diagnostic only)
+on:
+  push:
+    branches:
+      - work/trenvoq-v16-interactive-desktop-probe
+    paths:
+      - .github/workflows/trenvoq-v16-interactive-desktop-probe.yml
+permissions: {}
+concurrency:
+  group: trenvoq-v16-interactive-desktop-probe
+  cancel-in-progress: false
+jobs:
+  desktop-probe:
+    if: ${{ github.repository == 'Treninem/AI' && github.event_name == 'push' && github.ref == 'refs/heads/work/trenvoq-v16-interactive-desktop-probe' }}
+    runs-on: windows-2025
+    timeout-minutes: 3
+    steps:
+      - name: Probe only current interactive desktop prerequisites
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Diagnostic only. No desktop switch, input injection, screenshots, app,
+          # model, network, registry, secrets or DPI-awareness changes.
+          $guard = (
+              $env:OS -ceq 'Windows_NT' -and
+              $env:GITHUB_ACTIONS -ceq 'true' -and
+              $env:RUNNER_OS -ceq 'Windows' -and
+              $env:RUNNER_ARCH -ceq 'X64' -and
+              $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
+              $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
+              $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v16-interactive-desktop-probe' -and
+              $env:GITHUB_EVENT_NAME -ceq 'push' -and
+              $env:GITHUB_JOB -ceq 'desktop-probe' -and
+              $env:GITHUB_SHA -cmatch '^[0-9a-f]{40}$' -and
+              [Environment]::Is64BitProcess -and
+              [Environment]::OSVersion.Version.Build -ge 26100
+          )
+          if (-not $guard) {
+              Write-Output 'TRENVOQ_UI_DESKTOP_PROBE_GUARD_REFUSED'
+              exit 64
+          }
+          # Parse the actual invoked script, not a second approximate copy.
+          $scriptPath = $MyInvocation.MyCommand.Path
+          if ([string]::IsNullOrWhiteSpace($scriptPath) -or -not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+              Write-Output 'TRENVOQ_UI_DESKTOP_PROBE_AST_REFUSED'
+              exit 65
+          }
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($scriptPath,[ref]$tokens,[ref]$errors)
+          if ($null -ne $errors -and $errors.Count -ne 0) {
+              Write-Output 'TRENVOQ_UI_DESKTOP_PROBE_AST_REFUSED'
+              exit 65
+          }
+          Write-Output 'TRENVOQ_UI_DESKTOP_PROBE_AST_PASS'
+          try {
+              Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class TrenvoqDesktopReadOnlyProbe {
+              [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+              [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+              [DllImport("user32.dll")] public static extern IntPtr GetProcessWindowStation();
+              [DllImport("user32.dll")] public static extern IntPtr GetThreadDesktop(uint threadId);
+              [DllImport("user32.dll",SetLastError=true)] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint desiredAccess);
+              public static IntPtr OpenReadOnlyInput(out int error) {
+                  IntPtr handle = OpenInputDesktop(0,false,1);
+                  error = handle == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+                  return handle;
+              }
+              [DllImport("user32.dll",SetLastError=true)] public static extern bool CloseDesktop(IntPtr desktop);
+              [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+              private static extern bool GetUserObjectInformationW(IntPtr handle,int index,StringBuilder buffer,uint bytes,out uint needed);
+              [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+              [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint processId);
+              [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+              [DllImport("user32.dll",EntryPoint="SystemParametersInfoW",SetLastError=true)]
+              public static extern bool ReadSystemParameters(uint action,uint arg,ref Rect rect,uint flags);
+              [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+              [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+              public static string ReadObjectName(IntPtr handle) {
+                  if (handle == IntPtr.Zero) return "";
+                  StringBuilder text = new StringBuilder(512);
+                  uint needed;
+                  return GetUserObjectInformationW(handle,2,text,1024,out needed) ? text.ToString() : "";
+              }
+          }
+          '@ -Language CSharp
+              function Safe-ObjectName([string]$name) {
+                  # Only known Windows object names may be printed; never arbitrary names.
+                  switch -CaseSensitive ($name) {
+                      'WinSta0' { return 'WinSta0' }
+                      'Default' { return 'Default' }
+                      'Winlogon' { return 'Winlogon' }
+                      'Disconnect' { return 'Disconnect' }
+                      '' { return 'unavailable' }
+                      default { return 'other' }
+                  }
+              }
+              $self = [Diagnostics.Process]::GetCurrentProcess()
+              try { $session = $self.SessionId } finally { $self.Dispose() }
+              $interactive = [Environment]::UserInteractive
+              $station = Safe-ObjectName ([TrenvoqDesktopReadOnlyProbe]::ReadObjectName([TrenvoqDesktopReadOnlyProbe]::GetProcessWindowStation()))
+              $threadName = Safe-ObjectName ([TrenvoqDesktopReadOnlyProbe]::ReadObjectName([TrenvoqDesktopReadOnlyProbe]::GetThreadDesktop([TrenvoqDesktopReadOnlyProbe]::GetCurrentThreadId())))
+              # DESKTOP_READOBJECTS only. No switch/create/write/inherit access.
+              [int]$deskError = 0
+              $desk = [TrenvoqDesktopReadOnlyProbe]::OpenReadOnlyInput([ref]$deskError)
+              $inputName = 'unavailable'; $deskClosed = $true
+              if ($desk -ne [IntPtr]::Zero) {
+                  try { $inputName = Safe-ObjectName ([TrenvoqDesktopReadOnlyProbe]::ReadObjectName($desk)) }
+                  finally { $deskClosed = [TrenvoqDesktopReadOnlyProbe]::CloseDesktop($desk) }
+              }
+              $foreground = [TrenvoqDesktopReadOnlyProbe]::GetForegroundWindow()
+              [uint32]$foregroundPid = 0
+              $foregroundSession = $null
+              if ($foreground -ne [IntPtr]::Zero) {
+                  [void][TrenvoqDesktopReadOnlyProbe]::GetWindowThreadProcessId($foreground,[ref]$foregroundPid)
+                  if ($foregroundPid -gt 0 -and $foregroundPid -le [int]::MaxValue) {
+                      try {
+                          $fp = [Diagnostics.Process]::GetProcessById([int]$foregroundPid)
+                          try { $foregroundSession = $fp.SessionId } finally { $fp.Dispose() }
+                      } catch { $foregroundSession = $null }
+                  }
+              }
+              # Never read window title, class, process name, path, account or contents.
+              $screenW = [TrenvoqDesktopReadOnlyProbe]::GetSystemMetrics(0)
+              $screenH = [TrenvoqDesktopReadOnlyProbe]::GetSystemMetrics(1)
+              $monitorCount = [TrenvoqDesktopReadOnlyProbe]::GetSystemMetrics(80)
+              $work = New-Object TrenvoqDesktopReadOnlyProbe+Rect
+              $workOk = [TrenvoqDesktopReadOnlyProbe]::ReadSystemParameters(0x0030,0,[ref]$work,0)
+              $workW = if ($workOk) { $work.Right - $work.Left } else { 0 }
+              $workH = if ($workOk) { $work.Bottom - $work.Top } else { 0 }
+              # Report the API values in this process/window context. Do not set or
+              # infer physical DPI, compatibility scaling, or a requested DPI mode.
+              [uint32]$systemDpi = 0; [uint32]$foregroundDpi = 0
+              try { $systemDpi = [TrenvoqDesktopReadOnlyProbe]::GetDpiForSystem() } catch { $systemDpi = 0 }
+              if ($foreground -ne [IntPtr]::Zero -and $null -ne $foregroundSession -and $foregroundSession -eq $session) {
+                  try { $foregroundDpi = [TrenvoqDesktopReadOnlyProbe]::GetDpiForWindow($foreground) } catch { $foregroundDpi = 0 }
+              }
+              # A focus change during the read invalidates this snapshot, not the desktop.
+              $foregroundStable = $false
+              if ($foreground -ne [IntPtr]::Zero -and [TrenvoqDesktopReadOnlyProbe]::GetForegroundWindow() -eq $foreground) {
+                  [uint32]$againPid = 0
+                  [void][TrenvoqDesktopReadOnlyProbe]::GetWindowThreadProcessId($foreground,[ref]$againPid)
+                  $foregroundStable = ($againPid -eq $foregroundPid -and $againPid -gt 0)
+              }
+              $reasons = @()
+              if ($session -le 0) { $reasons += 'session_zero_or_invalid' }
+              if (-not $interactive) { $reasons += 'environment_not_user_interactive' }
+              if ($station -cne 'WinSta0') { $reasons += 'window_station_not_interactive' }
+              if ($threadName -cne 'Default') { $reasons += 'current_thread_not_default_desktop' }
+              if ($desk -eq [IntPtr]::Zero -or $inputName -cne 'Default' -or -not $deskClosed) { $reasons += 'input_default_desktop_not_proven' }
+              if ($foreground -eq [IntPtr]::Zero -or $foregroundPid -eq 0 -or $null -eq $foregroundSession -or $foregroundSession -ne $session -or -not $foregroundStable) { $reasons += 'foreground_same_session_not_proven' }
+              if ($screenW -le 0 -or $screenH -le 0 -or $monitorCount -le 0 -or -not $workOk -or $workW -le 0 -or $workH -le 0) { $reasons += 'screen_workarea_not_proven' }
+              if ($systemDpi -eq 0 -or $foregroundDpi -eq 0) { $reasons += 'context_dpi_not_proven' }
+              $status = if ($reasons.Count -eq 0) { 'INTERACTIVE_PREREQUISITES_AVAILABLE' } else { 'BLOCKED' }
+              $report = [ordered]@{
+                  schema='trenvoq.windows.desktop_probe.v1'; status=$status; reasons=@($reasons)
+                  windows_build=[Environment]::OSVersion.Version.Build
+                  session_id=$session; user_interactive=$interactive
+                  window_station=$station; current_thread_desktop=$threadName
+                  input_desktop=$inputName; input_desktop_opened=($desk -ne [IntPtr]::Zero)
+                  input_desktop_error=$deskError; input_desktop_handle_closed=$deskClosed
+                  foreground_present=($foreground -ne [IntPtr]::Zero); foreground_owner_pid=$foregroundPid
+                  foreground_owner_session=$foregroundSession; foreground_stable=$foregroundStable; foreground_same_session=($null -ne $foregroundSession -and $foregroundSession -eq $session)
+                  screen_width=$screenW; screen_height=$screenH; monitor_count=$monitorCount
+                  workarea_available=$workOk; workarea_width=$workW; workarea_height=$workH
+                  system_context_dpi=$systemDpi; foreground_window_context_dpi=$foregroundDpi
+                  app_launched=$false; pointer_or_visual_test=$false; screenshot_taken=$false; dpi_changed=$false
+              }
+              $report | ConvertTo-Json -Depth 4 -Compress | Write-Output
+              if ($status -ceq 'BLOCKED') {
+                  Write-Output 'TRENVOQ_UI_DESKTOP_PROBE_BLOCKED no_gui_claim=true'
+                  exit 78
+              }
+              Write-Output 'TRENVOQ_UI_DESKTOP_PROBE_INTERACTIVE_PREREQUISITES_AVAILABLE not_a_visual_test=true'
+              exit 0
+          } catch {
+              # Never print exception details containing local paths or user names.
+              Write-Output '{"schema":"trenvoq.windows.desktop_probe.v1","status":"BLOCKED","reasons":["diagnostic_api_error"],"app_launched":false,"pointer_or_visual_test":false,"screenshot_taken":false,"dpi_changed":false}'
+              Write-Output 'TRENVOQ_UI_DESKTOP_PROBE_BLOCKED no_gui_claim=true'
+              exit 78
+          }
