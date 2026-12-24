@@ -1,0 +1,110 @@
+name: TRENVOQ 1.6.0.0 private committed predecessor qualification
+on:
+  push:
+    branches: [work/trenvoq-v1600-committed-qualification]
+    paths: [.github/workflows/trenvoq-1600-private-committed.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1600-private-committed-qualification
+  cancel-in-progress: false
+jobs:
+  qualify-committed:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-committed-qualification'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        base: ['1.5.1.3','1.5.1.4']
+        mode: [Commit, Rollback]
+    env:
+      TQ_BASE_VERSION: ${{ matrix.base }}
+      TQ_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require immutable R2 parent, reviewed delta and all script pins
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          function Need([bool]$ok,[string]$why){if(-not $ok){throw $why}}
+          function Hash([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
+          Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-committed-qualification') 'Exact disposable workflow lane'
+          $commit=(& git rev-parse HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $commit -ceq $env:GITHUB_SHA) 'Wrong event checkout'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 55bd6357a9cf6c6c1df57775086ab2f2250b863f')) 'Expected exact R2 parent'
+          $tree=(& git rev-parse 'HEAD^^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '78b080de988b67c0da57dce58a8f6ff9f476461d') 'Wrong R2 parent tree'
+          $q='build/hosted-1600/private-qualification'
+          $allowed=@('.github/workflows/trenvoq-1600-private-committed.yml',"$q/fetch_committed_inputs.py","$q/qualify_committed_1600.ps1")
+          $got=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq $allowed.Count) 'Exact three additions required'
+          $want=@($allowed|ForEach-Object {"A`t$_"});Need (@(Compare-Object ($want|Sort-Object -CaseSensitive) ($got|Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Wrong path/status'
+          Need ((& git rev-parse 'HEAD^:.github/workflows/trenvoq-1600-private-native.yml').Trim() -ceq '7df50f2f42c7dd2f7d35a288d80c78586c840218') 'Wrong inherited R2 workflow blob'
+          Need ((& git rev-parse 'HEAD^:build/hosted-1600/private-qualification/qualify_1600_clean_with_legacy.ps1').Trim() -ceq '0ab5fac24c845ad6c791558341e9dc6d5906301a') 'Wrong inherited R2 qualifier blob'
+          $wt=Join-Path $env:RUNNER_TEMP ('tq1600-committed-src-'+[Guid]::NewGuid().ToString('N'))
+          & git -c core.autocrlf=false worktree add --detach $wt $commit
+          Need ($LASTEXITCODE -eq 0) 'Exact LF worktree failed'
+          $pins=@{
+            "$q/fetch_committed_inputs.py"='6fee3d89c29a36c14248f8d68fc3908b4c501a11c5cf337d9fa64325f69d24f3'
+            "$q/qualify_committed_1600.ps1"='7727bc396d923bbc085d381a3766dce507b18b6458f8c5d0c90804dfbcdf9f56'
+            '.github/workflows/trenvoq-1600-private-native.yml'='bac4c1acc15e03111e9d981ea38833a1fbf572dc4bd91d7e292f8c89376d07b1'
+            "$q/fetch_native_inputs.py"='5b3266b905a70bc340fa5d00b767fb711b479a21cffad4de1f29e8018b259c33'
+            "$q/qualify_1600_clean_with_legacy.ps1"='87f3cf8f860073bb4192c160efafedde749eaa0d1bbc996fc4d70841279a6a18'
+            "$q/legacy_base_chain.ps1"='c217d4a89517c1339b8241fd472d744ac89d203daa4061f36dacec2dee244f9b'
+            "$q/legacy-pins.json"='8416684be47e8a3c97cfbb86a5b03957854226d064cb57e952b8993ba32df108'
+            "$q/direct-pins.json"='e5ac91c089a8dec32777df2da9cfe13164318da7c4b3accc72fe577ee04afaa0'
+            "$q/signed-pins.json"='1bf1f17bcc84b553728ea2a10aab4aee6a3a83e1b92e9b48f37cdf3b3fab4a0c'
+            'tests/windows_bounded_process.ps1'='59f89ef97ccef8c45c58ff90e841fe0b8f2f78a0093b5c9c0334967399c3e59a'
+            'update/windows_component_apply_job.ps1'='3a107607033143d0fa967f3054338adfb08e23d07b311c606ec772709c8187dd'
+            'update/windows_component_inventory.ps1'='8afe25a2c49c3e066310016e70e83b06ee9ee8fbdcfa1ecfec5e9ecaa05120b6'
+            'update/windows_component_stage.ps1'='d395db1c687456245c73bfe2236c0049dd73675fe6b3b884b7bc2496b5b9b0dd'
+            'update/windows_component_replace.ps1'='26171a4747f86e6791e096a2726eafb8283e103521a2577ac750231c9c307b58'
+            'update/release_public.pub'='32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          }
+          foreach($p in $pins.Keys){Need ((Hash (Join-Path $wt $p)) -ceq $pins[$p]) ('Wrong reviewed file '+$p)}
+          foreach($p in @($pins.Keys|Where-Object {$_ -like '*.ps1'})){
+            $tokens=$null;$errors=$null
+            $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $wt $p),[ref]$tokens,[ref]$errors)
+            Need ($errors.Count -eq 0) ('PowerShell AST failure '+$p)
+          }
+          & py -3 -c 'import ast,pathlib,sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))' (Join-Path $wt "$q/fetch_committed_inputs.py")
+          Need ($LASTEXITCODE -eq 0) 'Acquisition Python AST'
+          "TQ_WORKTREE=$wt" >> $env:GITHUB_ENV
+          "TQ_FIXTURE_ROOT=$(Join-Path $env:RUNNER_TEMP ('tq1600-committed-'+[Guid]::NewGuid().ToString('N')))" >> $env:GITHUB_ENV
+      - name: Require all twelve R2 jobs successful, acquire both exact signed offers and base setup
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $latest=(& gh api repos/Treninem/AI/releases/latest --jq .id).Trim()
+          if($LASTEXITCODE -ne 0 -or $latest -cne '494427878'){throw 'Stable release changed'}
+          $q=Join-Path $env:TQ_WORKTREE 'build/hosted-1600/private-qualification'
+          & py -3 (Join-Path $q 'fetch_committed_inputs.py') --base $env:TQ_BASE_VERSION --legacy-pins (Join-Path $q 'legacy-pins.json') --direct-pins (Join-Path $q 'direct-pins.json') --signed-pins (Join-Path $q 'signed-pins.json') --signed-pins-sha '1bf1f17bcc84b553728ea2a10aab4aee6a3a83e1b92e9b48f37cdf3b3fab4a0c' --root $env:TQ_FIXTURE_ROOT
+          if($LASTEXITCODE -ne 0){throw 'Exact committed inputs acquisition failed'}
+      - name: Actual predecessor signed commit, then private signed successor commit or rollback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GH_TOKEN -or $env:UPDATE_KEY_B64){throw 'No credential may reach installer step'}
+          if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:TQ_FIXTURE_ROOT)).AvailableFreeSpace -lt 6GB){throw 'Insufficient space for full setup and two retained journals'}
+          $q=Join-Path $env:TQ_WORKTREE 'build/hosted-1600/private-qualification'
+          & (Join-Path $q 'qualify_committed_1600.ps1') -BaseVersion $env:TQ_BASE_VERSION -Mode $env:TQ_MODE -InputRoot $env:TQ_FIXTURE_ROOT
+          if(-not $?){throw 'Private committed qualification failed'}
+          [ordered]@{
+            schema='trenvoq.private.committed-predecessor.v1';base_version=$env:TQ_BASE_VERSION;mode=$env:TQ_MODE
+            source='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647';workflow_commit=$env:GITHUB_SHA
+            clean_native_run=51576501999;prior_release=494427878;prior_target='1.5.1.5'
+            signed_run=51574558585;signed_artifact=17762453173;signed_zip_sha='7942bc475aa63f39f61ba485b0c9576aedcfa4752a4104820279fd8771ec77f6'
+            target_sha='b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2';target_bytes=107855664
+            actual_prior_signed_commit=$true;prior_journal_preserved=$true;successor_terminal_verified=$true;actual_button=$false;production_feed=$false;headless_fixture=$true
+          }|ConvertTo-Json -Compress|Set-Content -LiteralPath (Join-Path $env:TQ_FIXTURE_ROOT 'committed-summary.json') -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1600-Private-Committed-${{ matrix.base }}-${{ matrix.mode }}
+          path: ${{ env.TQ_FIXTURE_ROOT }}/committed-summary.json
+          if-no-files-found: error
+          retention-days: 7
