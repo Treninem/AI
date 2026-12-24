@@ -1,0 +1,49 @@
+name: TRENVOQ 1.6.0.0 private release asset assembly proof
+on:
+  push:
+    branches: [work/trenvoq-v1600-release-assembly-proof]
+    paths: [.github/workflows/trenvoq-1600-release-assembly-proof.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1600-release-assembly-proof
+  cancel-in-progress: false
+jobs:
+  assembly-only:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-release-assembly-proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Gate exact direct child and reviewed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/work/trenvoq-v1600-release-assembly-proof
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647"
+          test "$(git rev-parse 'HEAD~1^{tree}')" = 0ee76bb83716b96eede6fc4eeead60d05724e806
+          test "$(git diff --no-renames --name-status HEAD~1 HEAD | LC_ALL=C sort)" = "$(printf 'A\t%s\n' .github/workflows/trenvoq-1600-release-assembly-proof.yml build/hosted-1600/release-assembly-proof/assemble.py build/hosted-1600/release-assembly-proof/Join-TRENVOQ-Setup.ps1 | LC_ALL=C sort)"
+          test "$(sha256sum build/hosted-1600/release-assembly-proof/assemble.py | cut -d' ' -f1)" = 039e96f9f1c0758543f5c5f0b199ced3cdeff73ee36e11d37b7eea126882be07
+          test "$(sha256sum build/hosted-1600/release-assembly-proof/Join-TRENVOQ-Setup.ps1 | cut -d' ' -f1)" = fdbb045a2889e0c5039f2227d752aed8e50a65d201646904e5c644f5a4bdae35
+          test "$(sha256sum update/release_public.pub | cut -d' ' -f1)" = 32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36
+          python3 -c 'import ast; ast.parse(open("build/hosted-1600/release-assembly-proof/assemble.py").read())'
+          pwsh -NoLogo -NoProfile -NonInteractive -Command '$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) "build/hosted-1600/release-assembly-proof/Join-TRENVOQ-Setup.ps1"),[ref]$t,[ref]$e);if($e.Count -ne 0){throw "Invalid join parser"}'
+      - name: Assemble and verify exact assets, no release or installer execution
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 build/hosted-1600/release-assembly-proof/assemble.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TRENVOQ-1600-Release-Assembly-Proof-Not-Published
+          path: ${{ runner.temp }}/tq1600-assembly-${{ github.run_id }}/proof/assembly-proof.json
+          if-no-files-found: error
+          retention-days: 7
