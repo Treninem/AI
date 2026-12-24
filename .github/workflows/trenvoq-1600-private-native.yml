@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Require exact immutable source, paths, script hashes and actual asset pins
         shell: pwsh
@@ -37,11 +37,14 @@ jobs:
           function Hash([string]$path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
           Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-native-qualification') 'Exact disposable workflow lane required'
           $commit=(& git rev-parse HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $commit -ceq $env:GITHUB_SHA) 'Wrong event checkout'
-          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647')) 'Expected exact single source parent'
-          $tree=(& git rev-parse 'HEAD^^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
+          $parent=(& git rev-list --parents -n1 HEAD).Trim();Need ($LASTEXITCODE -eq 0 -and $parent -ceq ($commit+' 4d92f176eefaa9bac34f087613019f1d67053e62')) 'Expected exact R1 qualification parent'
+          $grand=(& git rev-list --parents -n1 HEAD^).Trim();Need ($LASTEXITCODE -eq 0 -and $grand -ceq '4d92f176eefaa9bac34f087613019f1d67053e62 62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647') 'Expected exact original source grandparent'
+          $tree=(& git rev-parse 'HEAD^^^{tree}').Trim();Need ($LASTEXITCODE -eq 0 -and $tree -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact source tree'
           $q='build/hosted-1600/private-qualification'
           $allowed=@('.github/workflows/trenvoq-1600-private-native.yml',"$q/fetch_native_inputs.py","$q/legacy_base_chain.ps1","$q/qualify_1600_clean_with_legacy.ps1","$q/legacy-pins.json","$q/direct-pins.json","$q/signed-pins.json")
-          $got=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq $allowed.Count) 'Exact additions required'
+          $got=@(& git diff --no-renames --name-status HEAD^^ HEAD);Need ($LASTEXITCODE -eq 0 -and $got.Count -eq $allowed.Count) 'Exact additions required'
+          $retry=@(& git diff --no-renames --name-status HEAD^ HEAD);Need ($LASTEXITCODE -eq 0 -and $retry.Count -eq 2) 'Exact retry changes required'
+          $retryWant=@("M`t.github/workflows/trenvoq-1600-private-native.yml","M`t$q/qualify_1600_clean_with_legacy.ps1");Need (@(Compare-Object ($retryWant|Sort-Object -CaseSensitive) ($retry|Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Wrong retry path/status'
           $want=@($allowed|ForEach-Object {"A`t$_"});Need (@(Compare-Object ($want|Sort-Object -CaseSensitive) ($got|Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Wrong path/status'
           $wt=Join-Path $env:RUNNER_TEMP ('tq1600-src-'+[Guid]::NewGuid().ToString('N'))
           & git -c core.autocrlf=false worktree add --detach $wt $commit
@@ -49,7 +52,7 @@ jobs:
           $pins=@{
             "$q/fetch_native_inputs.py"='5b3266b905a70bc340fa5d00b767fb711b479a21cffad4de1f29e8018b259c33'
             "$q/legacy_base_chain.ps1"='c217d4a89517c1339b8241fd472d744ac89d203daa4061f36dacec2dee244f9b'
-            "$q/qualify_1600_clean_with_legacy.ps1"='ac376c951eac4bbcb9da423ea66c1a92a0008aaed99d7d4f616aa7541cc4a43e'
+            "$q/qualify_1600_clean_with_legacy.ps1"='87f3cf8f860073bb4192c160efafedde749eaa0d1bbc996fc4d70841279a6a18'
             "$q/legacy-pins.json"='8416684be47e8a3c97cfbb86a5b03957854226d064cb57e952b8993ba32df108'
             "$q/direct-pins.json"='e5ac91c089a8dec32777df2da9cfe13164318da7c4b3accc72fe577ee04afaa0'
             'tests/windows_bounded_process.ps1'='59f89ef97ccef8c45c58ff90e841fe0b8f2f78a0093b5c9c0334967399c3e59a'

@@ -23,6 +23,7 @@ param(
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why){if(-not $ok){throw $why}}
 function Hash([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
+function ExactPEVersion([string]$p){$v=[Diagnostics.FileVersionInfo]::GetVersionInfo($p);return ('{0}.{1}.{2}.{3}' -f $v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart)}
 function Pin([string]$p,[string]$sha,[long]$bytes){$f=Get-Item -LiteralPath $p;Need ((-not $f.PSIsContainer) -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $f.Length -eq $bytes -and (Hash $p) -ceq $sha) ('Exact input mismatch: '+$f.Name)}
 Need ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI') 'Disposable hosted Windows runner only'
 Need ($env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-native-qualification') 'Exact qualification branch only'
@@ -97,7 +98,7 @@ $registered=(Get-ItemProperty -LiteralPath $reg).InstallLocation.TrimEnd('\')
 Need ($registered -ieq $install.TrimEnd('\') -or $registered -ieq $alt.TrimEnd('\')) 'Installer-created registration outside expected roots'
 $install=$registered;$app=Join-Path $install 'AuroraFox.exe';$model=Join-Path $install 'core_runtime/engine/aurorafox-core.gguf';$engine=Join-Path $install 'core_runtime/engine/llama-server.exe'
 Pin $app $baseSha $baseBytes
-Need (([Diagnostics.FileVersionInfo]::GetVersionInfo($app).FileVersion -replace ',','.' -replace '\s','') -ceq $BaseVersion) 'Installed predecessor version mismatch'
+Need ((ExactPEVersion $app) -ceq $BaseVersion) 'Installed predecessor version mismatch'
 $modelSha='d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5';$engineSha='489ac235aecb3e3778bc2d42dec27d9eb06079cffbd9471a3d20dc97dd68fae2'
 Pin $model $modelSha 1282439264;Pin $engine $engineSha 10240
 $unins=@(Get-ChildItem -LiteralPath $install -File -Filter 'unins*.exe');Need ($unins.Count -eq 1) 'Expected exact uninstall executable';$uninstaller=$unins[0].FullName;$uninstallSha=Hash $uninstaller
@@ -153,7 +154,7 @@ try{
   $candidateProc=[Diagnostics.Process]::GetProcessById([int]$status.process_id)
   if(-not $candidateProc.HasExited -and $candidateProc.MainModule.FileName -ieq $app -and $candidateProc.StartTime -ge $oldStart){$live=$candidateProc}else{$candidateProc.Dispose();throw 'Candidate readiness process mismatch'}
   Pin $app $TargetSha $TargetBytes
-  Need (([Diagnostics.FileVersionInfo]::GetVersionInfo($app).FileVersion -replace ',','.' -replace '\s','') -ceq '1.6.0.0') 'Candidate mapped version mismatch'
+  Need ((ExactPEVersion $app) -ceq '1.6.0.0') 'Candidate mapped version mismatch'
  } else {
   Need ($helperProc.ExitCode -ne 0 -and $status.state -ceq 'failed') 'Expected deliberate no-receipt rollback'
   Pin $app $baseSha $baseBytes
