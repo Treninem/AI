@@ -1,0 +1,101 @@
+name: TRENVOQ Windows raw Hy-MT translation DEV
+on:
+  push:
+    branches: [diagnostic/trenvoq-hy-mt-20261224]
+    paths:
+      - .github/workflows/trenvoq-hy-mt-20261224.yml
+      - diagnostic/trenvoq-hy-mt/run.py
+      - diagnostic/trenvoq-hy-mt/input.json
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-hy-mt-20261224
+  cancel-in-progress: false
+jobs:
+  windows-hy-mt:
+    if: github.event_name == 'push' && github.repository == 'Treninem/AI' && github.ref == 'refs/heads/diagnostic/trenvoq-hy-mt-20261224'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      TRENVOQ_HY_MT_INPUT_SHA256: '340eec165507cc7e5e41f088a26149da95679cfd9a8c2874aec49ef3bfa4b046'
+    steps:
+      - name: Byte-exact checkout configuration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot configure byte-exact checkout' }
+      - name: Checkout exact pushed fixture
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Fail-closed exact repo branch parent and only three added files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'a4b180325ca82b3d4d18bcf3dd6344ebd750c913'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cne 'refs/heads/diagnostic/trenvoq-hy-mt-20261224' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_EVENT_NAME -cne 'push') { throw 'Wrong fixture environment' }
+          $head = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -cnotmatch '^[0-9a-f]{40}$') { throw 'Wrong head SHA' }
+          $parent = (& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $parent -cne "$head $base") { throw 'Wrong exact parent' }
+          $tree = (& git rev-parse "$base^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -cne '40521110a789c07429dd21d6f924109c67fcb245') { throw 'Wrong frozen parent tree' }
+          $want = @("A`t.github/workflows/trenvoq-hy-mt-20261224.yml","A`tdiagnostic/trenvoq-hy-mt/run.py","A`tdiagnostic/trenvoq-hy-mt/input.json") | Sort-Object -CaseSensitive
+          $got = @(& git diff --name-status --no-renames $base $head | Sort-Object -CaseSensitive)
+          if ($LASTEXITCODE -ne 0 -or $got.Count -ne 3 -or @(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive).Count -ne 0) { throw 'Exact three diagnostic paths mismatch' }
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Whitespace/conflict preflight failure' }
+          $dirty = @(& git status --porcelain --untracked-files=all)
+          if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Checkout not clean' }
+          if ((Get-FileHash -LiteralPath 'diagnostic/trenvoq-hy-mt/run.py' -Algorithm SHA256).Hash.ToLowerInvariant() -cne '50e0fd599bc4e1ad02ab486faf493c77e93a31e399408dba90760046f515c809') { throw 'Diagnostic source hash mismatch' }
+          if ($env:TRENVOQ_HY_MT_INPUT_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath 'diagnostic/trenvoq-hy-mt/input.json' -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:TRENVOQ_HY_MT_INPUT_SHA256) { throw 'Synthetic input hash mismatch' }
+          & python -c "import ast,json,pathlib; p=pathlib.Path('diagnostic/trenvoq-hy-mt/run.py'); s=p.read_text(encoding='utf-8'); ast.parse(s); compile(s,str(p),'exec'); r=json.loads(pathlib.Path('diagnostic/trenvoq-hy-mt/input.json').read_text(encoding='utf-8')); assert isinstance(r,list) and len(r)==30 and all(isinstance(x,dict) and set(x)=={'id','target_language','source_text'} for x in r); print('STATIC_PREFLIGHT_PASS')"
+          if ($LASTEXITCODE -ne 0) { throw 'Static fixture validation failed' }
+          Write-Host "WINDOWS_HY_MT_PREFLIGHT_PASS head=$head parent=$base parent_tree=$tree"
+      - name: Raw pinned model comparison, optional STQ last
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TRENVOQ_HY_MT_FIXTURE = 'synthetic-windows-raw-only'
+          & python 'diagnostic/trenvoq-hy-mt/run.py' 'diagnostic/trenvoq-hy-mt/input.json' $env:TRENVOQ_HY_MT_INPUT_SHA256
+          if ($LASTEXITCODE -ne 0) { throw "Raw Hy-MT fixture failed ($LASTEXITCODE)" }
+          $out = Join-Path $env:RUNNER_TEMP 'trenvoq-hy-mt-results'
+          $summary = Get-Content -LiteralPath (Join-Path $out 'completion-summary.json') -Raw | ConvertFrom-Json
+          if ($summary.mandatory_blocks_complete -ne 3 -or $summary.mandatory_answers -ne 90 -or -not $summary.all_owned_processes_exited -or -not $summary.all_ports_free -or -not $summary.one_owned_model_at_time -or -not $summary.no_model_artifact -or $summary.app_activation -or -not $summary.raw_only -or -not $summary.windows4gb_not_tested) { throw 'Mandatory completion evidence mismatch' }
+          if ($summary.optional_status -ceq 'loaded_and_evaluated') {
+            if ($summary.optional_answers -ne 30) { throw 'Optional answer count mismatch' }
+          } elseif ($summary.optional_status -cnotin @('rejected_load','load_failed_unclassified','transfer_failed') -or $summary.optional_answers -ne 0) {
+            throw 'Optional compatibility evidence mismatch'
+          }
+      - name: Guard artifact exact diagnostic-only names
+        if: always()
+        id: artifact_guard
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'trenvoq-hy-mt-results'
+          $names = @('config.json','engine-summary.json','engine-transfer-summary.json','completion-summary.json')
+          foreach ($b in @('qwen3','mt2','mt3','mt2_stq')) { $names += "$b-transfer-summary.json","$b-rows.jsonl","$b-summary.json","$b-memory.json" }
+          if (Test-Path -LiteralPath $out) {
+            $rootItem = Get-Item -LiteralPath $out -Force
+            if (-not $rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe artifact root' }
+            foreach ($f in @(Get-ChildItem -LiteralPath $out -Force)) {
+              $limit = if ($f.Name.EndsWith('-memory.json',[StringComparison]::Ordinal)) { 16777216 } else { 5242880 }
+              if ($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Name -cnotin $names -or $f.Length -gt $limit) { throw 'Unsafe unexpected artifact path' }
+            }
+          }
+      - name: Upload diagnostics only, never models or private engine logs
+        if: always() && steps.artifact_guard.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-hy-mt-raw-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/trenvoq-hy-mt-results/*.json
+            ${{ runner.temp }}/trenvoq-hy-mt-results/*.jsonl
+          if-no-files-found: warn
+          retention-days: 3
