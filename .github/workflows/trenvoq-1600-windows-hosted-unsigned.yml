@@ -1,4 +1,4 @@
-# Retry: exact LF worktree, pinned original policy blob and SHA256.
+# Reviewed literal 1.6.0.0 clean-root admission scope; exact old/new blobs pinned. No signing or installation here.
 name: TRENVOQ 1.6.0.0 isolated unsigned Windows build
 on:
   push:
