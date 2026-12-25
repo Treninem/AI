@@ -90,6 +90,36 @@ func _test_app() -> bool:
 	if not scene.status.text.contains("недоступен"):
 		push_error("Deterministic greeting incorrectly marked unavailable Core as ready")
 		result = false
+	# A supported platform with the inert queue must preserve normal auto-speech
+	# and explicit live-session speech, even when text auto-speech is disabled.
+	var supported: bool = voice._supports_explicit_voice()
+	failure_agent.outcome = "Ответ проверочного агента"
+	scene.input.text = "Обычный вопрос с автоозвучиванием"
+	await scene._submit_current()
+	if capture.spoken.size() != (1 if supported else 0):
+		push_error("Ordinary auto-speech changed")
+		result = false
+	capture.spoken.clear()
+	voice.settings["auto_speak"] = false
+	scene.input.text = "Обычный вопрос без автоозвучивания"
+	await scene._submit_current()
+	if not capture.spoken.is_empty():
+		push_error("Disabled text auto-speech queued audio")
+		result = false
+	var overlay = scene.get_node("VoiceOverlay")
+	# Inject consent scope only; no physical microphone or backend is started.
+	overlay._live_voice = true
+	overlay._live_ready = true
+	overlay._live_epoch += 1
+	overlay._live_chat_id = scene.chats.active_chat_id
+	await scene._submit_current("Привет!", "voice_live")
+	if capture.spoken.size() != (1 if supported else 0):
+		push_error("Explicit live greeting did not preserve speech")
+		result = false
+	overlay._live_voice = false
+	overlay._live_ready = false
+	overlay._live_chat_id = ""
+	print("TRENVOQ_GREETING_SPEECH_CONTRACT supported=%s" % supported)
 	voice.speech_queue = previous_queue
 	voice.settings = settings_snapshot
 	capture.free()

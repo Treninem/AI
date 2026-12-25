@@ -35,3 +35,5 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 # Retry after verified marker-case and owner-lifetime fixes; same compile-only scope.
+
+# Reviewed greeting contract retry; compile-only scope unchanged.

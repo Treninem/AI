@@ -1969,7 +1969,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		if voice_origin == "voice_live":
 			if voice_overlay != null and voice_overlay.has_method("matches_live_response") and bool(voice_overlay.call("matches_live_response", submitted_live_token, submitted_chat_id)):
 				AuroraVoice.say_explicit(answer)
-		else:
+		elif response_origin != "deterministic_ui_greeting":
+			# A canned UI greeting stays text-only outside an explicit live session.
 			AuroraVoice.say(answer)
 	request_busy = false
 

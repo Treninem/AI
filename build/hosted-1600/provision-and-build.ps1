@@ -24,10 +24,12 @@ $failedCompile='1032be6635028f64eaef53bb1359a195a933032a'
 $reviewedRetry='74f2bb134282cd41419015886b36da176fdd4d98'
 Need ((& git -C $Repo rev-parse "$reviewedRetry^{tree}").Trim() -ceq 'a886db6b7960fa133a3e764ac5cdecbcf152aa62') 'Wrong reviewed retry tree.'
 Need ((& git -C $Repo rev-list --parents -n 1 $reviewedRetry).Trim() -ceq "$reviewedRetry $failedCompile") 'Wrong reviewed retry ancestry.'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $reviewedRetry) 'Wrong exact retry trigger parent.'
-Need ((& git -C $Repo rev-list --parents -n 1 HEAD).Trim() -ceq "$head $reviewedRetry") 'Expected one exact trigger parent.'
+$failedSecondCompile='8e7b92cbc23037b4ec319562e806583ecfb38ba5'
+Need ((& git -C $Repo rev-parse "$failedSecondCompile^{tree}").Trim() -ceq '1a3b87bd6d9d8757576c06227625b1f068ace95e') 'Wrong exact second failed compile tree.'
+Need ((& git -C $Repo rev-parse "$failedSecondCompile^").Trim() -ceq $reviewedRetry) 'Wrong exact retry trigger parent.'
+Need ((& git -C $Repo rev-list --parents -n 1 $failedSecondCompile).Trim() -ceq "$failedSecondCompile $reviewedRetry") 'Expected one exact trigger parent.'
 $triggerAllowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml','build/hosted-1600/provision-and-build.ps1')
-$triggerChanged=@(& git -C $Repo diff --no-renames --name-only $reviewedRetry HEAD)
+$triggerChanged=@(& git -C $Repo diff --no-renames --name-only $reviewedRetry $failedSecondCompile)
 Need ($LASTEXITCODE -eq 0 -and $triggerChanged.Count -eq $triggerAllowed.Count -and @(Compare-Object -ReferenceObject ($triggerAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($triggerChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected compile trigger delta.'
 Need ((& git -C $Repo rev-list --parents -n 1 $failedCompile).Trim() -ceq "$failedCompile $reviewedParent") 'Wrong reviewed first-compile parent.'
 Need ((& git -C $Repo rev-parse "$failedCompile^{tree}").Trim() -ceq '08951047b19e510a2cf098d6eba629c30bcf2b19') 'Wrong exact failed compile tree.'
@@ -122,7 +124,13 @@ Need ((& git -C $Repo rev-parse "${sourceCommit}:scripts/computer_request_guard.
 Need ((& git -C $Repo rev-parse "${sourceCommit}:tests/owner_1514_request_lifecycle_probe.gd").Trim() -ceq '0c33522e82cb587dc12c4136fb14fee470f648e5') 'Wrong reviewed retry blob: tests/owner_1514_request_lifecycle_probe.gd'
 Need ((& git -C $Repo rev-parse "${sourceCommit}:tests/voice_setup_label_smoke.gd").Trim() -ceq 'ee83c73970121cf994fac4e75dd6381445e3a668') 'Wrong reviewed retry blob: tests/voice_setup_label_smoke.gd'
 Need ((& git -C $Repo rev-parse "${sourceCommit}:tests/file_setup_label_smoke.gd").Trim() -ceq '32f68ac0e498b477095ee8a474694b80de2b512f') 'Wrong reviewed retry blob: tests/file_setup_label_smoke.gd'
-$allowed=@(($sourceAllowed + $retryAllowed + $fixAllowed) | Sort-Object -CaseSensitive -Unique)
+Need ((& git -C $Repo rev-list --parents -n 1 HEAD).Trim() -ceq "$head $failedSecondCompile") 'Wrong third compile ancestry.'
+$thirdAllowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml','build/hosted-1600/provision-and-build.ps1','scripts/main.gd','tests/chat_deadline_status_smoke.gd')
+$thirdChanged=@(& git -C $Repo diff --no-renames --name-only $failedSecondCompile HEAD)
+Need ($LASTEXITCODE -eq 0 -and $thirdChanged.Count -eq $thirdAllowed.Count -and @(Compare-Object -ReferenceObject ($thirdAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($thirdChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected third compile delta.'
+Need ((& git -C $Repo rev-parse "${sourceCommit}:scripts/main.gd").Trim() -ceq '82861faff7c85d3971ef32b6e59dc7ade4cd2d0e') 'Wrong reviewed greeting fix.'
+Need ((& git -C $Repo rev-parse "${sourceCommit}:tests/chat_deadline_status_smoke.gd").Trim() -ceq '8ad0e085d33137a1c85bb286ec2ee36bddb8b0d7') 'Wrong reviewed greeting regression.'
+$allowed=@(($sourceAllowed + $retryAllowed + $fixAllowed + $thirdAllowed) | Sort-Object -CaseSensitive -Unique)
 $changed=@(& git -C $Repo diff --no-renames --name-only $baseCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected total compile footprint.'
 $scratch=Join-Path $env:RUNNER_TEMP ('tq-hosted-inputs-'+[Guid]::NewGuid().ToString('N'))
