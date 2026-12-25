@@ -1,0 +1,20 @@
+config_version=5
+
+[application]
+config/name="TQ ANGLE isolated stock UI probe"
+run/main_scene="res://main.tscn"
+boot_splash/show_image=false
+
+[display]
+window/size/viewport_width=480
+window/size/viewport_height=280
+window/size/resizable=true
+window/size/borderless=false
+window/size/mode=0
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+gl_compatibility/driver.windows="opengl3_angle"
+gl_compatibility/fallback_to_angle=false
+gl_compatibility/fallback_to_native=false
+environment/defaults/default_clear_color=Color(0.06, 0.06, 0.08, 1)
