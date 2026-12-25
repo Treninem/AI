@@ -49,10 +49,10 @@ func _run() -> void:
 	voice.connected = true
 	voice._sidecar_ready = true
 	voice._process(0.01)
-	if not voice._sidecar_requested:
-		_fail("Continuous request lost its reconnect privilege", 44)
+	if voice._sidecar_requested:
+		_fail("Saved continuous mode resurrected capture after disconnect", 44)
 		return
-	print("TRENVOQ_VOICE_IDLE_SETTINGS_OK settings_pointer=true owned_idle_no_reload=true intentional_reload=true continuous_kept=true")
+	print("TRENVOQ_VOICE_IDLE_SETTINGS_OK settings_pointer=true owned_idle_no_reload=true intentional_reload=true legacy_continuous_does_not_restart=true")
 	voice.queue_free()
 	main.queue_free()
 	await process_frame

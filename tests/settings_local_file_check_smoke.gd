@@ -30,6 +30,9 @@ func _run() -> void:
 		return
 	if not await _real_click(panel.popup.find_child("SettingsNav_files", true, false), "Файлы и проекты"):
 		return
+	var fold := panel.popup.find_child("SettingsFileDiagnosticsToggle", true, false) as Button
+	if not await _ensure_target_in_scroll(fold, "Диагностика файла") or not await _real_click(fold, "Диагностика файла"):
+		return
 	var button := panel.popup.find_child("SettingsLocalFileCheck", true, false) as Button
 	if not await _ensure_target_in_scroll(button, "Проверка выбранного файла") or not await _real_click(button, "Проверка выбранного файла"):
 		return
@@ -70,6 +73,12 @@ func _run() -> void:
 		var remove := _button_by_text(panel.popup, "Убрать доступ")
 		if not await _ensure_target_in_scroll(remove, "Убрать доступ") or not await _real_click(remove, "Убрать доступ"):
 			return
+		var confirm: ConfirmationDialog
+		for child in panel.popup.get_children():
+			if child is ConfirmationDialog and child.visible and child.title == "Убрать доступ к папке?": confirm = child
+		if not _require(confirm != null and bridge.access.is_trusted_root(project_path), "Must request confirmation before revoking"): return
+		confirm.confirmed.emit()
+		await process_frame
 		if not _require(not bridge.access.is_trusted_root(project_path) and bridge.index.backend_pid == 0, "Revocation must remain local"):
 			return
 	print("TRENVOQ_LOCAL_FILE_SETTINGS_OK real_pointer=true file_signal_fixture=true bytes_4096=true no_import=true linux_honest=true local_folders=true")

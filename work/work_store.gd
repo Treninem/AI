@@ -82,6 +82,22 @@ func create_project(title: String, instructions := "", idempotency_key: String =
 	_mark_dirty()
 	return project.duplicate(true)
 
+# Readback only: never retry a write with an unknown outcome.
+func project_persistence_confirmed(project_id: String) -> bool:
+	if recovery_blocked or project_id.is_empty() or _dirty:
+		return false
+	var current := get_project(project_id)
+	if current.is_empty():
+		return false
+	var saved := _read_store(store_path)
+	if not saved.get("projects") is Array:
+		return false
+	var matches := []
+	for candidate in saved.projects:
+		if candidate is Dictionary and str(candidate.get("id", "")) == project_id:
+			matches.append(candidate)
+	return matches.size() == 1 and JSON.stringify(matches[0]) == JSON.stringify(current) and str(saved.get("active_project_id", "")) == active_project_id
+
 func all_projects() -> Array:
 	return projects.duplicate(true)
 

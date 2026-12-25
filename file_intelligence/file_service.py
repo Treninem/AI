@@ -10,6 +10,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -693,6 +694,36 @@ def ready() -> dict[str, Any]:
     return {"ok": True, "backend": "AuroraFileIntelligence"}
 
 
+@app.post("/setup_probe")
+def setup_probe() -> dict[str, Any]:
+    # Known local document through the real DOCX reader; no user path, no
+    # learning, cache write, network or optional Ollama/Voice dependencies.
+    expected = "TRENVOQ local parser probe"
+    if not _ANALYSIS_LOCK.acquire(blocking=False):
+        return {"ok": False, "backend": "AuroraFileIntelligence", "busy": True, "error": "Другой файл ещё обрабатывается."}
+    try:
+        from docx import Document
+        with tempfile.TemporaryDirectory(prefix="trenvoq-file-probe-") as directory:
+            path = Path(directory) / "probe.docx"
+            doc = Document()
+            doc.add_paragraph(expected)
+            doc.save(str(path))
+            if path.stat().st_size > MAX_FILE_BYTES or len(expected) > MAX_TEXT_CHARS:
+                return {"ok": False, "backend": "AuroraFileIntelligence", "error": "Контрольный документ превышает выбранный предел обработки."}
+            text, meta = _text_from_docx(path)
+            if text != expected or meta.get("paragraphs") != 1:
+                return {"ok": False, "backend": "AuroraFileIntelligence", "error": "Контрольный документ прочитан неверно."}
+        ocr = local_ocr_health()
+        return {"ok": True, "backend": "AuroraFileIntelligence", "probe": "docx_v1",
+                "runtime": os.getenv("AURORAFOX_FILE_RUNTIME_KIND", ""),
+                "local_ocr": bool(ocr.get("available", False))}
+    except Exception:
+        logging.exception("file setup probe failed")
+        return {"ok": False, "backend": "AuroraFileIntelligence", "error": "Не удалось прочитать контрольный документ."}
+    finally:
+        _ANALYSIS_LOCK.release()
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     ollama_online, installed_models = _ollama_models(); vision = ollama_online and _model_installed(VISION_MODEL, installed_models); voice = False
@@ -702,8 +733,23 @@ def health() -> dict[str, Any]:
     return {"ok": True, "backend": "AuroraFileIntelligence", "local_ocr": ocr, "ocr_available": bool(ocr.get("available", False)), "ocr_languages": ocr.get("languages", []), "ollama_online": ollama_online, "vision_online": vision, "vision_model": VISION_MODEL, "installed_models": installed_models, "voice_online": voice, "cache_dir": str(CACHE_DIR), "limits": {"max_file_bytes": MAX_FILE_BYTES, "max_text_chars": MAX_TEXT_CHARS, "request_max_text_chars": MAX_REQUEST_TEXT_CHARS, "spreadsheet_max_cells": MAX_SPREADSHEET_CELLS, "xls_max_rows": MAX_XLS_ROWS, "tree_max_items": MAX_TREE_ITEMS, "search_max_results": MAX_CACHE_SEARCH_RESULTS, "search_excerpt_chars": MAX_CACHE_EXCERPT_CHARS, "archive_listing_max_chars": MAX_ARCHIVE_LISTING_CHARS, "archive_listing_percent": ARCHIVE_LISTING_PERCENT, "max_archive_entries": MAX_ARCHIVE_ENTRIES, "max_archive_expanded": MAX_ARCHIVE_EXPANDED, "max_archive_text_member_bytes": MAX_ARCHIVE_TEXT_MEMBER_BYTES, "max_archive_text_total_bytes": MAX_ARCHIVE_TEXT_TOTAL_BYTES, "max_pdf_bytes": MAX_PDF_BYTES, "max_pdf_pages": MAX_PDF_PAGES, "max_ocr_pages": MAX_OCR_PAGES, "max_pdf_render_pixels": MAX_PDF_RENDER_PIXELS, "max_pdf_render_scale_percent": MAX_PDF_RENDER_SCALE_PERCENT, "ollama_health_timeout_ms": OLLAMA_HEALTH_TIMEOUT_MS, "voice_health_timeout_ms": VOICE_HEALTH_TIMEOUT_MS}}
 
 
+_ANALYSIS_LOCK = threading.Lock()
+
+@app.get("/analysis_state")
+def analysis_state() -> dict[str, Any]:
+    return {"ok": True, "backend": "AuroraFileIntelligence", "runtime": os.getenv("AURORAFOX_FILE_RUNTIME_KIND", ""), "busy": _ANALYSIS_LOCK.locked()}
+
 @app.post("/analyze")
 def analyze(req: AnalyzeRequest) -> dict[str, Any]:
+    if not _ANALYSIS_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Другой файл ещё обрабатывается.")
+    try:
+        return _analyze_request_owned(req)
+    finally:
+        _ANALYSIS_LOCK.release()
+
+
+def _analyze_request_owned(req: AnalyzeRequest) -> dict[str, Any]:
     path = _safe_file(req.path); key = _cache_key(path, req.question, req.visual, req.max_chars); cached = _cache_get(key)
     if cached is not None: cached["cached"] = True; return cached
     started = time.time()

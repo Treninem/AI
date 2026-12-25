@@ -11,6 +11,7 @@ var auto_toggle: CheckButton
 const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
 var popup: Window
 var setup_busy := false
+var _setup_pid := 0
 
 func _ready() -> void:
 	add_child(computer)
@@ -105,14 +106,14 @@ func _build_panel() -> void:
 	box.add_child(title)
 
 	var hint := Label.new()
-	hint.text = "Высокоуровневую задачу планирует только локальный AuroraFox Core. Computer Agent выполняет уже выбранные действия и остаётся выключенным, пока доступ не разрешён здесь."
+	hint.text = "Режим выключен, пока вы явно не разрешите доступ к компьютеру."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color", Color("b9c7dc"))
 	box.add_child(hint)
 
 	enabled_toggle = CheckButton.new()
 	enabled_toggle.name = "ComputerAgentToggle"
-	enabled_toggle.text = "Разрешить доступ к экрану, мыши и клавиатуре"
+	enabled_toggle.text = "Разрешить экран, мышь и клавиатуру"
 	enabled_toggle.button_pressed = enabled
 	enabled_toggle.toggled.connect(func(value):
 		enabled = value
@@ -124,7 +125,7 @@ func _build_panel() -> void:
 	auto_toggle = CheckButton.new()
 	auto_toggle.name = "ComputerAgentAuto"
 	auto_toggle.text = "Автопродолжение безопасной цепочки"
-	auto_toggle.tooltip_text = "Разрешить локальному AuroraFox Core продолжать безопасную цепочку без подтверждения каждого шага"
+	auto_toggle.tooltip_text = "Продолжать разрешённую безопасную цепочку без подтверждения каждого шага"
 	auto_toggle.button_pressed = auto_execute
 	auto_toggle.toggled.connect(func(value):
 		auto_execute = value
@@ -132,7 +133,7 @@ func _build_panel() -> void:
 	)
 	box.add_child(auto_toggle)
 	var auto_hint := Label.new()
-	auto_hint.text = "Работает только после явного разрешения компьютерного режима; permission и master stop продолжают действовать."
+	auto_hint.text = "Работает только при разрешённом доступе. Общая остановка действует всегда."
 	auto_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	auto_hint.add_theme_font_size_override("font_size", 12)
 	auto_hint.add_theme_color_override("font_color", Color("9fabc0"))
@@ -140,16 +141,17 @@ func _build_panel() -> void:
 
 	status_label = Label.new()
 	status_label.name = "ComputerAgentStatus"
-	status_label.text = "Проверяю локальный Computer Agent…"
+	status_label.text = "Проверяю службу…"
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.add_theme_color_override("font_color", Color("8ddfff"))
 	box.add_child(status_label)
 
 	setup_button = Button.new()
 	setup_button.name = "ComputerAgentSetup"
-	setup_button.text = "Подготовить локальный Computer Agent"
-	setup_button.tooltip_text = "Установить локальный runtime компьютерного режима"
-	setup_button.custom_minimum_size.y = 44
+	setup_button.text = "Подготовить компьютерный режим"
+	setup_button.tooltip_text = "Установить локальную службу компьютерного режима"
+	setup_button.custom_minimum_size.y = 34
+	setup_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	setup_button.pressed.connect(_setup_runtime)
 	setup_button.visible = false
 	_apply_button(setup_button, false)
@@ -159,8 +161,11 @@ func _build_panel() -> void:
 	# pointer-accessible even when compact windows require the content to scroll.
 	var close := Button.new()
 	close.name = "ComputerAgentDone"
-	close.text = "Готово"
-	close.custom_minimum_size.y = 44
+	close.text = "×"
+	close.accessibility_name = "Закрыть компьютерный режим"
+	close.tooltip_text = close.accessibility_name
+	close.custom_minimum_size = Vector2(30, 30)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_END
 	close.pressed.connect(func(): popup.hide())
 	_apply_button(close, false)
 	root_box.add_child(close)
@@ -210,18 +215,20 @@ func _refresh_control_state() -> void:
 		auto_toggle.disabled = not enabled
 
 func _refresh_health() -> void:
+	if setup_busy or _setup_pid > 0:
+		return
 	var health := await computer.health()
 	var ok := bool(health.get("ok", false))
 	var primitives_ready := _computer_primitives_ready()
 	if status_label != null:
 		if ok and primitives_ready:
-			status_label.text = "Локальный Computer Agent готов. Планирование выполняет AuroraFox Core."
+			status_label.text = "Служба отвечает. Управление компьютером ещё не проверено."
 			status_label.add_theme_color_override("font_color", Color("64ff9d"))
 		elif ok:
-			status_label.text = "Computer Agent найден, но защищённые Core-примитивы ещё не интегрированы. Выполнение задач заблокировано до безопасного контракта."
+			status_label.text = "Служба отвечает; безопасное управление пока недоступно."
 			status_label.add_theme_color_override("font_color", Color("ffbd75"))
 		else:
-			status_label.text = "Локальный Computer Agent не запущен. Основной чат AuroraFox продолжает работать без него."
+			status_label.text = "Компьютерный режим не отвечает. Чат доступен отдельно."
 			status_label.add_theme_color_override("font_color", Color("ffbd75"))
 	if setup_button != null:
 		setup_button.visible = not ok and OS.get_name() == "Windows" and not computer.installer_path().is_empty()
@@ -229,10 +236,23 @@ func _refresh_health() -> void:
 func _setup_runtime() -> void:
 	if setup_busy or OS.get_name() != "Windows":
 		return
+	if _setup_pid > 0:
+		if OS.is_process_running(_setup_pid):
+			status_label.text = "Предыдущая установка ещё выполняется. Новый запуск заблокирован."
+			return
+		_setup_pid = 0
+		if computer.runtime_is_installed():
+			computer.restart_backend()
+			await get_tree().create_timer(0.8).timeout
+		await _refresh_health()
+		if setup_button.visible:
+			setup_button.text = "Повторить подготовку"
+			status_label.text = "Процесс установки завершился; работоспособность службы не подтверждена."
+		return
 	var installer := computer.installer_path()
 	if installer.is_empty():
 		if status_label != null:
-			status_label.text = "Установщик Computer Agent не найден в текущей сборке."
+			status_label.text = "Установщик компьютерного режима не найден в текущей сборке."
 		return
 	setup_busy = true
 	setup_button.disabled = true
@@ -241,29 +261,36 @@ func _setup_runtime() -> void:
 		"-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", installer
 	])
 	var pid := OS.create_process("powershell.exe", args, false)
+	_setup_pid = pid
 	if pid <= 0:
 		setup_busy = false
 		setup_button.disabled = false
 		setup_button.text = "Повторить подготовку"
-		status_label.text = "Не удалось запустить подготовку Computer Agent."
+		status_label.text = "Не удалось запустить подготовку компьютерного режима."
 		return
 
-	for _i in range(120):
+	# Do not restart the sidecar or offer a second installer while the owned
+	# launch is still running. No process is force-killed here.
+	var wait_count := 0
+	while OS.is_process_running(_setup_pid):
 		await get_tree().create_timer(3.0).timeout
-		computer.restart_backend()
-		await get_tree().create_timer(0.8).timeout
-		var health := await computer.health()
-		if bool(health.get("ok", false)):
+		wait_count += 1
+		if wait_count == 120 and OS.is_process_running(_setup_pid):
 			setup_busy = false
 			setup_button.disabled = false
-			setup_button.visible = false
-			setup_button.text = "Подготовить локальный Computer Agent"
-			await _refresh_health()
+			setup_button.text = "Проверить установку"
+			status_label.text = "Установка ещё не завершена. Повторный запуск заблокирован."
 			return
+	_setup_pid = 0
+	if computer.runtime_is_installed():
+		computer.restart_backend()
+		await get_tree().create_timer(0.8).timeout
 	setup_busy = false
 	setup_button.disabled = false
 	setup_button.text = "Повторить подготовку"
-	status_label.text = "Подготовка не завершилась. Можно повторить — основной чат не затронут."
+	await _refresh_health()
+	if setup_button.visible:
+		status_label.text = "Процесс установки завершился; работоспособность службы не подтверждена."
 
 func _agent_core() -> AgentCore:
 	if main == null:

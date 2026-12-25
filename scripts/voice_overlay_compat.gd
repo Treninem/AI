@@ -29,32 +29,69 @@ func _apply_button(button: Button, accent: bool) -> void:
 # Opt-in desktop session: reuses the established local STT/TTS path. It never
 # enables always-on microphone settings or queues speech into another chat.
 var _live_voice := false
+var _live_ready := false
+var _live_epoch := 0
+var _live_idle_deadline := 0
 var _live_chat_id := ""
 
 func toggle_live_voice() -> void:
 	if _live_voice:
-		stop_live_voice()
+		await stop_live_voice()
 		return
 	var main := get_parent()
 	var voice := _voice()
 	var entry := main.find_child("MessageInput", true, false) as TextEdit
 	var files: Array = main.get("pending_attachments")
-	if entry == null or not entry.text.is_empty() or not files.is_empty() or recording \
-		or bool(main.get("request_busy")) or bool(main.get("file_processing_busy")):
+	var store_probe := main.get("chats") as ChatStore
+	if store_probe != null and main.has_method("_inline_work_selected") and bool(main.call("_inline_work_selected", store_probe.get_active_chat())):
+		_voice_notice("Голосовой чат доступен в обычном чате.")
 		return
-	if voice == null or not bool(voice.get("backend_is_ready")):
-		main.call("_set_status", "Голосовой чат недоступен: локальный голосовой модуль не подключён.", false, true)
+	if entry == null or not entry.text.is_empty() or not files.is_empty() or is_dictation_busy() or bool(main.get("request_busy")) or bool(main.get("file_processing_busy")):
+		_voice_notice("Завершите текущее действие перед голосовым чатом.")
 		return
-	if not bool(_voice_settings().get("enabled", true)) or not bool(_voice_settings().get("auto_speak", true)):
-		main.call("_set_status", "Для голосового чата включи голосовой модуль и озвучку в настройках.", false, true)
+	if voice == null:
+		_voice_notice("Голосовой модуль недоступен.")
 		return
+	_live_epoch += 1
+	var epoch := _live_epoch
 	var store := main.get("chats") as ChatStore
 	_live_chat_id = store.active_chat_id
 	_live_voice = true
-	explicit_listen_until_ms = 0
-	voice.call("start_listening")
+	_live_ready = false
 	_update_live_voice_button()
-	main.call("_set_status", "Голосовой чат включён. Нажми волну ещё раз, чтобы закончить.", true)
+	_voice_notice("Запускаю голосовой чат…")
+	var ok = await voice.call("start_listening")
+	if epoch != _live_epoch or not _live_voice:
+		return
+	if ok != true:
+		_live_voice = false
+		_live_chat_id = ""
+		_update_live_voice_button()
+		_voice_notice("Не удалось начать голосовой чат. Проверьте голосовой модуль и микрофон.")
+		return
+	_live_ready = true
+	_voice_notice("Голосовой чат включён. Нажмите ещё раз, чтобы закончить.")
+	# Explicit idle and absolute ceilings. Thinking/playback is not user
+	# silence, but neither can leave an unbounded active microphone.
+	_live_idle_deadline = Time.get_ticks_msec() + 60000
+	var absolute_deadline := Time.get_ticks_msec() + 600000
+	while epoch == _live_epoch and _live_voice:
+		await get_tree().create_timer(1.0).timeout
+		if epoch != _live_epoch or not _live_voice: return
+		var now := Time.get_ticks_msec()
+		if bool(main.get("request_busy")) or _voice_playback_active():
+			_live_idle_deadline = now + 60000
+		if now >= absolute_deadline or now >= _live_idle_deadline:
+			await stop_live_voice()
+			return
+
+
+func live_response_token() -> String:
+	if not _live_voice or not _live_ready or _live_chat_id.is_empty(): return ""
+	return str(get_instance_id()) + ":" + str(_live_epoch) + ":" + _live_chat_id
+
+func matches_live_response(token: String, chat_id: String) -> bool:
+	return not token.is_empty() and _live_chat_id == chat_id and live_response_token() == token
 
 
 func is_live_voice_active() -> bool:
@@ -62,27 +99,26 @@ func is_live_voice_active() -> bool:
 
 
 func stop_live_voice_on_chat_change(active_chat_id: String) -> void:
-	if _explicit_listen_chat_id != active_chat_id:
-		explicit_listen_until_ms = 0
-		_explicit_listen_chat_id = ""
+	if _ptt_chat_id != active_chat_id and is_dictation_busy():
+		_cancel_dictation()
 	if _live_voice and active_chat_id != _live_chat_id:
 		stop_live_voice()
 
 
-func stop_live_voice() -> void:
-	if not _live_voice:
-		return
+func stop_live_voice() -> bool:
+	if not _live_voice: return true
+	_live_epoch += 1
 	_live_voice = false
+	_live_ready = false
 	_live_chat_id = ""
-	explicit_listen_until_ms = 0
-	var voice := _voice()
-	if voice != null:
-		voice.call("stop_listening")
-		voice.call("stop")
 	_update_live_voice_button()
-	var main := get_parent()
-	if main != null:
-		main.call("_set_status", "Голосовой чат завершён.")
+	var voice := _voice()
+	var stopped := false
+	if voice != null:
+		voice.call("stop")
+		stopped = await voice.call("stop_listening")
+	_voice_notice("Голосовой чат завершён." if stopped else "Остановку микрофона ещё не удалось подтвердить.")
+	return stopped
 
 
 func _update_live_voice_button() -> void:
@@ -100,6 +136,8 @@ func _bind_voice_runtime() -> void:
 	var voice := _voice()
 	if voice != null and voice.has_signal("settings_changed"):
 		voice.connect("settings_changed", func(_settings): stop_live_voice())
+	if voice != null and voice.has_signal("capture_error"):
+		voice.connect("capture_error", func(_message): stop_live_voice())
 
 
 func _on_backend_status(ready: bool, info: Dictionary) -> void:
@@ -109,13 +147,13 @@ func _on_backend_status(ready: bool, info: Dictionary) -> void:
 
 
 func _mic_pressed() -> void:
-	stop_live_voice()
-	super._mic_pressed()
+	if _live_voice and not await stop_live_voice():
+		return
+	await super._mic_pressed()
 
 
 func _submit_transcript(text: String, explicit_ptt := false) -> void:
-	if not _live_voice:
-		super._submit_transcript(text, explicit_ptt)
+	if not _live_voice or not _live_ready:
 		return
 	var main := get_parent()
 	var store := main.get("chats") as ChatStore
@@ -129,10 +167,12 @@ func _submit_transcript(text: String, explicit_ptt := false) -> void:
 	if entry == null or not entry.text.is_empty() or not files.is_empty():
 		stop_live_voice()
 		return
+	_live_idle_deadline = Time.get_ticks_msec() + 60000
 	main.call("_submit_current", text, "voice_live")
 
 
 func _exit_tree() -> void:
+	if is_dictation_busy(): _cancel_dictation()
 	if _live_voice:
 		var voice := _voice() if is_inside_tree() else null
 		if voice != null:

@@ -17,6 +17,9 @@ var add_folder_button: Button
 var compact_button: Button
 var refresh_button: Button
 var cancel_import_button: Button
+var _maintenance_confirmation: ConfirmationDialog
+var _maintenance_action := ""
+var _maintenance_source := ""
 const MAX_FOLDER_FILES := 750
 
 func _ready() -> void:
@@ -87,6 +90,7 @@ func _build_ui() -> void:
 	popup = PopupPanel.new() if OS.get_name() == "Android" or bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false)) else Window.new()
 	popup.name = "KnowledgeBasePopup"
 	popup.size = Vector2i(900, 760)
+	popup.wrap_controls = false
 	popup.visible = false
 	if popup is PopupPanel:
 		(popup as PopupPanel).add_theme_stylebox_override("panel", _panel_style())
@@ -101,18 +105,20 @@ func _build_ui() -> void:
 		background.add_to_group("desktop_popup_background")
 		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		background.add_theme_stylebox_override("panel", _panel_style())
+		var window_style := _panel_style()
+		window_style.set_corner_radius_all(0)
+		background.add_theme_stylebox_override("panel", window_style)
 		popup.add_child(background)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 22)
+		margin.add_theme_constant_override(side, 12)
 	popup.add_child(margin)
 
 	var root := VBoxContainer.new()
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_theme_constant_override("separation", 10)
+	root.add_theme_constant_override("separation", 8)
 	margin.add_child(root)
 
 	var header := HBoxContainer.new()
@@ -124,32 +130,50 @@ func _build_ui() -> void:
 	title.text = Brand.KNOWLEDGE_TITLE
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_font_size_override("font_size", 20)
 	header.add_child(title)
 	var close := Button.new()
 	close.name = "KnowledgeCloseButton"
-	close.text = "Готово"
-	close.custom_minimum_size = Vector2(96, 42)
+	close.tooltip_text = "Закрыть базу знаний"
+	close.accessibility_name = close.tooltip_text
+	close.icon = preload("res://assets/ui/caption/close.png")
+	close.custom_minimum_size = Vector2(30, 30)
+	close.expand_icon = true
+	close.add_theme_constant_override("icon_max_width", 25)
 	close.pressed.connect(func(): popup.hide())
 	_apply_main_button(close)
+	# General button styling resets expand_icon; restore the compact icon policy.
+	close.expand_icon = true
+	for state in ["normal", "hover", "pressed"]:
+		close.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	header.add_child(close)
 
+	var scroll := ScrollContainer.new()
+	scroll.name = "KnowledgeContentScroll"
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 8)
+	scroll.add_child(body)
+
 	var intro := Label.new()
-	intro.text = "Добавляйте JSON, TXT/Markdown/CSV/YAML/XML, Word, PDF, Excel, PowerPoint, ODT/ODS, RTF/EPUB и исходный код. AuroraFox локально извлекает содержимое и сохраняет полезные знания, факты, шаблоны, алгоритмы, примеры и навыки."
+	intro.text = "Добавляйте документы и код в локальную базу знаний."
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(intro)
+	body.add_child(intro)
 	var safety := Label.new()
-	safety.text = "Импортированный материал — данные Core Knowledge. Код и инструкции из файлов не выполняются автоматически и не получают системных полномочий. Извлечение документов для обучения работает локально и не требует Ollama."
+	safety.text = "Файлы не отправляются и не выполняются автоматически."
 	safety.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	safety.add_theme_font_size_override("font_size", 12)
 	safety.add_theme_color_override("font_color", Color("9fabc0"))
-	root.add_child(safety)
+	body.add_child(safety)
 
 	var actions := HFlowContainer.new()
 	actions.name = "KnowledgeActions"
 	actions.add_theme_constant_override("h_separation", 8)
 	actions.add_theme_constant_override("v_separation", 8)
-	root.add_child(actions)
+	body.add_child(actions)
 	add_files_button = Button.new()
 	add_files_button.text = "Добавить файлы…"
 	add_files_button.pressed.connect(func(): file_picker.popup_centered_ratio(0.78))
@@ -160,7 +184,7 @@ func _build_ui() -> void:
 		add_child(review_draft)
 		var review_button := Button.new()
 		review_button.name = "OpenHelperReviewDraft"
-		review_button.text = "Черновик из помощника…"
+		review_button.text = "Сохранить проверенную заметку (.txt)"
 		review_button.tooltip_text = "Сохранить проверенную заметку отдельно. Без импорта и отправки."
 		review_button.pressed.connect(review_draft.show_draft)
 		_apply_main_button(review_button)
@@ -177,7 +201,7 @@ func _build_ui() -> void:
 	_apply_main_button(compact_button)
 	actions.add_child(compact_button)
 	refresh_button = Button.new()
-	refresh_button.text = "Обновить"
+	refresh_button.text = "Обновить список"
 	refresh_button.pressed.connect(_refresh)
 	_apply_main_button(refresh_button)
 	actions.add_child(refresh_button)
@@ -192,25 +216,34 @@ func _build_ui() -> void:
 
 	stats_label = Label.new()
 	stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(stats_label)
+	body.add_child(stats_label)
 	progress_label = Label.new()
 	progress_label.name = "KnowledgeProgress"
 	progress_label.text = "Готово к импорту."
 	progress_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(progress_label)
-	root.add_child(HSeparator.new())
+	body.add_child(progress_label)
+	body.add_child(HSeparator.new())
 	var source_title := Label.new()
 	source_title.text = "Источники знаний"
 	source_title.add_theme_font_size_override("font_size", 19)
-	root.add_child(source_title)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(scroll)
+	body.add_child(source_title)
 	sources_box = VBoxContainer.new()
 	sources_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sources_box.add_theme_constant_override("separation", 7)
-	scroll.add_child(sources_box)
+	body.add_child(sources_box)
+
+	_maintenance_confirmation = ConfirmationDialog.new()
+	_maintenance_confirmation.title = "Подтверждение"
+	_maintenance_confirmation.ok_button_text = "Подтвердить"
+	_maintenance_confirmation.cancel_button_text = "Отмена"
+	_maintenance_confirmation.confirmed.connect(_confirm_maintenance)
+	_maintenance_confirmation.canceled.connect(_cancel_maintenance)
+	_maintenance_confirmation.close_requested.connect(_cancel_maintenance)
+	popup.add_child(_maintenance_confirmation)
+	popup.visibility_changed.connect(func():
+		if not popup.visible:
+			_cancel_maintenance()
+			_maintenance_confirmation.hide())
 
 	file_picker = FileDialog.new()
 	file_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILES
@@ -398,9 +431,8 @@ func _refresh() -> void:
 	if ai == null or stats_label == null:
 		return
 	var stats: Dictionary = ai.knowledge_stats()
-	stats_label.text = "Источников: %d • копий/alias: %d • ревизий: %d • фрагментов: %d • структурированных записей: %d • хранилище: %s • категории: %s" % [
-		int(stats.get("sources", 0)), int(stats.get("source_aliases", 0)), int(stats.get("source_revisions_total", 0)), int(stats.get("chunks", 0)), int(stats.get("structured_records", 0)), _human_size(int(stats.get("bytes", 0))), _format_kinds(stats.get("kinds", {}))
-	]
+	stats_label.text = "Источников: %d • фрагментов: %d • %s" % [int(stats.get("sources", 0)), int(stats.get("chunks", 0)), _human_size(int(stats.get("bytes", 0)))]
+	stats_label.tooltip_text = "Копий: %d • редакций: %d • структурированных записей: %d • категории: %s" % [int(stats.get("source_aliases", 0)), int(stats.get("source_revisions_total", 0)), int(stats.get("structured_records", 0)), _format_kinds(stats.get("kinds", {}))]
 	for child in sources_box.get_children():
 		child.queue_free()
 	var sources: Array = ai.knowledge_sources()
@@ -437,7 +469,8 @@ func _add_source_card(source: Dictionary) -> void:
 	if aliases is Array and not aliases.is_empty():
 		registry_details += " • копий:%d" % aliases.size()
 	var details := Label.new()
-	details.text = "%s\n%d фрагм. • %s%s" % [source_path, int(source.get("chunks", 0)), _format_kinds(source.get("kinds", {})), registry_details]
+	details.text = "%d фрагментов" % int(source.get("chunks", 0))
+	details.tooltip_text = "%s\n%s%s" % [source_path, _format_kinds(source.get("kinds", {})), registry_details]
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_theme_font_size_override("font_size", 11)
 	details.add_theme_color_override("font_color", Color("a9b4c8"))
@@ -448,27 +481,55 @@ func _add_source_card(source: Dictionary) -> void:
 	card.add_child(source_actions)
 	if source_path != "manual":
 		var reindex := Button.new()
-		reindex.text = "Переиндексировать"
-		reindex.custom_minimum_size = Vector2(176, 42)
+		reindex.text = "Обновить знания"
+		reindex.custom_minimum_size = Vector2(150, 34)
 		reindex.tooltip_text = "Повторно прочитать исходный файл и обновить знания"
 		reindex.disabled = not FileAccess.file_exists(source_path)
 		reindex.pressed.connect(_reindex.bind(source_path))
 		_apply_main_button(reindex)
 		source_actions.add_child(reindex)
 	var remove := Button.new()
-	remove.text = "Удалить"
-	remove.custom_minimum_size = Vector2(112, 42)
+	remove.icon = preload("res://assets/ui/icon_delete.svg")
+	remove.custom_minimum_size = Vector2(30, 30)
+	remove.expand_icon = true
+	remove.add_theme_constant_override("icon_max_width", 25)
+	remove.accessibility_name = "Удалить источник из базы знаний"
 	remove.tooltip_text = "Удалить этот источник из локальной базы знаний"
 	remove.pressed.connect(_delete_source.bind(source_path))
 	_apply_main_button(remove, true)
+	for state in ["normal", "hover", "pressed"]:
+		remove.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	source_actions.add_child(remove)
 
+func _cancel_maintenance() -> void:
+	_maintenance_action = ""
+	_maintenance_source = ""
+
 func _delete_source(source: String) -> void:
+	if import_busy or not popup.visible or not _maintenance_action.is_empty():
+		return
+	_maintenance_action = "delete"
+	_maintenance_source = source
+	_maintenance_confirmation.dialog_text = "Удалить только запись из базы знаний? Исходный файл не удаляется.\n" + source
+	_maintenance_confirmation.popup_centered(Vector2i(380, 160))
+
+func _confirm_maintenance() -> void:
+	var action := _maintenance_action
+	var source := _maintenance_source
+	_cancel_maintenance()
+	if import_busy or not popup.visible:
+		return
+	if action == "delete":
+		_perform_delete(source)
+	elif action == "compact":
+		_perform_compact()
+
+func _perform_delete(source: String) -> void:
 	var ai := _main_ai()
 	if ai == null or import_busy:
 		return
 	var result := ai.remove_knowledge_source(source)
-	progress_label.text = "Источник удалён." if bool(result.get("ok", false)) else "Не удалось удалить источник."
+	progress_label.text = "Источник удалён из базы знаний." if bool(result.get("ok", false)) else "Не удалось удалить источник: " + str(result.get("error", "ошибка"))
 	_refresh()
 
 func _reindex(source: String) -> void:
@@ -483,11 +544,18 @@ func _reindex(source: String) -> void:
 	_refresh()
 
 func _compact() -> void:
+	if import_busy or not popup.visible or not _maintenance_action.is_empty():
+		return
+	_maintenance_action = "compact"
+	_maintenance_confirmation.dialog_text = "Удалить повторяющиеся записи внутри базы знаний? Исходные файлы не меняются."
+	_maintenance_confirmation.popup_centered(Vector2i(380, 160))
+
+func _perform_compact() -> void:
 	var ai := _main_ai()
 	if ai == null or import_busy:
 		return
 	var result := ai.compact_knowledge()
-	progress_label.text = "Удалено дубликатов: %d" % int(result.get("duplicates_removed", 0))
+	progress_label.text = "Удалено дубликатов: %d" % int(result.get("duplicates_removed", 0)) if bool(result.get("ok", false)) else "Не удалось очистить дубликаты: " + str(result.get("error", "ошибка"))
 	_refresh()
 
 func _format_kinds(value: Variant) -> String:

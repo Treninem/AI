@@ -37,7 +37,7 @@ func _run() -> void:
 		now.sort()
 		_expect(now == before_windows, "Settings must not add native window")
 		var nav := popup.find_child("SettingsNav_general", true, false) as Button
-		_expect(nav != null and nav.icon != null and nav.custom_minimum_size.y == 31, "Compact navigation with icon is missing")
+		_expect(nav != null and nav.icon != null and nav.custom_minimum_size.y == 36 and nav.get_theme_constant("icon_max_width") == 25, "Compact navigation with icon is missing")
 		var developer := popup.find_child("SettingsNav_developer", true, false) as Button
 		var spacer := popup.find_child("SettingsDeveloperSpacer", true, false) as Control
 		_expect(developer != null and developer.icon != null and developer.icon.resource_path.ends_with("icon_developer_code.svg"), "The Developer icon must use the code glyph")
@@ -62,7 +62,7 @@ func _run() -> void:
 			var label := node as Label
 			if label.text.begins_with("Локальный ИИ") and label.get_theme_font("font").get_font_name().begins_with("Exo 2"):
 				heading_font = label.get_theme_font("font").get_font_name()
-			if label.text.begins_with("Встроенная модель отвечает"):
+			if label.text.begins_with("Текущая версия:"):
 				note_font = label.get_theme_font("font").get_font_name()
 		_expect(heading_font.begins_with("Exo 2"), "The settings card heading must use Exo 2")
 		_expect(note_font.begins_with("Jura"), "The settings note must use Jura")

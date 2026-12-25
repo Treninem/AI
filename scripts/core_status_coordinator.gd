@@ -37,19 +37,19 @@ func _status_text(info: Dictionary) -> String:
 		var engine_installed := bool(desktop.get("engine_installed", false))
 		var running := bool(desktop.get("running", false))
 		if model_installed and engine_installed:
-			return ("AuroraFox Core • встроенный AI%s" % [" • активен" if running else ""]) + suffix
+			return ("Локальный ИИ установлен • %s • ответ не проверен" % ["служба запущена" if running else "служба не запущена"]) + suffix
 		if model_installed:
-			return "AuroraFox Core • встроенный AI готов • Core Engine восстанавливается автоматически" + suffix
+			return "Модель установлена • движок не установлен" + suffix
 		if engine_installed:
-			return "AuroraFox Core • Engine готов • встроенный Core-файл отсутствует в пакете" + suffix
-		return "AuroraFox Core • подготовка встроенного AI" + suffix
+			return "Движок установлен • модель отсутствует" + suffix
+		return "Локальный ИИ не готов" + suffix
 	if platform == "Android":
 		var android: Dictionary = info.get("android", {})
 		if model_installed and bool(android.get("llama_cpp", false)):
-			return "AuroraFox Core • встроенный Android AI"
+			return "Локальный ИИ установлен • ответ не проверен"
 		if model_installed:
-			return "AuroraFox Core • встроенный AI готов • runtime восстанавливается"
-		return "AuroraFox Core • подготовка встроенного AI"
+			return "Модель установлена • среда запуска недоступна"
+		return "Локальный ИИ не готов"
 	if model_installed:
-		return "AuroraFox Core • встроенный AI готов" + suffix
-	return "AuroraFox Core • встроенный AI недоступен в этой сборке" + suffix
+		return "Модель установлена • ответ не проверен" + suffix
+	return "Локальный ИИ недоступен в этой сборке" + suffix

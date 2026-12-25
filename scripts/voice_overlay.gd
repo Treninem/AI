@@ -1,10 +1,16 @@
 extends Node
 
+signal microphone_test_status(message: String)
+
 const ICON_MIC: Texture2D = preload("res://assets/ui/icon_mic.svg")
 
 var mic_player: AudioStreamPlayer
 var record_effect: AudioEffectRecord
 var recording := false
+var _dictation_starting := false
+var _dictation_transcribing := false
+var _dictation_epoch := 0
+var _dictation_test_only := false
 var explicit_listen_until_ms := 0
 var _explicit_listen_chat_id := ""
 var _ptt_chat_id := ""
@@ -24,7 +30,6 @@ func _voice_settings() -> Dictionary:
 func _ready() -> void:
 	await get_tree().process_frame
 	_build_overlay()
-	_setup_microphone()
 	_bind_voice_runtime()
 	_refresh_buttons()
 
@@ -51,6 +56,8 @@ func _bind_voice_runtime() -> void:
 		voice.connect("speech_started", func(): if status_label != null: status_label.text = "Говорю")
 	if voice.has_signal("speech_finished"):
 		voice.connect("speech_finished", func(): if status_label != null: status_label.text = "")
+	if voice.has_signal("voice_error"):
+		voice.connect("voice_error", func(message): _voice_notice(str(message)))
 
 func _style(fill: Color, border: Color, radius := 12) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -93,7 +100,7 @@ func _build_overlay() -> void:
 	mic_button.icon = ICON_MIC
 	mic_button.tooltip_text = "Нажмите, чтобы разрешить одну голосовую отправку"
 	mic_button.custom_minimum_size = Vector2(46, 46)
-	mic_button.pressed.connect(_mic_pressed)
+	mic_button.pressed.connect(_microphone_button_pressed)
 	_apply_button(mic_button, true)
 	voice_dock.add_child(mic_button)
 
@@ -127,89 +134,175 @@ func _setup_microphone() -> void:
 	mic_player.bus = bus_name
 	add_child(mic_player)
 
+func _voice_notice(message: String) -> void:
+	if _dictation_test_only: microphone_test_status.emit(message)
+	if status_label != null: status_label.text = message
+	var main := get_parent()
+	if main != null and main.has_method("_set_status"):
+		main.call("_set_status", message)
+
+func is_dictation_busy() -> bool:
+	return recording or _dictation_starting or _dictation_transcribing
+
+func _microphone_button_pressed() -> void:
+	if not is_dictation_busy(): _dictation_test_only = false
+	await _mic_pressed()
+
+func toggle_microphone_test() -> void:
+	if is_dictation_busy() and not _dictation_test_only:
+		microphone_test_status.emit("Сначала завершите текущую диктовку.")
+		return
+	if not is_dictation_busy(): _dictation_test_only = true
+	await _mic_pressed()
+
 func _mic_pressed() -> void:
+	if recording:
+		await _stop_ptt()
+		return
+	if _dictation_starting or _dictation_transcribing:
+		_cancel_dictation()
+		return
+	if TrenvoqModuleSetupOperation.any_busy():
+		_voice_notice("Дождитесь завершения подготовки модуля.")
+		return
 	var voice := _voice()
-	if voice == null:
+	if voice == null or OS.get_name() not in ["Windows", "Android"]:
+		_voice_notice("Голосовой модуль недоступен.")
+		return
+	var bridge = voice.get("bridge")
+	if bridge == null or not bridge.capture_available_for_new_session():
+		_voice_notice("Предыдущий сеанс микрофона ещё не завершён.")
+		return
+	_dictation_epoch += 1
+	var epoch := _dictation_epoch
+	_ptt_chat_id = _active_voice_chat_id()
+	_dictation_starting = true
+	_voice_notice("Подготавливаю диктовку…")
+	_refresh_buttons()
+	var ready := true
+	if OS.get_name() == "Windows":
+		ready = await bridge.prepare_file_transcription()
+	_dictation_starting = false
+	if epoch != _dictation_epoch or _ptt_chat_id != _active_voice_chat_id():
 		_refresh_buttons()
 		return
-	var mode := str(_voice_settings().get("mic_mode", "wake_word"))
-	if mode == "push_to_talk":
-		if recording:
-			await _stop_ptt()
-		else:
-			_start_ptt()
-	elif mode == "off":
-		if voice.has_method("set_mic_mode"):
-			voice.call("set_mic_mode", "wake_word")
-	else:
-		if voice.has_method("start_listening"):
-			_explicit_listen_chat_id = _active_voice_chat_id()
-			explicit_listen_until_ms = Time.get_ticks_msec() + 30000
-			voice.call("start_listening")
-		if status_label != null:
-			status_label.text = "Говорите: один запрос, 30 с"
-	_refresh_buttons()
+	if not ready:
+		_voice_notice("Не удалось запустить распознавание речи. Проверьте голосовой модуль.")
+		_refresh_buttons()
+		return
+	_start_ptt()
 
 func _start_ptt() -> void:
 	var voice := _voice()
-	if record_effect == null or voice == null:
+	if voice == null: return
+	if mic_player == null: _setup_microphone()
+	if record_effect == null or mic_player == null:
+		_voice_notice("Не удалось подготовить запись микрофона.")
 		return
-	_ptt_chat_id = _active_voice_chat_id()
+	if voice.has_method("stop"): voice.call("stop")
 	record_effect.set_recording_active(true)
 	mic_player.play()
 	recording = true
-	status_label.text = "Говорите"
-	if voice.has_method("stop"):
-		voice.call("stop")
+	_voice_notice("Идёт запись. Нажмите ещё раз для распознавания.")
+	_refresh_buttons()
+	var epoch := _dictation_epoch
+	await get_tree().create_timer(120.0).timeout
+	if recording and epoch == _dictation_epoch:
+		await _stop_ptt()
+
+func _cancel_dictation() -> void:
+	_dictation_epoch += 1
+	_ptt_chat_id = ""
+	if recording:
+		if record_effect != null: record_effect.set_recording_active(false)
+		if mic_player != null: mic_player.stop()
+		recording = false
+	# A pending HTTP/native STT can still finish; do not admit a second
+	# recording until it returns, and discard that old result.
+	_voice_notice("Диктовка отменена.")
+	_dictation_test_only = false
+	_refresh_buttons()
 
 func _stop_ptt() -> void:
+	if not recording: return
 	var voice := _voice()
-	if voice == null:
-		return
 	record_effect.set_recording_active(false)
 	mic_player.stop()
 	recording = false
-	status_label.text = ""
+	var epoch := _dictation_epoch
+	var capture_chat := _ptt_chat_id
 	var rec := record_effect.get_recording()
-	if rec == null:
+	if rec == null or rec.data.is_empty():
+		_voice_notice("Запись не получена.")
 		_refresh_buttons()
 		return
-	var path := "user://aurorafox_voice_input.wav"
-	if rec.save_to_wav("user://aurorafox_voice_input") != OK:
+	if voice == null:
+		_voice_notice("Голосовой модуль недоступен.")
+		_refresh_buttons()
+		return
+	var folder := ProjectSettings.globalize_path("user://voice_input")
+	if DirAccess.make_dir_recursive_absolute(folder) != OK:
+		_voice_notice("Не удалось подготовить временную запись.")
+		_refresh_buttons()
+		return
+	var stem := folder.path_join(Crypto.new().generate_random_bytes(16).hex_encode())
+	var path := stem + ".wav"
+	if FileAccess.file_exists(path) or rec.save_to_wav(stem) != OK:
+		_voice_notice("Не удалось сохранить временную запись.")
 		_refresh_buttons()
 		return
 	var bridge = voice.get("bridge")
 	if bridge == null or not bridge.has_method("transcribe_file"):
+		DirAccess.remove_absolute(path)
+		_voice_notice("Распознавание речи недоступно.")
 		_refresh_buttons()
 		return
-	var capture_chat := _ptt_chat_id
-	_ptt_chat_id = ""
+	_dictation_transcribing = true
+	_voice_notice("Распознаю запись…")
+	_refresh_buttons()
 	var result = await bridge.call("transcribe_file", path)
-	if result is Dictionary and result.get("ok", false) and capture_chat == _active_voice_chat_id():
-		_submit_transcript(str(result.get("text", "")), true)
+	# Only our nonce file, never a user's source attachment.
+	DirAccess.remove_absolute(path)
+	_dictation_transcribing = false
+	_finish_dictation_result(epoch, capture_chat, result)
 	_refresh_buttons()
 
-func _submit_transcript(text: String, explicit_ptt := false) -> void:
-	if text.strip_edges().is_empty() or _voice_playback_active():
+func _finish_dictation_result(epoch: int, capture_chat: String, result: Variant) -> void:
+	if epoch != _dictation_epoch or capture_chat != _active_voice_chat_id():
 		return
-	var settings := _voice_settings()
-	if not bool(settings.get("enabled", false)) or str(settings.get("mic_mode", "off")) == "off":
-		explicit_listen_until_ms = 0
-		_explicit_listen_chat_id = ""
-		return
-	# Background STT can hallucinate in silence or recognize the app's own TTS.
-	# Only an explicit mic action may create a user-role chat message.
-	if not explicit_ptt:
-		if explicit_listen_until_ms == 0 or Time.get_ticks_msec() > explicit_listen_until_ms:
-			return
-		explicit_listen_until_ms = 0
-		var intended_chat := _explicit_listen_chat_id
-		_explicit_listen_chat_id = ""
-		if intended_chat != _active_voice_chat_id():
-			return
+	if result is Dictionary and result.get("ok", false):
+		if _dictation_test_only:
+			_voice_notice("Микрофон и распознавание проверены." if not str(result.get("text", "")).strip_edges().is_empty() else "Речь не распознана. Микрофон не подтверждён.")
+			_dictation_test_only = false
+		else:
+			_insert_dictation(str(result.get("text", "")))
+	else:
+		_voice_notice(str(result.get("error", "Не удалось распознать запись.")) if result is Dictionary else "Не удалось распознать запись.")
+
+func _insert_dictation(text: String) -> void:
+	var clean := text.strip_edges()
 	var main := get_parent()
-	if main != null and main.has_method("submit_voice_text"):
-		main.call("submit_voice_text", text.strip_edges())
+	if clean.is_empty():
+		_voice_notice("Речь не распознана.")
+		return
+	var entry := main.find_child("MessageInput", true, false) as TextEdit if main != null else null
+	if entry == null or not entry.editable or bool(main.get("request_busy")) or bool(main.get("file_processing_busy")):
+		_voice_notice("Диктовка не вставлена: поле сейчас недоступно.")
+		return
+	# Preserve current draft and attachments; never submit.
+	var prefix := "" if entry.text.is_empty() else " "
+	var last_line := entry.get_line_count() - 1
+	entry.deselect()
+	entry.set_caret_line(last_line)
+	entry.set_caret_column(entry.get_line(last_line).length())
+	entry.insert_text_at_caret(prefix + clean)
+	entry.grab_focus()
+	_voice_notice("Текст вставлен. Проверьте его перед отправкой.")
+
+func _submit_transcript(_text: String, _explicit_ptt := false) -> void:
+	# Sidecar transcripts are accepted only in the explicit live-session
+	# subclass. Dictation comes from the unique recording result above.
+	return
 
 func _active_voice_chat_id() -> String:
 	var main := get_parent()
@@ -221,26 +314,16 @@ func _voice_playback_active() -> bool:
 	return voice != null and voice.speech_queue != null and voice.speech_queue.is_speaking()
 
 func _on_backend_status(ready: bool, _info: Dictionary) -> void:
-	if status_label != null:
-		status_label.text = "Голос готов" if ready else ""
-	if mic_button != null:
-		mic_button.disabled = not ready
+	if not ready and is_dictation_busy():
+		_cancel_dictation()
+	if status_label != null and not is_dictation_busy():
+		status_label.text = "" if ready else "Голос ожидает запуска"
 	_refresh_buttons()
 
 func _refresh_buttons() -> void:
-	if mic_button == null:
-		return
+	if mic_button == null: return
 	var voice := _voice()
-	if voice == null:
-		mic_button.disabled = true
-		mic_button.tooltip_text = "Голосовой модуль сейчас не подключён"
-		_apply_button(mic_button, false)
-		return
-	var mode := str(_voice_settings().get("mic_mode", "wake_word"))
-	mic_button.tooltip_text = {
-		"off": "Микрофон выключен — нажмите, чтобы включить",
-		"wake_word": "Нажмите для отправки одного голосового запроса",
-		"continuous": "Нажмите для отправки одного голосового запроса",
-		"push_to_talk": "Микрофон: нажать и говорить"
-	}.get(mode, "Микрофон AuroraFox")
-	_apply_button(mic_button, mode != "off")
+	mic_button.disabled = voice == null or OS.get_name() not in ["Windows", "Android"]
+	mic_button.tooltip_text = "Завершить запись" if recording else ("Отменить диктовку" if _dictation_starting or _dictation_transcribing else "Начать диктовку")
+	mic_button.accessibility_name = mic_button.tooltip_text
+	_apply_button(mic_button, is_dictation_busy())

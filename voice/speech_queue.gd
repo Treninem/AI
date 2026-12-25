@@ -5,6 +5,7 @@ signal speech_started(item: Dictionary)
 signal speech_finished(item: Dictionary)
 signal speech_amplitude(value: float)
 signal queue_empty
+signal speech_error(message: String)
 
 const MAX_SPEECH_CHUNK_CHARS := 220
 const MIN_NATURAL_SPLIT_CHARS := 96
@@ -105,16 +106,16 @@ func _pump() -> void:
 		result = await bridge.synthesize(str(current_item.text), str(current_item.emotion), float(current_item.intensity), current_item.options)
 	if my_generation != generation: return
 	if not result.get("ok", false):
-		running = false
-		current_item = {}
-		_pump()
+		speech_error.emit(str(result.get("error", "Не удалось озвучить ответ.")))
+		stop()
+		queue_empty.emit()
 		return
 	var path := str(result.get("path", ""))
 	var stream := AudioStreamWAV.load_from_file(path)
 	if stream == null:
-		running = false
-		current_item = {}
-		_pump()
+		speech_error.emit("Не удалось открыть синтезированный WAV.")
+		stop()
+		queue_empty.emit()
 		return
 	current_item["meta"] = result
 	_amplitude = result.get("amplitude", [])

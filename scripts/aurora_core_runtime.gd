@@ -26,6 +26,10 @@ var _last_runtime := ""
 var _last_local_error := ""
 var _last_ollama_error := ""
 var _last_model_path := ""
+# Last completed local inference, independent of installation/warmup/retry
+# state. Sequence counts actual chat_local_only completions, not health probes.
+var _last_local_request_sequence := 0
+var _last_local_request_outcome := "not_run"
 
 func _ready() -> void:
 	if android_runtime.get_parent() == null: add_child(android_runtime)
@@ -47,11 +51,15 @@ func set_ollama_fallback_enabled(enabled: bool) -> void:
 # external AI provider, even when a compatibility adapter is enabled.
 func chat_local_only(messages: Array, temperature := 0.2, stop_check: Callable = Callable()) -> Dictionary:
 	var local := await _chat_local(messages, temperature, stop_check)
+	_last_local_request_sequence += 1
 	if bool(local.get("ok", false)):
+		var answer = local.get("content", "")
+		_last_local_request_outcome = "answered" if answer is String and not answer.strip_edges().is_empty() else "empty_response"
 		_last_runtime = str(local.get("runtime", "aurora_core"))
 		_last_model_path = str(local.get("model_path", model_path))
 		_last_local_error = ""
 	else:
+		_last_local_request_outcome = "failed"
 		_last_local_error = str(local.get("error", "local runtime unavailable"))
 	return local
 
@@ -264,7 +272,7 @@ func retry_local_now() -> void:
 	# deciding whether a restart is actually necessary. Eager stop here created
 	# a restart loop on slower PCs because every retry reset model loading to 0%.
 	_model_failures.clear()
-	_last_local_error = ""
+	# Retry clears the circuit, not the last completed request or its error.
 
 func _model_circuit_open(path: String) -> bool:
 	if not _model_failures.has(path):
@@ -376,6 +384,8 @@ func runtime_info() -> Dictionary:
 		"ollama_retry_after_unix": _ollama_retry_after_unix,
 		"last_runtime": _last_runtime,
 		"last_local_error": _last_local_error,
+		"last_local_request_sequence": _last_local_request_sequence,
+		"last_local_request_outcome": _last_local_request_outcome,
 		"last_ollama_error": _last_ollama_error,
 		"android": android_runtime.capabilities(),
 		"desktop": desktop_runtime.runtime_info()

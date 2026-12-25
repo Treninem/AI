@@ -45,7 +45,10 @@ func _build() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	var close := Button.new()
-	close.text = "Закрыть"
+	close.text = "×"
+	close.tooltip_text = "Закрыть черновик"
+	close.accessibility_name = close.tooltip_text
+	close.custom_minimum_size = Vector2(30,30)
 	close.pressed.connect(window.hide)
 	header.add_child(close)
 	var instructions := Label.new()
@@ -64,6 +67,7 @@ func _build() -> void:
 	export_button = Button.new()
 	export_button.name = "HelperReviewExport"
 	export_button.text = "Сохранить только заметку (.txt)"
+	export_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	export_button.pressed.connect(_pick_destination)
 	column.add_child(export_button)
 	status_label = Label.new()

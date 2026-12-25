@@ -43,7 +43,7 @@ func _inject_work_button() -> void:
 	work_button = Button.new()
 	work_button.name = "WorkButton"
 	work_button.text = "Работа"
-	work_button.tooltip_text = "Проекты и длинные задачи AuroraFox"
+	work_button.tooltip_text = "Проекты и длинные задачи TRENVOQ AI"
 	work_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	work_button.custom_minimum_size.y = 44
 	work_button.pressed.connect(show_work)
@@ -151,6 +151,7 @@ func _build_ui() -> void:
 	left.add_child(instructions_edit)
 	var save_project := Button.new()
 	save_project.text = "Сохранить инструкции"
+	save_project.size_flags_horizontal = Control.SIZE_SHRINK_END
 	save_project.pressed.connect(_save_project)
 	left.add_child(save_project)
 
@@ -161,6 +162,7 @@ func _build_ui() -> void:
 	left.add_child(files_label)
 	var add_files := Button.new()
 	add_files.text = "Добавить файлы"
+	add_files.size_flags_horizontal = Control.SIZE_SHRINK_END
 	add_files.pressed.connect(func(): file_dialog.popup_centered_ratio(0.75))
 	left.add_child(add_files)
 
@@ -177,7 +179,7 @@ func _build_ui() -> void:
 	right_scroll.add_child(right)
 	_add_label(right, "Длинная задача", 18)
 	prompt_edit = TextEdit.new()
-	prompt_edit.placeholder_text = "Опиши конечный результат. TRENVOQ AI будет работать через AgentCore, память, инструменты и файлы проекта."
+	prompt_edit.placeholder_text = "Опиши, какой результат нужен."
 	prompt_edit.custom_minimum_size.y = 160
 	prompt_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	right.add_child(prompt_edit)
@@ -202,7 +204,7 @@ func _build_ui() -> void:
 	run_row.add_child(progress_bar)
 
 	status_label = Label.new()
-	status_label.text = "Готово к работе"
+	status_label.text = "Выберите или создайте проект."
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.add_theme_color_override("font_color", Color("8ddfff"))
 	right.add_child(status_label)
@@ -228,6 +230,10 @@ func _refresh_projects() -> void:
 		project_select.add_item(str(project.get("title", "Проект")))
 		project_select.set_item_metadata(project_select.item_count - 1, str(project.get("id", "")))
 	if projects.is_empty():
+		if manager.store.recovery_blocked:
+			status_label.text = "Хранилище проектов недоступно. Исходные данные сохранены."
+			run_button.disabled = true
+			return
 		_create_project()
 		return
 	var active := manager.store.active_project_id
@@ -239,19 +245,29 @@ func _refresh_projects() -> void:
 
 func _create_project() -> void:
 	var project := manager.store.create_project("Новый проект", "")
+	var id := str(project.get("id", ""))
+	if id.is_empty() or not manager.store.project_persistence_confirmed(id):
+		status_label.text = "Создание проекта не подтверждено. Не повторяйте до проверки хранилища."
+		run_button.disabled = true
+		return
 	_refresh_projects()
-	manager.store.set_active(str(project.get("id", "")))
 	_load_selected_project()
 
 func _on_project_selected(index: int) -> void:
 	if index < 0:
 		return
-	manager.store.set_active(str(project_select.get_item_metadata(index)))
+	var id := str(project_select.get_item_metadata(index))
+	if not manager.store.set_active(id) or not manager.store.project_persistence_confirmed(id):
+		status_label.text = "Не удалось подтвердить выбор проекта."
+		run_button.disabled = true
+		return
 	_load_selected_project()
 
 func _load_selected_project() -> void:
 	var project := manager.store.get_active_project()
 	if project.is_empty():
+		status_label.text = "Нет доступного проекта."
+		run_button.disabled = true
 		return
 	title_edit.text = str(project.get("title", ""))
 	instructions_edit.text = str(project.get("instructions", ""))
@@ -265,23 +281,37 @@ func _load_selected_project() -> void:
 		result_edit.text = str(latest.get("result", ""))
 	else:
 		progress_bar.value = 0
-		status_label.text = "Готово к работе"
+		status_label.text = "Проект выбран. Работоспособность ядра ещё не проверена."
 		result_edit.clear()
+	run_button.disabled = not _can_start_project()
+	if run_button.disabled:
+		status_label.text = "Проект или локальное ядро недоступны."
 
-func _save_project() -> void:
+func _can_start_project() -> bool:
+	var main := get_parent()
+	var ai = main.get("ai") if main != null else null
+	return not manager.store.recovery_blocked and manager.store.project_persistence_confirmed(manager.store.active_project_id) and ai is AIClient and ai.is_available()
+
+func _save_project() -> bool:
 	var id := manager.store.active_project_id
 	if id.is_empty():
-		return
-	manager.store.update_project(id, title_edit.text, instructions_edit.text)
+		status_label.text = "Нет доступного проекта."
+		return false
+	if not manager.store.update_project(id, title_edit.text, instructions_edit.text) or not manager.store.project_persistence_confirmed(id):
+		status_label.text = "Запись инструкций не подтверждена. Исходный текст остаётся в поле."
+		return false
 	_refresh_projects()
 	status_label.text = "Инструкции проекта сохранены"
+	return true
 
 func _on_files_selected(paths: PackedStringArray) -> void:
 	var id := manager.store.active_project_id
 	if id.is_empty():
 		return
 	for path in paths:
-		manager.store.add_file(id, path)
+		if not manager.store.add_file(id, path) or not manager.store.project_persistence_confirmed(id):
+			status_label.text = "Добавление файлов подтверждено не полностью. Проверьте список перед повтором."
+			return
 	_load_selected_project()
 	status_label.text = "Источники добавлены в проект"
 
@@ -297,11 +327,15 @@ func submit_composer_text(value: String) -> bool:
 	return true
 
 func _run_work() -> void:
+	if not _can_start_project():
+		status_label.text = "Проект или локальное ядро недоступны."
+		return
 	var prompt := prompt_edit.text.strip_edges()
 	if prompt.is_empty():
 		status_label.text = "Сначала опиши задачу"
 		return
-	_save_project()
+	if not _save_project():
+		return
 	run_button.disabled = true
 	progress_bar.value = 2
 	status_label.text = "Запускаю задачу TRENVOQ AI…"

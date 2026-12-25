@@ -44,7 +44,11 @@ def test_voice_installer_can_enable_and_validate_xtts():
     assert "requirements_xtts.txt" in installer
     assert "XTTS_IMPORT_OK" in installer
     assert "XTTS_MODEL_READY" in installer
-    assert "models/xtts_speaker.wav" in installer
+    assert 'models/xtts_speaker_$nonce.wav' in installer
+    assert '$xttsCandidateConfig' in installer and '$xttsCandidateSample' in installer
+    assert 'Write-AtomicText $voiceConfigPath ([IO.File]::ReadAllText($xttsCandidateConfig))' in installer
+    assert installer.index("XTTS_MODEL_READY") < installer.index("Write-AtomicText $voiceConfigPath")
+    assert '$env:AURORAFOX_VOICE_CONFIG = $xttsCandidateConfig' in installer
 
 
 def test_default_config_keeps_voice_cloning_opt_in():

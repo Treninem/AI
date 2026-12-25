@@ -1,7 +1,7 @@
 class_name AuroraSettingsVisualFix
 extends Node
 
-const BUNDLED_CORE_NOTE := "AuroraFox Core встроен в приложение"
+const BUNDLED_CORE_NOTE := "Ядро TRENVOQ AI встроено в приложение"
 
 func _ready() -> void:
 	call_deferred("_apply")
@@ -26,6 +26,8 @@ func _apply() -> void:
 		overlay.call("_fit_popup")
 	_hide_legacy_model_management(panel)
 	_fix_mobile_navigation(panel)
+	if overlay.has_method("_compact_controls") and not _is_mobile_layout():
+		overlay.call("_compact_controls", overlay.get("page_stack"))
 	_apply_controls(panel)
 	# Generic visual normalization must not flatten the selected state of
 	# the category navigation. Ask the settings controller to repaint it last.
@@ -125,6 +127,7 @@ func _apply_controls(node: Node) -> void:
 			edit.add_theme_color_override("font_placeholder_color", Color("#b7a8cc"))
 		elif child is Button:
 			var button := child as Button
+			if button.has_meta(&"settings_compact"): continue
 			if not _is_mobile_layout() and (button.name.begins_with("SettingsNav_") or button.name.begins_with("SettingsSearchResult") or button.name == &"SettingsDoneButton"):
 				continue
 			if not _is_mobile_layout():

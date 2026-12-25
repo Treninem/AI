@@ -72,6 +72,13 @@ func analyze(path: String, question := "", visual := true) -> Dictionary:
 		item["warnings"] = ["Расширенный File Intelligence на этой платформе пока не подключён."]
 		return item
 
+	if TrenvoqModuleSetupOperation.any_busy():
+		item["content"] = _processing_hint(str(item.get("kind", "binary")))
+		item["analysis_error"] = "Дождитесь завершения подготовки модуля."
+		item["warnings"] = [item["analysis_error"]]
+		item["visual_requested"] = visual
+		return item
+
 	# Windows File Intelligence asks the same local voice companion to
 	# transcribe media. Cold standby must not silently break audio imports.
 	if OS.get_name() == "Windows" and str(item.get("kind")) in ["audio", "video"] and intelligence.runtime_is_installed():

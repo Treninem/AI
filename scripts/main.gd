@@ -225,7 +225,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var available := await ai.is_available()
 	_set_status(
-		"Локальное ядро установлено • %d инструментов" % tools.tools.size() if available
+		"Локальное ядро установлено • ответ не проверен" if available
 		else "Встроенный AI недоступен • текстовый интерфейс работает",
 		available
 	)
@@ -1001,6 +1001,11 @@ func _restore_chat_draft() -> void:
 func _select_chat(id: String, query: String) -> void:
 	if id == chats.active_chat_id or chats.get_chat(id).is_empty():
 		return
+	# The agent still reads active-chat context during a request. Keep the
+	# selected context stable until it finishes or cancellation is confirmed.
+	if request_busy or file_processing_busy:
+		_set_chat_status("Дождитесь ответа или остановите текущий запрос.")
+		return
 	_remember_chat_draft()
 	chats.active_chat_id = id
 	chats.queue_save()
@@ -1357,6 +1362,8 @@ func _add_feedback_controls(body: VBoxContainer, message: Dictionary) -> void:
 			"reviewing": "Анализирую…",
 			"awaiting_confirmation": "Разбор готов — требуется подтверждение",
 			"accepted": "Личный опыт сохранён",
+			"experience_pending": "Оценка подтверждена; запись опыта не подтверждена",
+			"experience_unconfirmed": "Оценка сохранена; запись опыта не подтверждена",
 			"declined": "Разбор не сохранён",
 			"review_failed": "Оценка сохранена, разбор не выполнен"
 		}.get(state, "Оценка сохранена")
@@ -1376,6 +1383,9 @@ func _on_message_feedback(message_id: String, requested_score: int) -> void:
 		_set_status("Не удалось связать оценку с точным ответом", false, true)
 		return
 	var current: Dictionary = context.get("feedback", {})
+	if str(current.get("state", "")) in ["experience_pending", "experience_unconfirmed"] and int(current.get("score", 0)) != requested_score:
+		_set_status("Запись личного опыта не подтверждена. Повторный разбор заблокирован до проверки.", false, true)
+		return
 	var score := 0 if int(current.get("score", 0)) == requested_score else requested_score
 	if score == 0:
 		if not chats.set_message_feedback(message_id, 0):
@@ -1426,10 +1436,28 @@ func _run_pending_feedback_review(correction: String = "") -> void:
 		_force_chat_rerender()
 		_show_pending_feedback_review(correction if not previous.is_empty() else pending_feedback_note)
 		return
+	# A rejected review is not a new explanation just because confidence changed.
+	if not previous.is_empty() and _same_feedback_analysis(previous, analysis):
+		pending_feedback_error = "Не удалось найти новую причину: повторён предыдущий разбор."
+		chats.set_message_feedback(message_id, score, {}, "review_failed")
+		_force_chat_rerender()
+		_show_pending_feedback_review(correction)
+		return
 	pending_feedback_analysis = analysis
 	chats.set_message_feedback(message_id, score, {}, "awaiting_confirmation")
 	_force_chat_rerender()
 	_show_pending_feedback_review()
+
+func _same_feedback_analysis(previous: Dictionary, candidate: Dictionary) -> bool:
+	var whitespace := RegEx.new()
+	if whitespace.compile("\\s+") != OK:
+		return false
+	for key in ["summary", "observed", "proposed_lesson"]:
+		var left := whitespace.sub(str(previous.get(key, "")).strip_edges(), " ", true)
+		var right := whitespace.sub(str(candidate.get(key, "")).strip_edges(), " ", true)
+		if left != right:
+			return false
+	return true
 
 func _reanalyze_pending_feedback() -> void:
 	if pending_feedback_score < 0 and not pending_feedback_analysis.is_empty() and not feedback_review_busy:
@@ -1503,6 +1531,21 @@ func _confirm_feedback_learning() -> void:
 		lesson = correction
 		accepted_analysis["proposed_lesson"] = correction
 		accepted_analysis["lesson_source"] = "owner_correction"
+	# Commit the exact review row first. Unknown history outcomes never trigger
+	# learning; a later confirmation cannot repeat this transaction automatically.
+	var current := chats.feedback_context(message_id)
+	if current.is_empty() or current.get("prompt") != pending_feedback_context.get("prompt") or current.get("answer") != pending_feedback_context.get("answer") or current.get("conversation_id") != pending_feedback_context.get("conversation_id"):
+		_finish_feedback_commit("Исходный ответ изменился. Личный опыт не изменён.", false)
+		return
+	var score := pending_feedback_score
+	if not chats.set_message_feedback(message_id, score, accepted_analysis, "experience_pending"):
+		_finish_feedback_commit("Не удалось записать оценку. Личный опыт не изменён.", false)
+		return
+	chats.save_all()
+	var recorded := chats.feedback_context(message_id).get("feedback", {}) as Dictionary
+	if not chats.storage_error.is_empty() or recorded.get("state") != "experience_pending" or recorded.get("score") != score or recorded.get("analysis") != accepted_analysis or not _feedback_history_readback():
+		_finish_feedback_commit("Запись оценки не подтверждена. Личный опыт не изменён.", false)
+		return
 	agent.experience.retract_feedback(message_id)
 	if pending_feedback_score < 0:
 		agent.experience.record_failure(prompt, "Подтверждённый владельцем feedback: " + lesson, message_id)
@@ -1516,11 +1559,51 @@ func _confirm_feedback_learning() -> void:
 			"confidence": clampf(float(pending_feedback_analysis.get("confidence", 0.6)), 0.35, 0.9),
 			"source_feedback_id": message_id
 		})
-	chats.set_message_feedback(message_id, pending_feedback_score, accepted_analysis, "accepted")
+	# ExperienceStore's older void writer has no commit transaction with chat
+	# history. Report success only when the exact active record is readable.
+	var saved := _feedback_experience_readback(message_id, score, prompt, lesson)
+	var review_recorded := chats.set_message_feedback(message_id, score, accepted_analysis, "accepted" if saved else "experience_unconfirmed")
+	if review_recorded:
+		chats.save_all()
+		review_recorded = chats.storage_error.is_empty() and _feedback_history_readback()
+	if not review_recorded:
+		_finish_feedback_commit("Запись финального состояния оценки не подтверждена. Не повторяйте автоматически.", false)
+		return
+	_finish_feedback_commit("Разбор сохранён как личный опыт; веса модели не изменены." if saved else "Оценка сохранена, но запись личного опыта не подтверждена. Не повторяйте автоматически.", saved)
+
+func _feedback_history_readback() -> bool:
+	var payload := JSON.stringify({"active_chat_id": chats.active_chat_id, "chats": chats.chats})
+	return FileAccess.file_exists(ChatStore.SAVE_PATH) and FileAccess.get_sha256(ChatStore.SAVE_PATH) == payload.sha256_text()
+
+func _feedback_experience_readback(message_id: String, score: int, prompt: String, lesson: String) -> bool:
+	var matches := []
+	var paths := [ExperienceStore.SKILLS_PATH, ExperienceStore.FAILURES_PATH]
+	for path in paths:
+		if not FileAccess.file_exists(path):
+			continue
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file == null:
+			return false
+		var parsed = JSON.parse_string(file.get_as_text())
+		file.close()
+		if not parsed is Array:
+			return false
+		for row in parsed:
+			if row is Dictionary and str(row.get("source_feedback_id", "")) == message_id and bool(row.get("active", true)):
+				matches.append({"path": path, "row": row})
+	if matches.size() != 1:
+		return false
+	var item: Dictionary = matches[0]
+	var row: Dictionary = item.row
+	if score < 0:
+		return item.path == ExperienceStore.FAILURES_PATH and row.get("task") == prompt and row.get("note") == "Подтверждённый владельцем feedback: " + lesson
+	return item.path == ExperienceStore.SKILLS_PATH and row.get("goal_pattern") == prompt and row.get("summary") == lesson
+
+func _finish_feedback_commit(message: String, success: bool) -> void:
 	feedback_dialog.hide()
 	_clear_pending_feedback()
 	_force_chat_rerender()
-	_set_status("Разбор сохранён только как личный опыт; веса и Core не изменялись", true)
+	_set_status(message, success, not success)
 
 func _decline_feedback_learning() -> void:
 	if pending_feedback_context.is_empty() and not feedback_dialog.visible:
@@ -1669,15 +1752,31 @@ func submit_voice_text(text: String) -> void:
 	var clean := text.strip_edges()
 	if clean.is_empty() or input == null:
 		return
-	# A transcript never replaces an existing draft or becomes a later
-	# user turn after the chat, voice session, or request has changed.
-	if request_busy or file_processing_busy or not input.text.strip_edges().is_empty() or not pending_attachments.is_empty():
-		_set_chat_status("Голосовая реплика не отправлена. Черновик не изменён.")
+	# Dictation is an editable draft, never an automatically submitted request.
+	if request_busy or file_processing_busy or not input.editable:
+		_set_chat_status("Диктовка не вставлена. Черновик не изменён.")
 		return
-	_submit_current(clean, "voice_mic")
+	var last_line := input.get_line_count() - 1
+	input.deselect()
+	input.set_caret_line(last_line)
+	input.set_caret_column(input.get_line(last_line).length())
+	input.insert_text_at_caret(("" if input.text.is_empty() else " ") + clean)
+	_set_chat_status("Текст вставлен. Проверьте его перед отправкой.")
 
 func _take_desktop_reply_context() -> String:
 	return ""
+
+# Only an exact affirmative single-URL instruction authorizes automatic fetch.
+# Complex requests are not rewritten to a different action; their automatic web
+# step is skipped and any model-selected tool action is denied by the scoped guard.
+func _explicit_url_prefetch(instruction: String) -> bool:
+	var urls := public_web.extract_urls(instruction)
+	if urls.size() != 1:
+		return false
+	for command in ["открой ссылку ", "прочитай ссылку ", "прочитай страницу "]:
+		if instruction.substr(0, command.length()).to_lower() == command and instruction.substr(command.length()) == urls[0]:
+			return true
+	return false
 
 func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if request_busy:
@@ -1696,6 +1795,13 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			_set_chat_status("Файл недоступен: %s. Уберите или прикрепите заново. Черновик сохранён." % str(item.get("name", path.get_file())), false, true)
 			return
 		probe.close()
+	var submitted_live_token := ""
+	if voice_origin == "voice_live":
+		var source_overlay := get_node_or_null("VoiceOverlay")
+		if source_overlay != null and source_overlay.has_method("live_response_token"):
+			submitted_live_token = str(source_overlay.call("live_response_token"))
+		if submitted_live_token.is_empty() or authorized_voice_text.is_empty():
+			return
 	var scoped_chat := not authorized_voice_text.is_empty() or not (text == "/ollama" or text.begins_with("/ollama "))
 	var desktop := has_method("_uses_violet_desktop") and bool(call("_uses_violet_desktop"))
 	_begin_composer_request(desktop and scoped_chat)
@@ -1725,7 +1831,7 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	_scroll_messages_to_bottom.call_deferred()
 	# An explicit text command does not pass through web, agents or memory.
 	if explicit_helper:
-		await _submit_explicit_ollama(shown.trim_prefix("/ollama").strip_edges(), not attachment_copy.is_empty() or not reply_context.is_empty())
+		await _submit_explicit_ollama(shown.trim_prefix("/ollama").strip_edges(), not attachment_copy.is_empty() or not reply_context.is_empty(), submitted_chat_id)
 		return
 	var work_state := "AI_READING" if not attachment_copy.is_empty() else "AI_WORKING"
 	ai_working_started.emit(work_state)
@@ -1742,14 +1848,14 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			if _composer_cancel_check(cancel_token):
 				_finish_stopped_composer(true)
 				return
-			if bool(analyzed.get("ok", false)):
+			if bool(analyzed.get("ok", false)) and bool(analyzed.get("analyzed", false)):
 				attachment_copy[i] = analyzed
 			else:
 				# The file may have vanished between preflight and analysis.
 				# Never substitute a previously captured stale excerpt.
 				attachment_copy[i]["content"] = ""
 				attachment_copy[i]["analyzed"] = false
-				attachment_copy[i]["warnings"] = [str(analyzed.get("error", "Файл недоступен"))]
+				attachment_copy[i]["warnings"] = [str(analyzed.get("analysis_error", analyzed.get("error", "Файл не обработан")))]
 				failed_files.append(path.get_file())
 		chats.update_message_attachments(submitted_chat_id, submitted_message_id, attachment_copy)
 		if not failed_files.is_empty():
@@ -1765,7 +1871,11 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			return
 	_set_status("%s думает…" % Brand.DISPLAY_NAME)
 	var web_result: Dictionary
-	if public_web.has_method("process_user_message_tracked"):
+	var urls := public_web.extract_urls(shown)
+	var url_tools_blocked := not urls.is_empty() and not _explicit_url_prefetch(shown)
+	if url_tools_blocked:
+		web_result = {"handled": true, "context": "\nСсылки из текущего текста не открывались. Для чтения страницы требуется отдельная явная команда."}
+	elif public_web.has_method("process_user_message_tracked"):
 		web_result = await public_web.call("process_user_message_tracked", shown, _record_web_activity)
 	else:
 		web_result = await public_web.process_user_message(shown)
@@ -1788,10 +1898,18 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	if answer.is_empty():
 		var stop_check := Callable(self, "_composer_cancel_check").bind(cancel_token) if not cancel_token.is_empty() else Callable()
 		var execution_guard := Callable(self, "_composer_execution_guard").bind(cancel_token) if stop_check.is_valid() else Callable()
-		if stop_check.is_valid():
+		if url_tools_blocked:
+			execution_guard = func(stage: String, details: Dictionary):
+				if stage == "before_tool":
+					return {"allowed": false, "reason": "explicit_url_permission_required"}
+				return _composer_execution_guard(stage, details, cancel_token)
+		if execution_guard.is_valid():
 			answer = await agent.run_task_scoped(task, quoted_context, execution_guard, stop_check)
 		else:
 			answer = await agent.run_task(task, quoted_context)
+	if url_tools_blocked and answer == AgentCore.EXECUTION_CONTROL_PREFIX + "explicit_url_permission_required":
+		answer = "Ссылку не открывал. Если нужно прочитать её содержимое, напишите «открой ссылку» и сам адрес отдельным сообщением."
+		response_origin = "url_permission_required"
 	if _composer_cancel_check(cancel_token):
 		_finish_stopped_composer(true)
 		return
@@ -1816,15 +1934,19 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	AuroraVoice.set_ai_working(false)
 	ai_working_finished.emit()
 	var runtime := ai.runtime_info()
-	chats.add_message("assistant", answer, [], {
+	var saved_response_id := chats.add_message("assistant", answer, [], {
 		"response_origin": response_origin,
 		"runtime": str(runtime.get("runtime", "AuroraFox Core")),
 		"active_model": str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
 		"app_version": _current_version(),
 		"core_failed": core_failed,
 		"composer_activity": _composer_activity_steps.duplicate()
-	})
-	_render_active_chat()
+	}, submitted_chat_id)
+	if saved_response_id.is_empty():
+		request_busy = false
+		_set_status("Ответ не сохранён: исходный чат больше недоступен.", false, true)
+		return
+	if chats.active_chat_id == submitted_chat_id: _render_active_chat()
 	_refresh_chat_list()
 	if core_failed:
 		if core_startup_failed:
@@ -1833,36 +1955,50 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			_set_status("Встроенный AI недоступен • текстовый интерфейс работает")
 		else:
 			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
+	elif response_origin == "url_permission_required":
+		_set_status("Ссылка не открывалась • требуется явная команда")
 	elif response_origin == "deterministic_ui_greeting":
 		# A canned greeting does not establish that the local backend can answer.
 		_set_status("Быстрый системный ответ • локальное ядро не использовалось" if ai.is_available()
 			else "Быстрый системный ответ • встроенный AI недоступен")
 	else:
-		_set_status("Готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
-	assistant_response_ready.emit(answer)
+		_set_status("Ответ получен от локального ядра", true)
+	if chats.active_chat_id == submitted_chat_id: assistant_response_ready.emit(answer)
 	var voice_overlay := get_node_or_null("VoiceOverlay")
-	var live_still_active := (voice_overlay != null and voice_overlay.has_method("is_live_voice_active")
-		and bool(voice_overlay.call("is_live_voice_active")))
-	if not core_failed and voice_origin == "voice_live" and live_still_active:
-		AuroraVoice.say(answer)
+	if not core_failed and chats.active_chat_id == submitted_chat_id:
+		if voice_origin == "voice_live":
+			if voice_overlay != null and voice_overlay.has_method("matches_live_response") and bool(voice_overlay.call("matches_live_response", submitted_live_token, submitted_chat_id)):
+				AuroraVoice.say_explicit(answer)
+		else:
+			AuroraVoice.say(answer)
 	request_busy = false
 
-func _submit_explicit_ollama(question: String, has_extra_context: bool) -> void:
+func _submit_explicit_ollama(question: String, has_extra_context: bool, submitted_chat_id := "") -> void:
+	var target_chat_id: String = submitted_chat_id if not submitted_chat_id.is_empty() else chats.active_chat_id
+	if target_chat_id.is_empty() or chats.get_chat(target_chat_id).is_empty():
+		request_busy = false
+		return
 	_set_status("Проверяю дополнительную локальную модель Ollama…")
 	var result := {"ok": false, "error": "Команда /ollama не принимает вложения или цитаты."} if has_extra_context else await ai.request_explicit_ollama_chat(question)
 	var ok := bool(result.get("ok", false))
 	var answer := str(result.get("content", "")) if ok else str(result.get("error", "Локальная Ollama недоступна."))
-	chats.add_message("assistant", answer, [], {
+	var saved_response_id := chats.add_message("assistant", answer, [], {
 		"response_origin": "optional_local_ollama" if ok else "optional_local_ollama_unavailable",
 		"runtime": "Ollama (локально)",
 		"active_model": str(result.get("model", "")),
 		"app_version": _current_version(),
 		"core_failed": not ok
-	})
-	_render_active_chat()
+	}, target_chat_id)
+	if saved_response_id.is_empty():
+		request_busy = false
+		_set_status("Ответ не сохранён: исходный чат больше недоступен.", false, true)
+		return
+	if chats.active_chat_id == target_chat_id:
+		_render_active_chat()
+		_set_status("Ответ получен от дополнительной локальной модели Ollama" if ok else "Запрос к локальной Ollama не выполнен", ok)
+		assistant_response_ready.emit(answer)
+		if ok: AuroraVoice.say(answer)
 	_refresh_chat_list()
-	_set_status("Ответ получен от дополнительной локальной модели Ollama" if ok else "Запрос к локальной Ollama не выполнен", ok)
-	assistant_response_ready.emit(answer)
 	request_busy = false
 
 func _is_core_startup_failure(error: String) -> bool:
@@ -1899,7 +2035,7 @@ func _recover_core_background() -> void:
 	var result := await ai.warmup()
 	core_recovery_busy = false
 	if bool(result.get("ok", false)):
-		_set_status("Локальное ядро готово • зарегистрировано инструментов: %d • локальных записей памяти: %d" % [tools.tools.size(), memory.memory.size()], true)
+		_set_status("Движок запущен • ответ не проверен")
 	else:
 		_set_status("Текстовый режим доступен • локальное ядро продолжит восстановление при следующем запросе")
 

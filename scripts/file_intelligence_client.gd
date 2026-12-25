@@ -144,6 +144,9 @@ var runtime_root := ""
 var _active_request: HTTPRequest = null
 var _active_android_job_id := ""
 var _cancel_requested := false
+var _analysis_admitted := false
+var _analysis_cancel_uncertain := false
+var _setup_probe_active := false
 
 func _ready() -> void:
 	_export_owner_limits_to_environment()
@@ -262,7 +265,29 @@ func health() -> Dictionary:
 		return {"ok": false, "standby": true, "runtime_installed": true}
 	return status
 
+func is_processing_busy() -> bool:
+	return _analysis_admitted or _setup_probe_active or _analysis_cancel_uncertain
+
 func analyze_file(path: String, question := "", visual := true, max_chars := 160000) -> Dictionary:
+	if TrenvoqModuleSetupOperation.any_busy():
+		return {"ok":false, "error":"Дождитесь завершения подготовки модуля.", "busy":true}
+	if _analysis_admitted or _setup_probe_active:
+		return {"ok":false, "error":"Другой файл ещё обрабатывается.", "busy":true}
+	_analysis_admitted = true
+	if _analysis_cancel_uncertain and OS.get_name() == "Windows":
+		var state := await _request("/analysis_state", HTTPClient.METHOD_GET, {}, 2.0, false, false)
+		var runtime := _find_runtime()
+		var expected := "portable" if bool(runtime.get("portable")) else "managed"
+		if (backend_pid > 0 and not OS.is_process_running(backend_pid)) or (state.get("ok") == true and state.get("backend") == "AuroraFileIntelligence" and state.get("runtime") == expected and state.get("busy") == false):
+			_analysis_cancel_uncertain = false
+		else:
+			_analysis_admitted = false
+			return {"ok":false, "error":"Предыдущая обработка ещё не завершена. Повторите позже.", "busy":true}
+	var result := await _analyze_file_owned(path, question, visual, max_chars)
+	_analysis_admitted = false
+	return result
+
+func _analyze_file_owned(path: String, question := "", visual := true, max_chars := 160000) -> Dictionary:
 	_cancel_requested = false
 	if OS.get_name() == "Android":
 		if not Engine.has_singleton("AuroraFoxRuntime"):
@@ -328,6 +353,8 @@ func search_cache(query: String, limit := 20) -> Dictionary:
 	return await _request("/cache/search", HTTPClient.METHOD_POST, {"query": query, "limit": clampi(limit, 1, int(owner_limits().get("search_max_results", 100)))}, _client_timeout("client_cache_timeout_seconds"))
 
 func clear_cache() -> Dictionary:
+	if is_processing_busy() or TrenvoqModuleSetupOperation.any_busy():
+		return {"ok":false, "error":"Сначала завершите текущую обработку файлов."}
 	if OS.get_name() == "Android":
 		if not Engine.has_singleton("AuroraFoxRuntime"):
 			return {"ok": false, "error": "Android runtime unavailable"}
@@ -384,7 +411,12 @@ func _start_backend_if_installed() -> void:
 	var previous_pythonpath := OS.get_environment("PYTHONPATH") if had_pythonpath else ""
 	if inject_vendor:
 		OS.set_environment("PYTHONPATH", vendor)
+	var had_kind := OS.has_environment("AURORAFOX_FILE_RUNTIME_KIND")
+	var old_kind := OS.get_environment("AURORAFOX_FILE_RUNTIME_KIND") if had_kind else ""
+	OS.set_environment("AURORAFOX_FILE_RUNTIME_KIND", "portable" if bool(found.get("portable")) else "managed")
 	backend_pid = OS.create_process(executable, PackedStringArray([str(found.get("service", "")), "--desktop-idle"]), false)
+	if had_kind: OS.set_environment("AURORAFOX_FILE_RUNTIME_KIND", old_kind)
+	else: OS.unset_environment("AURORAFOX_FILE_RUNTIME_KIND")
 	if inject_vendor:
 		if had_pythonpath:
 			OS.set_environment("PYTHONPATH", previous_pythonpath)
@@ -394,24 +426,43 @@ func _start_backend_if_installed() -> void:
 func _find_runtime() -> Dictionary:
 	for root in _candidate_roots():
 		var service := root.path_join("file_service.py")
-		if not FileAccess.file_exists(service):
-			continue
-		var portable_pythonw := root.path_join("python/pythonw.exe")
-		var portable_python := root.path_join("python/python.exe")
-		if FileAccess.file_exists(portable_pythonw) or FileAccess.file_exists(portable_python):
-			return {
-				"root": root,
-				"service": service,
-				"pythonw": portable_pythonw,
-				"python": portable_python,
-				"vendor": root.path_join("vendor"),
-				"portable": true
-			}
+		if not FileAccess.file_exists(service): continue
 		var pythonw := root.path_join(".venv/Scripts/pythonw.exe")
 		var python := root.path_join(".venv/Scripts/python.exe")
-		if FileAccess.file_exists(pythonw) or FileAccess.file_exists(python):
-			return {"root": root, "service": service, "pythonw": pythonw, "python": python, "vendor": "", "portable": false}
+		var managed := FileAccess.file_exists(pythonw) or FileAccess.file_exists(python)
+		var prefer_managed := FileAccess.file_exists(root.path_join("runtime_repair_managed.ok"))
+		if prefer_managed:
+			if FileAccess.get_file_as_string(root.path_join("runtime_repair_managed.ok")).strip_edges() != "managed-v1" or not managed:
+				return {}
+			return {"root":root,"service":service,"pythonw":pythonw,"python":python,"vendor":"","portable":false}
+		var portable_pythonw := root.path_join("python/pythonw.exe")
+		var portable_python := root.path_join("python/python.exe")
+		var vendor := root.path_join("vendor")
+		if FileAccess.file_exists(portable_pythonw) or FileAccess.file_exists(portable_python):
+			if not DirAccess.dir_exists_absolute(vendor.path_join("fastapi")) or not DirAccess.dir_exists_absolute(vendor.path_join("docx")):
+				return {}
+			return {"root":root,"service":service,"pythonw":portable_pythonw,"python":portable_python,"vendor":vendor,"portable":true}
+		if managed:
+			return {"root":root,"service":service,"pythonw":pythonw,"python":python,"vendor":"","portable":false}
 	return {}
+
+func verify_file_module() -> Dictionary:
+	if not _desktop_service_supported(): return {"ok":false,"error":"Проверка модуля доступна в Windows."}
+	if _analysis_admitted or _setup_probe_active or _analysis_cancel_uncertain:
+		return {"ok":false,"error":"Другая обработка ещё не завершена.","busy":true}
+	var runtime := _find_runtime()
+	if runtime.is_empty(): return {"ok":false,"error":"Среда обработки файлов не найдена.","missing":true}
+	_setup_probe_active = true
+	var result := await _request("/setup_probe",HTTPClient.METHOD_POST,{},20.0,false,true)
+	_setup_probe_active = false
+	if result.get("busy") == true:
+		return {"ok":false,"busy":true,"error":str(result.get("error","Другой файл ещё обрабатывается."))}
+	var expected := "portable" if bool(runtime.get("portable")) else "managed"
+	if int(result.get("http",0)) == 404 or (result.get("ok") == true and result.get("runtime") != expected):
+		return {"ok":false,"restart_required":true,"error":"Работает прежняя среда обработки файлов. Перезапустите приложение и повторите проверку."}
+	if result.get("ok") != true or result.get("backend") != "AuroraFileIntelligence" or result.get("probe") != "docx_v1":
+		return {"ok":false,"error":str(result.get("error","Работа выбранной среды не подтверждена."))}
+	return result
 
 func _candidate_roots() -> Array[String]:
 	return [
@@ -562,6 +613,7 @@ func _request(path: String, method: HTTPClient.Method, payload: Dictionary, time
 				, CONNECT_ONE_SHOT)
 				while not bool(state.get("done", false)):
 					if _cancel_requested:
+						_analysis_cancel_uncertain = true
 						req.cancel_request()
 						if _active_request == req:
 							_active_request = null
@@ -588,6 +640,8 @@ func _request(path: String, method: HTTPClient.Method, payload: Dictionary, time
 						return {"ok": false, "http": code, "error": str(parsed.get("detail", parsed.get("error", raw)))}
 					return {"ok": false, "http": code, "error": raw.substr(0, 4000)}
 				last_error = "File Intelligence backend is not ready"
+				if track_analysis and int(result[0]) == HTTPRequest.RESULT_TIMEOUT:
+					_analysis_cancel_uncertain = true
 		if attempt != 0 or not allow_launch or not connection_unavailable or not _desktop_service_supported() or not runtime_is_installed():
 			break
 		_start_backend_if_installed()

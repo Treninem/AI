@@ -1,54 +1,53 @@
 extends SceneTree
 
-const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
+class SetupFixture extends AuroraFileSetupWizard:
+	func _supports_setup_platform() -> bool: return true
+	func _launch_setup_process(_args: PackedStringArray) -> int:
+		push_error("Unexpected setup process launch in layout fixture")
+		return -1
 
-func _initialize() -> void:
-	call_deferred("_run")
-
+func _initialize() -> void: _run.call_deferred()
 func _frames(count := 10) -> void:
-	for i in count:
-		await process_frame
-
+	for i in count: await process_frame
 func _require(ok: bool, message: String) -> bool:
-	if not ok:
-		push_error(message)
-		quit(1)
+	if not ok: push_error(message); quit(1)
 	return ok
-
 func _run() -> void:
 	root.get_node("AuroraUpdate").set_auto_check(false)
 	root.size = Vector2i(1050, 620)
 	var main := (load("res://main.tscn") as PackedScene).instantiate()
+	var original := main.get_node("FileSetup")
+	main.remove_child(original)
+	original.free()
+	var setup := SetupFixture.new()
+	setup.name = "FileSetup"
+	main.add_child(setup)
 	root.add_child(main)
-	var setup: Node = main.get_node("FileSetup")
-	if OS.get_name() != "Windows":
-		setup.call("_build_ui")
 	await _frames(12)
-	var popup: Window = setup.get("popup")
+	var panel := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
+	panel.show_settings("files")
+	await _frames()
+	var host := panel.popup.find_child("SettingsFileSetupInline", true, false) as VBoxContainer
+	var toggle := panel.popup.find_child("SettingsFileSetupToggle", true, false) as Button
+	if not _require(host != null and toggle != null and setup.popup != null and not setup.popup.visible and setup.setup_pid == 0, "Module must remain optional, inline host present"): return
+	# Synthetic Windows platform gate only; native device/install is not invoked.
+	setup.build_inline(host)
 	for dims in [Vector2i(1050,620),Vector2i(560,460)]:
 		root.size = dims
 		await _frames()
-		PersistentDialog.open(popup, root, Vector2i(650,360), Vector2i(450,300))
+		if not _require(panel.call("_toggle_inline_module", "FileSetup", true) and host.visible and not setup.popup.visible, "Module must open inline, without nested popup"): return
 		await _frames(12)
-		var actions := popup.find_children("*", "Button", true, false)
-		if not _require(actions.size() == 2 and popup.visible, "File setup needs two visible actions"):
-			return
-		var popup_rect := Rect2(Vector2.ZERO, Vector2(popup.size))
-		for node in actions:
-			var b := node as Button
-			var text_width := b.get_theme_font("font").get_string_size(b.text,HORIZONTAL_ALIGNMENT_LEFT,-1,b.get_theme_font_size("font_size")).x
-			print("FILE_BUTTON label=",b.text," size=",b.size," text_width=",text_width," clip=",b.clip_text)
-			if not _require(not b.clip_text and b.size.x >= text_width + 12 and b.size.y >= 40 and popup_rect.encloses(b.get_global_rect()) and b.is_visible_in_tree() and not b.pressed.get_connections().is_empty(), "Clipped or unreachable file action at %s: %s %s" % [dims,b.text,b.get_global_rect()]):
-				return
-		if DisplayServer.get_name() != "headless" and not OS.get_environment("TRENVOQ_VOICE_EVIDENCE").is_empty():
-			await RenderingServer.frame_post_draw
-			if not _require(root.get_texture().get_image().save_png(OS.get_environment("TRENVOQ_VOICE_EVIDENCE").path_join("file-" + str(dims.x) + ".png")) == OK, "Screenshot failed"):
-				return
-		(actions[0] as Button).pressed.emit()
-		await _frames()
-		if not _require(not popup.visible and int(setup.get("setup_pid")) == 0, "Later must dismiss without installing anything"):
-			return
-	print("TRENVOQ_FILE_LABELS_OK full_width=true compact=true no_install=true")
+		var row := host.find_child("FileSetupActions", true, false) as HFlowContainer
+		if not _require(row != null, "Missing inline action row"): return
+		for id in ["FileSetupInstall", "FileSetupTest"]:
+			var b := row.get_node_or_null(id) as Button
+			if not _require(b != null, "Missing action " + id): return
+			var width := b.get_theme_font("font").get_string_size(b.text,HORIZONTAL_ALIGNMENT_LEFT,-1,b.get_theme_font_size("font_size")).x
+			print("File_BUTTON label=",b.text," size=",b.size," text_width=",width)
+			if not _require(not b.clip_text and b.size.x >= width and b.size.y >= 25 and b.size.y <= 32 and b.is_visible_in_tree() and not b.pressed.get_connections().is_empty() and b.get_global_rect().end.x <= host.get_global_rect().end.x + 1.0, "Clipped or unreachable action: " + id): return
+		if not _require(not setup.cancel_button.visible and not setup.later_button.visible, "Cancel idle or redundant close leaked into inline block"): return
+		if not _require(panel.call("_toggle_inline_module", "FileSetup") and not host.visible and setup.setup_pid == 0 and not setup.popup.visible, "Collapse must not launch or create modal"): return
+	print("TRENVOQ_File_LABELS_OK inline=true compact=true no_install=true native=false")
 	main.queue_free()
 	await _frames()
 	quit(0)

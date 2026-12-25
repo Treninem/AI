@@ -25,10 +25,10 @@ func _run() -> void:
 	if not await _real_click(panel.popup.find_child("SettingsNav_autonomy", true, false), "Autonomy"):
 		return
 	var names := [
-		"Автономное обучение и развитие",
-		"Пополнять Core Knowledge из проверенных исследований",
+		"Разрешить автоматическое развитие",
+		"Пополнять базу проверенными знаниями",
 		"Запускать автономные циклы анализа",
-		"Активировать только прошедшие проверки runtime-улучшения",
+		"Применять только проверенные улучшения",
 		"Создавать проверяемые кандидаты изменения ядра"
 	]
 	var keys := ["master_enabled", "autonomous_learning", "autonomous_cycles", "hot_improvements", "core_candidates"]
@@ -55,18 +55,25 @@ func _run() -> void:
 	readback.free()
 	if not _check(not bool(reloaded.get("master_enabled")) and bool(reloaded.get("autonomous_learning")), "Pause needs to survive restart without losing feature preferences"):
 		return
-	var center_button := _button_by_text(panel.popup, "Открыть центр самоулучшения")
-	if not await _ensure_target_in_scroll(center_button, "Self-Learning Center") or not await _real_click(center_button, "Self-Learning Center"):
+	var center_button := panel.popup.find_child("SettingsManualImprovementToggle", true, false) as Button
+	if not await _ensure_target_in_scroll(center_button, "Manual improvement fold") or not await _real_click(center_button, "Manual improvement fold"):
 		return
 	var center := main.get_node("SelfImprovementCenter") as SelfImprovementOverlay
-	if not await _wait_visible(center.popup, "SelfImprovementPopup"):
-		return
+	var host := panel.popup.find_child("SettingsManualImprovementDetails", true, false) as VBoxContainer
 	await process_frame
 	await process_frame
-	if not _assert_window_inside(center.popup, Vector2i(1280, 900), "Self-Learning Center"):
+	if not _check(panel.popup.visible and host.visible and not center.popup.visible and center._content.get_parent() == host, "Manual improvement must stay inside settings"):
 		return
-	print("AUTONOMY_CENTER_GEOMETRY ", center.popup.size)
+	if not _assert_window_inside(panel.popup, Vector2i(1280, 900), "Settings with inline manual improvement"):
+		return
+	print("AUTONOMY_CENTER_GEOMETRY ", host.size)
 	var run := center.tournament_button
+	center.goal_input.text = ""
+	if not await _ensure_target_in_scroll(run, "Empty manual goal gate") or not await _real_click(run, "Empty manual goal gate"):
+		return
+	if not _check(not center.busy and not coordinator._cycle_running and center.status_label.text.contains("Введите цель"), "Empty manual goal launched a cycle"):
+		return
+	center.goal_input.text = "Synthetic goal"
 	if not await _ensure_target_in_scroll(run, "Manual run safety gate") or not await _real_click(run, "Manual run safety gate"):
 		return
 	if not _check(not center.busy and not coordinator._cycle_running and center.status_label.text.contains("Windows и Android"), "The Linux UI must say that the real tournament is unsupported"):

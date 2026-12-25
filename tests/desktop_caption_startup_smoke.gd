@@ -82,7 +82,8 @@ func _run() -> void:
 		return
 	if not _require(main.find_child("PreviewCaptionControls", true, false) != null, "Custom caption was not installed at scene startup"):
 		return
-	if not _require(not root.borderless, "Native frame stripped before custom layout"):
+	var cold_windows := OS.get_name() == "Windows" and DisplayServer.get_name() != "headless"
+	if not _require(root.borderless == cold_windows, "Unexpected initial native frame policy"):
 		return
 	await _frames(8)
 	var bar := main.find_child("TrenvoqTitleBar", true, false) as Control

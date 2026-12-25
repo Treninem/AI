@@ -46,14 +46,14 @@ func show_center() -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
 	var wanted := Vector2i(
 		mini(760, maxi(320, int(viewport_size.x) - 32)),
-		mini(760, maxi(420, int(viewport_size.y) - 32))
+		mini(760, maxi(320, int(viewport_size.y) - 32))
 	)
 	refresh_status()
 	if _popup is PopupPanel:
 		_popup.size = wanted
 		_popup.popup_centered()
 	else:
-		PersistentDialog.open(_popup, get_window(), wanted, Vector2i(640, 520))
+		PersistentDialog.open(_popup, get_window(), wanted, Vector2i(320, 320))
 
 func status() -> Dictionary:
 	return {
@@ -66,32 +66,32 @@ func status() -> Dictionary:
 
 func request_session_level(level: int) -> Dictionary:
 	if _busy:
-		return _error("busy", "Evolution control surface is busy")
+		return _error("busy", "Сейчас выполняется другое действие")
 	if level < AuroraEvolutionPolicy.LEVEL_ANALYSIS or level > AuroraEvolutionPolicy.LEVEL_VERIFIED_ACTIVATION:
-		return _error("permission", "Evolution permission level must be within 0..4")
+		return _error("permission", "Уровень разрешения должен быть от 0 до 4")
 	if level == AuroraEvolutionPolicy.LEVEL_ANALYSIS:
 		return end_session_from_user()
 	var label := _level_name(level)
 	return _stage_confirmation(
 		"session_level",
 		{"level": level},
-		"Разрешить %s только для текущей сессии?\n\nРазрешение не сохраняется после закрытия приложения. Уровни 2–4 включают managed mode и отключают прежнюю автоматическую hot-активацию." % label
+		"Разрешить %s только для текущей сессии?\n\nРазрешение не сохраняется после закрытия приложения. Уровни 2–4 включают управляемый режим и отключают прежнюю автоматическую активацию." % label
 	)
 
 func request_experiment(goal: String, mode: String, requested_target: String, requested_count: int) -> Dictionary:
 	if _busy:
-		return _error("busy", "Evolution control surface is busy")
+		return _error("busy", "Сейчас выполняется другое действие")
 	var clean_goal := goal.strip_edges()
 	var clean_mode := mode.strip_edges().to_lower()
 	if clean_goal.is_empty():
 		return _error("goal", "Укажите цель эксперимента")
 	if clean_mode not in ["hot", "core"]:
-		return _error("cycle_mode", "Evolution cycle mode must be hot or core")
+		return _error("cycle_mode", "Выберите расширение или изменение ядра")
 	if requested_count < MIN_MUTATIONS or requested_count > MAX_MUTATIONS:
-		return _error("population", "Mutation population must be within 3..10")
+		return _error("population", "Число вариантов должно быть от 3 до 10")
 	var current := _runtime_status()
 	if not bool(current.get("managed_session", false)) or int(current.get("session_permission_level", 0)) < AuroraEvolutionPolicy.LEVEL_SANDBOX_EXPERIMENT:
-		return _error("permission", "Сначала подтвердите managed session уровня 2 или выше")
+		return _error("permission", "Сначала подтвердите управляемую сессию уровня 2 или выше")
 	return _stage_confirmation(
 		"experiment",
 		{
@@ -100,7 +100,7 @@ func request_experiment(goal: String, mode: String, requested_target: String, re
 			"requested_target": requested_target.strip_edges(),
 			"requested_count": requested_count
 		},
-		"Запустить изолированный %s-эксперимент с %d независимыми мутациями?\n\nЦель: %s\n\nНи одна мутация не получит release authority. Победитель останется внутри защищённого Evolution lifecycle." % [clean_mode, requested_count, clean_goal]
+		"Запустить изолированный %s-эксперимент с %d независимыми мутациями?\n\nЦель: %s\n\nНи один вариант не сможет публиковать выпуск. Победитель останется в защищённом процессе проверки." % [clean_mode, requested_count, clean_goal]
 	)
 
 func cancel_pending_action() -> Dictionary:
@@ -112,9 +112,9 @@ func cancel_pending_action() -> Dictionary:
 
 func confirm_pending_action() -> Dictionary:
 	if _busy:
-		return _error("busy", "Evolution control surface is busy")
+		return _error("busy", "Сейчас выполняется другое действие")
 	if _pending_action.is_empty():
-		return _error("user_confirmation", "No pending user-confirmed Evolution action")
+		return _error("user_confirmation", "Нет действия, ожидающего подтверждения")
 	var action := _pending_action
 	var payload := _pending_payload.duplicate(true)
 	_clear_pending()
@@ -133,7 +133,7 @@ func confirm_pending_action() -> Dictionary:
 			true
 		)
 	else:
-		result = _error("action", "Unknown pending Evolution action")
+		result = _error("action", "Неизвестное ожидающее действие")
 	_set_busy(false)
 	_render_result(action, result)
 	action_finished.emit(action, result)
@@ -141,9 +141,9 @@ func confirm_pending_action() -> Dictionary:
 
 func end_session_from_user() -> Dictionary:
 	if _busy:
-		return _error("busy", "Evolution control surface is busy")
+		return _error("busy", "Сейчас выполняется другое действие")
 	if runtime == null:
-		return _error("runtime", "Evolution runtime is unavailable")
+		return _error("runtime", "Модуль развития ИИ недоступен")
 	_clear_pending()
 	var current := _runtime_status()
 	var result: Dictionary
@@ -158,32 +158,33 @@ func end_session_from_user() -> Dictionary:
 func refresh_status() -> Dictionary:
 	var current := _runtime_status()
 	if _status_label != null:
-		_status_label.text = "Runtime: %s | Level %d — %s | managed=%s | session-only | release authority=false" % [
-			"подключён" if bool(current.get("bound", false)) else "ожидание foundation",
+		_status_label.text = "Модуль: %s • Уровень %d — %s • Управляемая сессия: %s. Только на текущую сессию; публикация запрещена." % [
+			"подключён" if bool(current.get("bound", false)) else "ожидание подключения",
 			int(current.get("session_permission_level", 0)),
 			_level_name(int(current.get("session_permission_level", 0))),
-			str(bool(current.get("managed_session", false)))
+			"да" if bool(current.get("managed_session", false)) else "нет"
 		]
 	_update_actions(current)
 	return current
 
 func _apply_confirmed_level(level: int) -> Dictionary:
 	if runtime == null:
-		return _error("runtime", "Evolution runtime is unavailable")
+		return _error("runtime", "Модуль развития ИИ недоступен")
 	if level >= AuroraEvolutionPolicy.LEVEL_SANDBOX_EXPERIMENT:
 		return runtime.begin_managed_session(level, true)
 	return runtime.authorize_session_level(level, true)
 
 func _stage_confirmation(action: String, payload: Dictionary, message: String) -> Dictionary:
 	if runtime == null:
-		return _error("runtime", "Evolution runtime is unavailable")
+		return _error("runtime", "Модуль развития ИИ недоступен")
 	_pending_action = action
 	_pending_payload = payload.duplicate(true)
 	_confirmation.dialog_text = message
-	var viewport_size := get_viewport().get_visible_rect().size
+	var viewport_size := Vector2(_popup.size) if is_instance_valid(_popup) and _popup.visible else get_viewport().get_visible_rect().size
+	_confirmation.get_label().custom_minimum_size.x = minf(420, maxf(160, viewport_size.x - 64))
 	_confirmation.popup_centered(Vector2i(
-		mini(620, maxi(300, int(viewport_size.x) - 32)),
-		mini(360, maxi(260, int(viewport_size.y) - 32))
+		mini(620, maxi(220, int(viewport_size.x) - 32)),
+		mini(360, maxi(180, int(viewport_size.y) - 32))
 	))
 	return {"ok": false, "pending_confirmation": true, "action": action, "executed": false}
 
@@ -224,8 +225,8 @@ func _level_name(level: int) -> String:
 	return {
 		0: "Анализ",
 		1: "Предложения",
-		2: "Sandbox-эксперименты",
-		3: "Подготовка promotion handoff",
+		2: "Изолированные эксперименты",
+		3: "Подготовка к проверке применения",
 		4: "Проверенная активация"
 	}.get(level, "Неизвестный уровень")
 
@@ -236,7 +237,7 @@ func _build_ui() -> void:
 
 	_open_button = Button.new()
 	_open_button.name = "EvolutionLauncher"
-	_open_button.text = "Evolution Engine"
+	_open_button.text = "Развитие ИИ"
 	_open_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_open_button.position = Vector2(-210, -64)
 	_open_button.size = Vector2(194, 48)
@@ -252,29 +253,30 @@ func _build_ui() -> void:
 		style.bg_color = Color("100a1d")
 		style.border_color = Color("6c4a92")
 		style.set_border_width_all(1)
-		style.set_corner_radius_all(16)
-		_popup = PersistentDialog.create(_layer, "Evolution Engine", Vector2i(760, 760), style)
+		style.set_corner_radius_all(0)
+		_popup = PersistentDialog.create(_layer, "Развитие ИИ", Vector2i(760, 760), style)
 	_popup.name = "EvolutionEngineWindow"
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 20)
+		margin.add_theme_constant_override(side, 10)
 	_popup.add_child(margin)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	margin.add_child(scroll)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 6)
 	scroll.add_child(box)
 
 	var title := Label.new()
-	title.text = "Evolution Engine • %s" % Brand.DISPLAY_NAME
+	title.text = "Развитие ИИ • %s" % Brand.DISPLAY_NAME
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_font_size_override("font_size", 20)
 	box.add_child(title)
 	var safety := Label.new()
-	safety.text = "Все разрешения действуют только в текущей сессии. Каждый эксперимент требует отдельного подтверждения. Evolution Engine не может публиковать release или обходить rollback, master stop и update guard."
+	safety.text = "Разрешения только на текущую сессию. Каждый эксперимент требует подтверждения. Публикация запрещена; остановка, откат и защита обновлений обязательны."
 	safety.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	safety.modulate = Color(0.82, 0.9, 1.0)
 	box.add_child(safety)
@@ -284,17 +286,18 @@ func _build_ui() -> void:
 	box.add_child(_status_label)
 
 	_level_selector = OptionButton.new()
+	_level_selector.tooltip_text = "Уровень разрешения на текущую сессию"
 	for level in range(5):
-		_level_selector.add_item("Level %d — %s" % [level, _level_name(level)], level)
+		_level_selector.add_item("Уровень %d — %s" % [level, _level_name(level)], level)
 	box.add_child(_level_selector)
-	var level_actions := VBoxContainer.new()
+	var level_actions := HFlowContainer.new()
 	box.add_child(level_actions)
 	_apply_button = Button.new()
-	_apply_button.text = "Подтвердить уровень для сессии"
+	_apply_button.text = "Подтвердить уровень"
 	_apply_button.pressed.connect(func(): request_session_level(_level_selector.get_selected_id()))
 	level_actions.add_child(_apply_button)
 	_end_button = Button.new()
-	_end_button.text = "Завершить сессию и вернуть Level 0"
+	_end_button.text = "Завершить сессию (уровень 0)"
 	_end_button.pressed.connect(end_session_from_user)
 	level_actions.add_child(_end_button)
 
@@ -303,20 +306,27 @@ func _build_ui() -> void:
 	_goal_input.placeholder_text = "Цель улучшения"
 	box.add_child(_goal_input)
 	_mode_selector = OptionButton.new()
-	_mode_selector.add_item("Hot extension — sandbox", 0)
-	_mode_selector.add_item("Core candidate — Windows verification", 1)
+	_mode_selector.add_item("Изолированное расширение", 0)
+	_mode_selector.add_item("Изменение ядра — проверка Windows", 1)
 	box.add_child(_mode_selector)
 	_target_input = LineEdit.new()
-	_target_input.placeholder_text = "Core target (необязательно; используется только в core mode)"
+	_target_input.placeholder_text = "Цель ядра (необязательно)"
 	box.add_child(_target_input)
 	_population_input = SpinBox.new()
 	_population_input.min_value = MIN_MUTATIONS
 	_population_input.max_value = MAX_MUTATIONS
 	_population_input.step = 1
 	_population_input.value = 5
-	box.add_child(_population_input)
+	var population_row := HBoxContainer.new()
+	var population_label := Label.new()
+	population_label.text = "Число вариантов (3–10)"
+	population_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	population_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	population_row.add_child(population_label)
+	population_row.add_child(_population_input)
+	box.add_child(population_row)
 	_run_button = Button.new()
-	_run_button.text = "Подтвердить и запустить sandbox-эксперимент"
+	_run_button.text = "Подтвердить и запустить эксперимент"
 	_run_button.pressed.connect(func():
 		request_experiment(
 			_goal_input.text,
@@ -325,19 +335,33 @@ func _build_ui() -> void:
 			int(_population_input.value)
 		)
 	)
+	_run_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_run_button.clip_text = false
 	box.add_child(_run_button)
 
 	_result_view = RichTextLabel.new()
-	_result_view.custom_minimum_size.y = 220
+	_result_view.custom_minimum_size.y = 160
 	_result_view.selection_enabled = true
+	var details := Button.new()
+	details.text = "Подробности результата"
+	details.toggle_mode = true
+	details.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	details.toggled.connect(func(expanded): _result_view.visible = expanded)
+	box.add_child(details)
+	_result_view.hide()
 	box.add_child(_result_view)
 	var close := Button.new()
-	close.text = "Закрыть"
+	close.name = "EvolutionClose"
+	close.text = "←"
+	close.tooltip_text = "Закрыть"
+	close.custom_minimum_size = Vector2(32, 30)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_END
 	close.pressed.connect(func(): _popup.hide())
 	box.add_child(close)
 
 	_confirmation = ConfirmationDialog.new()
-	_confirmation.title = "Подтверждение Evolution Engine"
+	_confirmation.title = "Подтверждение развития ИИ"
+	_confirmation.dialog_autowrap = true
 	_confirmation.ok_button_text = "Подтвердить"
 	_confirmation.cancel_button_text = "Отмена"
 	_confirmation.confirmed.connect(_on_confirmation_confirmed)

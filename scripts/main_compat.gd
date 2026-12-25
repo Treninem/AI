@@ -53,7 +53,7 @@ func _set_status(text: String, good := false, error := false) -> void:
 	if text.begins_with("Встроенный AI недоступен"):
 		status.text = "ИИ недоступен"
 	elif text.begins_with("Локальное ядро готово") or text.begins_with("Локальное ядро установлено"):
-		status.text = "Локальный ИИ готов"
+		status.text = "ИИ установлен • не проверен"
 	DesktopLayout.sync_compact_status(self)
 
 func _apply_violet_button(button: Button, accent: bool, danger: bool) -> void:
@@ -95,17 +95,24 @@ func _build_ui() -> void:
 			)
 			message_scroll.mouse_exited.connect(_queue_desktop_message_hover)
 		var title_row := DesktopLayout.install(self)
+		if title_row == null and get_window() == get_tree().root and DesktopChrome.uses_native_client_layout(OS.get_name()):
+			get_window().borderless = false
 		if title_row != null:
 			DesktopMenu.install(title_row, self)
 			DesktopLayout.put_status_last(title_row)
 			if get_window() == get_tree().root and DesktopChrome.uses_native_client_layout(OS.get_name()):
 				if DesktopChrome.install(self):
-					# Removing the native frame can resize the viewport before Main connects its signal.
+					# Refit after the custom row is installed, without toggling window style.
 					_on_viewport_resized.call_deferred()
+				else:
+					get_window().borderless = false
 			for launcher_name in ["WorkButton", "EvolutionLauncher"]:
 				var launcher := find_child(launcher_name, true, false) as Button
 				if launcher != null:
 					launcher.hide()
+	elif get_window() == get_tree().root and DesktopChrome.uses_native_client_layout(OS.get_name()):
+		# A Windows mobile-preview/no-desktop path still needs its OS frame.
+		get_window().borderless = false
 	var avatar_slot := find_child("AvatarSlot", true, false) as Control
 	if avatar_slot != null:
 		avatar_slot.visible = false
@@ -602,8 +609,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		return
 	var origin := str(chat.get("id", ""))
 	var project := manager.store.create_project("Задачи чата", "", "inline-" + origin, false)
-	if project.is_empty():
-		_set_chat_status("Не удалось сохранить задачу. Черновик сохранён.")
+	if project.is_empty() or not manager.store.project_persistence_confirmed(str(project.get("id", ""))):
+		_set_chat_status("Запись проекта не подтверждена. Черновик сохранён.")
 		return
 	_begin_composer_request(true)
 	var stop_check := Callable(self, "_composer_cancel_check").bind(_composer_request_cancel)
@@ -1160,12 +1167,12 @@ func _add_desktop_answer_tools(feedback: HBoxContainer, score: int, source_text:
 	speak.disabled = copy.disabled
 	speak.pressed.connect(func():
 		if not AuroraVoice.say_explicit(source_text):
-			_set_status("Озвучка выключена в настройках")
+			_set_status("Голосовой модуль недоступен или занят.")
 	)
 
 func _configure_answer_tool(button: Button, icon: Texture2D, caption: String, width: float = 26.0) -> void:
 	DesktopLayout.apply_frameless_icon(button, icon, Vector2(width, 28))
-	button.add_theme_constant_override(&"icon_max_width", 17)
+	button.add_theme_constant_override(&"icon_max_width", 25)
 	button.tooltip_text = caption
 	button.accessibility_name = caption
 	button.focus_mode = Control.FOCUS_ALL
@@ -1179,7 +1186,7 @@ func _configure_answer_tool(button: Button, icon: Texture2D, caption: String, wi
 func _style_desktop_message_action(button: Button, selected: bool) -> void:
 	button.expand_icon = true
 	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	button.add_theme_constant_override(&"icon_max_width", 32)
+	button.add_theme_constant_override(&"icon_max_width", 25)
 	button.custom_minimum_size = Vector2(37, 32)
 	button.clip_text = false
 	button.focus_mode = Control.FOCUS_ALL
@@ -1218,8 +1225,13 @@ func _add_desktop_forward_action(row: HBoxContainer, source_chat_id: String, sou
 			var id := str(chat.get("id", ""))
 			if id.is_empty() or id == source_chat_id:
 				continue
-			menu.add_item(str(chat.get("title", "Новый чат")).left(100))
+			var chat_title := str(chat.get("title", "Новый чат")).left(80)
+			var folder := str(chat.get("folder", "")).strip_edges()
+			var stamp := str(chat.get("updated_at", chat.get("created_at", ""))).replace("T", " ")
+			# Number distinguishes even duplicate titles and timestamps in this menu; exact ID is metadata only.
+			menu.add_item("%d. %s • %s • %s" % [menu.item_count + 1, chat_title, folder if not folder.is_empty() else "Без папки", stamp])
 			menu.set_item_metadata(menu.item_count - 1, id)
+			menu.set_item_tooltip(menu.item_count - 1, "Черновик для: " + chat_title + "\n" + source_text.left(180))
 		if menu.item_count == 0:
 			menu.add_item("Нет другого чата")
 			menu.set_item_disabled(0, true)

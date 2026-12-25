@@ -257,12 +257,17 @@ static func _configure_desktop_window(main: Control) -> void:
 	var window := main.get_window()
 	if window != main.get_tree().root:
 		return
-	window.borderless = false
+	# Windows receives the custom frame at native window creation. Do not
+	# bounce its frame style before Godot has settled its client geometry.
+	if OS.get_name() != "Windows" or DisplayServer.get_name() == "headless":
+		window.borderless = false
 	window.unresizable = false
 	window.wrap_controls = false
 	window.min_size = MIN_DESKTOP_WINDOW
 	if window.mode == Window.MODE_WINDOWED:
-		window.size = window.size.max(window.min_size)
+		var constrained := window.size.max(window.min_size)
+		if constrained != window.size:
+			window.size = constrained
 	# A fixed logical canvas scales the entire interface down rather than
 	# reflowing it. Use the actual window extent, keeping menu zoom separate.
 	if DisplayServer.get_name() != "headless":
@@ -818,7 +823,8 @@ static func style_desktop_dialog(dialog: AcceptDialog) -> void:
 	panel.bg_color = Color("#171024")
 	panel.border_color = Color("#8961b4")
 	panel.set_border_width_all(1)
-	panel.set_corner_radius_all(14)
+	# Fill the full rectangular dialog surface; controls may remain rounded.
+	panel.set_corner_radius_all(0)
 	panel.set_content_margin_all(12.0)
 	local_theme.set_stylebox(&"panel", &"AcceptDialog", panel)
 	local_theme.set_constant(&"margin", &"AcceptDialog", 12)
@@ -1165,8 +1171,8 @@ static func _install_composer_action(main: Control, actions: HBoxContainer, entr
 	voice.accessibility_name = "Голосовой чат"
 	voice.tooltip_text = "Начать голосовой чат"
 	apply_frameless_icon(voice, KIT_LIVE_VOICE, Vector2(32, 30))
-	slot.add_child(voice)
-	voice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Keep ending a live conversation accessible when Send/Stop changes.
+	actions.add_child(voice)
 	var overlay := main.get_node_or_null("VoiceOverlay")
 	if overlay != null:
 		voice.pressed.connect(func(): overlay.call("toggle_live_voice"))
@@ -1200,17 +1206,19 @@ static func refresh_composer_action(main: Control, entry: TextEdit = null, send:
 	var pending := bool(main.call("composer_stop_pending"))
 	var show_stop := stop != null and (pending or bool(main.call("can_cancel_composer_request")))
 	var next: Button = stop if show_stop else (send if has_outgoing else voice)
-	var held_focus := (voice.has_focus() or send.has_focus() or (stop != null and stop.has_focus())) and not next.has_focus()
+	var held_focus := (send.has_focus() or (stop != null and stop.has_focus())) and not next.has_focus()
 	if stop != null:
 		stop.disabled = pending
 		stop.tooltip_text = "Останавливаю…" if pending else "Остановить ответ"
 		stop.visible = next == stop
-	if has_outgoing and voice.visible:
+	if has_outgoing:
 		var overlay := main.get_node_or_null("VoiceOverlay")
-		if overlay != null:
+		if overlay != null and overlay.has_method("is_live_voice_active") and bool(overlay.call("is_live_voice_active")):
 			overlay.call("stop_live_voice")
 	send.visible = next == send
-	voice.visible = next == voice
+	var send_slot := send.get_parent() as Control
+	if send_slot != null: send_slot.visible = show_stop or has_outgoing
+	voice.visible = true
 	if held_focus and not next.disabled:
 		next.grab_focus()
 

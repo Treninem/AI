@@ -74,6 +74,8 @@ class SayRequest(BaseModel):
     speed: float | None = None
     pitch: float | None = None
     mechanical_amount: float | None = None
+    user_speed: float | None = Field(default=None, ge=0.82, le=1.20)
+    user_mechanical: float | None = Field(default=None, ge=0.0, le=0.1)
     backend: str = "auto"
     read_code: bool = False
 
@@ -170,6 +172,8 @@ def cache_key(req: SayRequest, clean: str, engine: str) -> str:
             "speed": req.speed,
             "pitch": req.pitch,
             "mechanical": req.mechanical_amount,
+            **({"user_controls": [getattr(req, "user_speed", None), getattr(req, "user_mechanical", None), 1]}
+               if getattr(req, "user_speed", None) is not None or getattr(req, "user_mechanical", None) is not None else {}),
             "voice_defaults": {
                 "speed": CONFIG.get("speed", 1.0),
                 "pitch": CONFIG.get("pitch", 1.0),
@@ -240,8 +244,22 @@ def synthesize(req: SayRequest) -> dict:
         os.utime(wav_path, None)
         return json.loads(meta_path.read_text(encoding="utf-8")) | {"cached": True}
     try:
-        audio, sr, engine, fallback = router.synthesize(clean, emotion, intensity, speed, req.backend)
-        audio = processor.process(audio, sr, emotion, intensity, mech, pitch, speed)
+        user_speed = getattr(req, "user_speed", None)
+        user_mechanical = getattr(req, "user_mechanical", None)
+        engine_speed = speed if user_speed is None else float(user_speed)
+        audio, sr, engine, fallback = router.synthesize(clean, emotion, intensity, engine_speed, req.backend)
+        # Native XTTS implements its numeric speed. Silero does not. Only an
+        # explicit non-default user speed requests pitch-preserving stretching;
+        # do not re-enable the historical automatic prosody DSP.
+        dsp_authority = bool(CONFIG.get("processor", {}).get("prosody_dsp", False))
+        if user_speed is not None and engine == "silero" and not dsp_authority and abs(user_speed - 1.0) > 0.008:
+            audio = processor.apply_user_speed(audio, sr, float(user_speed))
+        processor_speed = engine_speed if user_speed is not None and dsp_authority else speed
+        if user_mechanical is None:
+            audio = processor.process(audio, sr, emotion, intensity, mech, pitch, processor_speed)
+        else:
+            audio = processor.process(audio, sr, emotion, intensity, mech, pitch, processor_speed,
+                                      user_mechanical=float(user_mechanical))
         sf.write(wav_path, audio, sr, subtype="PCM_16")
         meta = {
             "ok": True,
@@ -291,6 +309,11 @@ class MicMonitor:
         self.stream = None
         self.thread = None
         self.stop_event = threading.Event()
+        self._control_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._cleanup_uncertain = False
+        self._operation_epoch = 0
+        self.session_id = ""
         self.tts_playing = False
         self.last_tts_text = ""
         self.ignore_wake_until = 0.0
@@ -300,14 +323,63 @@ class MicMonitor:
         self.vad = None
         self.vosk_model = None
 
-    def start(self, mode: str, device=None, sensitivity: float = 0.5, noise_suppression: bool = True):
-        self.stop()
-        self.mode = mode
+    def start(self, mode: str, device=None, sensitivity: float = 0.5, noise_suppression: bool = True, session_id: str = ""):
+        epoch = self._begin_control(cancel_if_busy=(mode in {"off", "push_to_talk"} and (not self.session_id or self.session_id == session_id)))
+        if epoch is None:
+            return self._mode_error("Микрофон занят другой операцией")
+        try:
+            ok = self._start_owned(mode, device, sensitivity, noise_suppression, epoch, session_id)
+        except BaseException:
+            self._finish_control(epoch, False)
+            raise
+        return self._finish_control(epoch, ok)
+
+    def _finish_control(self, epoch, ok):
+        # Release atomically with the final epoch observation; a later stop then
+        # obtains the control lock and owns cleanup itself.
+        with self._state_lock:
+            if self._operation_epoch == epoch:
+                self._control_lock.release()
+                return ok
+        try:
+            self._stop_owned()
+            return False
+        finally:
+            with self._state_lock:
+                self._control_lock.release()
+
+    def _start_owned(self, mode, device, sensitivity, noise_suppression, epoch, session_id):
+        if mode not in {"off", "push_to_talk", "continuous", "wake_word"}:
+            return self._mode_error("Неизвестный режим микрофона")
+        sensitivity = float(np.clip(sensitivity, 0.0, 1.0))
+        noise_suppression = bool(noise_suppression)
+        with self._state_lock:
+            if self._operation_epoch != epoch:
+                return False
+            # A session-tagged microphone cannot be replaced or stopped by
+            # a different/legacy session while the native owner is unresolved.
+            if self.session_id and self.session_id != session_id and (
+                    self.thread is not None or self.stream is not None or self._cleanup_uncertain):
+                return False
+            if (mode in {"continuous", "wake_word"} and self.mode == mode
+                    and self.session_id == session_id
+                    and self.device == device and self.sensitivity == sensitivity
+                    and self.noise_suppression == noise_suppression
+                    and self.thread is not None and self.thread.is_alive()
+                    and self.stream is not None and not self.stop_event.is_set()
+                    and not self._cleanup_uncertain):
+                return True
+        if not self._stop_owned():
+            return self._mode_error("Предыдущий сеанс микрофона ещё не завершён")
         self.device = device
-        self.sensitivity = float(np.clip(sensitivity, 0.0, 1.0))
-        self.noise_suppression = bool(noise_suppression)
+        self.sensitivity = sensitivity
+        self.noise_suppression = noise_suppression
         if mode in {"off", "push_to_talk"}:
-            return
+            with self._state_lock:
+                if self._operation_epoch != epoch:
+                    return False
+                self.mode = mode
+            return True
         try:
             base_threshold = float(CONFIG["vad"]["threshold"])
             threshold = float(np.clip(base_threshold + (0.5 - self.sensitivity) * 0.22, 0.35, 0.78))
@@ -321,38 +393,126 @@ class MicMonitor:
             vosk_path = (ROOT.parent / CONFIG["wake"]["vosk_model"]).resolve()
             if vosk_path.is_dir():
                 self.vosk_model = Model(str(vosk_path))
-            self.stop_event.clear()
+            with self._state_lock:
+                if self._operation_epoch != epoch:
+                    return False
+                self.stop_event = threading.Event()
+                self.session_id = session_id
+                self.q = queue.Queue(maxsize=VOICE_LIMITS.mic_queue_chunks)
+                event, audio_queue = self.stop_event, self.q
+            self.conversation_until = 0.0
             self.stream = sd.InputStream(
-                samplerate=16000,
-                channels=1,
-                dtype="float32",
-                blocksize=512,
+                samplerate=16000, channels=1, dtype="float32", blocksize=512,
                 device=device,
-                callback=self._callback,
+                callback=lambda *args: self._callback(*args, event=event, audio_queue=audio_queue),
             )
+            if event.is_set():
+                self._stop_owned()
+                return False
             self.stream.start()
-            self.thread = threading.Thread(target=self._worker, daemon=True, name="AuroraVoiceMic")
-            self.thread.start()
+            self.thread = threading.Thread(target=self._worker_owned, daemon=True, name="AuroraVoiceMic")
+            canceled = False
+            with self._state_lock:
+                if self._operation_epoch != epoch:
+                    canceled = True
+                else:
+                    self.mode = mode
+                try:
+                    if not canceled:
+                        self.thread.start()
+                except Exception:
+                    self.mode = "off"
+                    event.set()
+                    raise
+            if canceled:
+                self._stop_owned()
+                return False
             log.info("microphone monitor started mode=%s device=%s threshold=%.3f", mode, device, threshold)
+            return True
         except Exception:
             log.exception("microphone monitor failed")
-            hub.emit("microphone_error", message="Не удалось запустить микрофон")
+            self._stop_owned()
+            return self._mode_error("Не удалось запустить микрофон")
+
+    def _mode_error(self, message):
+        hub.emit("microphone_error", message=message)
+        return False
+
+    def _begin_control(self, *, cancel_if_busy):
+        with self._state_lock:
+            if not self._control_lock.acquire(blocking=False):
+                if cancel_if_busy:
+                    self._operation_epoch += 1
+                    self.stop_event.set()
+                    self.mode = "off"
+                return None
+            return self._operation_epoch
 
     def stop(self):
-        self.stop_event.set()
-        if self.stream:
+        if self._begin_control(cancel_if_busy=True) is None:
+            return self._mode_error("Микрофон занят другой операцией")
+        try:
+            return self._stop_owned()
+        finally:
+            with self._state_lock:
+                self._control_lock.release()
+
+    def _stop_owned(self):
+        with self._state_lock:
+            self.stop_event.set()
+            self.mode = "off"
+        if self.stream is not None and not self._cleanup_uncertain:
+            ok = True
             try:
                 self.stream.stop()
+            except Exception:
+                log.exception("microphone stream stop failed")
+                ok = False
+            try:
                 self.stream.close()
             except Exception:
-                pass
-        self.stream = None
-        self.thread = None
+                log.exception("microphone stream close failed")
+                ok = False
+            if ok:
+                self.stream = None
+            else:
+                self._cleanup_uncertain = True
+        if self.thread is not None:
+            if self.thread.is_alive():
+                self.thread.join(timeout=0.25)
+            if not self.thread.is_alive():
+                self.thread = None
+        if self.thread is not None or self._cleanup_uncertain:
+            return False
         while not self.q.empty():
             try:
                 self.q.get_nowait()
             except queue.Empty:
                 break
+        return True
+
+    def _worker_owned(self):
+        with self._state_lock:
+            if self.stop_event.is_set():
+                return
+        try:
+            self._worker()
+        except Exception:
+            log.exception("microphone worker failed")
+            with self._state_lock:
+                if not self.stop_event.is_set():
+                    self.stop_event.set()
+                    self.mode = "off"
+                    hub.emit("microphone_error", session_id=self.session_id, message="Работа микрофона прервана")
+
+    def _emit_current(self, event_name, *, conversation_until=None, **data):
+        with self._state_lock:
+            if self.stop_event.is_set():
+                return False
+            if conversation_until is not None:
+                self.conversation_until = conversation_until
+            hub.emit(event_name, session_id=self.session_id, **data)
+            return True
 
     def set_tts_state(self, playing: bool, text: str = ""):
         self.tts_playing = bool(playing)
@@ -362,11 +522,17 @@ class MicMonitor:
             # Prevent the end of AuroraFox's own acoustic output from being treated as wake audio.
             self.ignore_wake_until = time.time() + 1.15
 
-    def _callback(self, indata, frames, timing, status):
+    def _callback(self, indata, frames, timing, status, *, event=None, audio_queue=None):
+        # Native callback is always bound to its session closure; defaults are
+        # retained for direct queue-accounting diagnostics.
+        event = self.stop_event if event is None else event
+        audio_queue = self.q if audio_queue is None else audio_queue
+        if event.is_set():
+            return
         if status:
             log.debug("audio status %s", status)
         try:
-            self.q.put_nowait(np.asarray(indata[:, 0], dtype=np.float32).copy())
+            audio_queue.put_nowait(np.asarray(indata[:, 0], dtype=np.float32).copy())
         except queue.Full:
             self.dropped_chunks += 1
 
@@ -399,6 +565,8 @@ class MicMonitor:
                 raw = self.q.get(timeout=0.2)
             except queue.Empty:
                 continue
+            if self.stop_event.is_set():
+                break
             raw_rms = float(np.sqrt(np.mean(np.square(raw))))
             if not started and not self.tts_playing:
                 self.noise_floor = self.noise_floor * 0.995 + min(raw_rms, 0.03) * 0.005
@@ -410,7 +578,7 @@ class MicMonitor:
                 start_time = time.time()
                 max_rms = raw_rms
                 chunks = [chunk]
-                hub.emit("user_speech_started", rms=raw_rms)
+                self._emit_current("user_speech_started", rms=raw_rms)
             elif started:
                 chunks.append(chunk)
                 max_rms = max(max_rms, raw_rms)
@@ -422,7 +590,7 @@ class MicMonitor:
             duration_ms = float(len(audio) / 16.0)
             started = False
             chunks = []
-            hub.emit("user_speech_finished", duration=float(len(audio) / 16000))
+            self._emit_current("user_speech_finished", duration=float(len(audio) / 16000))
             if len(audio) < int(16000 * 0.20):
                 continue
 
@@ -439,9 +607,8 @@ class MicMonitor:
                         text = transcribe_array(audio)
                         similarity = _echo_similarity(text, self.last_tts_text)
                         if text and similarity < 0.62:
-                            self.conversation_until = now + float(CONFIG["wake"]["conversation_window_sec"])
-                            hub.emit("barge_in", rms=max_rms, echo_similarity=similarity)
-                            hub.emit("transcript", text=text)
+                            self._emit_current("barge_in", conversation_until=now + float(CONFIG["wake"]["conversation_window_sec"]), rms=max_rms, echo_similarity=similarity)
+                            self._emit_current("transcript", text=text)
                         else:
                             log.info("suppressed probable self-echo similarity=%.3f", similarity)
                     except Exception:
@@ -454,8 +621,7 @@ class MicMonitor:
                     continue
                 wake = self._wake_text(audio)
                 if " ".join(wake.split()) in WAKE_PHRASES:
-                    self.conversation_until = now + float(CONFIG["wake"]["conversation_window_sec"])
-                    hub.emit("wake_detected", text=wake)
+                    self._emit_current("wake_detected", conversation_until=now + float(CONFIG["wake"]["conversation_window_sec"]), text=wake)
                 continue
 
             if self.mode == "continuous" or now <= self.conversation_until:
@@ -467,11 +633,10 @@ class MicMonitor:
                         if similarity >= 0.68:
                             log.info("suppressed conversational self-echo similarity=%.3f", similarity)
                             continue
-                        self.conversation_until = time.time() + float(CONFIG["wake"]["conversation_window_sec"])
-                        hub.emit("transcript", text=text)
+                        self._emit_current("transcript", conversation_until=time.time() + float(CONFIG["wake"]["conversation_window_sec"]), text=text)
                 except Exception as exc:
                     log.exception("continuous STT failed")
-                    hub.emit("stt_error", message=str(exc))
+                    self._emit_current("stt_error", message=str(exc))
 
 
 mic = MicMonitor()
@@ -484,31 +649,56 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    mic.stop()
-    log.info("backend stop")
+    stopped = await asyncio.to_thread(mic.stop)
+    log.info("backend stop microphone_clean=%s", stopped)
 
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     await hub.add(ws)
-    await ws.send_json({"event": "backend_ready", "device": DEVICE})
+    own_session = ""
     try:
+        await ws.send_json({"event": "backend_ready", "device": DEVICE, "capture_protocol": 1})
         while True:
             data = await ws.receive_json()
             cmd = data.get("command")
             if cmd == "set_mode":
-                mic.start(
-                    str(data.get("mode", "off")),
-                    data.get("device"),
-                    float(data.get("sensitivity", 0.5)),
-                    bool(data.get("noise_suppression", True)),
-                )
+                mode = data.get("mode", "off")
+                request_id = data.get("request_id", "")
+                session_id = data.get("session_id", "")
+                ok = False
+                # These IDs correlate and isolate local capture lifetimes;
+                # they are not an account credential or remote authorization.
+                if (isinstance(mode, str) and isinstance(request_id, str)
+                        and len(request_id) <= 128 and isinstance(session_id, str)
+                        and len(session_id) <= 128
+                        and (not session_id or not own_session or session_id == own_session)):
+                    try:
+                        if session_id and mode in ("continuous", "wake_word"):
+                            own_session = session_id
+                        ok = await asyncio.to_thread(
+                            mic.start, mode, data.get("device"),
+                            float(data.get("sensitivity", 0.5)),
+                            bool(data.get("noise_suppression", True)), session_id,
+                        )
+                        if ok and mode == "off":
+                            own_session = ""
+                    except (TypeError, ValueError):
+                        ok = False
+                await ws.send_json({"event": "mode_result",
+                                    "request_id": request_id if isinstance(request_id, str) and len(request_id) <= 128 else "",
+                                    "session_id": session_id if isinstance(session_id, str) and len(session_id) <= 128 else "",
+                                    "ok": ok, "mode": mic.mode})
             elif cmd == "tts_state":
                 mic.set_tts_state(bool(data.get("playing", False)), str(data.get("text", "")))
             elif cmd == "ping":
                 await ws.send_json({"event": "pong", "time": time.time()})
     except WebSocketDisconnect:
+        pass
+    finally:
         hub.clients.discard(ws)
+        if own_session:
+            await asyncio.to_thread(mic.start, "off", None, 0.5, True, own_session)
 
 
 @app.get("/health")
@@ -528,6 +718,30 @@ def health():
     }
 
 
+@app.post("/setup_probe")
+def setup_probe():
+    # Fixed local non-user phrase, bypass cache, never opens the microphone.
+    try:
+        phrase = "Проверка голоса."
+        if VOICE_LIMITS.tts_input_chars and len(phrase) > VOICE_LIMITS.tts_input_chars:
+            return {"ok": False, "backend": "AuroraVoice", "error": "Контрольная фраза превышает выбранный предел озвучивания."}
+        selected = router.choose("auto").name
+        if CONFIG.get("xtts", {}).get("enabled") and CONFIG.get("quality") == "quality" and selected != "xtts":
+            return {"ok": False, "backend": "AuroraVoice", "error": "Выбранный XTTS не готов."}
+        audio, sr, engine, fallback = router.synthesize(phrase, "neutral", 0.0, 1.0, "auto")
+        audio = processor.process(audio, sr, "neutral", 0.0, 0.0, 0.0, 1.0)
+        if (engine != selected or fallback or sr <= 0 or len(audio) == 0
+                or len(audio) > sr * 15 or not np.isfinite(audio).all()
+                or float(np.max(np.abs(audio))) <= 0.00001):
+            return {"ok": False, "backend": "AuroraVoice", "error": "Контрольный синтез не подтверждён."}
+        return {"ok": True, "backend": "AuroraVoice", "probe": "tts_v1",
+                "engine": engine, "samples": len(audio), "runtime_kind": "portable" if getattr(sys, "frozen", False) else "managed",
+                "microphone_checked": False}
+    except Exception:
+        log.exception("voice setup probe failed")
+        return {"ok": False, "backend": "AuroraVoice", "error": "Ошибка контрольного синтеза."}
+
+
 @app.get("/devices")
 def devices():
     result = []
@@ -539,8 +753,8 @@ def devices():
 
 @app.post("/mode")
 def set_mode(req: ModeRequest):
-    mic.start(req.mode, req.device, req.sensitivity, req.noise_suppression)
-    return {"ok": True, "mode": mic.mode}
+    ok = mic.start(req.mode, req.device, req.sensitivity, req.noise_suppression)
+    return {"ok": ok, "mode": mic.mode}
 
 
 @app.post("/tts_state")
