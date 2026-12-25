@@ -1,0 +1,90 @@
+name: TRENVOQ Browser P0 native compile only (diagnostic)
+on:
+  push:
+    branches:
+      - work/trenvoq-browser-p0-compile-only-20261225
+    paths:
+      - .github/workflows/trenvoq-browser-p0-compile-only.yml
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-browser-p0-compile-only-20261225
+  cancel-in-progress: false
+jobs:
+  compile-only:
+    if: ${{ github.repository == 'Treninem/AI' && github.event_name == 'push' && github.ref == 'refs/heads/work/trenvoq-browser-p0-compile-only-20261225' }}
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Disable checkout line ending conversion
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference='Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) {throw 'git config failed'}
+      - name: Checkout exact isolated diagnostic commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify repository, exact parent, all additive paths and payload hashes
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne 'refs/heads/work/trenvoq-browser-p0-compile-only-20261225' -or $env:GITHUB_EVENT_NAME -cne 'push') {throw 'Unexpected runner/ref'}
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') {throw 'Invalid event SHA'}
+          $base='040bb58cd6450e90d235c492c854d9f58ea18192'
+          $head=(& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $base) {throw 'Checkout mismatch'}
+          $parents=(& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $parents -cne "$head $base") {throw 'Exact single P3c parent required'}
+          $tree=(& git rev-parse "$base^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -cne '95540564b27ed942835fc4034b5ddddc96aba725') {throw 'P3c tree mismatch'}
+          $hashes=[ordered]@{
+            'diagnostic/trenvoq-browser-p0/Build-CompileOnly.ps1'='09edd24f399b2ee7f37a3a1cfaac6ce315b8926246c7f88a2f6df38d01864c73'
+            'diagnostic/trenvoq-browser-p0/CI-CompileOnly.ps1'='756201753bd8c9734fbf880656c127f4de3c42384e5c9d497298ac1daed889cc'
+            'diagnostic/trenvoq-browser-p0/README.md'='e99057a0f8b9a467e1998ad100203c9949782fc0334bfae144b0ca14ae1001c1'
+            'diagnostic/trenvoq-browser-p0/SOURCE-SHA256SUMS'='d8ddfece3f692bf66e511dd393b9276842595d93e04ecb69f68179a59c06df9c'
+            'diagnostic/trenvoq-browser-p0/browser_p0.cpp'='6dbc9ec44f3a67cfb7fa863eb5c749a228b63f0c779440fddd6ba13f9726197e'
+            'diagnostic/trenvoq-browser-p0/contract.json'='815732f873c30260c672f877641a70038c764276257a920e1c578702fefa414b'
+            'diagnostic/trenvoq-browser-p0/fixture/fixture.txt'='bdcee1f246295b1efb9f08ac4471a1880bc4d817cf7fc83c404ab3a5539ea110'
+            'diagnostic/trenvoq-browser-p0/fixture/page-a.html'='df0805812a8dc233214dd461e254cc191f6e0969cec24a3e1bd5679a0f700819'
+            'diagnostic/trenvoq-browser-p0/fixture/page-b.html'='e8e6697ab776cfa92615a6d6b6575239798be824fa5245e398a2e045001f936c'
+            'diagnostic/trenvoq-browser-p0/fixture/page-c.html'='6450097cf4690b42bdf2430003b6e899d7267fc2cf18ca0c6ff030c147137c4f'
+            'diagnostic/trenvoq-browser-p0/fixture_data.hpp'='91250a176c0e4237493e962a52171b01823a8c4592c25a9dad873c6ae3afa09e'
+            'diagnostic/trenvoq-browser-p0/vendor/sdk-pin.json'='e3732725f967105c8e706bb76f93e773023fdb853b01c9e9761806cf0c63000c'
+            'diagnostic/trenvoq-browser-p0/verify_source.py'='059b771e92321c082425a0921ce4f93c427b493435b1bc05510282aeb349b539'
+          }
+          $paths=@($hashes.Keys)+@('.github/workflows/trenvoq-browser-p0-compile-only.yml')
+          $actual=@(& git diff --name-status --no-renames $base $head)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $paths.Count) {throw 'Changed path count mismatch'}
+          $expected=@($paths | ForEach-Object {"A`t$_"} | Sort-Object -CaseSensitive)
+          $actual=@($actual | Sort-Object -CaseSensitive)
+          if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual -CaseSensitive).Count -ne 0) {throw 'Changed paths must be only exact diagnostic additions'}
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) {throw 'Git diff whitespace invalid'}
+          foreach ($path in $paths) {
+            $entry=(& git ls-tree HEAD -- $path).Trim()
+            if ($LASTEXITCODE -ne 0 -or $entry -cnotmatch '^100644 blob [0-9a-f]{40}\t') {throw "Non-regular blob: $path"}
+          }
+          foreach ($path in $hashes.Keys) {
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $hashes[$path]) {throw "Payload pin mismatch: $path"}
+          }
+          $script=(Resolve-Path -LiteralPath 'diagnostic/trenvoq-browser-p0/CI-CompileOnly.ps1').Path
+          $tokens=$null; $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Select-Object -First 10 | Out-String | Write-Output; throw 'PowerShell syntax invalid'}
+          Write-Output "P0_PREFLIGHT_PASS head=$head parent=$base additions=$($paths.Count)"
+      - name: Pinned SDK selected extraction and strict native compile link only
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference='Stop'
+          & './diagnostic/trenvoq-browser-p0/CI-CompileOnly.ps1'
+          if (-not $?) {throw 'Native compile-only failed'}

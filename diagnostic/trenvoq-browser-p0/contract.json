@@ -1,0 +1,93 @@
+{
+  "schema": "trenvoq.browser.dev.contract.v1",
+  "status": "SOURCE_CONTRACT_ONLY_NATIVE_EXECUTION_BLOCKED",
+  "default_enabled": false,
+  "target": "Win11 x64 isolated Windows lab, Godot 4.7.1, WebView2 Evergreen runtime",
+  "no_real_network": true,
+  "require_egress_denied_vm_before_any_runtime_spawn": true,
+  "engine_sdk": {
+    "name": "Microsoft.Web.WebView2",
+    "version": "1.0.4402.50",
+    "runtime_expected_major": 159,
+    "require_stable_runtime": true,
+    "require_known_compatible_current_runtime": true
+  },
+  "fixture_routes": [
+    {
+      "uri": "https://trenvoq-fixture.invalid/page-a",
+      "method": "GET",
+      "file": "fixture/page-a.html",
+      "bytes": 1360,
+      "sha256": "df0805812a8dc233214dd461e254cc191f6e0969cec24a3e1bd5679a0f700819",
+      "content_type": "text/html; charset=utf-8",
+      "download_only_negative_control": false
+    },
+    {
+      "uri": "https://trenvoq-fixture.invalid/page-b",
+      "method": "GET",
+      "file": "fixture/page-b.html",
+      "bytes": 809,
+      "sha256": "e8e6697ab776cfa92615a6d6b6575239798be824fa5245e398a2e045001f936c",
+      "content_type": "text/html; charset=utf-8",
+      "download_only_negative_control": false
+    },
+    {
+      "uri": "https://trenvoq-fixture.invalid/page-c",
+      "method": "GET",
+      "file": "fixture/page-c.html",
+      "bytes": 437,
+      "sha256": "6450097cf4690b42bdf2430003b6e899d7267fc2cf18ca0c6ff030c147137c4f",
+      "content_type": "text/html; charset=utf-8",
+      "download_only_negative_control": false
+    },
+    {
+      "uri": "https://trenvoq-fixture.invalid/fixture.txt",
+      "method": "GET",
+      "file": "fixture/fixture.txt",
+      "bytes": 58,
+      "sha256": "bdcee1f246295b1efb9f08ac4471a1880bc4d817cf7fc83c404ab3a5539ea110",
+      "content_type": "text/plain; charset=utf-8",
+      "download_only_negative_control": true
+    }
+  ],
+  "fixture_response_headers": {
+    "Content-Security-Policy": "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; connect-src 'none'; base-uri 'none'; object-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store"
+  },
+  "deny": [
+    "external navigation",
+    "subframes",
+    "popups",
+    "downloads",
+    "protocol handlers",
+    "credentials and forms",
+    "host objects",
+    "web messages",
+    "script injection",
+    "file URLs",
+    "data/blob URLs",
+    "extensions",
+    "persistent history",
+    "account sync",
+    "clipboard bridge",
+    "media/camera/mic/location",
+    "real requests",
+    "shell_open",
+    "all unrecognized URIs/methods"
+  ],
+  "initial_state": "disabled",
+  "runtime_missing_behavior": "unavailable; no launch/download/fallback to external browser",
+  "browser_native_UI_required": true,
+  "qualification_status": "not executed; need eligible native test host/SDK and egress-isolated VM",
+  "same_document_fragment_allowlist": [
+    "https://trenvoq-fixture.invalid/page-a#footer"
+  ],
+  "negative_controls": {
+    "navigation": "https://blocked.invalid/",
+    "popup_destination": "https://trenvoq-fixture.invalid/page-b",
+    "download_destination": "https://trenvoq-fixture.invalid/fixture.txt",
+    "expected": "navigation canceled, new window denied, download canceled with no file written; all in egress-denied VM, no socket server"
+  }
+}
