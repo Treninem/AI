@@ -19,15 +19,18 @@ $baseCommit='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647'
 Need ((& git -C $Repo rev-parse "$baseCommit^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact 1600 base tree.'
 $reviewedParent='e7f852f168140748bb656bce6de65ef83a0b8d03'
 Need ($reviewedParent -cmatch '^([a-f0-9]{40})$') 'Review binding missing; refuse build.'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $reviewedParent) 'Wrong reviewed source parent.'
-Need ((& git -C $Repo rev-list --parents -n 1 HEAD).Trim() -ceq "$head $reviewedParent") 'Expected one reviewed guard parent.'
+$failedCompile='1032be6635028f64eaef53bb1359a195a933032a'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $failedCompile) 'Wrong exact failed compile parent.'
+Need ((& git -C $Repo rev-list --parents -n 1 HEAD).Trim() -ceq "$head $failedCompile") 'Expected one exact retry parent.'
+Need ((& git -C $Repo rev-list --parents -n 1 $failedCompile).Trim() -ceq "$failedCompile $reviewedParent") 'Wrong reviewed first-compile parent.'
+Need ((& git -C $Repo rev-parse "$failedCompile^{tree}").Trim() -ceq '08951047b19e510a2cf098d6eba629c30bcf2b19') 'Wrong exact failed compile tree.'
 Need ((& git -C $Repo rev-list --parents -n 1 $reviewedParent).Trim() -ceq "$reviewedParent $baseCommit") 'Expected single exact baseline parent.'
 Need ((& git -C $Repo rev-parse "$reviewedParent^{tree}").Trim() -ceq 'ac31cf0951842f9dcec74d858f35cb5a835bc5dc') 'Wrong reviewed R3 source tree.'
 $retryAllowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml',
     '.github/workflows/voice-acoustic-ci.yml',
     'build/hosted-1600/build_windows_hosted_unsigned_candidate.ps1',
     'build/hosted-1600/provision-and-build.ps1')
-$retryChanged=@(& git -C $Repo diff --no-renames --name-only $reviewedParent HEAD)
+$retryChanged=@(& git -C $Repo diff --no-renames --name-only $reviewedParent $failedCompile)
 Need ($LASTEXITCODE -eq 0 -and $retryChanged.Count -eq $retryAllowed.Count -and @(Compare-Object -ReferenceObject ($retryAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($retryChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected compile guard delta.'
 $sourceAllowed=@('api/settings_overlay.gd',
     'docs/AURORAFOX_ENGINEERING_MEMORY.md',
@@ -100,7 +103,19 @@ $sourceAllowed=@('api/settings_overlay.gd',
     'work/work_store.gd')
 $sourceChanged=@(& git -C $Repo diff --no-renames --name-only $baseCommit $reviewedParent)
 Need ($LASTEXITCODE -eq 0 -and $sourceChanged.Count -eq $sourceAllowed.Count -and @(Compare-Object -ReferenceObject ($sourceAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($sourceChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected reviewed R3 source delta.'
-$allowed=@($sourceAllowed + $retryAllowed)
+# Only the diagnosed lifetime handling, regression assertions, exact-case markers and this binding may change.
+$fixAllowed=@('build/hosted-1600/provision-and-build.ps1',
+    'scripts/computer_request_guard.gd',
+    'tests/owner_1514_request_lifecycle_probe.gd',
+    'tests/voice_setup_label_smoke.gd',
+    'tests/file_setup_label_smoke.gd')
+$fixChanged=@(& git -C $Repo diff --no-renames --name-only $failedCompile HEAD)
+Need ($LASTEXITCODE -eq 0 -and $fixChanged.Count -eq $fixAllowed.Count -and @(Compare-Object -ReferenceObject ($fixAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($fixChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected second compile delta.'
+Need ((& git -C $Repo rev-parse "${sourceCommit}:scripts/computer_request_guard.gd").Trim() -ceq '317eeda98900e1df92dea984849c53b878aefd68') 'Wrong reviewed retry blob: scripts/computer_request_guard.gd'
+Need ((& git -C $Repo rev-parse "${sourceCommit}:tests/owner_1514_request_lifecycle_probe.gd").Trim() -ceq '0c33522e82cb587dc12c4136fb14fee470f648e5') 'Wrong reviewed retry blob: tests/owner_1514_request_lifecycle_probe.gd'
+Need ((& git -C $Repo rev-parse "${sourceCommit}:tests/voice_setup_label_smoke.gd").Trim() -ceq 'ee83c73970121cf994fac4e75dd6381445e3a668') 'Wrong reviewed retry blob: tests/voice_setup_label_smoke.gd'
+Need ((& git -C $Repo rev-parse "${sourceCommit}:tests/file_setup_label_smoke.gd").Trim() -ceq '32f68ac0e498b477095ee8a474694b80de2b512f') 'Wrong reviewed retry blob: tests/file_setup_label_smoke.gd'
+$allowed=@(($sourceAllowed + $retryAllowed + $fixAllowed) | Sort-Object -CaseSensitive -Unique)
 $changed=@(& git -C $Repo diff --no-renames --name-only $baseCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected total compile footprint.'
 $scratch=Join-Path $env:RUNNER_TEMP ('tq-hosted-inputs-'+[Guid]::NewGuid().ToString('N'))

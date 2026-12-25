@@ -51,8 +51,10 @@ static func append_execution_header(headers: PackedStringArray, payload: Diction
 		captured.append("X-AuroraFox-GUI-Limits: " + JSON.stringify(payload["_gui_limits"]))
 	return captured
 
-static func _owner_available(request: HTTPRequest, owner: Node) -> bool:
-	return is_instance_valid(request) and not request.is_queued_for_deletion() and is_instance_valid(owner) and owner.is_inside_tree() and not owner.is_queued_for_deletion()
+# Coroutine arguments may hold freed objects after a SceneTree timer resumes.
+# Variant avoids a typed-argument conversion error before validity is checked.
+static func _owner_available(request: Variant, owner: Variant) -> bool:
+	return is_instance_valid(request) and request is HTTPRequest and not request.is_queued_for_deletion() and is_instance_valid(owner) and owner is Node and owner.is_inside_tree() and not owner.is_queued_for_deletion()
 
 static func _owner_lost_result() -> Dictionary:
 	return {"cancelled": true, "termination_confirmed": false, "uncertain_external_state": true, "retryable": false}

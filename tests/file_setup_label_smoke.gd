@@ -47,7 +47,7 @@ func _run() -> void:
 			if not _require(not b.clip_text and b.size.x >= width and b.size.y >= 25 and b.size.y <= 32 and b.is_visible_in_tree() and not b.pressed.get_connections().is_empty() and b.get_global_rect().end.x <= host.get_global_rect().end.x + 1.0, "Clipped or unreachable action: " + id): return
 		if not _require(not setup.cancel_button.visible and not setup.later_button.visible, "Cancel idle or redundant close leaked into inline block"): return
 		if not _require(panel.call("_toggle_inline_module", "FileSetup") and not host.visible and setup.setup_pid == 0 and not setup.popup.visible, "Collapse must not launch or create modal"): return
-	print("TRENVOQ_File_LABELS_OK inline=true compact=true no_install=true native=false")
+	print("TRENVOQ_FILE_LABELS_OK inline=true compact=true no_install=true native=false")
 	main.queue_free()
 	await _frames()
 	quit(0)
