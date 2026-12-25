@@ -1,0 +1,29 @@
+{
+  "package": "Microsoft.Web.WebView2",
+  "version": "1.0.4402.50",
+  "package_size_bytes": 9837338,
+  "package_sha512_hex": "e36e2b9865345be9bbe06dc733ab3e32f3c365af2119d22c53ceef4605439332a0ebbab91e9dadeeabb37445d6aa1d4a9287d41e4720c078f6759b6cd5f0d1d1",
+  "package_sha512_base64": "424rmGU0W+m74G3HM6s+MvPDZa8hGdIsU87vRgVDkzKg67q5Hp2t7quzdEXWqh1KkofUHkcgwHj2dZts1fDR0Q==",
+  "package_hash_algorithm": "SHA512",
+  "published": "2026-12-14T10:21:58.303Z",
+  "metadata_url": "https://api.nuget.org/v3/catalog0/data/2026.12.14.10.44.15/microsoft.web.webview2.1.0.4402.50.json",
+  "catalog_metadata_sha256": "17a3ae25ebaaa1b1cf043d5b656726933406b8a1f4857939250e0d88367588f2",
+  "registration_url": "https://api.nuget.org/v3/registration5-semver1/microsoft.web.webview2/1.0.4402.50.json",
+  "package_url_metadata_only": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg",
+  "package_not_downloaded": true,
+  "native_entries": [
+    {
+      "fullName": "build/native/include/WebView2.h",
+      "length": 2951377
+    },
+    {
+      "fullName": "build/native/include/WebView2EnvironmentOptions.h",
+      "length": 19500
+    },
+    {
+      "fullName": "build/native/x64/WebView2LoaderStatic.lib",
+      "length": 11473394
+    }
+  ],
+  "license": "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50/License"
+}

@@ -1,0 +1,168 @@
+name: TRENVOQ Browser P3 R2 raw GDExtension compile only (diagnostic)
+on:
+  push:
+    branches:
+      - work/trenvoq-browser-p3-compile-only-r2-20261225
+    paths:
+      - .github/workflows/trenvoq-browser-p3-compile-only-r2.yml
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-browser-p3-compile-only-r2-20261225
+  cancel-in-progress: false
+jobs:
+  compile-only:
+    if: ${{ github.repository == 'Treninem/AI' && github.event_name == 'push' && github.ref == 'refs/heads/work/trenvoq-browser-p3-compile-only-r2-20261225' && github.event.created == false && github.event.deleted == false && github.event.forced == false }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact isolated diagnostic commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify parent and raw Git blobs, then pinned SDK native DLL compile only
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $base='b1564f11218d0140328a471ddcb4aacba26ba3ab'
+          $baseTree='dcec60431cb1129db30616dfca029075756de2a9'
+          $branch='refs/heads/work/trenvoq-browser-p3-compile-only-r2-20261225'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne $branch -or $env:GITHUB_EVENT_NAME -cne 'push') {throw 'Unexpected runner/ref'}
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') {throw 'Invalid SHA'}
+          $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if (($event.created -isnot [bool]) -or $event.created -or ($event.deleted -isnot [bool]) -or $event.deleted -or ($event.forced -isnot [bool]) -or $event.forced -or $event.before -cne $base -or $event.after -cne $env:GITHUB_SHA -or $event.ref -cne $branch -or $event.repository.full_name -cne 'Treninem/AI' -or ($event.repository.private -isnot [bool]) -or $event.repository.private) {throw 'Not exact non-created public branch push'}
+          # Hosted Windows may expose Git shim, cmd, and bin simultaneously.
+          # Never assign all Get-Command.Source values to ProcessStartInfo.FileName.
+          $programFiles=[Environment]::GetFolderPath('ProgramFiles')
+          $known=@(
+            (Join-Path $programFiles 'Git/cmd/git.exe'),
+            (Join-Path $programFiles 'Git/bin/git.exe'),
+            (Join-Path $programFiles 'Git/mingw64/bin/git.exe')
+          )
+          $applications=@(Get-Command git.exe -CommandType Application -All -ErrorAction Stop)
+          $resolved=@($applications | ForEach-Object {[IO.Path]::GetFullPath([string]$_.Source)} | Sort-Object -Unique)
+          $git=$null
+          foreach ($candidate in $known) {
+            $candidate=[IO.Path]::GetFullPath($candidate)
+            if ($resolved -icontains $candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+              $git=[string]$candidate
+              break
+            }
+          }
+          if ([string]::IsNullOrWhiteSpace($git) -or $git -isnot [string] -or $git -notmatch '^[A-Za-z]:[\\A-Za-z0-9 _./-]+\.exe$') {throw 'No scalar verified hosted Git path'}
+          $gitItem=Get-Item -LiteralPath $git -Force
+          if (-not ($gitItem -is [IO.FileInfo]) -or ($gitItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'Unexpected Git file'}
+          $ancestor=$gitItem.Directory
+          while ($null -ne $ancestor) {
+            if (($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'Git reparse ancestor'}
+            $ancestor=$ancestor.Parent
+          }
+          function GitOne([string[]]$Arguments) {
+            $lines=@(& $git @Arguments)
+            $exit=$LASTEXITCODE
+            if ($exit -ne 0 -or $lines.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$lines[0])) {throw 'Git single-line command failed'}
+            return ([string]$lines[0]).Trim()
+          }
+          $version=GitOne -Arguments @('--version')
+          if ($version -cnotmatch '^git version 2\.[0-9]+\.[0-9]+\.windows\.[0-9]+$') {throw 'Unexpected Git for Windows version'}
+          Write-Output "P3_GIT_SCALAR_PASS path=$git version=$version candidates=$($resolved.Count)"
+          $head=GitOne -Arguments @('rev-parse','HEAD')
+          if ($head -cne $env:GITHUB_SHA -or $head -ceq $base) {throw 'Wrong checkout'}
+          $parents=GitOne -Arguments @('rev-list','--parents','-n','1','HEAD')
+          if ($parents -cne "$head $base") {throw 'Wrong single parent'}
+          $tree=GitOne -Arguments @('rev-parse',"$base^{tree}")
+          if ($tree -cne $baseTree) {throw 'Wrong parent tree'}
+          $hashes=[ordered]@{
+            'diagnostic/trenvoq-browser-p3/CI-CompileOnly.ps1'=@{sha='7bc58758769e01a23dc94541ae91ceb9d9f7acb4e9aab399f74ebf4f385b8c3f';size=11940}
+            'diagnostic/trenvoq-browser-p3/README.md'=@{sha='29c9d4d095bd748322de49abe13cd604ef1cfd76fe1c3656ee8409b083b34254';size=861}
+            'diagnostic/trenvoq-browser-p3/api-evidence.json'=@{sha='fd45ed373bee9fcd0a726fc8a827d6d37b91c79cfdfccfed3ff688d658bfae23';size=5279}
+            'diagnostic/trenvoq-browser-p3/bridge.cpp'=@{sha='444ade5cc6a2cda6239582cd4d84e590e3e2b0e7a8d6ae50b0768c713f96e777';size=10419}
+            'diagnostic/trenvoq-browser-p3/embedded_host.cpp'=@{sha='3dccee31aae17e81a0ed4454dcd50fa0e1d0f7a376c721f3b5fca170748ca744';size=31443}
+            'diagnostic/trenvoq-browser-p3/embedded_host.hpp'=@{sha='cca234655e2c0bc7b4b9132b80b79395760383dc1c3a2cb82a49d0cb182c73e3';size=275}
+            'diagnostic/trenvoq-browser-p3/fixture_data.hpp'=@{sha='91250a176c0e4237493e962a52171b01823a8c4592c25a9dad873c6ae3afa09e';size=16824}
+            'diagnostic/trenvoq-browser-p3/sdk-dump/gdextension_interface.h'=@{sha='640b48188708ba0016f8d7ace9e0e1d3279a41fa1226c59ff3193b15538bd254';size=142425}
+            'diagnostic/trenvoq-browser-p3/sdk-pin.json'=@{sha='e3732725f967105c8e706bb76f93e773023fdb853b01c9e9761806cf0c63000c';size=1383}
+          }
+          $paths=@($hashes.Keys)+@('.github/workflows/trenvoq-browser-p3-compile-only-r2.yml')
+          $changes=@(& $git diff --name-status --no-renames $base $head)
+          if ($LASTEXITCODE -ne 0 -or $changes.Count -ne $paths.Count) {throw 'Wrong changed paths count'}
+          $expected=@($paths | ForEach-Object {"A`t$_"} | Sort-Object -CaseSensitive)
+          $actual=@($changes | Sort-Object -CaseSensitive)
+          if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual -CaseSensitive).Count -ne 0) {throw 'Only exact new diagnostic files allowed'}
+          & $git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) {throw 'git diff whitespace invalid'}
+          $blobs=@{}
+          foreach ($path in $paths) {
+            $entry=GitOne -Arguments @('ls-tree','HEAD','--',$path)
+            $parsed=[regex]::Match($entry,'^100644 blob ([0-9a-f]{40})\t(.+)$')
+            if (!$parsed.Success -or $parsed.Groups[2].Value -cne $path) {throw "Not exact regular git blob: $path"}
+            $blobs[$path]=$parsed.Groups[1].Value
+          }
+          $runnerTemp=[IO.Path]::GetFullPath($env:RUNNER_TEMP)
+          $parent=Get-Item -LiteralPath $runnerTemp -Force
+          while ($null -ne $parent) {
+            if (($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'Reparse temp ancestor'}
+            $parent=$parent.Parent
+          }
+          $stage=Join-Path $runnerTemp ('trenvoq-p3-raw-'+[guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $stage) {throw 'Raw stage collision'}
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          try {
+            $prefix='diagnostic/trenvoq-browser-p3/'
+            foreach ($path in $hashes.Keys) {
+              if (!$path.StartsWith($prefix,[StringComparison]::Ordinal)) {throw 'Wrong stage path'}
+              $rel=$path.Substring($prefix.Length)
+              if ($rel -notmatch '^[A-Za-z0-9_./-]+$' -or $rel -match '(^|/)\.\.?(/|$)') {throw 'Unsafe relative stage path'}
+              $blob=$blobs[$path]
+              $sizeLine=GitOne -Arguments @('cat-file','-s',$blob)
+              if ($sizeLine -cnotmatch '^[0-9]+$' -or [int64]$sizeLine -ne $hashes[$path].size -or [int64]$sizeLine -gt 2097152) {throw "Wrong raw blob size $path"}
+              $dest=Join-Path $stage $rel
+              $dir=[IO.Path]::GetDirectoryName($dest)
+              if (!(Test-Path -LiteralPath $dir)) {New-Item -ItemType Directory -Path $dir | Out-Null}
+              $info=[Diagnostics.ProcessStartInfo]::new()
+              $info.FileName=$git
+              $info.UseShellExecute=$false
+              $info.RedirectStandardOutput=$true
+              $info.RedirectStandardError=$true
+              $info.CreateNoWindow=$true
+              $info.WorkingDirectory=$env:GITHUB_WORKSPACE
+              [void]$info.ArgumentList.Add('cat-file')
+              [void]$info.ArgumentList.Add('blob')
+              [void]$info.ArgumentList.Add($blob)
+              $proc=[Diagnostics.Process]::new()
+              $proc.StartInfo=$info
+              $started=$false
+              try {
+                $started=$proc.Start()
+                if (!$started) {throw 'git cat-file launch failed'}
+                $err=$proc.StandardError.ReadToEndAsync()
+                $out=[IO.File]::Open($dest,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+                try {
+                  $copy=$proc.StandardOutput.BaseStream.CopyToAsync($out)
+                  if (!$copy.Wait(30000)) {throw 'git blob copy timeout'}
+                } finally {$out.Dispose()}
+                if (!$proc.WaitForExit(30000) -or $proc.ExitCode -ne 0 -or $err.GetAwaiter().GetResult().Length -ne 0) {throw 'git blob read failed'}
+              } finally {
+                if ($started -and !$proc.HasExited) {$proc.Kill()}
+                $proc.Dispose()
+              }
+              if ((Get-Item -LiteralPath $dest).Length -ne $hashes[$path].size -or (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ine $hashes[$path].sha) {throw "Raw source SHA mismatch: $path"}
+            }
+            $script=Join-Path $stage 'CI-CompileOnly.ps1'
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) {$errors | Select-Object -First 10 | Out-String | Write-Output; throw 'Raw PowerShell AST syntax invalid'}
+            Write-Output "P3_RAW_PREFLIGHT_PASS head=$head parent=$base additions=$($paths.Count) raw_hashes=$($hashes.Count)"
+            & $script
+            if (-not $?) {throw 'P3 compile-only failed'}
+          } finally {
+            if (Test-Path -LiteralPath $stage -PathType Container) {Remove-Item -LiteralPath $stage -Recurse -Force}
+          }
