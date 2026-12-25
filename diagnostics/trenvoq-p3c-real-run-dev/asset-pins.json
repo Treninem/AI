@@ -1,0 +1,11 @@
+{
+  "engine": {"name":"engine.zip","url":"https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cpu-x64.zip","bytes":27446602,"sha256":"6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f","revision":"7b923e60af99239b876f33c192b736623ab573cf","license":"MIT"},
+  "licenses": [
+    {"name":"Qwen3-LICENSE.txt","url":"https://huggingface.co/Qwen/Qwen3-1.7B/resolve/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e/LICENSE","bytes":11343,"sha256":"832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e","revision":"70d244cc86ccca08cf5af4e1e306ecf908b1ad5e","license":"Apache-2.0"},
+    {"name":"Hy-MT2-LICENSE.txt","url":"https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/6c541cd9ceb0f6ae60efb2c29fb597a498203db1/LICENSE.txt","bytes":11639,"sha256":"a1d52d448f81c584a47c583e19dfab2d3851c7c84431b07baee093c1113ed114","revision":"6c541cd9ceb0f6ae60efb2c29fb597a498203db1","license":"Apache-2.0"}
+  ],
+  "models": [
+    {"name":"qwen3.gguf","url":"https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf?download=true","bytes":1282439264,"sha256":"d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5","revision":"daeb8e2d528a760970442092f6bf1e55c3b659eb","license":"Apache-2.0"},
+    {"name":"hy-mt2.gguf","url":"https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/6c541cd9ceb0f6ae60efb2c29fb597a498203db1/Hy-MT2-1.8B-Q4_K_M.gguf?download=true","bytes":1133080448,"sha256":"dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699","revision":"6c541cd9ceb0f6ae60efb2c29fb597a498203db1","license":"Apache-2.0"}
+  ]
+}
