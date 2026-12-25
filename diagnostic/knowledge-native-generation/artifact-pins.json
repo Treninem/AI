@@ -1,0 +1,20 @@
+{
+  "A-v1": {
+    "artifact_sha256": "bc185e30ef71c341361a3399ac7fb9a399560e2196661a267d3c39eaa18435f4",
+    "revision": 1,
+    "source": "user://knowledge-staging-fixture/records.jsonl",
+    "source_sha256": "f07197e70f6e350ea14997478d50582d9c0e2f4097f115d4639a0f0bdbb351b4"
+  },
+  "A-v2": {
+    "artifact_sha256": "fa7f816b7ed08da980eebe8614ba085d42ca0c97ec98d0c1c69dcd1188aacbc2",
+    "revision": 2,
+    "source": "user://knowledge-staging-fixture/records.jsonl",
+    "source_sha256": "66f01bf9d13124820b48f67dda7986180feac205e00cf6b89c5610cd62c3c0cf"
+  },
+  "B-v1": {
+    "artifact_sha256": "e8b73b7d74e4eb42c38d2bc41ea0eb4a332599ff6c76881dd8dfdc43f5a41667",
+    "revision": 1,
+    "source": "user://knowledge-staging-fixture/other.txt",
+    "source_sha256": "b7a8095451b6e9974480cab331163b22deac70ef6cd899ea8618ae825c10d8e2"
+  }
+}

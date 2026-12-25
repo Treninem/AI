@@ -1,0 +1,140 @@
+{
+  "fixture": "A-v2",
+  "source": "user://knowledge-staging-fixture/records.jsonl",
+  "revision": 2,
+  "independent_input_sha256": "66f01bf9d13124820b48f67dda7986180feac205e00cf6b89c5610cd62c3c0cf",
+  "input_bytes": 157,
+  "capture": {
+    "byte_length": 157,
+    "metadata": {
+      "imported_by": "explicit_generation_fixture",
+      "scope": "core_knowledge"
+    },
+    "operation": "import_file",
+    "payload_sha256": "66f01bf9d13124820b48f67dda7986180feac205e00cf6b89c5610cd62c3c0cf",
+    "projection": {
+      "durable": false,
+      "normalized": [
+        {
+          "created_at": "2026-12-25T02:52:42",
+          "id": "410368223-4083238929",
+          "kind": "knowledge",
+          "metadata": {
+            "format": "jsonl",
+            "imported_by": "explicit_generation_fixture",
+            "json_path": "$[0]",
+            "kind": "knowledge",
+            "original_file": "user://knowledge-staging-fixture/records.jsonl",
+            "record_fingerprint": "611595880-4083238929",
+            "scope": "core_knowledge",
+            "source_fingerprint": "66f01bf9d13124820b48f67dda7986180feac205e00cf6b89c5610cd62c3c0cf",
+            "source_id": "src_66f01bf9d13124820b48f67d",
+            "source_record_id": "410368223-4083238929",
+            "source_registry_version": 1.0,
+            "source_revision": 2.0,
+            "source_size_bytes": 157.0
+          },
+          "source": "user://knowledge-staging-fixture/records.jsonl",
+          "text": "{\"content\":\"маркер ALPHA вторая версия\",\"id\":\"a\",\"topic\":\"насос\"}"
+        },
+        {
+          "created_at": "2026-12-25T02:52:42",
+          "id": "410368223-354339625",
+          "kind": "knowledge",
+          "metadata": {
+            "format": "jsonl",
+            "imported_by": "explicit_generation_fixture",
+            "json_path": "$[1]",
+            "kind": "knowledge",
+            "original_file": "user://knowledge-staging-fixture/records.jsonl",
+            "record_fingerprint": "611595880-354339625",
+            "scope": "core_knowledge",
+            "source_fingerprint": "66f01bf9d13124820b48f67dda7986180feac205e00cf6b89c5610cd62c3c0cf",
+            "source_id": "src_66f01bf9d13124820b48f67d",
+            "source_record_id": "410368223-354339625",
+            "source_registry_version": 1.0,
+            "source_revision": 2.0,
+            "source_size_bytes": 157.0
+          },
+          "source": "user://knowledge-staging-fixture/records.jsonl",
+          "text": "{\"content\":\"новая запись\",\"id\":\"c\",\"topic\":\"насос\"}"
+        }
+      ],
+      "normalized_wire_b64": "eyJjcmVhdGVkX2F0IjoiMjAyNi0xMi0yNVQwMjo1Mjo0MiIsImlkIjoiNDEwMzY4MjIzLTQwODMyMzg5MjkiLCJraW5kIjoia25vd2xlZGdlIiwibWV0YWRhdGEiOnsiZm9ybWF0IjoianNvbmwiLCJpbXBvcnRlZF9ieSI6ImV4cGxpY2l0X2dlbmVyYXRpb25fZml4dHVyZSIsImpzb25fcGF0aCI6IiRbMF0iLCJraW5kIjoia25vd2xlZGdlIiwib3JpZ2luYWxfZmlsZSI6InVzZXI6Ly9rbm93bGVkZ2Utc3RhZ2luZy1maXh0dXJlL3JlY29yZHMuanNvbmwiLCJyZWNvcmRfZmluZ2VycHJpbnQiOiI2MTE1OTU4ODAtNDA4MzIzODkyOSIsInNjb3BlIjoiY29yZV9rbm93bGVkZ2UiLCJzb3VyY2VfZmluZ2VycHJpbnQiOiI2NmYwMWJmOWQxMzEyNDgyMGI0OGY2N2RkYTc5ODYxODBmZWFjMjA1ZTAwY2Y2Yjg5YzU2MTBjZDYyYzNjMGNmIiwic291cmNlX2lkIjoic3JjXzY2ZjAxYmY5ZDEzMTI0ODIwYjQ4ZjY3ZCIsInNvdXJjZV9yZWNvcmRfaWQiOiI0MTAzNjgyMjMtNDA4MzIzODkyOSIsInNvdXJjZV9yZWdpc3RyeV92ZXJzaW9uIjoxLCJzb3VyY2VfcmV2aXNpb24iOjIsInNvdXJjZV9zaXplX2J5dGVzIjoxNTd9LCJzb3VyY2UiOiJ1c2VyOi8va25vd2xlZGdlLXN0YWdpbmctZml4dHVyZS9yZWNvcmRzLmpzb25sIiwidGV4dCI6IntcImNvbnRlbnRcIjpcItC80LDRgNC60LXRgCBBTFBIQSDQstGC0L7RgNCw0Y8g0LLQtdGA0YHQuNGPXCIsXCJpZFwiOlwiYVwiLFwidG9waWNcIjpcItC90LDRgdC+0YFcIn0ifQp7ImNyZWF0ZWRfYXQiOiIyMDI2LTEyLTI1VDAyOjUyOjQyIiwiaWQiOiI0MTAzNjgyMjMtMzU0MzM5NjI1Iiwia2luZCI6Imtub3dsZWRnZSIsIm1ldGFkYXRhIjp7ImZvcm1hdCI6Impzb25sIiwiaW1wb3J0ZWRfYnkiOiJleHBsaWNpdF9nZW5lcmF0aW9uX2ZpeHR1cmUiLCJqc29uX3BhdGgiOiIkWzFdIiwia2luZCI6Imtub3dsZWRnZSIsIm9yaWdpbmFsX2ZpbGUiOiJ1c2VyOi8va25vd2xlZGdlLXN0YWdpbmctZml4dHVyZS9yZWNvcmRzLmpzb25sIiwicmVjb3JkX2ZpbmdlcnByaW50IjoiNjExNTk1ODgwLTM1NDMzOTYyNSIsInNjb3BlIjoiY29yZV9rbm93bGVkZ2UiLCJzb3VyY2VfZmluZ2VycHJpbnQiOiI2NmYwMWJmOWQxMzEyNDgyMGI0OGY2N2RkYTc5ODYxODBmZWFjMjA1ZTAwY2Y2Yjg5YzU2MTBjZDYyYzNjMGNmIiwic291cmNlX2lkIjoic3JjXzY2ZjAxYmY5ZDEzMTI0ODIwYjQ4ZjY3ZCIsInNvdXJjZV9yZWNvcmRfaWQiOiI0MTAzNjgyMjMtMzU0MzM5NjI1Iiwic291cmNlX3JlZ2lzdHJ5X3ZlcnNpb24iOjEsInNvdXJjZV9yZXZpc2lvbiI6Miwic291cmNlX3NpemVfYnl0ZXMiOjE1N30sInNvdXJjZSI6InVzZXI6Ly9rbm93bGVkZ2Utc3RhZ2luZy1maXh0dXJlL3JlY29yZHMuanNvbmwiLCJ0ZXh0Ijoie1wiY29udGVudFwiOlwi0L3QvtCy0LDRjyDQt9Cw0L/QuNGB0YxcIixcImlkXCI6XCJjXCIsXCJ0b3BpY1wiOlwi0L3QsNGB0L7RgVwifSJ9Cg==",
+      "ok": true,
+      "origin_authenticated": false,
+      "source_revision_proposed": 2,
+      "status": "fixture_projection_only",
+      "structured": [
+        {
+          "created_at": "2026-12-25T02:52:42",
+          "id": "410368223-4083238929",
+          "json_path": "$[0]",
+          "kind": "knowledge",
+          "metadata": {
+            "format": "jsonl",
+            "imported_by": "explicit_generation_fixture",
+            "json_path": "$[0]",
+            "kind": "knowledge",
+            "original_file": "user://knowledge-staging-fixture/records.jsonl",
+            "record_fingerprint": "611595880-4083238929",
+            "scope": "core_knowledge",
+            "source_fingerprint": "66f01bf9d13124820b48f67dda7986180feac205e00cf6b89c5610cd62c3c0cf",
+            "source_id": "src_66f01bf9d13124820b48f67d",
+            "source_record_id": "410368223-4083238929",
+            "source_registry_version": 1.0,
+            "source_revision": 2.0,
+            "source_size_bytes": 157.0
+          },
+          "source": "user://knowledge-staging-fixture/records.jsonl",
+          "value": {
+            "content": "маркер ALPHA вторая версия",
+            "id": "a",
+            "topic": "насос"
+          }
+        },
+        {
+          "created_at": "2026-12-25T02:52:42",
+          "id": "410368223-354339625",
+          "json_path": "$[1]",
+          "kind": "knowledge",
+          "metadata": {
+            "format": "jsonl",
+            "imported_by": "explicit_generation_fixture",
+            "json_path": "$[1]",
+            "kind": "knowledge",
+            "original_file": "user://knowledge-staging-fixture/records.jsonl",
+            "record_fingerprint": "611595880-354339625",
+            "scope": "core_knowledge",
+            "source_fingerprint": "66f01bf9d13124820b48f67dda7986180feac205e00cf6b89c5610cd62c3c0cf",
+            "source_id": "src_66f01bf9d13124820b48f67d",
+            "source_record_id": "410368223-354339625",
+            "source_registry_version": 1.0,
+            "source_revision": 2.0,
+            "source_size_bytes": 157.0
+          },
+          "source": "user://knowledge-staging-fixture/records.jsonl",
+          "value": {
+            "content": "новая запись",
+            "id": "c",
+            "topic": "насос"
+          }
+        }
+      ],
+      "structured_wire_b64": "eyJjcmVhdGVkX2F0IjoiMjAyNi0xMi0yNVQwMjo1Mjo0MiIsImlkIjoiNDEwMzY4MjIzLTQwODMyMzg5MjkiLCJqc29uX3BhdGgiOiIkWzBdIiwia2luZCI6Imtub3dsZWRnZSIsIm1ldGFkYXRhIjp7ImZvcm1hdCI6Impzb25sIiwiaW1wb3J0ZWRfYnkiOiJleHBsaWNpdF9nZW5lcmF0aW9uX2ZpeHR1cmUiLCJqc29uX3BhdGgiOiIkWzBdIiwia2luZCI6Imtub3dsZWRnZSIsIm9yaWdpbmFsX2ZpbGUiOiJ1c2VyOi8va25vd2xlZGdlLXN0YWdpbmctZml4dHVyZS9yZWNvcmRzLmpzb25sIiwicmVjb3JkX2ZpbmdlcnByaW50IjoiNjExNTk1ODgwLTQwODMyMzg5MjkiLCJzY29wZSI6ImNvcmVfa25vd2xlZGdlIiwic291cmNlX2ZpbmdlcnByaW50IjoiNjZmMDFiZjlkMTMxMjQ4MjBiNDhmNjdkZGE3OTg2MTgwZmVhYzIwNWUwMGNmNmI4OWM1NjEwY2Q2MmMzYzBjZiIsInNvdXJjZV9pZCI6InNyY182NmYwMWJmOWQxMzEyNDgyMGI0OGY2N2QiLCJzb3VyY2VfcmVjb3JkX2lkIjoiNDEwMzY4MjIzLTQwODMyMzg5MjkiLCJzb3VyY2VfcmVnaXN0cnlfdmVyc2lvbiI6MSwic291cmNlX3JldmlzaW9uIjoyLCJzb3VyY2Vfc2l6ZV9ieXRlcyI6MTU3fSwic291cmNlIjoidXNlcjovL2tub3dsZWRnZS1zdGFnaW5nLWZpeHR1cmUvcmVjb3Jkcy5qc29ubCIsInZhbHVlIjp7ImNvbnRlbnQiOiLQvNCw0YDQutC10YAgQUxQSEEg0LLRgtC+0YDQsNGPINCy0LXRgNGB0LjRjyIsImlkIjoiYSIsInRvcGljIjoi0L3QsNGB0L7RgSJ9fQp7ImNyZWF0ZWRfYXQiOiIyMDI2LTEyLTI1VDAyOjUyOjQyIiwiaWQiOiI0MTAzNjgyMjMtMzU0MzM5NjI1IiwianNvbl9wYXRoIjoiJFsxXSIsImtpbmQiOiJrbm93bGVkZ2UiLCJtZXRhZGF0YSI6eyJmb3JtYXQiOiJqc29ubCIsImltcG9ydGVkX2J5IjoiZXhwbGljaXRfZ2VuZXJhdGlvbl9maXh0dXJlIiwianNvbl9wYXRoIjoiJFsxXSIsImtpbmQiOiJrbm93bGVkZ2UiLCJvcmlnaW5hbF9maWxlIjoidXNlcjovL2tub3dsZWRnZS1zdGFnaW5nLWZpeHR1cmUvcmVjb3Jkcy5qc29ubCIsInJlY29yZF9maW5nZXJwcmludCI6IjYxMTU5NTg4MC0zNTQzMzk2MjUiLCJzY29wZSI6ImNvcmVfa25vd2xlZGdlIiwic291cmNlX2ZpbmdlcnByaW50IjoiNjZmMDFiZjlkMTMxMjQ4MjBiNDhmNjdkZGE3OTg2MTgwZmVhYzIwNWUwMGNmNmI4OWM1NjEwY2Q2MmMzYzBjZiIsInNvdXJjZV9pZCI6InNyY182NmYwMWJmOWQxMzEyNDgyMGI0OGY2N2QiLCJzb3VyY2VfcmVjb3JkX2lkIjoiNDEwMzY4MjIzLTM1NDMzOTYyNSIsInNvdXJjZV9yZWdpc3RyeV92ZXJzaW9uIjoxLCJzb3VyY2VfcmV2aXNpb24iOjIsInNvdXJjZV9zaXplX2J5dGVzIjoxNTd9LCJzb3VyY2UiOiJ1c2VyOi8va25vd2xlZGdlLXN0YWdpbmctZml4dHVyZS9yZWNvcmRzLmpzb25sIiwidmFsdWUiOnsiY29udGVudCI6ItC90L7QstCw0Y8g0LfQsNC/0LjRgdGMIiwiaWQiOiJjIiwidG9waWMiOiLQvdCw0YHQvtGBIn19Cg=="
+    },
+    "source": "user://knowledge-staging-fixture/records.jsonl",
+    "source_bytes_length": 157,
+    "source_bytes_sha256": "66f01bf9d13124820b48f67dda7986180feac205e00cf6b89c5610cd62c3c0cf",
+    "text": "{\"content\":\"маркер ALPHA вторая версия\",\"id\":\"a\",\"topic\":\"насос\"}\n{\"content\":\"новая запись\",\"id\":\"c\",\"topic\":\"насос\"}\n"
+  },
+  "godot_result": {
+    "captured": true,
+    "durable": false,
+    "error": "Синтетический запрос принят для проверки. Запись не разрешена и не выполнена.",
+    "generation_available": false,
+    "ok": false,
+    "owner_authorized": false,
+    "status": "projected_diagnostic_only"
+  }
+}
