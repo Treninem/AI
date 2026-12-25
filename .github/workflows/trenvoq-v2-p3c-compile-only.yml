@@ -1,0 +1,128 @@
+name: TRENVOQ V2 P3c real transport compile only (diagnostic)
+on:
+  push:
+    branches:
+      - work/trenvoq-v2-p3c-compile-only-20261225
+    paths:
+      - .github/workflows/trenvoq-v2-p3c-compile-only.yml
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-v2-p3c-compile-only-20261225
+  cancel-in-progress: false
+jobs:
+  compile-only:
+    if: ${{ github.repository == 'Treninem/AI' && github.event_name == 'push' && github.ref == 'refs/heads/work/trenvoq-v2-p3c-compile-only-20261225' }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Initialize bounded diagnostic evidence
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or -not $env:RUNNER_TEMP) { throw 'Unexpected runner' }
+          $temp = [IO.Path]::GetFullPath($env:RUNNER_TEMP)
+          $p = Get-Item -LiteralPath $temp -Force
+          while ($null -ne $p) {
+            if (($p.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse evidence ancestor refused' }
+            $p = $p.Parent
+          }
+          $root = Join-Path $temp 'trenvoq-p3c-evidence'
+          if (Test-Path -LiteralPath $root) { throw 'Evidence folder collision' }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Set-Content -LiteralPath (Join-Path $root 'status.txt') -Value "P3C_JOB_BEGIN head=$env:GITHUB_SHA ref=$env:GITHUB_REF"
+      - name: Disable checkout line ending conversion on disposable runner
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'git autocrlf setup failed' }
+      - name: Checkout exact isolated diagnostic commit
+        timeout-minutes: 2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify source hashes, parent, exact additions and PowerShell AST
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '6cd08ddd78ad67b519860c6e2506e142c6056677'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne 'refs/heads/work/trenvoq-v2-p3c-compile-only-20261225' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Unexpected runner/ref' }
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid event SHA' }
+          $head = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $base) { throw 'Wrong checkout' }
+          $parents = (& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $parents -cne "$head $base") { throw 'Wrong parent' }
+          $baseTree = (& git rev-parse "$base^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $baseTree -cne 'efa7e13fb74b45526d1f3a714b144d688231a5db') { throw 'Wrong exact P3b parent tree' }
+          $want = @(
+            '.github/workflows/trenvoq-v2-p3c-compile-only.yml',
+            'diagnostics/trenvoq-p3c-real-dev/http_stream.hpp',
+            'diagnostics/trenvoq-p3c-real-dev/json_sse.hpp',
+            'diagnostics/trenvoq-p3c-real-dev/http_stream_test.cpp',
+            'diagnostics/trenvoq-p3c-real-dev/asset_manifest.hpp',
+            'diagnostics/trenvoq-p3c-real-dev/windows_real_fixture.cpp',
+            'diagnostics/trenvoq-p3c-real-dev/prepare_assets.py',
+            'diagnostics/trenvoq-p3c-real-dev/PAYLOAD.sha256',
+            'diagnostics/trenvoq-p3c-real-dev/run-qualification.ps1'
+          )
+          $actual = @(& git diff --name-status --no-renames $base $head)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $want.Count) { throw 'Wrong changed paths count' }
+          $expected = @($want | ForEach-Object { "A`t$_" } | Sort-Object -CaseSensitive)
+          $actual = @($actual | Sort-Object -CaseSensitive)
+          if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual -CaseSensitive).Count -ne 0) { throw 'Expected exactly nine diagnostic additions' }
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'git diff check failed' }
+          $hashes = [ordered]@{
+            'diagnostics/trenvoq-p3c-real-dev/http_stream.hpp' = 'fd61cd71e801d00fcd7ce6e7c40dfaaff02a237554027311f4ed9758e4150160'
+            'diagnostics/trenvoq-p3c-real-dev/json_sse.hpp' = '29e8e8bb871e37c745ce46432268bf2c07476b3251325a9653cdc80d55a98931'
+            'diagnostics/trenvoq-p3c-real-dev/http_stream_test.cpp' = 'a2a097d3653e69ee344d88c7edb7200041235e65c9ceff9e56cdab02c02fc613'
+            'diagnostics/trenvoq-p3c-real-dev/asset_manifest.hpp' = '86410d84a2d36c87262f06b4562e8e4a7e3fe720f48a3bfa5fcecbd394cb24c6'
+            'diagnostics/trenvoq-p3c-real-dev/windows_real_fixture.cpp' = '130bcf1d7d2e89df74f99b709be695c6c9a8245fa1d0c1b9c965dfa92b3f22a0'
+            'diagnostics/trenvoq-p3c-real-dev/prepare_assets.py' = 'e1300028c8ad1036c09f5fd67873eb6ba827428626c3cfc902134c77d72ba878'
+            'diagnostics/trenvoq-p3c-real-dev/PAYLOAD.sha256' = '37fd0dbe6a01c3eb0e6b08a60c5b19c0b77b410dd880736b3cbb9f9fed295c72'
+            'diagnostics/trenvoq-p3c-real-dev/run-qualification.ps1' = 'e3234c106583d336b42c8c30e27f2fe7d3cd7a7f29e00a6dd28a442dbf3afe23'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/loopback_endpoint_windows.hpp' = 'ca9c2ce04a7230a9e512e9c25b50bb9b41d70d614548d23d42abb84821b1630f'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/owned_core_worker_commandline.h' = 'dbb054cf6190a816c8f2626345cf16b2913f85a2d90cb19e6bba73e1389bf602'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/owned_core_worker_windows_p1.h' = '4a9fecfdd201d68d9f3908019ff99286b72247051f2f35d3e87014585cd46fad'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/retirement_policy.hpp' = '8c61fe50e931bfa5aa20875910cc71ded3d24844beca50cc2c80936a6a3818d6'
+            'diagnostics/trenvoq-p2b-native-dev/journal_policy.hpp' = 'c108864832241fbd886d70970970dffb3b17136a881c1c0ae295d241b9c75dea'
+            'diagnostics/trenvoq-p2b-native-dev/windows_epoch_fixture.cpp' = 'dd5726b7b150ef63deb27fad98617876c303b724c4da7b1f28e9ba654fd95070'
+            'diagnostics/trenvoq-p3b-native-dev/tuple_policy.hpp' = '526cf3fcf518a09057c6639643dc6d2b74e7be3f7fa9fc5d0be2fca823bbc1d1'
+            'diagnostics/trenvoq-p3b-native-dev/connected_peer_windows.hpp' = '00029ff50bacef15965354647d770206aaa8ce43100ef4958aeaf412ceaaaf44'
+          }
+          foreach ($path in $hashes.Keys) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $path" }
+            $h = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($h -cne $hashes[$path]) { throw "Hash mismatch: $path" }
+          }
+          $script = (Resolve-Path -LiteralPath 'diagnostics/trenvoq-p3c-real-dev/run-qualification.ps1').Path
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+          if ($null -ne $errors -and $errors.Count -ne 0) { $errors | Out-String | Write-Output; throw 'PowerShell syntax invalid' }
+          Write-Output "WINDOWS_P3C_OUTER_PREFLIGHT_PASS head=$head parent=$base exact_additions=9"
+          Add-Content -LiteralPath (Join-Path (Join-Path $env:RUNNER_TEMP 'trenvoq-p3c-evidence') 'status.txt') -Value "P3C_OUTER_PREFLIGHT_PASS head=$head parent=$base exact_additions=9"
+      - name: Compile strict MSVC HTTP parser and verify real asset gate OFF
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & 'diagnostics/trenvoq-p3c-real-dev/run-qualification.ps1'
+          if (-not $?) { throw 'Windows qualification failed' }
+      - name: Upload bounded diagnostic evidence even on failed qualification
+        if: ${{ always() }}
+        timeout-minutes: 1
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-p3c-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trenvoq-p3c-evidence/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
