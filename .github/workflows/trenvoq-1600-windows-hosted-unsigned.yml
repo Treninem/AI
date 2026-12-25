@@ -34,3 +34,4 @@ jobs:
             ${{ steps.compile.outputs.artifact_dir }}/provenance.json
           if-no-files-found: error
           retention-days: 7
+# Retry after verified marker-case and owner-lifetime fixes; same compile-only scope.

@@ -20,8 +20,15 @@ Need ((& git -C $Repo rev-parse "$baseCommit^{tree}").Trim() -ceq '0ee76bb83716b
 $reviewedParent='e7f852f168140748bb656bce6de65ef83a0b8d03'
 Need ($reviewedParent -cmatch '^([a-f0-9]{40})$') 'Review binding missing; refuse build.'
 $failedCompile='1032be6635028f64eaef53bb1359a195a933032a'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $failedCompile) 'Wrong exact failed compile parent.'
-Need ((& git -C $Repo rev-list --parents -n 1 HEAD).Trim() -ceq "$head $failedCompile") 'Expected one exact retry parent.'
+# The previous fast-forward changed code, but the original workflow filters pushes by its own path.
+$reviewedRetry='74f2bb134282cd41419015886b36da176fdd4d98'
+Need ((& git -C $Repo rev-parse "$reviewedRetry^{tree}").Trim() -ceq 'a886db6b7960fa133a3e764ac5cdecbcf152aa62') 'Wrong reviewed retry tree.'
+Need ((& git -C $Repo rev-list --parents -n 1 $reviewedRetry).Trim() -ceq "$reviewedRetry $failedCompile") 'Wrong reviewed retry ancestry.'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $reviewedRetry) 'Wrong exact retry trigger parent.'
+Need ((& git -C $Repo rev-list --parents -n 1 HEAD).Trim() -ceq "$head $reviewedRetry") 'Expected one exact trigger parent.'
+$triggerAllowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml','build/hosted-1600/provision-and-build.ps1')
+$triggerChanged=@(& git -C $Repo diff --no-renames --name-only $reviewedRetry HEAD)
+Need ($LASTEXITCODE -eq 0 -and $triggerChanged.Count -eq $triggerAllowed.Count -and @(Compare-Object -ReferenceObject ($triggerAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($triggerChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected compile trigger delta.'
 Need ((& git -C $Repo rev-list --parents -n 1 $failedCompile).Trim() -ceq "$failedCompile $reviewedParent") 'Wrong reviewed first-compile parent.'
 Need ((& git -C $Repo rev-parse "$failedCompile^{tree}").Trim() -ceq '08951047b19e510a2cf098d6eba629c30bcf2b19') 'Wrong exact failed compile tree.'
 Need ((& git -C $Repo rev-list --parents -n 1 $reviewedParent).Trim() -ceq "$reviewedParent $baseCommit") 'Expected single exact baseline parent.'
@@ -109,7 +116,7 @@ $fixAllowed=@('build/hosted-1600/provision-and-build.ps1',
     'tests/owner_1514_request_lifecycle_probe.gd',
     'tests/voice_setup_label_smoke.gd',
     'tests/file_setup_label_smoke.gd')
-$fixChanged=@(& git -C $Repo diff --no-renames --name-only $failedCompile HEAD)
+$fixChanged=@(& git -C $Repo diff --no-renames --name-only $failedCompile $reviewedRetry)
 Need ($LASTEXITCODE -eq 0 -and $fixChanged.Count -eq $fixAllowed.Count -and @(Compare-Object -ReferenceObject ($fixAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($fixChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected second compile delta.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}:scripts/computer_request_guard.gd").Trim() -ceq '317eeda98900e1df92dea984849c53b878aefd68') 'Wrong reviewed retry blob: scripts/computer_request_guard.gd'
 Need ((& git -C $Repo rev-parse "${sourceCommit}:tests/owner_1514_request_lifecycle_probe.gd").Trim() -ceq '0c33522e82cb587dc12c4136fb14fee470f648e5') 'Wrong reviewed retry blob: tests/owner_1514_request_lifecycle_probe.gd'
