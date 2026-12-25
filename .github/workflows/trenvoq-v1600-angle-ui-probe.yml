@@ -1,0 +1,134 @@
+name: TRENVOQ stock ANGLE native UI diagnostic only
+on:
+  push:
+    branches:
+      - work/trenvoq-v1600-angle-ui-probe-r3
+    paths:
+      - '.github/workflows/trenvoq-v1600-angle-ui-probe.yml'
+      - 'diagnostic/trenvoq-angle-probe/NativeProbe.cs'
+      - 'diagnostic/trenvoq-angle-probe/README.md'
+      - 'diagnostic/trenvoq-angle-probe/main.tscn'
+      - 'diagnostic/trenvoq-angle-probe/probe.gd'
+      - 'diagnostic/trenvoq-angle-probe/project.godot'
+      - 'diagnostic/trenvoq-angle-probe/run.ps1'
+permissions:
+  contents: read
+jobs:
+  stock-angle-native:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-angle-ui-probe-r3' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact new commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact source-only tree and AST preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $base='040bb58cd6450e90d235c492c854d9f58ea18192'
+          $baseTree='95540564b27ed942835fc4034b5ddddc96aba725'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne 'refs/heads/work/trenvoq-v1600-angle-ui-probe-r3' -or $env:GITHUB_EVENT_NAME -cne 'push') { throw 'Scope refused.' }
+          $evt=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if ($evt.created -ne $false -or $evt.forced -ne $false -or $evt.deleted -ne $false -or $evt.repository.private -ne $false -or $evt.before -cne $base -or $evt.after -cne $env:GITHUB_SHA) {throw 'Expected nonforce diagnostic branch advance from exact parent.'}
+          $head=git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) {throw 'Wrong checkout.'}
+          $parent=git rev-list --parents -n 1 HEAD
+          if ($LASTEXITCODE -ne 0 -or $parent -cne "$head $base") {throw 'Wrong parent or merge.'}
+          $tree=git rev-parse "$base^{tree}"
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $baseTree) {throw 'Wrong base tree.'}
+          $paths=@(
+            '.github/workflows/trenvoq-v1600-angle-ui-probe.yml'
+            'diagnostic/trenvoq-angle-probe/NativeProbe.cs'
+            'diagnostic/trenvoq-angle-probe/README.md'
+            'diagnostic/trenvoq-angle-probe/main.tscn'
+            'diagnostic/trenvoq-angle-probe/probe.gd'
+            'diagnostic/trenvoq-angle-probe/project.godot'
+            'diagnostic/trenvoq-angle-probe/run.ps1'
+          )
+          $actual=@(git diff --name-status --no-renames $base HEAD)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $paths.Count) {throw 'Wrong additive scope count.'}
+          foreach ($path in $paths) {
+            if ($actual -cnotcontains "A`t$path") {throw "Missing exact addition: $path"}
+            $entry=git ls-tree HEAD -- $path
+            if ($LASTEXITCODE -ne 0 -or $entry -cnotmatch '^100644 blob [0-9a-f]{40}\t') {throw "Nonregular addition: $path"}
+          }
+          $pin=@{
+            'diagnostic/trenvoq-angle-probe/NativeProbe.cs'='fa76affbc55fc3791cc0551cb7ad7201f47737514f0da972f7e896986cca85c9'
+            'diagnostic/trenvoq-angle-probe/README.md'='43db1514a5758dcb1bdd72b1960270c1e31b10ef7b454c1d12787ba4e1e51cc2'
+            'diagnostic/trenvoq-angle-probe/main.tscn'='f61bbcff2c5b00189da4d08b3744c82f523b14d556bef33cafb7312fdfe7a065'
+            'diagnostic/trenvoq-angle-probe/probe.gd'='b90a496840f6b3b23a264661c7305cdf61fdfd959d6d48d7740452769b516a5a'
+            'diagnostic/trenvoq-angle-probe/project.godot'='5f8373bd9c2a109557b744b6664a31b572c57adaca842b7f4e247a4ece040473'
+            'diagnostic/trenvoq-angle-probe/run.ps1'='07f3c848e215a314658fcfabf6f1ef397bc75f514b239ff14704b863c51e1dee'
+          }
+          $blobPin=@{
+            'diagnostic/trenvoq-angle-probe/NativeProbe.cs'='0b69670481569d621adab2a311bd602d3628e55f'
+            'diagnostic/trenvoq-angle-probe/README.md'='7df8546c3c1292991234ca032782a101a70e7f12'
+            'diagnostic/trenvoq-angle-probe/main.tscn'='1e83d53c511026d2ca4550c426c1ebb76b50d88c'
+            'diagnostic/trenvoq-angle-probe/probe.gd'='5f99ebe8c9ea70785a3f9db6aa893f6bc9e9febb'
+            'diagnostic/trenvoq-angle-probe/project.godot'='9138a3a99c22880289b9ace397a8bd7ce1af5f84'
+            'diagnostic/trenvoq-angle-probe/run.ps1'='ab8ae6f7637e05086bafd005e4aeb9d00e5cce34'
+          }
+          $gitExe=(Get-Command git -CommandType Application).Source
+          foreach($path in $paths) {
+            $blob=git rev-parse "HEAD:$path"
+            if ($LASTEXITCODE -ne 0 -or $blob -cnotmatch '^[0-9a-f]{40}$') {throw "Missing exact HEAD blob: $path"}
+            $beforeSha=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            $beforeBlob=git hash-object --no-filters -- $path
+            if ($LASTEXITCODE -ne 0) {throw "Unable to read working-tree raw blob: $path"}
+            Write-Output "PRE_RAW path=$path head_blob=$blob working_blob=$beforeBlob working_sha256=$beforeSha"
+            if ($blobPin.ContainsKey($path) -and $blob -cne $blobPin[$path]) {throw "Wrong source HEAD blob: $path expected=$($blobPin[$path]) actual=$blob"}
+            # Raw bytes, not PowerShell text output and not checkout/smudge/EOL filters.
+            $psi=[System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName=$gitExe
+            $psi.WorkingDirectory=$PWD.Path
+            $psi.UseShellExecute=$false
+            $psi.RedirectStandardOutput=$true
+            $psi.RedirectStandardError=$true
+            $psi.ArgumentList.Add('cat-file')
+            $psi.ArgumentList.Add('blob')
+            $psi.ArgumentList.Add($blob)
+            $child=[System.Diagnostics.Process]::new()
+            $child.StartInfo=$psi
+            $dest=[System.IO.Path]::GetFullPath((Join-Path $PWD.Path $path))
+            $tmp=$dest+'.raw-'+[Guid]::NewGuid().ToString('N')
+            try {
+              if (!$child.Start()) {throw "git cat-file failed to start: $path"}
+              $stderr=$child.StandardError.ReadToEndAsync()
+              $output=[System.IO.File]::Open($tmp,[System.IO.FileMode]::CreateNew,[System.IO.FileAccess]::Write,[System.IO.FileShare]::None)
+              try { $child.StandardOutput.BaseStream.CopyTo($output) } finally { $output.Dispose() }
+              if (!$child.WaitForExit(10000)) { $child.Kill(); throw "git cat-file timed out: $path" }
+              if ($child.ExitCode -ne 0) { throw "git cat-file failed: $path $($stderr.GetAwaiter().GetResult())" }
+              $rawBlob=git hash-object --no-filters -- $tmp
+              if ($LASTEXITCODE -ne 0 -or $rawBlob -cne $blob) {throw "Raw byte blob mismatch: $path expected=$blob actual=$rawBlob"}
+              $rawSha=(Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant()
+              Write-Output "RAW path=$path blob=$rawBlob sha256=$rawSha"
+              if ($pin.ContainsKey($path) -and $rawSha -cne $pin[$path]) {throw "Raw byte SHA mismatch: $path expected=$($pin[$path]) actual=$rawSha"}
+              [System.IO.File]::Move($tmp,$dest,$true)
+              $writtenSha=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+              $writtenBlob=git hash-object --no-filters -- $dest
+              if ($LASTEXITCODE -ne 0 -or $writtenSha -cne $rawSha -or $writtenBlob -cne $blob) {throw "Materialized source mismatch: $path"}
+              Write-Output "POST_RAW path=$path blob=$writtenBlob sha256=$writtenSha"
+            } finally {
+              $child.Dispose()
+              if ([System.IO.File]::Exists($tmp)) { [System.IO.File]::Delete($tmp) }
+            }
+          }
+          $tokens=$null; $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'diagnostic/trenvoq-angle-probe/run.ps1'),[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | ForEach-Object { Write-Output $_.Message }; throw 'PowerShell AST refused.' }
+          Write-Output 'EXACT_ADDITIVE_SOURCE_HASH_AND_POWERSHELL_AST_PASS'
+      - name: Fetch single official pinned archive and run isolated diagnostic
+        shell: pwsh
+        env:
+          TQ_ANGLE_DIAGNOSTIC_APPROVED: '1'
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip=Join-Path $env:RUNNER_TEMP ('Godot_v4.7.1-stable_win64-'+[Guid]::NewGuid().ToString('N')+'.zip')
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable/Godot_v4.7.1-stable_win64.exe.zip' -OutFile $zip -MaximumRedirection 5 -TimeoutSec 120
+          $expected='c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1'
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) {throw 'Official archive SHA mismatch; never extract.'}
+          & ./diagnostic/trenvoq-angle-probe/run.ps1 -EditorZip $zip
