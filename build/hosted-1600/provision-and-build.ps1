@@ -11,44 +11,98 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1600-hosted-unsigned') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-r3-compile-only') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit=$head
-$baseCommit='a4b180325ca82b3d4d18bcf3dd6344ebd750c913'
-Need ((& git -C $Repo rev-parse "$baseCommit^{tree}").Trim() -ceq '40521110a789c07429dd21d6f924109c67fcb245') 'Wrong exact 1515 base tree.'
-$reviewedParent='718d955a65ec9351c5fa63d1d6ed074797c58267'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $reviewedParent) 'Wrong reviewed parent.'
-Need ((& git -C $Repo rev-parse "$reviewedParent^{tree}").Trim() -ceq '2af6c3e8a5d895265caf456dbdf721ea229d98cf') 'Wrong reviewed parent tree.'
-$retryAllowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml','build/hosted-1600/provision-and-build.ps1','native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h')
-$retryChanged=@(& git -C $Repo diff --no-renames --name-only $reviewedParent HEAD)
-Need ($LASTEXITCODE -eq 0 -and $retryChanged.Count -eq $retryAllowed.Count -and @(Compare-Object -ReferenceObject ($retryAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($retryChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected retry delta.'
-$allowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml',
-    'CHANGELOG.md',
-    'api/settings_overlay.gd',
-    'assets/ui/trenvoq_kit/icon_folder_closed_clean.svg',
-    'build/hosted-1600/.gitattributes',
+$baseCommit='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647'
+Need ((& git -C $Repo rev-parse "$baseCommit^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong exact 1600 base tree.'
+$reviewedParent='e7f852f168140748bb656bce6de65ef83a0b8d03'
+Need ($reviewedParent -cmatch '^([a-f0-9]{40})$') 'Review binding missing; refuse build.'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $reviewedParent) 'Wrong reviewed source parent.'
+Need ((& git -C $Repo rev-list --parents -n 1 HEAD).Trim() -ceq "$head $reviewedParent") 'Expected one reviewed guard parent.'
+Need ((& git -C $Repo rev-list --parents -n 1 $reviewedParent).Trim() -ceq "$reviewedParent $baseCommit") 'Expected single exact baseline parent.'
+Need ((& git -C $Repo rev-parse "$reviewedParent^{tree}").Trim() -ceq 'ac31cf0951842f9dcec74d858f35cb5a835bc5dc') 'Wrong reviewed R3 source tree.'
+$retryAllowed=@('.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml',
+    '.github/workflows/voice-acoustic-ci.yml',
     'build/hosted-1600/build_windows_hosted_unsigned_candidate.ps1',
-    'build/hosted-1600/ordinary_brand_icon.cs',
-    'build/hosted-1600/ordinary_bridge_resource.cs',
-    'build/hosted-1600/packages.win-x64.sha256',
-    'build/hosted-1600/provision-and-build.ps1',
-    'build/hosted-1600/verify_pe_icon.py',
-    'native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h',
-    'evolution.log',
-    'export_presets.cfg',
+    'build/hosted-1600/provision-and-build.ps1')
+$retryChanged=@(& git -C $Repo diff --no-renames --name-only $reviewedParent HEAD)
+Need ($LASTEXITCODE -eq 0 -and $retryChanged.Count -eq $retryAllowed.Count -and @(Compare-Object -ReferenceObject ($retryAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($retryChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected compile guard delta.'
+$sourceAllowed=@('api/settings_overlay.gd',
+    'docs/AURORAFOX_ENGINEERING_MEMORY.md',
+    'docs/PROJECT_MASTER_LOG.md',
+    'evolution_engine/integration/user_control_surface.gd',
+    'file_intelligence/file_service.py',
+    'file_intelligence/install_files.ps1',
+    'file_intelligence/setup_wizard.gd',
     'project.godot',
-    'project/version.json',
-    'scripts/desktop_visual_theme.gd',
+    'scripts/attachment_manager.gd',
+    'scripts/aurora_core_runtime.gd',
+    'scripts/computer_overlay.gd',
+    'scripts/core_status_coordinator.gd',
+    'scripts/file_intelligence_client.gd',
+    'scripts/helper_review_draft.gd',
+    'scripts/knowledge_base_overlay.gd',
+    'scripts/main.gd',
     'scripts/main_compat.gd',
+    'scripts/project_access_store.gd',
+    'scripts/self_improvement_overlay.gd',
     'scripts/settings_overlay.gd',
+    'scripts/settings_resource_labels.gd',
+    'scripts/settings_visual_fix.gd',
     'scripts/trenvoq_desktop_layout.gd',
+    'scripts/trenvoq_desktop_menu.gd',
+    'scripts/trenvoq_module_setup_operation.gd',
+    'scripts/trenvoq_module_setup_operation.gd.uid',
+    'scripts/trenvoq_persistent_dialog.gd',
     'scripts/trenvoq_window_chrome_preview.gd',
-    'update/manifest.template.json',
-    'voice/setup_wizard.gd')
+    'scripts/voice_overlay.gd',
+    'scripts/voice_overlay_compat.gd',
+    'tests/autonomy_panel_real_input.gd',
+    'tests/chat_typed_reply_silent_smoke.gd',
+    'tests/desktop_caption_startup_smoke.gd',
+    'tests/desktop_composer_stop_smoke.gd',
+    'tests/desktop_dialog_surface_1601_smoke.gd',
+    'tests/desktop_ui_smoke.gd',
+    'tests/desktop_violet_smoke.gd',
+    'tests/evolution_panel_real_input.gd',
+    'tests/file_setup_label_smoke.gd',
+    'tests/lazy_file_runtime_smoke.gd',
+    'tests/lazy_voice_sidecar_smoke.gd',
+    'tests/qa_1601_chat_context_fence.gd',
+    'tests/qa_1601_chat_tools_c.gd',
+    'tests/settings_1601_evolution_geometry_smoke.gd',
+    'tests/settings_1601_improvement_status_smoke.gd',
+    'tests/settings_1601_policy_ui_smoke.gd',
+    'tests/settings_1601_project_access_smoke.gd',
+    'tests/settings_core_readiness_smoke.gd',
+    'tests/settings_core_status_r3_fixture.gd',
+    'tests/settings_embedded_back_smoke.gd',
+    'tests/settings_local_file_check_smoke.gd',
+    'tests/settings_ollama_status_smoke.gd',
+    'tests/settings_search_smoke.gd',
+    'tests/test_xtts_contract.py',
+    'tests/tq_settings_1601_inventory.gd',
+    'tests/voice_idle_settings_smoke.gd',
+    'tests/voice_overlay_consent_smoke.gd',
+    'tests/voice_setup_label_smoke.gd',
+    'tests/windows_desktop_shortcut_repair_smoke.ps1',
+    'update/windows_desktop_shortcut_repair.ps1',
+    'voice/install_voice.ps1',
+    'voice/python/aurora_voice_server.py',
+    'voice/python/processor.py',
+    'voice/setup_wizard.gd',
+    'voice/speech_queue.gd',
+    'voice/voice_bridge.gd',
+    'voice/voice_manager.gd',
+    'work/work_overlay.gd',
+    'work/work_store.gd')
+$sourceChanged=@(& git -C $Repo diff --no-renames --name-only $baseCommit $reviewedParent)
+Need ($LASTEXITCODE -eq 0 -and $sourceChanged.Count -eq $sourceAllowed.Count -and @(Compare-Object -ReferenceObject ($sourceAllowed | Sort-Object -CaseSensitive) -DifferenceObject ($sourceChanged | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected reviewed R3 source delta.'
+$allowed=@($sourceAllowed + $retryAllowed)
 $changed=@(& git -C $Repo diff --no-renames --name-only $baseCommit HEAD)
-Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
-    @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from reviewed maintenance footprint.'
+Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected total compile footprint.'
 $scratch=Join-Path $env:RUNNER_TEMP ('tq-hosted-inputs-'+[Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($scratch)
 $source=Join-Path $scratch 'source'
@@ -58,12 +112,12 @@ Need ($LASTEXITCODE -eq 0) 'Could not materialize reviewed source.'
 $numeric=(Get-Content -LiteralPath (Join-Path $source 'project/version.json') -Raw|ConvertFrom-Json).numeric
 Need ($numeric -ceq '1.6.0.0') 'Unexpected canonical candidate version.'
 $policyRelative='native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h'
-$basePolicyPin='c4c0c9affa2e8cd93a2ca65435391397acf7e5c2'
+$basePolicyPin='2c448cc66a77416de3cb3d676f9328080309e8e9'
 $policyPin='2c448cc66a77416de3cb3d676f9328080309e8e9'
 Need ((& git -C $Repo rev-parse "${baseCommit}:$policyRelative").Trim() -ceq $basePolicyPin -and (& git -C $Repo rev-parse "${reviewedParent}:$policyRelative").Trim() -ceq $basePolicyPin -and (& git -C $Repo rev-parse "${sourceCommit}:$policyRelative").Trim() -ceq $policyPin) 'Unexpected literal 1.6 startup-admission blob; refuse build.'
 $policyPath=Join-Path $source $policyRelative
 Need ((Sha $policyPath) -ceq '54f60c42313b268faa7e06ccbcf73cd3877d6bb3927a7580b5c4be504785e3a5') 'Native startup admission policy changed; refuse build.'
-Write-Host 'TRENVOQ_1600_NATIVE_POLICY_LITERAL_VERSION_REVIEWED_COMPILE_ONLY'
+Write-Host 'TRENVOQ_R3_NATIVE_POLICY_LITERAL_VERSION_REVIEWED_COMPILE_ONLY'
 
 $godot=Join-Path $scratch 'godot-source'
 $godotPin='a13da4feb8d8aefc283c3763d33a2f170a18d541'

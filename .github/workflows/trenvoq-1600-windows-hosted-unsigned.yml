@@ -1,18 +1,18 @@
 # Reviewed literal 1.6.0.0 clean-root admission scope; exact old/new blobs pinned. No signing or installation here.
-name: TRENVOQ 1.6.0.0 isolated unsigned Windows build
+name: TRENVOQ R3 isolated compile only (not release)
 on:
   push:
-    branches: [work/trenvoq-v1600-hosted-unsigned]
+    branches: [work/trenvoq-v1601-r3-compile-only]
     paths: [.github/workflows/trenvoq-1600-windows-hosted-unsigned.yml]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: trenvoq-1600-hosted-unsigned
+  group: trenvoq-1601-r3-compile-only
   cancel-in-progress: true
 jobs:
   compile:
-    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-hosted-unsigned'
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-r3-compile-only'
     runs-on: windows-2025
     timeout-minutes: 180
     steps:
@@ -28,7 +28,7 @@ jobs:
       - name: Retain unsigned candidate and exact provenance
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: TRENVOQ-1.6.0.0-Windows-Unsigned-Not-For-Release
+          name: TRENVOQ-R3-Internal-1.6.0.0-Windows-Unsigned-Not-For-Release
           path: |
             ${{ steps.compile.outputs.artifact_dir }}/AuroraFox.exe
             ${{ steps.compile.outputs.artifact_dir }}/provenance.json

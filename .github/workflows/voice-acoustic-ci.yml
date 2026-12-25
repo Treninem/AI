@@ -3,6 +3,7 @@ name: AuroraFox Voice Acoustic Quality
 on:
   workflow_dispatch:
   push:
+    branches-ignore: ["work/trenvoq-v1601-r3-compile-only"]
     paths:
       - "voice/python/**"
       - "voice/config/**"
