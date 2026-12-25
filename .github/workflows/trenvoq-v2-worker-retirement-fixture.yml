@@ -1,0 +1,118 @@
+name: TRENVOQ V2 P1 native worker retirement (diagnostic only)
+on:
+  push:
+    branches:
+      - work/trenvoq-v2-worker-retirement-r3-fixture-20261225
+    paths:
+      - .github/workflows/trenvoq-v2-worker-retirement-fixture.yml
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-v2-worker-retirement-r3-fixture-20261225
+  cancel-in-progress: false
+jobs:
+  native-worker-retirement:
+    if: ${{ github.repository == 'Treninem/AI' && github.event_name == 'push' && github.ref == 'refs/heads/work/trenvoq-v2-worker-retirement-r3-fixture-20261225' }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Initialize bounded diagnostic evidence
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_ACTIONS -cne 'true' -or -not $env:RUNNER_TEMP) { throw 'Unexpected runner' }
+          $temp = [IO.Path]::GetFullPath($env:RUNNER_TEMP)
+          $p = Get-Item -LiteralPath $temp -Force
+          while ($null -ne $p) {
+            if (($p.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse evidence ancestor refused' }
+            $p = $p.Parent
+          }
+          $root = Join-Path $temp 'trenvoq-p1-evidence'
+          if (Test-Path -LiteralPath $root) { throw 'Evidence folder collision' }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Set-Content -LiteralPath (Join-Path $root 'status.txt') -Value "P1_JOB_BEGIN head=$env:GITHUB_SHA ref=$env:GITHUB_REF"
+      - name: Disable checkout line ending conversion on disposable runner
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'git autocrlf setup failed' }
+      - name: Checkout exact isolated diagnostic commit
+        timeout-minutes: 2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify source hashes, parent, exact additions and PowerShell AST
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'a0e5cfe17e2ed86729f44411d19ba9f9ffd71d83'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne 'refs/heads/work/trenvoq-v2-worker-retirement-r3-fixture-20261225' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Unexpected runner/ref' }
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid event SHA' }
+          $head = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $base) { throw 'Wrong checkout' }
+          $parents = (& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $parents -cne "$head $base") { throw 'Wrong parent' }
+          $want = @(
+            '.github/workflows/trenvoq-v2-worker-retirement-fixture.yml',
+            'diagnostics/trenvoq-worker-retirement-windows-dev/loopback_endpoint_windows.hpp',
+            'diagnostics/trenvoq-worker-retirement-windows-dev/owned_core_worker_commandline.h',
+            'diagnostics/trenvoq-worker-retirement-windows-dev/owned_core_worker_windows_p1.h',
+            'diagnostics/trenvoq-worker-retirement-windows-dev/retirement_policy.hpp',
+            'diagnostics/trenvoq-worker-retirement-windows-dev/retirement_policy_test.cpp',
+            'diagnostics/trenvoq-worker-retirement-windows-dev/windows_worker_retirement_fixture.cpp',
+            'diagnostics/trenvoq-worker-retirement-windows-dev/PAYLOAD.sha256',
+            'diagnostics/trenvoq-worker-retirement-windows-dev/run-qualification.ps1'
+          )
+          $actual = @(& git diff --name-status --no-renames $base $head)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $want.Count) { throw 'Wrong changed paths count' }
+          $expected = @($want | ForEach-Object { "A`t$_" } | Sort-Object -CaseSensitive)
+          $actual = @($actual | Sort-Object -CaseSensitive)
+          if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual -CaseSensitive).Count -ne 0) { throw 'Expected exactly nine diagnostic additions' }
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'git diff check failed' }
+          $hashes = [ordered]@{
+            'diagnostics/trenvoq-worker-retirement-windows-dev/loopback_endpoint_windows.hpp' = 'ca9c2ce04a7230a9e512e9c25b50bb9b41d70d614548d23d42abb84821b1630f'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/owned_core_worker_commandline.h' = 'dbb054cf6190a816c8f2626345cf16b2913f85a2d90cb19e6bba73e1389bf602'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/owned_core_worker_windows_p1.h' = '4a9fecfdd201d68d9f3908019ff99286b72247051f2f35d3e87014585cd46fad'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/retirement_policy.hpp' = '8c61fe50e931bfa5aa20875910cc71ded3d24844beca50cc2c80936a6a3818d6'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/retirement_policy_test.cpp' = '2ec477d85763c203294f6c7d98cf3c42494d6dbe1a5a2f61f0e65a30f1065a97'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/windows_worker_retirement_fixture.cpp' = '77697ab95de9bbdea1a4280a7e98d1f91bec6b2b0ccd04b0b4a1361c3f577c6b'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/PAYLOAD.sha256' = 'ecb5777ab6543e50e414b1530b5e559b5bec712d1019f8e44505e63fbcc27910'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/run-qualification.ps1' = '02e88de0e1a3cb5eaed6868dbb2345c8acf6049baeadbcb8a9b23baa322e1b9b'
+          }
+          foreach ($path in $hashes.Keys) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $path" }
+            $h = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($h -cne $hashes[$path]) { throw "Hash mismatch: $path" }
+          }
+          $script = (Resolve-Path -LiteralPath 'diagnostics/trenvoq-worker-retirement-windows-dev/run-qualification.ps1').Path
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+          if ($null -ne $errors -and $errors.Count -ne 0) { $errors | Out-String | Write-Output; throw 'PowerShell syntax invalid' }
+          Write-Output "WINDOWS_P1_OUTER_PREFLIGHT_PASS head=$head parent=$base exact_additions=9"
+          Add-Content -LiteralPath (Join-Path (Join-Path $env:RUNNER_TEMP 'trenvoq-p1-evidence') 'status.txt') -Value "P1_OUTER_PREFLIGHT_PASS head=$head parent=$base exact_additions=9"
+      - name: Compile strict MSVC and test owned benign processes
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & 'diagnostics/trenvoq-worker-retirement-windows-dev/run-qualification.ps1'
+          if (-not $?) { throw 'Windows qualification failed' }
+      - name: Upload bounded diagnostic evidence even on failed qualification
+        if: ${{ always() }}
+        timeout-minutes: 1
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-p1-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trenvoq-p1-evidence/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
