@@ -1,0 +1,63 @@
+{
+  "fixture": "B-v1",
+  "source": "user://knowledge-staging-fixture/other.txt",
+  "revision": 1,
+  "independent_input_sha256": "b7a8095451b6e9974480cab331163b22deac70ef6cd899ea8618ae825c10d8e2",
+  "input_bytes": 48,
+  "capture": {
+    "byte_length": 48,
+    "metadata": {
+      "imported_by": "explicit_generation_fixture",
+      "scope": "core_knowledge"
+    },
+    "operation": "import_file",
+    "payload_sha256": "b7a8095451b6e9974480cab331163b22deac70ef6cd899ea8618ae825c10d8e2",
+    "projection": {
+      "durable": false,
+      "normalized": [
+        {
+          "created_at": "2026-12-25T02:52:43",
+          "id": "3045206537-546020929",
+          "kind": "fact",
+          "metadata": {
+            "extractor": "godot_text",
+            "format": "txt",
+            "imported_by": "explicit_generation_fixture",
+            "kind": "fact",
+            "kind_hint": "knowledge",
+            "original_file": "user://knowledge-staging-fixture/other.txt",
+            "scope": "core_knowledge",
+            "source_fingerprint": "b7a8095451b6e9974480cab331163b22deac70ef6cd899ea8618ae825c10d8e2",
+            "source_id": "src_b7a8095451b6e9974480cab3",
+            "source_registry_version": 1.0,
+            "source_revision": 1.0,
+            "source_size_bytes": 48.0,
+            "truncated": false
+          },
+          "source": "user://knowledge-staging-fixture/other.txt",
+          "text": "маркер SIGMA другой источник"
+        }
+      ],
+      "normalized_wire_b64": "eyJjcmVhdGVkX2F0IjoiMjAyNi0xMi0yNVQwMjo1Mjo0MyIsImlkIjoiMzA0NTIwNjUzNy01NDYwMjA5MjkiLCJraW5kIjoiZmFjdCIsIm1ldGFkYXRhIjp7ImV4dHJhY3RvciI6ImdvZG90X3RleHQiLCJmb3JtYXQiOiJ0eHQiLCJpbXBvcnRlZF9ieSI6ImV4cGxpY2l0X2dlbmVyYXRpb25fZml4dHVyZSIsImtpbmQiOiJmYWN0Iiwia2luZF9oaW50Ijoia25vd2xlZGdlIiwib3JpZ2luYWxfZmlsZSI6InVzZXI6Ly9rbm93bGVkZ2Utc3RhZ2luZy1maXh0dXJlL290aGVyLnR4dCIsInNjb3BlIjoiY29yZV9rbm93bGVkZ2UiLCJzb3VyY2VfZmluZ2VycHJpbnQiOiJiN2E4MDk1NDUxYjZlOTk3NDQ4MGNhYjMzMTE2M2IyMmRlYWM3MGVmNmNkODk5ZWE4NjE4YWU4MjVjMTBkOGUyIiwic291cmNlX2lkIjoic3JjX2I3YTgwOTU0NTFiNmU5OTc0NDgwY2FiMyIsInNvdXJjZV9yZWdpc3RyeV92ZXJzaW9uIjoxLCJzb3VyY2VfcmV2aXNpb24iOjEsInNvdXJjZV9zaXplX2J5dGVzIjo0OCwidHJ1bmNhdGVkIjpmYWxzZX0sInNvdXJjZSI6InVzZXI6Ly9rbm93bGVkZ2Utc3RhZ2luZy1maXh0dXJlL290aGVyLnR4dCIsInRleHQiOiLQvNCw0YDQutC10YAgU0lHTUEg0LTRgNGD0LPQvtC5INC40YHRgtC+0YfQvdC40LoifQo=",
+      "ok": true,
+      "origin_authenticated": false,
+      "source_revision_proposed": 1,
+      "status": "fixture_projection_only",
+      "structured": [],
+      "structured_wire_b64": ""
+    },
+    "source": "user://knowledge-staging-fixture/other.txt",
+    "source_bytes_length": 48,
+    "source_bytes_sha256": "b7a8095451b6e9974480cab331163b22deac70ef6cd899ea8618ae825c10d8e2",
+    "text": "маркер SIGMA другой источник"
+  },
+  "godot_result": {
+    "captured": true,
+    "durable": false,
+    "error": "Синтетический запрос принят для проверки. Запись не разрешена и не выполнена.",
+    "generation_available": false,
+    "ok": false,
+    "owner_authorized": false,
+    "status": "projected_diagnostic_only"
+  }
+}
