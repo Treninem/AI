@@ -1,0 +1,48 @@
+name: TRENVOQ 1.6.0.0 authorized exact release publication
+on:
+  push:
+    branches: [work/trenvoq-v1600-release-publish]
+    paths: [.github/workflows/trenvoq-1600-release-publish.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: trenvoq-1600-release-publish
+  cancel-in-progress: false
+jobs:
+  publish-exact:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1600-release-publish' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Gate exact direct child and reviewed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/work/trenvoq-v1600-release-publish
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA 188b3f66c5f4f5e033c91160b6f6976ebb8ee2b8"
+          test "$(git rev-parse 'HEAD~1^{tree}')" = d8848402d3bff71d7a114ccec760edc873411d4f
+          test "$(git diff --no-renames --name-status HEAD~1 HEAD | LC_ALL=C sort)" = "$(printf 'A\t%s\n' .github/workflows/trenvoq-1600-release-publish.yml build/hosted-1600/release-assembly-proof/prepare-public.py build/hosted-1600/release-assembly-proof/publish.py | LC_ALL=C sort)"
+          test "$(sha256sum build/hosted-1600/release-assembly-proof/assemble.py | cut -d' ' -f1)" = 039e96f9f1c0758543f5c5f0b199ced3cdeff73ee36e11d37b7eea126882be07
+          test "$(sha256sum build/hosted-1600/release-assembly-proof/prepare-public.py | cut -d' ' -f1)" = 2eb11fbf6afa43ca6180e283090c800005abae1c3020b069eaae5d63c72236dc
+          test "$(sha256sum build/hosted-1600/release-assembly-proof/publish.py | cut -d' ' -f1)" = 7e99e80aa41e05cce2b0f5c7432ca3a234fb7e1bc98e9b3649f246ec5eb1f19f
+          test "$(sha256sum build/hosted-1600/release-assembly-proof/Join-TRENVOQ-Setup.ps1 | cut -d' ' -f1)" = fdbb045a2889e0c5039f2227d752aed8e50a65d201646904e5c644f5a4bdae35
+          test "$(sha256sum update/release_public.pub | cut -d' ' -f1)" = 32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36
+          python3 -c 'import ast; [ast.parse(open("build/hosted-1600/release-assembly-proof/"+n).read()) for n in ("prepare-public.py","publish.py")]'
+          pwsh -NoLogo -NoProfile -NonInteractive -Command '$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) "build/hosted-1600/release-assembly-proof/Join-TRENVOQ-Setup.ps1"),[ref]$t,[ref]$e);if($e.Count -ne 0){throw "Invalid join parser"}'
+      - name: Reassemble immutable signed package and verify all prior gates
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 build/hosted-1600/release-assembly-proof/prepare-public.py
+      - name: Upload exact draft, verify hashes, publish latest and verify public feed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 build/hosted-1600/release-assembly-proof/publish.py
