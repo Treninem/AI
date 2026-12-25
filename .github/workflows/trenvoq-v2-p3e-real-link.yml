@@ -1,0 +1,174 @@
+name: TRENVOQ V2 P3e actual native link diagnostic (approved branch only)
+on:
+  push:
+    branches:
+      - work/trenvoq-v2-p3e-real-link-r2-20261225
+    paths:
+      - .github/workflows/trenvoq-v2-p3e-real-link.yml
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-v2-p3e-real-link-r2-20261225
+  cancel-in-progress: false
+jobs:
+  real-link:
+    if: ${{ github.repository == 'Treninem/AI' && github.event_name == 'push' && github.event.repository.private == false && github.event.forced == false && github.ref == 'refs/heads/work/trenvoq-v2-p3e-real-link-r2-20261225' }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact isolated diagnostic commit
+        timeout-minutes: 2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify event, exact parent and materialize raw pinned source bytes
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference='Stop'
+          $base='f805abb46bfec6d672eace7e7e29d84e045b74fc'
+          if ($env:OS -cne 'Windows_NT' -or $env:RUNNER_ARCH -cne 'X64' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne 'refs/heads/work/trenvoq-v2-p3e-real-link-r2-20261225' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Unexpected runner/ref' }
+          $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if($event.repository.private -ne $false -or $event.forced -ne $false -or $event.deleted -ne $false -or $event.after -cne $env:GITHUB_SHA){throw 'Unexpected push'}
+          $newBranch=$event.created -eq $true -and $event.before -ceq ('0'*40)
+          $advance=$event.created -eq $false -and $event.before -ceq $base
+          if(-not ($newBranch -or $advance)){throw 'Only exact parent advance or new branch'}
+          if($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$'){throw 'Invalid event SHA'}
+          $gitCandidates=@(Get-Command git.exe -CommandType Application -All -ErrorAction Stop)
+          if($gitCandidates.Count -lt 1){throw 'Git application unavailable'}
+          $gitCommand=$gitCandidates | Select-Object -First 1
+          $git=[string]$gitCommand.Source
+          if([string]::IsNullOrWhiteSpace($git) -or -not [IO.Path]::IsPathFullyQualified($git)){throw 'Invalid scalar Git path'}
+          $gitFile=Get-Item -LiteralPath $git -Force
+          if($gitFile.PSIsContainer -or $gitFile.Name -cne 'git.exe' -or ($gitFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Git executable not plain'}
+          $git=$gitFile.FullName
+          function Read-GitLine([string[]]$arguments){
+            $rows=@(& $git @arguments)
+            if($LASTEXITCODE -ne 0 -or $rows.Count -ne 1 -or $rows[0] -isnot [string] -or [string]::IsNullOrWhiteSpace($rows[0])){throw 'Expected one Git output line'}
+            return $rows[0].Trim()
+          }
+          $gitVersion=Read-GitLine @('--version')
+          if($gitVersion -cnotmatch '^git version [0-9]+\.[0-9]+\.[0-9]+\.windows\.[0-9]+$'){throw 'Unexpected Windows Git version'}
+          Write-Output "P3E_GIT_SCALAR_PASS candidates=$($gitCandidates.Count) version=$gitVersion"
+          $head=Read-GitLine @('rev-parse','HEAD')
+          if($head -cne $env:GITHUB_SHA){throw 'Wrong checkout'}
+          $parents=Read-GitLine @('rev-list','--parents','-n','1','HEAD')
+          if($parents -cne "$head $base"){throw 'Wrong parent'}
+          $baseTree=Read-GitLine @('rev-parse',"$base^{tree}")
+          if($baseTree -cne '09f956492fa9d0ec6cf09c9dfacf947891280eab'){throw 'Wrong exact P3e compile-green tree'}
+          $want=@(
+            '.github/workflows/trenvoq-v2-p3e-real-link.yml',
+            'diagnostics/trenvoq-p3e-real-link-dev/PAYLOAD.sha256',
+            'diagnostics/trenvoq-p3e-real-link-dev/captured_app_wires.hpp',
+            'diagnostics/trenvoq-p3e-real-link-dev/run-real-link.ps1',
+            'diagnostics/trenvoq-p3e-real-link-dev/windows_p3e_real_link_fixture.cpp'
+          )
+          $actual=@(& $git diff --name-status --no-renames $base $head)
+          if($LASTEXITCODE -ne 0 -or $actual.Count -ne $want.Count){throw 'Wrong changed paths count'}
+          $expected=@($want | ForEach-Object {"A`t$_"} | Sort-Object -CaseSensitive)
+          $actual=@($actual | Sort-Object -CaseSensitive)
+          if(@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual -CaseSensitive).Count -ne 0){throw 'Exact additions required'}
+          & $git -c core.whitespace=cr-at-eol diff --check $base $head
+          if($LASTEXITCODE -ne 0){throw 'Git diff whitespace'}
+          $temp=[IO.Path]::GetFullPath($env:RUNNER_TEMP)
+          $p=Get-Item -LiteralPath $temp -Force
+          while($null -ne $p){
+            if(($p.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Reparse scratch ancestry'}
+            $p=$p.Parent
+          }
+          $work=Join-Path $temp 'trenvoq-p3e-real-source'
+          if(Test-Path -LiteralPath $work){throw 'Scratch collision'}
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $hashes=[ordered]@{
+            'diagnostics/trenvoq-worker-retirement-windows-dev/loopback_endpoint_windows.hpp' = 'ca9c2ce04a7230a9e512e9c25b50bb9b41d70d614548d23d42abb84821b1630f'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/owned_core_worker_commandline.h' = 'dbb054cf6190a816c8f2626345cf16b2913f85a2d90cb19e6bba73e1389bf602'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/owned_core_worker_windows_p1.h' = '4a9fecfdd201d68d9f3908019ff99286b72247051f2f35d3e87014585cd46fad'
+            'diagnostics/trenvoq-worker-retirement-windows-dev/retirement_policy.hpp' = '8c61fe50e931bfa5aa20875910cc71ded3d24844beca50cc2c80936a6a3818d6'
+            'diagnostics/trenvoq-p2b-native-dev/journal_policy.hpp' = 'c108864832241fbd886d70970970dffb3b17136a881c1c0ae295d241b9c75dea'
+            'diagnostics/trenvoq-p2b-native-dev/windows_epoch_fixture.cpp' = 'dd5726b7b150ef63deb27fad98617876c303b724c4da7b1f28e9ba654fd95070'
+            'diagnostics/trenvoq-p3b-native-dev/tuple_policy.hpp' = '526cf3fcf518a09057c6639643dc6d2b74e7be3f7fa9fc5d0be2fca823bbc1d1'
+            'diagnostics/trenvoq-p3b-native-dev/connected_peer_windows.hpp' = '00029ff50bacef15965354647d770206aaa8ce43100ef4958aeaf412ceaaaf44'
+            'diagnostics/trenvoq-p3c-real-dev/http_stream.hpp' = 'fd61cd71e801d00fcd7ce6e7c40dfaaff02a237554027311f4ed9758e4150160'
+            'diagnostics/trenvoq-p3c-real-dev/json_sse.hpp' = '29e8e8bb871e37c745ce46432268bf2c07476b3251325a9653cdc80d55a98931'
+            'diagnostics/trenvoq-p3c-real-dev/http_stream_test.cpp' = 'a2a097d3653e69ee344d88c7edb7200041235e65c9ceff9e56cdab02c02fc613'
+            'diagnostics/trenvoq-p3c-real-dev/asset_manifest.hpp' = '86410d84a2d36c87262f06b4562e8e4a7e3fe720f48a3bfa5fcecbd394cb24c6'
+            'diagnostics/trenvoq-p3c-real-dev/windows_real_fixture.cpp' = '130bcf1d7d2e89df74f99b709be695c6c9a8245fa1d0c1b9c965dfa92b3f22a0'
+            'diagnostics/trenvoq-p3c-real-dev/prepare_assets.py' = 'e1300028c8ad1036c09f5fd67873eb6ba827428626c3cfc902134c77d72ba878'
+            'diagnostics/trenvoq-p3c-real-run-dev/bounded_process.cs' = 'c8a74a2ab793b46861cca5f8eef68eb41d94b6e0159c6a75c02279364f6fdf1c'
+            'diagnostics/trenvoq-p3c-real-run-dev/asset-pins.json' = 'e5decec74247febdf4d51b31222498905e2a396d1276c1ded4acdd763fc9252d'
+            'diagnostics/trenvoq-p3c-real-run-dev/probe_engine_archive.py' = '39df84061d815fdb156ba70a27d84e6c44e696bd49df63891a31cc5279916798'
+            'diagnostics/trenvoq-p3c-real-run-dev/windows_real_fixture_trace.cpp' = '22555ce0a7e851b988e9f31b94aac776849fc8aa34817c395a973d964ae91640'
+            'diagnostics/trenvoq-p3e-compile-dev/app_ticket_wire.hpp' = '9b50bd6f433ff7bcf814467c0bcb9050ebd98b3a76312d1c6c013a2d761c944e'
+            'diagnostics/trenvoq-p3e-compile-dev/http_stream_app.hpp' = 'b46492c82bbaa7e691f64d60662ec4dced2b24288b5af1550c5434a25b629ffc'
+            'diagnostics/trenvoq-p3e-compile-dev/json_sse_app.hpp' = 'a3c787bafa9f40f5f0102e1d5a69545e84312e287dd79b6e71732fa0f92aec48'
+            'diagnostics/trenvoq-p3e-compile-dev/app_bridge.hpp' = '52869ac90a3270286be4f57c0af9684a7fe6250f7ba2d0bd09ebcf75bdb5145d'
+            'diagnostics/trenvoq-p3e-compile-dev/full_ticket_journal.hpp' = '5946c38d54d10c07a1ff39d6bfe24af581c90b59933419bbdbc59da21d1dde92'
+            'diagnostics/trenvoq-p3e-compile-dev/reconcile.hpp' = 'c9fa27670478d8e23b7f0261583e01d70e7b9c2b5fb89e6e7012e96e0fcb395b'
+            'diagnostics/trenvoq-p3e-compile-dev/full_journal_windows.hpp' = '121792df8508617f8d4149014259c2158a0f46c387698bd80615e9fe1391177c'
+            'diagnostics/trenvoq-p3e-compile-dev/windows_app_bridge_source_only.cpp' = 'd0d8f2e3ce94a14c803426c84ee7bcd5eab2296209db4efa3e38a4d9bc1e467f'
+            'diagnostics/trenvoq-p3e-compile-dev/r2_reference_include.hpp' = '4d790c432057f1ebf8bad74120a55b3ef5bb7b72f958b1bd0288d92ddd740245'
+            'diagnostics/trenvoq-p3e-compile-dev/response_policy.cpp' = '93ecdd32cad686ea30b9ac8462ec712cc05046a8a158b2f3a4451a81fbce97ee'
+            'diagnostics/trenvoq-p3e-compile-dev/p3e_default_http_stream_test.cpp' = 'fd5b4d31b64e02f974fa286c485ff33180322d8da6102aee01e2eb1829aaec57'
+            'diagnostics/trenvoq-p3e-compile-dev/compile-fixture.json' = '32e5219589003b85683bf6c15367951a50e14d015eb23c8164639853120a5dcc'
+            'diagnostics/trenvoq-p3e-real-link-dev/captured_app_wires.hpp' = '4e461982fcdeea1ad0a7497d8cc95d1967d46844568d479bf89bf100669e094a'
+            'diagnostics/trenvoq-p3e-real-link-dev/windows_p3e_real_link_fixture.cpp' = '8c30984a182fd1dcd04069702b7f7141ec9febe93600fa5edf498250e585efe4'
+            'diagnostics/trenvoq-p3e-real-link-dev/run-real-link.ps1' = '20a01ccd688e6b1d65e0fa887efb0cda757e2175afa520be0957154c1144795a'
+            'diagnostics/trenvoq-p3e-real-link-dev/PAYLOAD.sha256' = '8824d73a90eac1a93ff78b46ea3236bea1ab39adf38cdc82e0616bf6f1bd666f'
+          }
+          function Write-RawBlob([string]$path,[string]$dest){
+            $spec="$($head):$path"
+            $len=Read-GitLine @('cat-file','-s',$spec)
+            if($len -cnotmatch '^[0-9]{1,5}$' -or [int]$len -lt 1 -or [int]$len -gt 65536){throw 'Blob bound'}
+            $psi=[Diagnostics.ProcessStartInfo]::new($git)
+            $psi.UseShellExecute=$false;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+            $psi.WorkingDirectory=$env:GITHUB_WORKSPACE
+            foreach($a in @('cat-file','blob',$spec)){$psi.ArgumentList.Add($a)}
+            $proc=[Diagnostics.Process]::new();$proc.StartInfo=$psi
+            $out=$null;$started=$false
+            try{
+              $started=$proc.Start()
+              if(-not $started){throw 'git blob start'}
+              $out=[IO.File]::Open($dest,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+              $copy=$proc.StandardOutput.BaseStream.CopyToAsync($out)
+              $stderr=$proc.StandardError.ReadToEndAsync()
+              if(-not $proc.WaitForExit(5000) -or -not $copy.Wait(2000) -or -not $stderr.Wait(2000)){throw 'git blob deadline'}
+              if($proc.ExitCode -ne 0 -or $stderr.Result.Length -ne 0){throw 'git blob failure'}
+            }finally{
+              if($null -ne $out){$out.Dispose()}
+              if($started -and -not $proc.HasExited){$proc.Kill();$proc.WaitForExit(2000) | Out-Null}
+              $proc.Dispose()
+            }
+            if((Get-Item -LiteralPath $dest).Length -ne [int]$len){throw 'Raw blob length'}
+          }
+          foreach($path in $hashes.Keys){
+            $dest=Join-Path $work $path
+            New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+            Write-RawBlob $path $dest
+            if((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$path]){throw "Raw source SHA mismatch: $path"}
+          }
+          $lines=@($hashes.Keys | Where-Object { $_ -cne 'diagnostics/trenvoq-p3e-real-link-dev/PAYLOAD.sha256' -and $_ -cne 'diagnostics/trenvoq-p3e-real-link-dev/run-real-link.ps1' } | ForEach-Object {$hashes[$_]+'  '+$_})
+          $actualManifest=@(Get-Content -LiteralPath (Join-Path $work 'diagnostics/trenvoq-p3e-real-link-dev/PAYLOAD.sha256'))
+          if($actualManifest.Count -ne $lines.Count -or (($actualManifest -join [char]10) -cne ($lines -join [char]10))){throw 'Exact payload manifest'}
+          $r2=[IO.File]::ReadAllText((Join-Path $work 'diagnostics/trenvoq-p3c-real-run-dev/windows_real_fixture_trace.cpp'))
+          $needle='int wmain(int argc,wchar_t**argv)'
+          if(([regex]::Matches($r2,[regex]::Escape($needle))).Count -ne 1 -or $r2.Replace($needle,'int p3c_r2_exact_reference_entry(int argc,wchar_t**argv)') -cne [IO.File]::ReadAllText((Join-Path $work 'diagnostics/trenvoq-p3e-compile-dev/r2_reference_include.hpp'))){throw 'R2 reference must change only final entry'}
+          $script=Join-Path $work 'diagnostics/trenvoq-p3e-real-link-dev/run-real-link.ps1'
+          $tokens=$null;$errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
+          if($null -ne $errors -and $errors.Count -ne 0){throw 'PowerShell syntax invalid'}
+          $evidence=Join-Path $temp 'trenvoq-p3e-real-evidence'
+          if(Test-Path -LiteralPath $evidence){throw 'Evidence collision'}
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          Set-Content -LiteralPath (Join-Path $evidence 'status.txt') -Value "P3E_REAL_JOB_BEGIN head=$head"
+          Write-Output "WINDOWS_P3E_REAL_LINK_RAW_PREFLIGHT_PASS head=$head parent=$base exact_additions=5 raw_sources=34"
+      - name: Compile disabled link and exact wire pins before transfer, then sequential real native diagnostic
+        shell: pwsh
+        timeout-minutes: 52
+        run: |
+          $ErrorActionPreference='Stop'
+          & (Join-Path (Join-Path $env:RUNNER_TEMP 'trenvoq-p3e-real-source') 'diagnostics/trenvoq-p3e-real-link-dev/run-real-link.ps1')
+          if(-not $?){throw 'Real link qualification failed'}
