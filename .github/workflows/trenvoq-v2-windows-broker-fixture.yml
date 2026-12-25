@@ -1,0 +1,87 @@
+name: TRENVOQ V2 native broker fixture (diagnostic only)
+on:
+  push:
+    branches:
+      - work/trenvoq-v2-windows-broker-fixture-20261224
+    paths:
+      - .github/workflows/trenvoq-v2-windows-broker-fixture.yml
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-v2-windows-broker-fixture-20261224
+  cancel-in-progress: false
+jobs:
+  native-broker:
+    if: ${{ github.repository == 'Treninem/AI' && github.event_name == 'push' && github.ref == 'refs/heads/work/trenvoq-v2-windows-broker-fixture-20261224' }}
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Disable checkout line ending conversion on disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'git autocrlf setup failed' }
+      - name: Checkout exact isolated diagnostic commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify source hashes, parent, exact additions and PowerShell AST
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'a54690f890e8c730c12a87a4c73b047575d6c737'
+          if ($env:OS -cne 'Windows_NT' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne 'refs/heads/work/trenvoq-v2-windows-broker-fixture-20261224' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Unexpected runner/ref' }
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid event SHA' }
+          $head = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $base) { throw 'Wrong checkout' }
+          $parents = (& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $parents -cne "$head $base") { throw 'Wrong parent' }
+          $want = @(
+            '.github/workflows/trenvoq-v2-windows-broker-fixture.yml',
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/broker.hpp',
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/mock.hpp',
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/owned_core_worker_commandline.h',
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/owned_core_worker_windows.h',
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/wire.hpp',
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/windows_broker_fixture.cpp',
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/PAYLOAD.sha256',
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/run-qualification.ps1'
+          )
+          $actual = @(& git diff --name-status --no-renames $base $head)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne $want.Count) { throw 'Wrong changed paths count' }
+          $expected = @($want | ForEach-Object { "A`t$_" } | Sort-Object -CaseSensitive)
+          $actual = @($actual | Sort-Object -CaseSensitive)
+          if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual -CaseSensitive).Count -ne 0) { throw 'Expected exactly nine diagnostic additions' }
+          & git diff --check $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'git diff check failed' }
+          $hashes = [ordered]@{
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/broker.hpp' = '5525cf0f4616310109a9770334e46616c65a8c5f889d5d677be5c25c6ffc53db'
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/mock.hpp' = '5d9732ae687af59f0d1887e35f152991f1efcd41f81603aaeba08fd80174686b'
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/owned_core_worker_commandline.h' = 'dbb054cf6190a816c8f2626345cf16b2913f85a2d90cb19e6bba73e1389bf602'
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/owned_core_worker_windows.h' = '60592fd21d02b2848b47d55539efae0ec55a4a712f21d4c65a21ef278c15416d'
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/wire.hpp' = 'adbc9910f3bb128793e69a2debed3a9aaf601a7b56cbe410a8ad4c38247b5d19'
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/windows_broker_fixture.cpp' = '1ce0532a4744cca00d7baae4d3b3e6f78d578b26a6241bc59eb7e66b8446dcce'
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/PAYLOAD.sha256' = '3375cf4ec3fecae2d7bec74b94bd86748d8b9d60c221a97ce78cbbee34ece3c4'
+            'diagnostics/trenvoq-hybrid-broker-windows-dev/run-qualification.ps1' = '525f5388dd69e37ae38dfead0af5fc13a1cde1c00b9fed81f74995f1e15d809c'
+          }
+          foreach ($path in $hashes.Keys) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $path" }
+            $h = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($h -cne $hashes[$path]) { throw "Hash mismatch: $path" }
+          }
+          $script = (Resolve-Path -LiteralPath 'diagnostics/trenvoq-hybrid-broker-windows-dev/run-qualification.ps1').Path
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+          if ($null -ne $errors -and $errors.Count -ne 0) { $errors | Out-String | Write-Output; throw 'PowerShell syntax invalid' }
+          Write-Output "WINDOWS_BROKER_OUTER_PREFLIGHT_PASS head=$head parent=$base exact_additions=9"
+      - name: Compile strict MSVC and test owned benign processes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & 'diagnostics/trenvoq-hybrid-broker-windows-dev/run-qualification.ps1'
+          if (-not $?) { throw 'Windows qualification failed' }
