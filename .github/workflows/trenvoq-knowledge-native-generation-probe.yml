@@ -1,0 +1,198 @@
+name: TRENVOQ Knowledge native fixture visibility diagnostic only
+on:
+  push:
+    branches:
+      - work/trenvoq-knowledge-native-generation-probe-r2
+    paths:
+      - '.github/workflows/trenvoq-knowledge-native-generation-probe.yml'
+      - 'diagnostic/knowledge-native-generation/FROZEN.md'
+      - 'diagnostic/knowledge-native-generation/README.md'
+      - 'diagnostic/knowledge-native-generation/SOURCE-PINS.json'
+      - 'diagnostic/knowledge-native-generation/artifact-pins.json'
+      - 'diagnostic/knowledge-native-generation/artifacts/A-v1.json'
+      - 'diagnostic/knowledge-native-generation/artifacts/A-v2.json'
+      - 'diagnostic/knowledge-native-generation/artifacts/B-v1.json'
+      - 'diagnostic/knowledge-native-generation/bridge_win.py'
+      - 'diagnostic/knowledge-native-generation/native.py'
+      - 'diagnostic/knowledge-native-generation/qualify.py'
+      - 'diagnostic/knowledge-native-generation/run.ps1'
+      - 'diagnostic/knowledge-native-generation/win_protocol.py'
+permissions:
+  contents: read
+jobs:
+  knowledge-native-fixture:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-knowledge-native-generation-probe-r2' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact new commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact additive scope, raw pins and native fixture
+        shell: pwsh
+        env:
+          TQ_KNOWLEDGE_NATIVE_DIAGNOSTIC_APPROVED: '1'
+        run: |
+          $ErrorActionPreference='Stop'
+          $base='040bb58cd6450e90d235c492c854d9f58ea18192'
+          $baseTree='95540564b27ed942835fc4034b5ddddc96aba725'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne 'refs/heads/work/trenvoq-knowledge-native-generation-probe-r2' -or $env:GITHUB_EVENT_NAME -cne 'push') {throw 'Scope refused.'}
+          $evt=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          if ($evt.created -ne $false -or $evt.forced -ne $false -or $evt.deleted -ne $false -or $evt.repository.private -ne $false -or $evt.before -cne $base -or $evt.after -cne $env:GITHUB_SHA) {throw 'Exact nonforce parent advance required.'}
+          # Verified Browser P3 R2 hosted layout, fixed priority; never arbitrary first PATH result.
+          $programFiles=[Environment]::GetFolderPath('ProgramFiles')
+          if ([string]::IsNullOrWhiteSpace($programFiles) -or ![IO.Path]::IsPathFullyQualified($programFiles)) {throw 'Program Files path refused.'}
+          $known=@(
+            (Join-Path $programFiles 'Git/cmd/git.exe'),
+            (Join-Path $programFiles 'Git/bin/git.exe'),
+            (Join-Path $programFiles 'Git/mingw64/bin/git.exe')
+          )
+          $applications=@(Get-Command git.exe -CommandType Application -All -ErrorAction Stop)
+          if ($applications.Count -lt 1 -or $applications.Count -gt 16) {throw 'Unexpected bounded Git application count.'}
+          $resolved=@($applications | ForEach-Object {
+            $source=[string]$_.Source
+            if ([string]::IsNullOrWhiteSpace($source) -or ![IO.Path]::IsPathFullyQualified($source)) {throw 'Git application path refused.'}
+            [IO.Path]::GetFullPath($source)
+          } | Sort-Object -Unique)
+          $gitExe=$null
+          foreach ($candidate in $known) {
+            $candidate=[IO.Path]::GetFullPath($candidate)
+            if ($resolved -icontains $candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+              $gitExe=[string]$candidate
+              break
+            }
+          }
+          if ([string]::IsNullOrWhiteSpace($gitExe) -or $gitExe -isnot [string] -or $gitExe -notmatch '^[A-Za-z]:[\\A-Za-z0-9 _./-]+\.exe$') {throw 'No scalar verified hosted Git path.'}
+          $gitItem=Get-Item -LiteralPath $gitExe -ErrorAction Stop
+          if (!($gitItem -is [IO.FileInfo]) -or $gitItem.Name -cne 'git.exe' -or ($gitItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'Git not regular.'}
+          $ancestor=$gitItem.Directory
+          while ($null -ne $ancestor) {
+            if (($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'Git reparse ancestor.'}
+            $ancestor=$ancestor.Parent
+          }
+          function New-GitProcess([string[]]$GitArgs) {
+            $psi=[System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName=$gitExe
+            $psi.WorkingDirectory=$PWD.Path
+            $psi.UseShellExecute=$false
+            $psi.RedirectStandardOutput=$true
+            $psi.RedirectStandardError=$true
+            foreach($arg in $GitArgs) {[void]$psi.ArgumentList.Add($arg)}
+            $child=[System.Diagnostics.Process]::new()
+            $child.StartInfo=$psi
+            return $child
+          }
+          function GitText([string[]]$GitArgs) {
+            $child=New-GitProcess -GitArgs $GitArgs
+            try {
+              if (!$child.Start()) {throw 'git start failed.'}
+              $outTask=$child.StandardOutput.ReadToEndAsync()
+              $errTask=$child.StandardError.ReadToEndAsync()
+              if (!$child.WaitForExit(10000)) {$child.Kill(); throw 'git timeout.'}
+              $stdout=[string]($outTask.GetAwaiter().GetResult())
+              $stderr=[string]($errTask.GetAwaiter().GetResult())
+              if ($child.ExitCode -ne 0 -or ![string]::IsNullOrWhiteSpace($stderr)) {throw "git failed: $stderr"}
+              return $stdout
+            } finally {$child.Dispose()}
+          }
+          function GitScalar([string[]]$GitArgs,[string]$Pattern) {
+            $raw=[string](GitText -GitArgs $GitArgs)
+            # Strip exactly one terminal CRLF/LF, then require exactly one scalar line.
+            $line=[regex]::Replace($raw,'\r?\n\z','')
+            if ([string]::IsNullOrWhiteSpace($line) -or $line.Contains([char]10) -or $line.Contains([char]13) -or $line -cnotmatch $Pattern) {throw 'Git scalar shape refused.'}
+            return [string]$line
+          }
+          $gitVersion=GitScalar -GitArgs @('--version') -Pattern '^git version 2\.[0-9]+\.[0-9]+\.windows\.[0-9]+$'
+          Write-Output "KN_GIT_SCALAR_PASS path=$gitExe version=$gitVersion candidates=$($resolved.Count)"
+          $head=GitScalar -GitArgs @('rev-parse','--verify','HEAD') -Pattern '^[0-9a-f]{40}$'
+          if ($head -cne $env:GITHUB_SHA) {throw 'Wrong checkout.'}
+          $parents=GitScalar -GitArgs @('rev-list','--parents','-n','1','HEAD') -Pattern '^[0-9a-f]{40} [0-9a-f]{40}$'
+          if ($parents -cne "$head $base") {throw 'Wrong parent or merge.'}
+          $tree=GitScalar -GitArgs @('rev-parse','--verify',"${base}^{tree}") -Pattern '^[0-9a-f]{40}$'
+          if ($tree -cne $baseTree) {throw 'Wrong base tree.'}
+          $paths=@(
+            '.github/workflows/trenvoq-knowledge-native-generation-probe.yml'
+            'diagnostic/knowledge-native-generation/FROZEN.md'
+            'diagnostic/knowledge-native-generation/README.md'
+            'diagnostic/knowledge-native-generation/SOURCE-PINS.json'
+            'diagnostic/knowledge-native-generation/artifact-pins.json'
+            'diagnostic/knowledge-native-generation/artifacts/A-v1.json'
+            'diagnostic/knowledge-native-generation/artifacts/A-v2.json'
+            'diagnostic/knowledge-native-generation/artifacts/B-v1.json'
+            'diagnostic/knowledge-native-generation/bridge_win.py'
+            'diagnostic/knowledge-native-generation/native.py'
+            'diagnostic/knowledge-native-generation/qualify.py'
+            'diagnostic/knowledge-native-generation/run.ps1'
+            'diagnostic/knowledge-native-generation/win_protocol.py'
+          )
+          $diff=[string](GitText -GitArgs @('diff','--name-status','--no-renames',$base,'HEAD'))
+          $actual=@(([regex]::Replace($diff,'\r?\n\z','')) -split '\r?\n')
+          if ($actual.Count -ne $paths.Count) {throw 'Wrong additive scope count.'}
+          foreach ($path in $paths) {
+            $expectedLine='A'+[char]9+$path
+            if ($actual -cnotcontains $expectedLine) {throw "Missing exact addition: $path"}
+            $pattern='^100644 blob [0-9a-f]{40}\t'+[regex]::Escape($path)+'$'
+            $entry=GitScalar -GitArgs @('ls-tree','HEAD','--',$path) -Pattern $pattern
+          }
+          $shaPin=@{
+            'diagnostic/knowledge-native-generation/FROZEN.md'='732ca369c63b3448c078733af70296e7b8ff380618fdf7dc5cfd8e1c12499a9f'
+            'diagnostic/knowledge-native-generation/README.md'='bdd6228d0cece4e67f285a2e04d1a3b380cddcc768ebbf4b94c385d7f2e281cb'
+            'diagnostic/knowledge-native-generation/SOURCE-PINS.json'='e08084ffc1deb5c94e0b2f1faf3e18d8611c03efa68f13ed5760db2a2430a128'
+            'diagnostic/knowledge-native-generation/artifact-pins.json'='1fc63516158a9096fe1ab9b72356f3c02d2a33e0f09d0429020d1dcf4a653649'
+            'diagnostic/knowledge-native-generation/artifacts/A-v1.json'='bc185e30ef71c341361a3399ac7fb9a399560e2196661a267d3c39eaa18435f4'
+            'diagnostic/knowledge-native-generation/artifacts/A-v2.json'='fa7f816b7ed08da980eebe8614ba085d42ca0c97ec98d0c1c69dcd1188aacbc2'
+            'diagnostic/knowledge-native-generation/artifacts/B-v1.json'='e8b73b7d74e4eb42c38d2bc41ea0eb4a332599ff6c76881dd8dfdc43f5a41667'
+            'diagnostic/knowledge-native-generation/bridge_win.py'='a2b5e8314938c95fb4a0531099871c5f573db0fe1953e2998dd17880da1b5fff'
+            'diagnostic/knowledge-native-generation/native.py'='126659419fc7543cd731ebb150492996028342284c8600dfd17c37f2661862d8'
+            'diagnostic/knowledge-native-generation/qualify.py'='06c3e7e511fed1cac89b3d5460cdd4762c8e24c1e1631df7b96fbfb8950fe9b9'
+            'diagnostic/knowledge-native-generation/run.ps1'='6f2b71c0619cf2c7f3fa216e4de774492ff357e0d92e70481d1c2461c510775b'
+            'diagnostic/knowledge-native-generation/win_protocol.py'='78037219218d673b0e303f7f61c76a5207c03d706ae27da16996343b759256e0'
+          }
+          $blobPin=@{
+            'diagnostic/knowledge-native-generation/FROZEN.md'='7b5fdc20c774003f459dc029dfc546a1bdacd967'
+            'diagnostic/knowledge-native-generation/README.md'='1889d9b0f1e4dc76bd263bea3721b1cf1099b341'
+            'diagnostic/knowledge-native-generation/SOURCE-PINS.json'='49176f6a3cb39370e198f07330f034703927e6e0'
+            'diagnostic/knowledge-native-generation/artifact-pins.json'='f8cb59f5e9c17cff46a70474bd16d3df879b382f'
+            'diagnostic/knowledge-native-generation/artifacts/A-v1.json'='696d658204424782a2485072c9a11f81a31e2ce6'
+            'diagnostic/knowledge-native-generation/artifacts/A-v2.json'='4cb208b7f927780de2ea27d2e1297e5f08d6a15f'
+            'diagnostic/knowledge-native-generation/artifacts/B-v1.json'='b19e4f5cf509e827cc2025af7a8077cfc8547d2f'
+            'diagnostic/knowledge-native-generation/bridge_win.py'='360d6ed3a2b08f7ed51d4e290ec7a654a62a252d'
+            'diagnostic/knowledge-native-generation/native.py'='4e51d6b7bd09de58e7c8dcdb687d18bc63d45a1a'
+            'diagnostic/knowledge-native-generation/qualify.py'='4cbe337940e855a6b0e6ba7c221317a16c5aebc6'
+            'diagnostic/knowledge-native-generation/run.ps1'='3fe8b5405bd4875887b326e120464d683aac89c4'
+            'diagnostic/knowledge-native-generation/win_protocol.py'='747296ce14970b11a9f003e12d98fe940edfda0f'
+          }
+          $rawRoot=Join-Path $env:RUNNER_TEMP ('tq-knowledge-native-src-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $rawRoot | Out-Null
+          foreach($path in $paths) {
+            $blob=GitScalar -GitArgs @('rev-parse','--verify',"HEAD:$path") -Pattern '^[0-9a-f]{40}$'
+            if ($blobPin.ContainsKey($path) -and $blob -cne $blobPin[$path]) {throw "Wrong HEAD blob: $path"}
+            $dest=Join-Path $rawRoot $path
+            [void][System.IO.Directory]::CreateDirectory((Split-Path $dest -Parent))
+            $child=New-GitProcess -GitArgs @('cat-file','blob',$blob)
+            try {
+              if (!$child.Start()) {throw "git blob start failed: $path"}
+              $stderr=$child.StandardError.ReadToEndAsync()
+              $output=[System.IO.File]::Open($dest,[System.IO.FileMode]::CreateNew,[System.IO.FileAccess]::Write,[System.IO.FileShare]::None)
+              try {
+                $copy=$child.StandardOutput.BaseStream.CopyToAsync($output)
+                if (!$child.WaitForExit(10000)) {$child.Kill(); throw "git blob timeout: $path"}
+                $copy.GetAwaiter().GetResult()
+              } finally {$output.Dispose()}
+              $errText=[string]($stderr.GetAwaiter().GetResult())
+              if ($child.ExitCode -ne 0 -or ![string]::IsNullOrWhiteSpace($errText)) {throw "git blob failed: $path"}
+            } finally {$child.Dispose()}
+            $rawBlob=GitScalar -GitArgs @('hash-object','--no-filters','--',$dest) -Pattern '^[0-9a-f]{40}$'
+            $rawSha=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($rawBlob -cne $blob -or ($shaPin.ContainsKey($path) -and $rawSha -cne $shaPin[$path])) {throw "Exact raw source refused: $path"}
+            Write-Output "RAW path=$path blob=$rawBlob sha256=$rawSha"
+          }
+          $run=Join-Path $rawRoot 'diagnostic/knowledge-native-generation/run.ps1'
+          $tokens=$null; $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($run,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) {throw 'PowerShell AST refused.'}
+          Write-Output 'EXACT_ADDITIVE_SOURCE_HASH_AND_SINGLE_SCALAR_GIT_PASS'
+          & $run
