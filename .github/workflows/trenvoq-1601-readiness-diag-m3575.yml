@@ -1,0 +1,20 @@
+name: TRENVOQ 1.6.0.1 native readiness diagnostic M3575
+on:
+  push:
+    branches: [work/trenvoq-v1601-readiness-diag-m3575]
+    paths: [.github/workflows/trenvoq-1601-readiness-diag-m3575.yml]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-readiness-diag-m3575'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Native helper readiness with synthetic binaries, no project signature
+        shell: pwsh
+        run: ./build/hosted-1601-m3575/readiness-diagnostic.ps1
