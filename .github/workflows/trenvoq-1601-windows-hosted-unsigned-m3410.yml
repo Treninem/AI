@@ -1,0 +1,26 @@
+# Free standard Windows only: build plus isolated native fixtures. No weights, production signing, artifact upload or release.
+name: TRENVOQ 1.6.0.1 isolated unsigned Windows native fixture
+on:
+  push:
+    branches: [work/trenvoq-v1601-hosted-unsigned-m3410]
+    paths: [.github/workflows/trenvoq-1601-windows-hosted-unsigned-m3410.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1601-hosted-unsigned-m3410
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-hosted-unsigned-m3410'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Build exact unsigned EXE then exercise isolated native fixtures; no artifact retention
+        shell: pwsh
+        run: ./build/hosted-1601-m3410/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
