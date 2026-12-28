@@ -1,0 +1,51 @@
+# Public repo, closed signing qualification on one free disposable Windows job.
+# No signed artifacts, no publish, no write token, no project key in build.
+name: TRENVOQ 1.6.0.1 closed native startup and commit
+on:
+  push:
+    branches: [work/trenvoq-v1601-closed-startup-m3560]
+    paths: [.github/workflows/trenvoq-1601-closed-startup-m3560.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1601-closed-startup-m3560
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-closed-startup-m3560'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Build current EXE and independently bind exact private package
+        shell: pwsh
+        run: ./build/hosted-1601-m3560/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Sign only reviewed same-job manifest
+        shell: pwsh
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+        run: ./build/hosted-1601-m3560/closed-sign.ps1 -Offer "$env:TQ_CLOSED_OFFER" -PublicKey "$env:TQ_EXACT_SOURCE/update/release_public.pub"
+      - name: Independently verify signed bytes and real EXE replacement with rollback
+        shell: pwsh
+        run: ./build/hosted-1601-m3560/closed-rollback.ps1 -Offer "$env:TQ_CLOSED_OFFER" -Source "$env:TQ_EXACT_SOURCE"
+      - name: Native helper starts and commits actual signed replacement
+        shell: pwsh
+        run: ./build/hosted-1601-m3560/closed-startup-handoff.ps1 -Offer "$env:TQ_CLOSED_OFFER" -Source "$env:TQ_EXACT_SOURCE"
+      - name: Discard closed offer on any outcome
+        if: always()
+        shell: pwsh
+        run: |
+          $p=$env:TQ_CLOSED_OFFER
+          if ($p -and (Test-Path -LiteralPath $p)) {
+            $r=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+            $f=[IO.Path]::GetFullPath($p)
+            if (!$f.StartsWith($r,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($f) -cne 'closed-offer') { throw 'Refusing cleanup outside disposable offer.' }
+            Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction Stop
+            if (Test-Path -LiteralPath $f) { throw 'Closed offer cleanup did not complete.' }
+          }
+          Write-Host 'TRENVOQ_M3550_CLOSED_OFFER_DISCARDED_NO_UPLOAD_NO_RELEASE'
