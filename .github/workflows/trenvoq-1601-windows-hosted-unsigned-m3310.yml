@@ -1,0 +1,26 @@
+# Exact isolated free compile only. No weights, signing, install, upload or release.
+name: TRENVOQ 1.6.0.1 isolated unsigned Windows qualification
+on:
+  push:
+    branches: [work/trenvoq-v1601-hosted-unsigned-m3310]
+    paths: [.github/workflows/trenvoq-1601-windows-hosted-unsigned-m3310.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1601-hosted-unsigned-m3310
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-hosted-unsigned-m3310'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Compile pinned unsigned EXE and verify PE; no paid artifact retention
+        shell: pwsh
+        run: ./build/hosted-1601-m3310/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
