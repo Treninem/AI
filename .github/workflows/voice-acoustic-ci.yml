@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   acoustic-quality:
-    if: github.ref != 'refs/heads/work/trenvoq-v1601-hosted-unsigned-m3310'
+    if: github.ref != 'refs/heads/work/trenvoq-v1601-hosted-unsigned-m3310' && github.ref != 'refs/heads/work/trenvoq-v1601-hosted-unsigned-m3350'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

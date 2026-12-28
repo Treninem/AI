@@ -81,15 +81,39 @@ func _test_app() -> bool:
 	if tracking_ai.warmups != 1:
 		push_error("Expected one deferred warmup, exclusively for startup")
 		result = false
-	scene.input.text = "Привет!"
-	await scene._submit_current()
-	var greeting: Dictionary = scene.chats.get_active_chat().get("messages", []).back()
-	if greeting.metadata.response_origin != "deterministic_ui_greeting" or bool(greeting.metadata.core_failed) or not capture.spoken.is_empty():
-		push_error("Typed greeting unexpectedly spoke or lost its origin")
+	# Errors stay silent with automatic speech enabled. A successful typed
+	# reply instead respects the user's automatic speech setting.
+	var origin_chat_id: String = scene.chats.active_chat_id
+	var platform_supports_speech: bool = OS.get_name() in ["Windows", "Android"]
+	if voice._supports_explicit_voice() != platform_supports_speech:
+		push_error("Unexpected voice capability for platform")
 		result = false
-	if not scene.status.text.contains("недоступен"):
-		push_error("Deterministic greeting incorrectly marked unavailable Core as ready")
-		result = false
+	for auto_speak: bool in [false, true]:
+		voice.settings["auto_speak"] = auto_speak
+		var text := "Здравствуйте!" if auto_speak else "Привет!"
+		var before_count: int = scene.chats.get_active_chat().get("messages", []).size()
+		scene.input.text = text
+		await scene._submit_current()
+		var messages: Array = scene.chats.get_active_chat().get("messages", [])
+		var expected_speech: Array[String] = []
+		if auto_speak and platform_supports_speech:
+			expected_speech.append("Привет, чем могу помочь?")
+		if messages.size() != before_count + 2 or scene.chats.active_chat_id != origin_chat_id or scene.request_busy:
+			push_error("Typed greeting did not complete in its originating chat")
+			result = false
+			break
+		var greeting: Dictionary = messages.back()
+		var prompt: Dictionary = messages[messages.size() - 2]
+		if greeting.role != "assistant" or greeting.content != "Привет, чем могу помочь?" or greeting.metadata.response_origin != "deterministic_ui_greeting" or bool(greeting.metadata.core_failed) or prompt.role != "user" or prompt.content != text:
+			push_error("Typed greeting lost its origin, prompt or content")
+			result = false
+		if capture.spoken != expected_speech:
+			push_error("Typed greeting ignored automatic speech: auto=%s actual=%s expected=%s" % [auto_speak, capture.spoken, expected_speech])
+			result = false
+		if not scene.status.text.contains("недоступен"):
+			push_error("Deterministic greeting incorrectly marked unavailable Core as ready")
+			result = false
+		print("CHAT_GREETING_AUTO_SPEECH_CHECK auto=", auto_speak, " supported=", voice._supports_explicit_voice(), " queued=", capture.spoken.size())
 	voice.speech_queue = previous_queue
 	voice.settings = settings_snapshot
 	capture.free()
