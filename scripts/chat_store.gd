@@ -181,45 +181,86 @@ func _compact_attachments(items: Array) -> Array:
 		out.append(compact)
 	return out
 
-func rename_chat(id: String, title: String) -> void:
+func rename_chat(id: String, title: String) -> bool:
 	var chat := get_chat(id)
-	if chat.is_empty(): return
+	if chat.is_empty(): return false
 	var normalized := OwnerResourcePolicy.clip(title.strip_edges(), "chat_title_chars")
+	if normalized.is_empty(): return false
 	if str(chat.get("title", "")) == normalized:
-		return
+		return true
+	if _save_in_progress:
+		_storage_failed("История занята записью. Повторите переименование позже.")
+		return false
+	var had_title := chat.has("title")
+	var previous_title: Variant = chat.get("title")
 	chat["title"] = normalized
 	save_all()
+	if not storage_error.is_empty():
+		# An attempted rename recorded in a conflict copy is not a committed
+		# title in the primary history. Keep the existing chat/draft intact.
+		if had_title: chat["title"] = previous_title
+		else: chat.erase("title")
+		return false
+	return true
 
 func set_chat_folder(id: String, folder: String) -> bool:
 	var chat := get_chat(id)
 	if chat.is_empty():
 		return false
 	var name := folder.replace("\n", " ").replace("\r", " ").strip_edges().left(48)
+	if (name.is_empty() and not chat.has("folder")) or (not name.is_empty() and str(chat.get("folder", "")) == name):
+		return true
+	if _save_in_progress:
+		_storage_failed("История занята записью. Повторите изменение папки позже.")
+		return false
+	# Flush unrelated pending messages before the confirmed folder action.
+	if _save_queued:
+		save_all()
+		if not storage_error.is_empty():
+			return false
+	var had_folder := chat.has("folder")
+	var previous_folder: Variant = chat.get("folder")
 	if name.is_empty():
-		if not chat.has("folder"):
-			return true
 		chat.erase("folder")
 	else:
-		if str(chat.get("folder", "")) == name:
-			return true
 		chat["folder"] = name
-	queue_save()
+	_save_history(false, true)
+	if not storage_error.is_empty():
+		if had_folder: chat["folder"] = previous_folder
+		else: chat.erase("folder")
+		return false
 	return true
 
-func delete_chat(id: String) -> void:
-	var removed := false
+func delete_chat(id: String) -> bool:
+	if get_chat(id).is_empty():
+		return false
+	if _save_in_progress:
+		_storage_failed("История занята записью. Повторите удаление позже.")
+		return false
+	# Persist any pending messages before attempting a destructive change.
+	# A failed preflight must not drop an uncommitted conversation.
+	if _save_queued:
+		save_all()
+		if not storage_error.is_empty():
+			return false
+	var previous_chats := chats.duplicate()
+	var previous_active := active_chat_id
 	for i in range(chats.size() - 1, -1, -1):
 		if str(chats[i].get("id", "")) == id:
 			chats.remove_at(i)
-			removed = true
 			break
-	if not removed:
-		return
 	if chats.is_empty():
 		create_chat()
 	elif id == active_chat_id or get_active_chat().is_empty():
 		active_chat_id = str(chats[0].get("id", ""))
-	save_all()
+	_save_history(true)
+	if not storage_error.is_empty():
+		# A deletion is committed only to the primary history, never to a
+		# recovery/conflict snapshot. Restore the exact previous selection.
+		chats = previous_chats
+		active_chat_id = previous_active
+		return false
+	return true
 
 func _search_normalize(value: String) -> String:
 	return value.strip_edges().to_lower().replace("ё", "е")
@@ -321,10 +362,15 @@ func _save_conflict_snapshot(payload: String) -> bool:
 	return DirAccess.rename_absolute(ProjectSettings.globalize_path(temp), ProjectSettings.globalize_path(_conflict_snapshot)) == OK
 
 func save_all() -> void:
+	_save_history(false)
+
+func _save_history(confirmed_delete: bool, confirmed_folder: bool = false) -> void:
+	var confirmed_action := confirmed_delete or confirmed_folder
+	var action_failure := "Удаление не выполнено." if confirmed_delete else "Изменение папки не выполнено."
 	_save_queued = false
 	var payload := JSON.stringify({"active_chat_id": active_chat_id, "chats": chats})
 	if _load_blocked:
-		if chats.any(func(chat): return not chat.get("messages", []).is_empty()) and _save_conflict_snapshot(payload):
+		if not confirmed_action and chats.any(func(chat): return not chat.get("messages", []).is_empty()) and _save_conflict_snapshot(payload):
 			_storage_failed("Основная история недоступна. Изменения сохранены отдельно: " + _conflict_snapshot.get_file())
 		else:
 			_storage_failed("История повреждена. Исходные файлы сохранены; запись отключена.")
@@ -332,23 +378,27 @@ func save_all() -> void:
 	_save_in_progress = true
 	var claim := _acquire_history_claim()
 	if claim.is_empty():
-		var preserved := _save_conflict_snapshot(payload)
+		var preserved := not confirmed_action and _save_conflict_snapshot(payload)
 		_save_in_progress = false
-		_storage_failed("История занята другим окном. " + ("Изменения сохранены отдельно: " + _conflict_snapshot.get_file() if preserved else "Не удалось сохранить изменения; не закрывайте приложение."))
+		_storage_failed("История занята другим окном. " + (action_failure if confirmed_action else ("Изменения сохранены отдельно: " + _conflict_snapshot.get_file() if preserved else "Не удалось сохранить изменения; не закрывайте приложение.")))
 		return
 	var exists := FileAccess.file_exists(SAVE_PATH)
 	var current := FileAccess.get_sha256(SAVE_PATH) if exists else ""
 	if (exists and current.is_empty()) or (exists and not _known_revision) or (_known_revision and current != _committed_digest):
-		var preserved := _save_conflict_snapshot(payload)
+		var preserved := not confirmed_action and _save_conflict_snapshot(payload)
 		_release_history_claim(claim)
 		_save_in_progress = false
-		_storage_failed("История изменилась в другом окне. " + ("Изменения сохранены отдельно: " + _conflict_snapshot.get_file() if preserved else "Не удалось сохранить изменения; не закрывайте приложение."))
+		_storage_failed("История изменилась в другом окне. " + (action_failure if confirmed_action else ("Изменения сохранены отдельно: " + _conflict_snapshot.get_file() if preserved else "Не удалось сохранить изменения; не закрывайте приложение.")))
 		return
-	var temporary := SAVE_PATH + ".tmp"
+	# A failed confirmed action must not become the ordinary .tmp
+	# startup recovery data. Use a private, non-recovery staging filename.
+	var temporary := SAVE_PATH + ((".delete-" if confirmed_delete else ".folder-") + Crypto.new().generate_random_bytes(8).hex_encode() if confirmed_action else ".tmp")
 	if _write_history_payload(temporary, payload) != OK:
+		if confirmed_action and FileAccess.file_exists(temporary):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary))
 		_release_history_claim(claim)
 		_save_in_progress = false
-		_storage_failed("Не удалось записать историю чатов.")
+		_storage_failed("Не удалось записать историю чатов. " + action_failure if confirmed_action else "Не удалось записать историю чатов.")
 		return
 	# DirAccess.rename_absolute replaces an existing writable destination.
 	# Never remove the last committed history before attempting replacement.
@@ -361,7 +411,12 @@ func save_all() -> void:
 	_release_history_claim(claim)
 	_save_in_progress = false
 	if result != OK:
-		_storage_failed("Не удалось обновить историю чатов. Временная копия сохранена.")
+		if confirmed_action:
+			if FileAccess.file_exists(temporary):
+				DirAccess.remove_absolute(source)
+			_storage_failed("Не удалось обновить историю чатов. " + action_failure)
+		else:
+			_storage_failed("Не удалось обновить историю чатов. Временная копия сохранена.")
 	else:
 		storage_error = ""
 

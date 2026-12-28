@@ -80,7 +80,7 @@ func _run() -> void:
 		return
 	if not _check(runtime.status().get("session_permission_level", -1) == 0 and surface._run_button.disabled and not runtime.status().get("release_authority", true), "Ending session did not restore Level 0"):
 		return
-	var close := _button_by_text(surface._popup, "Закрыть")
+	var close := surface._popup.find_child("EvolutionClose", true, false) as Button
 	if not await _ensure_target_in_scroll(close, "Evolution Engine → Закрыть") or not await _real_click(close, "Evolution Engine → Закрыть"):
 		return
 	if not _check(not surface._popup.visible, "Explicit close did not dismiss Evolution Engine"):

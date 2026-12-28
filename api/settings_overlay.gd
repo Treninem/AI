@@ -108,7 +108,7 @@ func _inject_personal_settings_page() -> void:
 		"_page",
 		"account",
 		"Аккаунт и память",
-		"Личная сессия и синхронизация памяти между твоими устройствами. Локальный ИИ TRENVOQ продолжает работать без входа и без сети."
+		"Личная сессия и синхронизация памяти."
 	)
 	if not page is VBoxContainer:
 		return
@@ -127,7 +127,7 @@ func _build_personal_page(page: VBoxContainer) -> void:
 	var session_card := _personal_card(
 		page,
 		"Личная сессия",
-		"Аккаунт нужен только для личной синхронизации. Гостевой режим создаёт отдельную приватную сессию и не смешивается с другими пользователями."
+		"Гостевая сессия хранится отдельно от аккаунта."
 	)
 	personal_status_label = Label.new()
 	personal_status_label.name = "PersonalSessionStatus"
@@ -142,7 +142,7 @@ func _build_personal_page(page: VBoxContainer) -> void:
 
 	personal_email = LineEdit.new()
 	personal_email.name = "PersonalEmail"
-	personal_email.placeholder_text = "E-mail"
+	personal_email.placeholder_text = "Электронная почта"
 	personal_email.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_EMAIL_ADDRESS
 	personal_email.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	personal_form.add_child(personal_email)
@@ -170,7 +170,7 @@ func _build_personal_page(page: VBoxContainer) -> void:
 	login_actions.add_child(personal_guest_button)
 
 	var offline_hint := Label.new()
-	offline_hint.text = "Без входа можно закрыть настройки и пользоваться локальным Core, файлами и локальной памятью. Сеть нужна только для синхронизации между устройствами."
+	offline_hint.text = "Локальный ИИ, файлы и память доступны без входа. Для синхронизации нужен интернет."
 	offline_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	offline_hint.add_theme_font_size_override("font_size", 12)
 	offline_hint.add_theme_color_override("font_color", MUTED)
@@ -197,7 +197,7 @@ func _build_personal_page(page: VBoxContainer) -> void:
 	var memory_card := _personal_card(
 		page,
 		"Личная память",
-		"Здесь показаны только personal-sync записи текущего аккаунта или гостя. Core Knowledge и общая база знаний сюда не смешиваются."
+		"Здесь только память текущего аккаунта или гостя, отдельно от общей базы знаний."
 	)
 	personal_memory_status = Label.new()
 	personal_memory_status.name = "PersonalMemoryStatus"
@@ -817,6 +817,12 @@ func _button(text: String, accent := false) -> Button:
 	button.add_theme_color_override("font_color", WHITE)
 	return button
 
+var _api_create_button: Button
+var _api_copy_button: Button
+var _api_reveal_button: Button
+var _api_revoke_confirm: ConfirmationDialog
+var _api_pending_key_id := ""
+
 func _build_popup() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 112
@@ -861,7 +867,7 @@ func _build_popup() -> void:
 	content_scroll.add_child(body)
 
 	var description := Label.new()
-	description.text = "Подключай Telegram/VK-ботов, сайты и приложения к тому же AgentCore, памяти и инструментам TRENVOQ AI. API-диалоги и feedback участвуют в обучении."
+	description.text = "Локальное подключение приложений к TRENVOQ AI. Их оценки и диалоги могут использоваться для личного опыта."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	description.add_theme_color_override("font_color", Color("cbd4e8"))
 	body.add_child(description)
@@ -896,12 +902,36 @@ func _build_popup() -> void:
 	port_box.value_changed.connect(_on_port_changed)
 	endpoint_row.add_child(port_box)
 
+	var status_row := HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", 8)
+	body.add_child(status_row)
 	status_label = Label.new()
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_child(status_label)
+	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status_row.add_child(status_label)
+	var refresh_status_button := _button("↻")
+	refresh_status_button.name = "ApiStatusRefresh"
+	refresh_status_button.remove_meta(&"api_action_label")
+	refresh_status_button.add_theme_font_size_override("font_size", 16)
+	refresh_status_button.custom_minimum_size = Vector2(25, 25)
+	refresh_status_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for state in ["normal", "hover", "pressed"]:
+		var compact := refresh_status_button.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+		compact.content_margin_left = 4
+		compact.content_margin_right = 4
+		compact.content_margin_top = 2
+		compact.content_margin_bottom = 2
+		refresh_status_button.add_theme_stylebox_override(state, compact)
+	refresh_status_button.tooltip_text = "Проверить состояние API"
+	refresh_status_button.accessibility_name = refresh_status_button.tooltip_text
+	refresh_status_button.pressed.connect(func():
+		if manager != null:
+			manager.refresh_status.call_deferred()
+	)
+	status_row.add_child(refresh_status_button)
 
 	var note := Label.new()
-	note.text = "По умолчанию API слушает только 127.0.0.1. Для сайта/бота на другом сервере позже можно включить защищённый relay, не открывая порт ПК напрямую."
+	note.text = "Адрес 127.0.0.1 доступен только на этом компьютере. Подключение удалённых приложений — в разработке."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 12)
 	note.add_theme_color_override("font_color", MUTED)
@@ -923,6 +953,8 @@ func _build_popup() -> void:
 	create_row.add_child(key_name)
 	var create := _button("Создать ключ", true)
 	create.pressed.connect(_create_key)
+	_api_create_button = create
+	create.disabled = true
 	create_row.add_child(create)
 
 	var token_row := HBoxContainer.new()
@@ -936,10 +968,20 @@ func _build_popup() -> void:
 	token_row.add_child(token_output)
 	var copy := _button("Копировать")
 	copy.pressed.connect(_copy_token)
+	_api_copy_button = copy
+	copy.disabled = true
 	token_row.add_child(copy)
+	_api_reveal_button = _button("Показать")
+	_api_reveal_button.disabled = true
+	_api_reveal_button.pressed.connect(func():
+		if not token_output.text.is_empty():
+			token_output.secret = not token_output.secret
+			_api_reveal_button.text = "Показать" if token_output.secret else "Скрыть")
+	token_row.add_child(_api_reveal_button)
 
 	var scope_hint := Label.new()
-	scope_hint.text = "Новый ключ получает: chat, models.read, conversations.read, files, tools.read, feedback, memory.read, memory.write. Запуск системных tools через API по умолчанию не выдаётся."
+	scope_hint.text = "Новый ключ разрешает чат, чтение списка моделей и разговоров, файлы, просмотр инструментов, оценки и чтение/запись памяти. Системные действия не разрешаются."
+	scope_hint.tooltip_text = "chat, models.read, conversations.read, files, tools.read, feedback, memory.read, memory.write"
 	scope_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	scope_hint.add_theme_font_size_override("font_size", 12)
 	scope_hint.add_theme_color_override("font_color", MUTED)
@@ -950,9 +992,26 @@ func _build_popup() -> void:
 	keys_box.add_theme_constant_override("separation", 6)
 	body.add_child(keys_box)
 
-	var close := _button("Закрыть")
+	var close := _button("×")
+	close.tooltip_text = "Закрыть API и интеграции"
+	close.accessibility_name = close.tooltip_text
+	close.size_flags_horizontal = Control.SIZE_SHRINK_END
+	close.custom_minimum_size = Vector2(30, 30)
 	close.pressed.connect(_close_popup)
 	root.add_child(close)
+	_api_revoke_confirm = ConfirmationDialog.new()
+	_api_revoke_confirm.title = "Отзыв ключа"
+	_api_revoke_confirm.ok_button_text = "Отозвать"
+	_api_revoke_confirm.cancel_button_text = "Отмена"
+	_api_revoke_confirm.confirmed.connect(_confirm_api_revoke)
+	_api_revoke_confirm.canceled.connect(_cancel_api_revoke)
+	_api_revoke_confirm.close_requested.connect(_cancel_api_revoke)
+	popup.add_child(_api_revoke_confirm)
+	popup.visibility_changed.connect(func():
+		if not popup.visible:
+			_clear_api_token()
+			_cancel_api_revoke()
+			_api_revoke_confirm.hide())
 
 func _inject_settings_button() -> void:
 	var settings = get_parent().get_node_or_null("SettingsOverlay")
@@ -999,15 +1058,15 @@ func show_api_settings() -> void:
 	if popup == null:
 		return
 	_refresh()
-	if manager != null:
+	if manager != null and manager.enabled:
 		manager.refresh_status.call_deferred()
 	PersistentDialog.open(popup, get_window(), Vector2i(720, 680), Vector2i(660, 540))
 
 func _refresh() -> void:
 	if manager == null or popup == null:
 		return
-	enabled_toggle.button_pressed = manager.enabled
-	port_box.value = manager.port
+	enabled_toggle.set_pressed_no_signal(manager.enabled)
+	port_box.set_value_no_signal(manager.port)
 	url_label.text = manager.base_url()
 	_on_status_changed(manager.online, manager.last_status)
 	_refresh_keys()
@@ -1015,22 +1074,29 @@ func _refresh() -> void:
 func _on_status_changed(is_online: bool, details: Dictionary) -> void:
 	if status_label == null:
 		return
-	if is_online:
-		var core_state := "подключён" if bool(details.get("agent_online", false)) else "ожидает локальный ИИ"
-		status_label.text = "API: работает • AgentCore " + core_state
-		status_label.add_theme_color_override("font_color", GREEN)
+	var autostart := "Автозапуск включён" if manager.enabled else "Автозапуск выключен"
+	if is_online and details.get("agent_online") is bool:
+		var bridge_state := "сообщает о связи с приложением, ответ не проверен" if details.agent_online == true else "связь с приложением не подтверждена; ответ не проверен"
+		status_label.text = "Служба API отвечает • " + bridge_state + " • " + autostart
+		# Health is reported by an endpoint, not an authenticated chat test.
+		status_label.add_theme_color_override("font_color", WARNING)
 	else:
-		if OS.get_name() != "Windows":
-			status_label.text = "API: локальный сервис не запущен. Встроенный запуск доступен только на Windows."
-		elif not manager.enabled:
-			status_label.text = "Локальный API выключен. Включите его, если он нужен другим приложениям."
+		var state := str(details.get("state", details.get("status", "unchecked")))
+		if state == "checking" and not is_online:
+			status_label.text = "Проверка службы API…"
+		elif state == "unchecked" and not is_online:
+			status_label.text = "Состояние службы не проверено."
 		else:
-			status_label.text = "API: запускается / не отвечает"
+			status_label.text = "Ответ службы API не подтверждён."
+		if OS.get_name() != "Windows" and state != "checking":
+			status_label.text += " Встроенный запуск доступен только на Windows."
+		status_label.text += " " + autostart + "."
 		status_label.add_theme_color_override("font_color", WARNING)
 
 func _on_enabled_toggled(value: bool) -> void:
 	if manager != null:
 		manager.set_enabled(value)
+		_on_status_changed(manager.online, manager.last_status)
 
 func _on_port_changed(value: float) -> void:
 	if manager == null:
@@ -1042,44 +1108,79 @@ func _copy_token() -> void:
 	if token_output != null and not token_output.text.is_empty():
 		DisplayServer.clipboard_set(token_output.text)
 
+func _clear_api_token() -> void:
+	if token_output != null:
+		token_output.clear()
+		token_output.secret = true
+	if _api_copy_button != null:
+		_api_copy_button.disabled = true
+	if _api_reveal_button != null:
+		_api_reveal_button.disabled = true
+		_api_reveal_button.text = "Показать"
+
 func _close_popup() -> void:
+	_clear_api_token()
 	if popup != null:
 		popup.hide()
 
 func _create_key() -> void:
-	if manager == null or key_name == null:
+	if manager == null or key_name == null or _api_create_button == null or _api_create_button.disabled or not popup.visible:
 		return
+	_clear_api_token()
 	var name := key_name.text.strip_edges()
 	if name.is_empty():
-		name = "AuroraFox integration"
+		name = "Интеграция TRENVOQ AI"
 	var result := manager.create_key(name)
 	if not result.get("ok", false) and status_label != null:
 		status_label.text = "Не удалось создать ключ: " + str(result.get("error", "unknown"))
 	_refresh_keys()
 
 func _on_key_created(api_key: String, _info: Dictionary) -> void:
-	if token_output == null:
+	if token_output == null or not popup.visible:
 		return
 	token_output.text = api_key
-	token_output.secret = false
-	DisplayServer.clipboard_set(api_key)
+	token_output.secret = true
+	_api_copy_button.disabled = api_key.is_empty()
+	_api_reveal_button.disabled = api_key.is_empty()
+	_api_reveal_button.text = "Показать"
 	if status_label != null:
-		status_label.text = "Ключ создан и скопирован. Сохрани его: повторно полный ключ не показывается."
+		status_label.text = "Ключ создан. Покажите или скопируйте его сейчас; после закрытия ключ исчезнет."
 
-func _revoke_key(key_id: String) -> void:
-	if manager != null:
-		manager.revoke_key(key_id)
+func _cancel_api_revoke() -> void:
+	_api_pending_key_id = ""
+
+func _revoke_key(key_id: String, key_title := "") -> void:
+	if manager == null or key_id.is_empty() or not popup.visible or not _api_pending_key_id.is_empty():
+		return
+	_api_pending_key_id = key_id
+	_api_revoke_confirm.dialog_text = "Отозвать этот ключ? Приложения с ним утратят доступ.\n" + key_title
+	_api_revoke_confirm.popup_centered(Vector2i(380, 160))
+
+func _confirm_api_revoke() -> void:
+	var key_id := _api_pending_key_id
+	_cancel_api_revoke()
+	if manager == null or key_id.is_empty() or not popup.visible:
+		return
+	var result := manager.revoke_key(key_id)
 	_refresh_keys()
+	status_label.text = "Ключ отозван." if bool(result.get("ok", false)) else "Не удалось отозвать ключ: " + str(result.get("error", "ошибка"))
 
 func _refresh_keys() -> void:
 	if keys_box == null or manager == null:
 		return
+	if not _api_pending_key_id.is_empty():
+		_cancel_api_revoke()
+		if is_instance_valid(_api_revoke_confirm):
+			_api_revoke_confirm.hide()
 	for child in keys_box.get_children():
+		keys_box.remove_child(child)
 		child.queue_free()
 	var result := manager.list_keys()
+	if _api_create_button != null:
+		_api_create_button.disabled = not bool(result.get("ok", false))
 	if not result.get("ok", false):
 		var label := Label.new()
-		label.text = "Ключи станут доступны после подготовки API runtime."
+		label.text = "Не удалось подтвердить список ключей. Проверьте состояние API."
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.add_theme_color_override("font_color", MUTED)
 		keys_box.add_child(label)
@@ -1100,5 +1201,9 @@ func _refresh_keys() -> void:
 		if not bool(item.get("revoked", false)):
 			var revoke := _button("Отозвать")
 			var key_id := str(item.get("id", ""))
-			revoke.pressed.connect(_revoke_key.bind(key_id))
+			var key_title := str(item.get("name", "Ключ"))
+			revoke.pressed.connect(func():
+				if is_instance_valid(row) and row.get_parent() == keys_box:
+					_revoke_key(key_id, key_title)
+			)
 			row.add_child(revoke)

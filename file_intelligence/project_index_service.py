@@ -161,6 +161,14 @@ def _decode(path: Path, max_bytes: int = 0, root: Path | None = None) -> str:
         raw = source.read(max_bytes + 1) if max_bytes > 0 else source.read()
     if max_bytes > 0 and len(raw) > max_bytes:
         raise ValueError("Source grew beyond owner byte budget")
+    # Explicit Unicode byte-order marks outrank guessing a legacy code page.
+    # Check UTF-32 first: its little-endian mark starts with the UTF-16 mark.
+    # A malformed marked file fails the index operation rather than producing
+    # apparently valid but corrupted searchable text.
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return raw.decode("utf-32")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
     for enc in ("utf-8-sig", "utf-8", "cp1251", "utf-16", "latin-1"):
         try:
             return raw.decode(enc)
@@ -174,13 +182,22 @@ def _symbols(language: str, content: str, max_symbols: int = 500) -> list[dict[s
     result: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for kind, pattern in patterns:
+        # finditer yields nondecreasing offsets for each pattern. Count only
+        # the newly crossed source span; do not rescan the entire prefix for
+        # every symbol or allocate a line-offset table.
+        line = 1
+        previous_offset = 0
         for match in pattern.finditer(content):
             name = match.group(1)
             key = (kind, name)
             if key in seen:
                 continue
             seen.add(key)
-            line = content.count("\n", 0, match.start()) + 1
+            # Locate the identifier, not leading whitespace in a match that
+            # can span blank lines or multiline declarations.
+            offset = match.start(1)
+            line += content.count("\n", previous_offset, offset)
+            previous_offset = offset
             result.append({"kind": kind, "name": name, "line": line})
             if max_symbols > 0 and len(result) >= max_symbols:
                 return result
@@ -259,6 +276,16 @@ def _excerpt(content: str, query: str, size: int = 1800) -> str:
     positions = [lower.find(token.casefold()) for token in re.findall(r"[\w.$:+/#-]+", query) if token]
     positions = [p for p in positions if p >= 0]
     pos = min(positions) if positions else 0
+    # Case folding may expand a source character (e.g. ß -> ss). The
+    # matching offset is in folded text, but slicing uses source characters.
+    # Convert only when expansion is present, without allocating an offset map.
+    if pos and len(lower) != len(content):
+        folded_offset = 0
+        for source_offset, character in enumerate(content):
+            folded_offset += len(character.casefold())
+            if folded_offset > pos:
+                pos = source_offset
+                break
     start = max(0, pos - size // 3)
     end = min(len(content), start + size)
     prefix = "…" if start > 0 else ""
@@ -291,7 +318,8 @@ def index_project(req: IndexRequest):
     oversized = 0
     symbol_partial_files = 0
     coverage = {"failed": 0, "unsafe": set()}
-    policy = f"v2-owner-index:{req.max_source_bytes}:{req.max_symbols}"
+    # Existing derived rows must be reparsed once to correct old line offsets.
+    policy = f"v4-owner-index:{req.max_source_bytes}:{req.max_symbols}"
     with _conn() as db:
         existing = {
             row["path"]: (int(row["size"]), int(row["mtime_ns"]), row["policy"], bool(row["symbols_truncated"]))
@@ -375,8 +403,11 @@ def search_project(req: SearchRequest):
             except sqlite3.OperationalError:
                 rows = []
         if not rows:
-            like = f"%{req.query}%"
-            sql = "SELECT root,path,language,content,symbols,symbols_truncated,0.0 AS score FROM files WHERE (content LIKE ? OR path LIKE ? OR symbols LIKE ?)"
+            # Fallback is a literal substring search, not a user-supplied SQL
+            # pattern. Escape the escape character before LIKE wildcards.
+            literal = req.query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            like = f"%{literal}%"
+            sql = "SELECT root,path,language,content,symbols,symbols_truncated,0.0 AS score FROM files WHERE (content LIKE ? ESCAPE '!' OR path LIKE ? ESCAPE '!' OR symbols LIKE ? ESCAPE '!')"
             params = [like, like, like]
             if root:
                 sql += " AND root = ?"; params.append(root)
@@ -412,6 +443,8 @@ def search_symbols(req: SymbolRequest):
     results = []
     index_partial = False
     with _conn() as db:
+        # Keep coverage and result reads in the same SQLite snapshot.
+        db.execute("BEGIN")
         # SQLite LIKE only folds ASCII. Filter names in Python so Unicode
         # identifiers and clipped-index coverage cannot disappear from candidates.
         sql = "SELECT root,path,language,symbols,symbols_truncated FROM files"
@@ -429,6 +462,13 @@ def search_symbols(req: SymbolRequest):
             for symbol in symbols:
                 if q in str(symbol.get("name", "")).casefold():
                     if req.limit > 0 and len(results) >= req.limit:
+                        # The scan may stop before a later clipped row. Report
+                        # coverage for the entire requested scope, not the prefix.
+                        if not index_partial:
+                            coverage_sql = "SELECT 1 FROM files WHERE symbols_truncated != 0"
+                            if root:
+                                coverage_sql += " AND root = ?"
+                            index_partial = db.execute(coverage_sql + " LIMIT 1", params).fetchone() is not None
                         return {"ok": True, "query": req.query, "results": results, "limit_reached": True, "index_partial": index_partial}
                     results.append({"root": row["root"], "path": row["path"], "language": row["language"], **symbol})
     return {"ok": True, "query": req.query, "results": results, "limit_reached": False, "index_partial": index_partial}

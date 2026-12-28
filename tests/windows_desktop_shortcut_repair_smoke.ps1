@@ -4,6 +4,7 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE
 $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
 $old = Join-Path $desktop 'AuroraFox.lnk'
 $new = Join-Path $desktop 'TRENVOQ AI.lnk'
+$residueBefore = @(Get-ChildItem -LiteralPath $desktop -Force | Where-Object { $_.Name -like '.trenvoq-shortcut-*' -or $_.Name -like '.trenvoq-legacy-*' } | Select-Object -ExpandProperty Name | Sort-Object)
 if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $old) -or (Test-Path -LiteralPath $new)) { throw 'Existing state must not be modified.' }
 $root = Join-Path $env:RUNNER_TEMP ('trenvoq-shortcut-' + [Guid]::NewGuid().ToString('N'))
 $exe = Join-Path $root 'AuroraFox.exe'
@@ -23,22 +24,34 @@ try {
     New-Item -Path $key -Force | Out-Null
     New-ItemProperty -LiteralPath $key -Name InstallLocation -Value $root | Out-Null
     $shell = New-Object -ComObject WScript.Shell
-    Invoke-Repair 10
-    $link = $shell.CreateShortcut($old); $link.TargetPath = $exe; $link.WorkingDirectory = $root; $link.Save()
-    $before = Get-Hash $old
     Invoke-Repair 0
-    if ((Get-Hash $old) -ne $before) { throw 'Legacy link changed.' }
     $link = $shell.CreateShortcut($new)
     if ($link.TargetPath -ne $exe -or $link.WorkingDirectory -ne $root -or $link.Arguments -or $link.IconLocation -notmatch (('^' + [regex]::Escape($exe) + '\s*,\s*0$'))) { throw 'Installed link mismatch.' }
     $newHash = Get-Hash $new
-    Invoke-Repair 11
-    if ((Get-Hash $old) -ne $before -or (Get-Hash $new) -ne $newHash) { throw 'Collision changed existing links.' }
+    Invoke-Repair 13
+    if ((Get-Hash $new) -ne $newHash -or (Test-Path -LiteralPath $old)) { throw 'Idempotence failed.' }
+    $link = $shell.CreateShortcut($old); $link.TargetPath = $exe; $link.WorkingDirectory = $root; $link.Save()
+    Invoke-Repair 0
+    if ((Get-Hash $new) -ne $newHash -or (Test-Path -LiteralPath $old)) { throw 'Legacy cleanup failed.' }
     [IO.File]::Delete($new)
-    $link = $shell.CreateShortcut($old); $link.Arguments = '--custom'; $link.Save()
-    $before = Get-Hash $old
-    Invoke-Repair 10
-    if ((Get-Hash $old) -ne $before -or (Test-Path -LiteralPath $new)) { throw 'Customized link was touched.' }
+    $link = $shell.CreateShortcut($old); $link.TargetPath = $exe; $link.WorkingDirectory = $root; $link.Save()
+    Invoke-Repair 0
+    if ((Test-Path -LiteralPath $old) -or -not [IO.File]::Exists($new)) { throw 'Legacy migration failed.' }
+    $link = $shell.CreateShortcut($old); $link.TargetPath = $exe; $link.WorkingDirectory = $root; $link.Arguments = '--custom'; $link.Save()
+    $before = Get-Hash $old; $newHash = Get-Hash $new
+    Invoke-Repair 14
+    if ((Get-Hash $old) -ne $before -or (Get-Hash $new) -ne $newHash) { throw 'Custom old touched.' }
+    [IO.File]::Delete($new)
+    $link = $shell.CreateShortcut($new); $link.TargetPath = (Join-Path $env:SystemRoot 'System32\cmd.exe'); $link.WorkingDirectory = $root; $link.Save()
+    $newHash = Get-Hash $new
+    Invoke-Repair 11
+    if ((Get-Hash $old) -ne $before -or (Get-Hash $new) -ne $newHash) { throw 'Foreign collision changed.' }
+    [IO.File]::Delete($new)
+    Invoke-Repair 14
+    if ((Get-Hash $old) -ne $before -or -not [IO.File]::Exists($new)) { throw 'Unexpected old change.' }
     if ((Get-Hash $exe) -ne $exeHash) { throw 'Application bytes changed.' }
+    $residueAfter = @(Get-ChildItem -LiteralPath $desktop -Force | Where-Object { $_.Name -like '.trenvoq-shortcut-*' -or $_.Name -like '.trenvoq-legacy-*' } | Select-Object -ExpandProperty Name | Sort-Object)
+    if (($residueBefore -join '|') -cne ($residueAfter -join '|')) { throw 'Unexpected staging or legacy quarantine residue.' }
     Write-Output 'TRENVOQ_WINDOWS_SHORTCUT_REPAIR_OK'
 } finally {
     foreach ($path in @($old,$new)) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) } }

@@ -23,12 +23,17 @@ class KnowledgeRemovalTransactionContractTests(unittest.TestCase):
         self.assertIn("_remember_source_presence(canonical, false)", transaction)
 
         self.assertIn(
-            "KnowledgeImportTransaction.new().remove_source(KnowledgeStore.new(), canonical)",
+            "KnowledgeImportTransaction.new().remove_registered_source(KnowledgeStore.new(), source)",
             manager,
         )
         self.assertNotIn("var removed := store.remove_source(canonical)", manager)
         self.assertNotIn("var registry_result := registry.remove_source(source)", manager)
-        self.assertIn('"transaction": "alias_registry_only"', manager)
+        self.assertIn('"transaction": "alias_registry_only"', transaction)
+        self.assertNotIn("registry.remove_source(source)", manager)
+        gated = transaction.split("func remove_registered_source(", 1)[1].split("func recover_interrupted_transaction(", 1)[0]
+        self.assertLess(gated.index("_transaction_mutex.lock()"), gated.index("_recover_interrupted_transaction_locked()"))
+        self.assertLess(gated.index("_recover_interrupted_transaction_locked()"), gated.index("registry.record_for_source(source)"))
+        self.assertLess(gated.index("registry.remove_source(source)"), gated.index("_transaction_mutex.unlock()"))
 
     def test_interrupted_removal_probe_requires_real_snapshot_kill_and_restart_restore(self) -> None:
         probe = (BENCH / "interrupted_removal_probe.gd").read_text(encoding="utf-8")

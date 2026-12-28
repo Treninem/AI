@@ -5,6 +5,7 @@ signal speech_started(item: Dictionary)
 signal speech_finished(item: Dictionary)
 signal speech_amplitude(value: float)
 signal queue_empty
+signal speech_error(message: String)
 
 const MAX_SPEECH_CHUNK_CHARS := 220
 const MIN_NATURAL_SPLIT_CHARS := 96
@@ -21,6 +22,8 @@ var _amplitude: Array = []
 var _amp_index := 0
 var _amp_timer := 0.0
 var _next_id := 1
+# A stop invalidates playback, not an already submitted backend synthesis.
+var _synthesis_inflight := false
 var volume := 0.86
 
 func _ready() -> void:
@@ -62,8 +65,15 @@ func stop() -> void:
 	generation += 1
 	items.clear()
 	player.stop()
+	player.stream = null
+	paused = false
+	player.stream_paused = false
 	player.pitch_scale = 1.0
 	ducked = false
+	_apply_effective_volume()
+	_amplitude = []
+	_amp_index = 0
+	_amp_timer = 0.0
 	running = false
 	current_item = {}
 	bridge.set_tts_state(false)
@@ -87,10 +97,14 @@ func _apply_effective_volume() -> void:
 	var effective := volume * (0.18 if ducked else 1.0)
 	player.volume_linear = effective # Zero is mute; no artificial audible gain floor.
 
+func is_busy_for_setup() -> bool:
+	return running or _synthesis_inflight or not items.is_empty()
+
 func is_speaking() -> bool:
 	return running and player.playing
 
 func _pump() -> void:
+	if running: return
 	if paused or items.is_empty():
 		if items.is_empty(): queue_empty.emit()
 		return
@@ -102,19 +116,19 @@ func _pump() -> void:
 	if my_generation != generation: return
 	var result: Dictionary = current_item.get("result", {})
 	if not bool(current_item.get("prepared", false)):
-		result = await bridge.synthesize(str(current_item.text), str(current_item.emotion), float(current_item.intensity), current_item.options)
+		result = await _synthesize_item(current_item, my_generation)
 	if my_generation != generation: return
-	if not result.get("ok", false):
-		running = false
-		current_item = {}
-		_pump()
+	if not (result.get("ok") is bool and result.ok):
+		_fail_current(str(result.get("error", "Не удалось озвучить ответ.")))
 		return
+	# A pause while preparing must not become an audible start when the reply arrives.
+	while paused and my_generation == generation:
+		await get_tree().process_frame
+	if my_generation != generation: return
 	var path := str(result.get("path", ""))
 	var stream := AudioStreamWAV.load_from_file(path)
 	if stream == null:
-		running = false
-		current_item = {}
-		_pump()
+		_fail_current("Не удалось открыть синтезированный WAV.")
 		return
 	current_item["meta"] = result
 	_amplitude = result.get("amplitude", [])
@@ -134,23 +148,43 @@ func _playback_pitch(_result: Dictionary, _options: Dictionary) -> float:
 	# also retimes playback, so changing it here would make Android speech robotic.
 	return 1.0
 
+func _fail_current(message: String) -> void:
+	stop()
+	speech_error.emit(message)
+	if not running and items.is_empty():
+		queue_empty.emit()
+
+func _synthesize_item(item: Dictionary, my_generation: int) -> Dictionary:
+	while _synthesis_inflight and my_generation == generation:
+		await get_tree().process_frame
+	if my_generation != generation:
+		return {}
+	_synthesis_inflight = true
+	var result := await bridge.synthesize(str(item.text), str(item.emotion), float(item.intensity), item.options)
+	_synthesis_inflight = false
+	return result
+
 func _prefetch_next(my_generation: int) -> void:
 	if items.is_empty() or my_generation != generation: return
 	var next: Dictionary = items[0]
 	if bool(next.get("prepared", false)) or bool(next.get("preparing", false)): return
 	next["preparing"] = true
-	var result := await bridge.synthesize(str(next.text), str(next.emotion), float(next.intensity), next.options)
+	var result := await _synthesize_item(next, my_generation)
 	if my_generation != generation: return
 	next["result"] = result
-	next["prepared"] = result.get("ok", false)
+	next["prepared"] = true # There is a terminal result, even if it failed; never replay a POST.
 	next["preparing"] = false
 
 func _on_player_finished() -> void:
+	if not running or current_item.is_empty() or not current_item.has("meta"): return
 	var finished := current_item
 	bridge.set_tts_state(false, str(finished.get("text", "")))
 	speech_amplitude.emit(0.0)
+	player.stream = null
 	player.pitch_scale = 1.0
 	ducked = false
+	_apply_effective_volume()
+	_amplitude = []
 	current_item = {}
 	running = false
 	speech_finished.emit(finished)

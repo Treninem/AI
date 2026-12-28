@@ -1,5 +1,9 @@
 # AuroraFox Changelog
 
+## V1.6.0.1 - 2026-12-28
+
+- Unsigned isolated Windows candidate 1.6.0.1: corrective maintenance; not an installation, signed update or public release.
+
 ## V1.6.0.0 - 2026-12-24
 
 - Windows 1.6 UI candidate: initial self-reflow of top panel with bounded native fallback, unified caption geometry, settings redesign and transparent profile/folder icons. Model and production release unchanged; unsigned hosted build, not for release.

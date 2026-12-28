@@ -15,6 +15,14 @@ var result_edit: TextEdit
 var file_dialog: FileDialog
 var run_button: Button
 var work_button: Button
+var _launch_inflight := false
+# Unsaved form belongs to the project displayed, not whichever project the
+# store later selects. Drafts are session-only and never written implicitly.
+var _form_project_id := ""
+var _form_saved_title := ""
+var _form_saved_instructions := ""
+var _project_drafts: Dictionary = {}
+var _file_dialog_project_id := ""
 
 func _ready() -> void:
 	if OS.get_name() == "Android":
@@ -28,6 +36,7 @@ func _ready() -> void:
 	manager.task_progress.connect(_on_task_progress)
 	manager.task_finished.connect(_on_task_finished)
 	manager.task_failed.connect(_on_task_failed)
+	manager.task_state_changed.connect(_on_task_state_changed)
 
 func _inject_work_button() -> void:
 	var main := get_parent()
@@ -43,7 +52,7 @@ func _inject_work_button() -> void:
 	work_button = Button.new()
 	work_button.name = "WorkButton"
 	work_button.text = "Работа"
-	work_button.tooltip_text = "Проекты и длинные задачи AuroraFox"
+	work_button.tooltip_text = "Проекты и длинные задачи TRENVOQ AI"
 	work_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	work_button.custom_minimum_size.y = 44
 	work_button.pressed.connect(show_work)
@@ -79,7 +88,7 @@ func _build_ui() -> void:
 	popup.visible = false
 	popup.title = "Работа TRENVOQ AI"
 	popup.borderless = true
-	popup.close_requested.connect(func(): popup.hide())
+	popup.close_requested.connect(_close_work)
 	layer.add_child(popup)
 	var background := Panel.new()
 	background.name = "WorkWindowBackground"
@@ -116,7 +125,7 @@ func _build_ui() -> void:
 	var close := Button.new()
 	close.name = "WorkCloseButton"
 	close.text = "Закрыть"
-	close.pressed.connect(func(): popup.hide())
+	close.pressed.connect(_close_work)
 	header.add_child(close)
 
 	var body := HSplitContainer.new()
@@ -151,6 +160,7 @@ func _build_ui() -> void:
 	left.add_child(instructions_edit)
 	var save_project := Button.new()
 	save_project.text = "Сохранить инструкции"
+	save_project.size_flags_horizontal = Control.SIZE_SHRINK_END
 	save_project.pressed.connect(_save_project)
 	left.add_child(save_project)
 
@@ -161,7 +171,8 @@ func _build_ui() -> void:
 	left.add_child(files_label)
 	var add_files := Button.new()
 	add_files.text = "Добавить файлы"
-	add_files.pressed.connect(func(): file_dialog.popup_centered_ratio(0.75))
+	add_files.size_flags_horizontal = Control.SIZE_SHRINK_END
+	add_files.pressed.connect(_open_file_dialog)
 	left.add_child(add_files)
 
 	var right_scroll := ScrollContainer.new()
@@ -177,7 +188,7 @@ func _build_ui() -> void:
 	right_scroll.add_child(right)
 	_add_label(right, "Длинная задача", 18)
 	prompt_edit = TextEdit.new()
-	prompt_edit.placeholder_text = "Опиши конечный результат. TRENVOQ AI будет работать через AgentCore, память, инструменты и файлы проекта."
+	prompt_edit.placeholder_text = "Опиши, какой результат нужен."
 	prompt_edit.custom_minimum_size.y = 160
 	prompt_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	right.add_child(prompt_edit)
@@ -190,6 +201,7 @@ func _build_ui() -> void:
 	right.add_child(run_row)
 	run_button = Button.new()
 	run_button.text = "Запустить задачу"
+	run_button.disabled = true
 	run_button.custom_minimum_size = Vector2(170, 44)
 	run_button.pressed.connect(_run_work)
 	run_row.add_child(run_button)
@@ -202,7 +214,7 @@ func _build_ui() -> void:
 	run_row.add_child(progress_bar)
 
 	status_label = Label.new()
-	status_label.text = "Готово к работе"
+	status_label.text = "Выберите или создайте проект."
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.add_theme_color_override("font_color", Color("8ddfff"))
 	right.add_child(status_label)
@@ -213,13 +225,60 @@ func _build_ui() -> void:
 	result_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	right.add_child(result_edit)
 
-	file_dialog = FileDialog.new()
-	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILES
-	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	file_dialog.use_native_dialog = true
-	file_dialog.files_selected.connect(_on_files_selected)
-	file_dialog.transient = true
-	popup.add_child(file_dialog)
+	file_dialog = _make_file_dialog(true)
+
+func _make_file_dialog(native: bool) -> FileDialog:
+	var dialog := FileDialog.new()
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILES
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.use_native_dialog = native
+	dialog.transient = true
+	dialog.files_selected.connect(_on_files_selected.bind(dialog))
+	dialog.canceled.connect(_on_file_dialog_cancelled.bind(dialog))
+	popup.add_child(dialog)
+	return dialog
+
+func _invalidate_file_dialog() -> void:
+	_file_dialog_project_id = ""
+	if is_instance_valid(file_dialog):
+		file_dialog.hide()
+
+func _close_work() -> void:
+	_remember_project_form()
+	_invalidate_file_dialog()
+	popup.hide()
+
+func _on_file_dialog_cancelled(source: FileDialog) -> void:
+	if source == file_dialog:
+		_file_dialog_project_id = ""
+
+func _open_file_dialog() -> void:
+	if not _file_dialog_project_id.is_empty():
+		return
+	var project_id := manager.store.active_project_id
+	if project_id.is_empty() or project_id != _form_project_id or not manager.store.project_persistence_confirmed(project_id):
+		status_label.text = "Выбор проекта не подтверждён."
+		return
+	# A fresh dialog identity fences delayed callbacks from earlier native
+	# selections, even if a different project opens a new dialog.
+	var native := file_dialog.use_native_dialog
+	var prior_dir := file_dialog.current_dir
+	file_dialog.hide()
+	file_dialog.queue_free()
+	file_dialog = _make_file_dialog(native)
+	file_dialog.current_dir = prior_dir
+	_file_dialog_project_id = project_id
+	file_dialog.popup_centered_ratio(0.75)
+
+func _remember_project_form() -> void:
+	if _form_project_id.is_empty():
+		return
+	var draft := {"prompt": prompt_edit.text, "output": output_edit.text}
+	if title_edit.text != _form_saved_title:
+		draft["title"] = title_edit.text
+	if instructions_edit.text != _form_saved_instructions:
+		draft["instructions"] = instructions_edit.text
+	_project_drafts[_form_project_id] = draft
 
 func _refresh_projects() -> void:
 	project_select.clear()
@@ -228,6 +287,10 @@ func _refresh_projects() -> void:
 		project_select.add_item(str(project.get("title", "Проект")))
 		project_select.set_item_metadata(project_select.item_count - 1, str(project.get("id", "")))
 	if projects.is_empty():
+		if manager.store.recovery_blocked:
+			status_label.text = "Хранилище проектов недоступно. Исходные данные сохранены."
+			run_button.disabled = true
+			return
 		_create_project()
 		return
 	var active := manager.store.active_project_id
@@ -238,102 +301,289 @@ func _refresh_projects() -> void:
 	_load_selected_project()
 
 func _create_project() -> void:
+	_invalidate_file_dialog()
 	var project := manager.store.create_project("Новый проект", "")
+	var id := str(project.get("id", ""))
+	if id.is_empty() or not manager.store.project_persistence_confirmed(id):
+		status_label.text = "Создание проекта не подтверждено. Не повторяйте до проверки хранилища."
+		run_button.disabled = true
+		return
 	_refresh_projects()
-	manager.store.set_active(str(project.get("id", "")))
 	_load_selected_project()
 
 func _on_project_selected(index: int) -> void:
 	if index < 0:
 		return
-	manager.store.set_active(str(project_select.get_item_metadata(index)))
+	var id := str(project_select.get_item_metadata(index))
+	if id != _form_project_id:
+		_invalidate_file_dialog()
+	if not manager.store.set_active(id) or not manager.store.project_persistence_confirmed(id):
+		status_label.text = "Не удалось подтвердить выбор проекта."
+		run_button.disabled = true
+		return
 	_load_selected_project()
 
 func _load_selected_project() -> void:
+	_remember_project_form()
 	var project := manager.store.get_active_project()
-	if project.is_empty():
+	var project_id := str(project.get("id", ""))
+	if _form_project_id != project_id:
+		_invalidate_file_dialog()
+	if project_id.is_empty():
+		_form_project_id = ""
+		title_edit.clear()
+		instructions_edit.clear()
+		prompt_edit.clear()
+		output_edit.clear()
+		status_label.text = "Нет доступного проекта."
+		run_button.disabled = true
 		return
-	title_edit.text = str(project.get("title", ""))
-	instructions_edit.text = str(project.get("instructions", ""))
-	var files: Array = project.get("files", [])
-	files_label.text = "Файлы не добавлены" if files.is_empty() else "• " + "\n• ".join(files)
+	_form_project_id = project_id
+	_form_saved_title = str(project.get("title", ""))
+	_form_saved_instructions = str(project.get("instructions", ""))
+	var draft: Dictionary = _project_drafts.get(project_id, {})
+	title_edit.text = str(draft.get("title", _form_saved_title))
+	instructions_edit.text = str(draft.get("instructions", _form_saved_instructions))
+	prompt_edit.text = str(draft.get("prompt", ""))
+	output_edit.text = str(draft.get("output", ""))
+	_show_confirmed_sources(project)
 	var tasks: Array = project.get("tasks", [])
+	if not manager.store.project_persistence_confirmed(project_id):
+		progress_bar.visible = false
+		progress_bar.value = 0
+		result_edit.clear()
+		status_label.text = "Состояние задачи не подтверждено. Проверьте хранилище."
+		_update_run_availability()
+		return
 	if not tasks.is_empty():
 		var latest: Dictionary = tasks[0]
-		progress_bar.value = float(latest.get("progress", 0))
-		status_label.text = str(latest.get("message", latest.get("status", "")))
+		_show_task_progress(latest)
+		status_label.text = _task_status_text(latest)
 		result_edit.text = str(latest.get("result", ""))
 	else:
+		progress_bar.visible = true
 		progress_bar.value = 0
-		status_label.text = "Готово к работе"
+		status_label.text = "Проект выбран. Работоспособность ядра ещё не проверена."
 		result_edit.clear()
+	_update_run_availability(not manager.running and not _launch_inflight)
 
-func _save_project() -> void:
+func _show_confirmed_sources(project: Dictionary) -> void:
+	var files: Array = project.get("files", [])
+	files_label.text = "Файлы не добавлены" if files.is_empty() else "• " + "\n• ".join(files)
+
+func _show_task_progress(task: Dictionary) -> void:
+	var progress := float(task.get("progress", 0))
+	var confirmed := progress < 100 or manager.store.project_persistence_confirmed(str(task.get("project_id", "")))
+	progress_bar.visible = confirmed
+	progress_bar.value = progress if confirmed else 0.0
+
+func _task_status_text(task: Dictionary) -> String:
+	if bool(task.get("requires_user_action", false)):
+		return "Требуется проверка результата перед повтором."
+	match str(task.get("status", "")):
+		AuroraWorkStore.STATE_COMPLETED:
+			if not manager.store.project_persistence_confirmed(str(task.get("project_id", ""))):
+				return "Сохранение результата не подтверждено."
+			return "Готово • %s" % str(task.get("artifact_path", ""))
+		AuroraWorkStore.STATE_FAILED:
+			return "Не удалось выполнить задачу."
+		AuroraWorkStore.STATE_CANCELLED:
+			return "Задача отменена."
+		AuroraWorkStore.STATE_PAUSED:
+			return "Задача приостановлена."
+		AuroraWorkStore.STATE_INTERRUPTED:
+			return "Выполнение прервано."
+		AuroraWorkStore.STATE_PARTIAL:
+			return "Задача выполнена частично."
+		AuroraWorkStore.STATE_RUNNING:
+			return "Локальный ИИ выполняет задачу."
+		AuroraWorkStore.STATE_QUEUED:
+			return "Задача в очереди."
+	return "Состояние задачи не подтверждено."
+
+func _project_unavailable_reason() -> String:
+	if manager == null or _form_project_id != manager.store.active_project_id or manager.store.recovery_blocked or not manager.store.project_persistence_confirmed(manager.store.active_project_id):
+		return "Проект недоступен."
+	if not ComputerClient.master_enabled_from(self):
+		return "Общий стоп включён."
+	var main := get_parent()
+	var ai = main.get("ai") if main != null else null
+	if not ai is AIClient or not ai.is_available():
+		return "Локальное ядро недоступно."
+	return ""
+
+func _start_block_reason() -> String:
+	if _launch_inflight or (manager != null and manager.running):
+		return "Идёт выполнение задачи."
+	return _project_unavailable_reason()
+
+func _can_start_project() -> bool:
+	return _start_block_reason().is_empty()
+
+func _update_run_availability(show_reason := false) -> void:
+	var reason := _start_block_reason()
+	run_button.disabled = not reason.is_empty()
+	run_button.tooltip_text = reason
+	if show_reason and not reason.is_empty():
+		status_label.text = reason
+
+func _save_project() -> bool:
 	var id := manager.store.active_project_id
-	if id.is_empty():
-		return
-	manager.store.update_project(id, title_edit.text, instructions_edit.text)
+	if id.is_empty() or id != _form_project_id or not manager.store.project_persistence_confirmed(id):
+		status_label.text = "Запись инструкций не подтверждена. Исходный текст остаётся в поле."
+		return false
+	if not manager.store.update_project(id, title_edit.text, instructions_edit.text) or not manager.store.project_persistence_confirmed(id):
+		status_label.text = "Запись инструкций не подтверждена. Исходный текст остаётся в поле."
+		return false
+	var saved := manager.store.get_project(id)
+	_form_saved_title = str(saved.get("title", ""))
+	_form_saved_instructions = str(saved.get("instructions", ""))
+	title_edit.text = _form_saved_title
+	instructions_edit.text = _form_saved_instructions
 	_refresh_projects()
 	status_label.text = "Инструкции проекта сохранены"
+	return true
 
-func _on_files_selected(paths: PackedStringArray) -> void:
-	var id := manager.store.active_project_id
-	if id.is_empty():
+func _on_files_selected(paths: PackedStringArray, source: FileDialog) -> void:
+	if source != file_dialog or _file_dialog_project_id.is_empty():
+		return
+	var id := _file_dialog_project_id
+	_file_dialog_project_id = ""
+	if not popup.visible or id != manager.store.active_project_id or id != _form_project_id or not manager.store.project_persistence_confirmed(id):
+		status_label.text = "Проект изменился. Выберите файлы заново."
+		return
+	if paths.is_empty():
+		status_label.text = "Файлы не выбраны."
 		return
 	for path in paths:
-		manager.store.add_file(id, path)
+		if not manager.store.add_file(id, path) or not manager.store.project_persistence_confirmed(id):
+			status_label.text = "Добавление файлов подтверждено не полностью. Проверьте список перед повтором."
+			run_button.disabled = not _can_start_project()
+			return
+		# Each successful read-back updates only the source list; a subsequent
+		# failed add must not hide the already-confirmed subset.
+		_show_confirmed_sources(manager.store.get_project(id))
 	_load_selected_project()
 	status_label.text = "Источники добавлены в проект"
 
 func submit_composer_text(value: String) -> bool:
 	var prompt := value.strip_edges()
-	if prompt.is_empty() or popup == null or run_button == null or run_button.disabled:
+	if prompt.is_empty() or popup == null or run_button == null or _launch_inflight or manager.running:
 		return false
-	show_work()
-	if manager.store.active_project_id.is_empty() or not popup.visible:
+	if not popup.visible:
+		show_work()
+	if not popup.visible or not _can_start_project():
 		return false
 	prompt_edit.text = prompt
-	_run_work()
-	return true
+	return _begin_work()
 
 func _run_work() -> void:
+	_begin_work()
+
+func _begin_work() -> bool:
+	if not _can_start_project():
+		_update_run_availability(true)
+		return false
 	var prompt := prompt_edit.text.strip_edges()
 	if prompt.is_empty():
 		status_label.text = "Сначала опиши задачу"
-		return
-	_save_project()
-	run_button.disabled = true
+		return false
+	var project_id := manager.store.active_project_id
+	var output_name := output_edit.text
+	_launch_inflight = true
+	_update_run_availability()
+	if not _save_project():
+		_launch_inflight = false
+		_update_run_availability()
+		return false
+	if project_id != manager.store.active_project_id or manager.running or not _project_unavailable_reason().is_empty():
+		_launch_inflight = false
+		_update_run_availability(true)
+		return false
+	progress_bar.visible = true
 	progress_bar.value = 2
 	status_label.text = "Запускаю задачу TRENVOQ AI…"
-	var project_id := manager.store.active_project_id
-	var result: Dictionary = await manager.run_task(project_id, prompt, output_edit.text)
-	run_button.disabled = false
-	if manager.store.active_project_id != project_id:
+	_execute_work(project_id, prompt, output_name)
+	return true
+
+func _execute_work(project_id: String, prompt: String, output_name: String) -> void:
+	var result: Dictionary = await manager.run_task(project_id, prompt, output_name)
+	_launch_inflight = false
+	_update_run_availability()
+	if manager.store.active_project_id != project_id or _form_project_id != project_id:
 		return
-	if result.get("ok", false):
-		result_edit.text = str(result.get("result", ""))
-		status_label.text = "Готово • %s" % str(result.get("artifact_path", ""))
+	var completed_id := str(result.get("task_id", ""))
+	var task := _selected_event_task(project_id, completed_id)
+	if not completed_id.is_empty() and task.is_empty():
+		return
+	if not task.is_empty():
+		_show_task_progress(task)
+		status_label.text = _task_status_text(task)
+		result_edit.text = str(task.get("result", ""))
+	elif result.get("ok", false):
+		status_label.text = "Результат не подтверждён хранилищем."
 	else:
-		status_label.text = str(result.get("error", "Ошибка выполнения задачи"))
+		progress_bar.visible = true
+		progress_bar.value = 0
+		status_label.text = "Не удалось запустить задачу."
 
-func _on_task_progress(project_id: String, _task_id: String, progress: int, message: String) -> void:
-	if manager.store.active_project_id != project_id:
+# Render only the selected project's latest persisted task. A terminal event
+# from another project must still refresh the shared busy gate, not its form.
+func _selected_event_task(project_id: String, task_id: String) -> Dictionary:
+	if manager.store.active_project_id != project_id or _form_project_id != project_id:
+		return {}
+	if not manager.store.project_persistence_confirmed(project_id):
+		status_label.text = "Состояние задачи не подтверждено. Проверьте хранилище."
+		progress_bar.visible = false
+		progress_bar.value = 0
+		result_edit.clear()
+		run_button.disabled = true
+		return {}
+	var tasks: Array = manager.store.get_project(project_id).get("tasks", [])
+	if tasks.is_empty() or str(tasks[0].get("id", "")) != task_id:
+		return {}
+	return tasks[0]
+
+func _on_task_state_changed(project_id: String, task_id: String, _state: String) -> void:
+	_update_run_availability()
+	var task := _selected_event_task(project_id, task_id)
+	if task.is_empty():
 		return
+	_show_task_progress(task)
+	status_label.text = _task_status_text(task)
+	result_edit.text = str(task.get("result", ""))
+
+func _on_task_progress(project_id: String, task_id: String, progress: int, message: String) -> void:
+	var task := _selected_event_task(project_id, task_id)
+	if task.is_empty() or int(task.get("progress", -1)) != progress:
+		return
+	if task.get("status", "") not in [AuroraWorkStore.STATE_RUNNING, AuroraWorkStore.STATE_COMPLETED]:
+		return
+	if progress >= 100:
+		_show_task_progress(task)
+		status_label.text = _task_status_text(task)
+		return
+	progress_bar.visible = true
 	progress_bar.value = progress
-	status_label.text = message
+	status_label.text = message.replace("AuroraFox", "TRENVOQ AI")
 
-func _on_task_finished(project_id: String, _task_id: String, artifact_path: String) -> void:
-	if manager.store.active_project_id != project_id:
+func _on_task_finished(project_id: String, task_id: String, artifact_path: String) -> void:
+	_update_run_availability()
+	var task := _selected_event_task(project_id, task_id)
+	if task.is_empty() or task.get("status", "") != AuroraWorkStore.STATE_COMPLETED or task.get("artifact_path", "") != artifact_path:
 		return
-	progress_bar.value = 100
-	status_label.text = "Готово • %s" % artifact_path
-	_load_selected_project()
+	_show_task_progress(task)
+	status_label.text = _task_status_text(task)
+	result_edit.text = str(task.get("result", ""))
 
-func _on_task_failed(project_id: String, _task_id: String, message: String) -> void:
-	if manager.store.active_project_id != project_id:
+func _on_task_failed(project_id: String, task_id: String, _message: String) -> void:
+	_update_run_availability()
+	var task := _selected_event_task(project_id, task_id)
+	if task.is_empty() or task.get("status", "") not in [AuroraWorkStore.STATE_FAILED, AuroraWorkStore.STATE_INTERRUPTED]:
 		return
-	progress_bar.value = 100
-	status_label.text = message
+	_show_task_progress(task)
+	status_label.text = _task_status_text(task)
+	result_edit.text = str(task.get("result", ""))
 
 func _add_label(parent: Control, text: String, size: int) -> void:
 	var label := Label.new()

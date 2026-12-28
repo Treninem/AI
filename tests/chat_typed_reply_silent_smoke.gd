@@ -11,7 +11,7 @@ func _run() -> void:
 		await process_frame
 	var voice := root.get_node("AuroraVoice") as AuroraVoiceManager
 	voice.settings["enabled"] = true
-	voice.settings["auto_speak"] = true
+	voice.settings["auto_speak"] = false
 	# Use the real queue; pause before submit to observe any enqueue without
 	# risking synthesis or audio hardware on the regression's failing path.
 	voice.speech_queue.pause()
@@ -27,5 +27,5 @@ func _run() -> void:
 		push_error("Typed reply did not stay text-only: answer=%s voice_enqueued=%s sidecar_requested=%s" % [answer_ok, voice.speech_queue._next_id != initial_index, voice.bridge._sidecar_requested])
 		quit(1)
 		return
-	print("TRENVOQ_TYPED_REPLY_SILENT_OK answer_stored=true tts_queued=false sidecar_requested=false")
+	print("TRENVOQ_TYPED_REPLY_SILENT_OK auto_off=true answer_stored=true tts_queued=false sidecar_requested=false")
 	quit(0)

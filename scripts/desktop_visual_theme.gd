@@ -153,6 +153,10 @@ func _apply_safe_button_styles(node: Node) -> void:
 				# Keep Settings' own focus, labels and selected navigation intact.
 				_apply_safe_button_styles(child)
 				continue
+			if button.name == &"ApiStatusRefresh":
+				# This icon has its own compact style and an accessibility label.
+				_apply_safe_button_styles(child)
+				continue
 			for state in BUTTON_STYLE_STATES:
 				button.add_theme_stylebox_override(state, DESKTOP_THEME.get_stylebox(state, &"Button"))
 			for state in BUTTON_COLOR_STATES:

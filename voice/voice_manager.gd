@@ -13,12 +13,14 @@ signal wake_word_detected
 signal transcript_ready(text: String)
 signal backend_status(ready: bool, info: Dictionary)
 signal settings_changed(settings: Dictionary)
+signal voice_error(message: String)
+signal capture_error(message: String)
 
 const SETTINGS_PATH := "user://aurora_voice_settings.json"
 const PERSONALITY_PATH := "res://voice/config/personality.json"
 const DEFAULTS := {
 	"enabled": true,
-	"auto_speak": true,
+	"auto_speak": false,
 	"volume": 0.86,
 	"speed": 1.0,
 	"pitch": 1.0,
@@ -63,6 +65,9 @@ func _ready() -> void:
 	wake.setup(bridge)
 	speech_queue.set_volume(float(settings.get("volume", 0.86)))
 	bridge.backend_ready.connect(_on_backend_ready)
+	bridge.voice_error.connect(func(message): voice_error.emit(message))
+	bridge.capture_error.connect(func(message): capture_error.emit(message))
+	speech_queue.speech_error.connect(func(message): voice_error.emit(message))
 	bridge.backend_lost.connect(func(): backend_is_ready = false; backend_status.emit(false, {}))
 	bridge.transcript_ready.connect(_on_transcript)
 	bridge.barge_in.connect(_on_barge_in)
@@ -84,7 +89,18 @@ func bind_avatar(view: AuroraFoxAvatarView) -> void:
 	avatar.set_emotion(emotions.current_emotion, emotions.current_intensity, emotions.get_profile(emotions.current_emotion))
 
 func say(text: String, emotion := "auto", intensity := -1.0, options: Dictionary = {}) -> void:
-	if not bool(settings.get("enabled", true)) or not bool(settings.get("auto_speak", true)) or text.strip_edges().is_empty(): return
+	if not bool(settings.get("enabled", true)) or not bool(settings.get("auto_speak", false)): return
+	say_explicit(text, emotion, intensity, options)
+
+func _supports_explicit_voice() -> bool:
+	return OS.get_name() in ["Windows", "Android"]
+
+func say_explicit(text: String, emotion := "auto", intensity := -1.0, options: Dictionary = {}) -> bool:
+	if text.strip_edges().is_empty() or not _supports_explicit_voice():
+		return false
+	if TrenvoqModuleSetupOperation.any_busy():
+		voice_error.emit("Дождитесь завершения подготовки модуля.")
+		return false
 	var analysis := emotions.analyze(text) if emotion == "auto" else {"emotion": emotion, "intensity": 0.5 if intensity < 0.0 else intensity}
 	var selected := str(analysis.get("emotion", "neutral"))
 	var raw_power := float(analysis.get("intensity", 0.5) if intensity < 0.0 else intensity)
@@ -105,9 +121,12 @@ func say(text: String, emotion := "auto", intensity := -1.0, options: Dictionary
 		"backend": str(settings.get("backend", "auto")),
 		"speed": clampf(speech_speed, 0.82, 1.20),
 		"pitch": clampf(pitch_factor - 1.0, -0.08, 0.10),
-		"mechanical_amount": clampf(mechanical, 0.0, 0.10)
+		"mechanical_amount": clampf(mechanical, 0.0, 0.10),
+		"user_speed": clampf(float(settings.get("speed", 1.0)), 0.82, 1.20),
+		"user_mechanical": clampf(float(settings.get("mechanical_amount", 0.035)), 0.0, 0.10)
 	}, false)
 	speech_queue.enqueue(text, selected, power, opts)
+	return true
 
 func stop() -> void:
 	speech_queue.stop()
@@ -118,14 +137,15 @@ func pause() -> void:
 func resume() -> void:
 	speech_queue.resume()
 
-func start_listening() -> void:
-	if not bool(settings.get("enabled", true)): return
-	bridge.set_mode("continuous", _device_value(), _mic_options())
-	wake.open_window()
+func start_listening() -> bool:
+	if TrenvoqModuleSetupOperation.any_busy(): return false
+	var ready := await bridge.start_capture(_device_value(), _mic_options())
+	if ready: wake.open_window()
+	return ready
 
-func stop_listening() -> void:
+func stop_listening() -> bool:
 	wake.close_window()
-	_apply_mic_mode()
+	return await bridge.stop_capture()
 
 func set_enabled(value: bool) -> void:
 	settings["enabled"] = value
@@ -138,7 +158,9 @@ func set_enabled(value: bool) -> void:
 
 func set_auto_speak(value: bool) -> void:
 	settings["auto_speak"] = value
-	if not value: stop()
+	# An explicit new opt-in supersedes an old disabled voice preference.
+	if value: settings["enabled"] = true
+	# Auto preference does not cancel explicit manual/live speech already requested.
 	_save_settings()
 
 func set_volume(value: float) -> void:
@@ -149,7 +171,7 @@ func set_volume(value: float) -> void:
 func set_mic_mode(value: String) -> void:
 	if value not in ["off", "wake_word", "continuous", "push_to_talk"]: return
 	settings["mic_mode"] = value
-	wake.mode = value
+	wake.mode = "off"
 	_apply_mic_mode()
 	_save_settings()
 
@@ -158,7 +180,7 @@ func update_setting(key: String, value: Variant) -> void:
 	settings[key] = value
 	if key == "volume": speech_queue.set_volume(float(value))
 	if key in ["mic_mode", "mic_device", "mic_sensitivity", "noise_suppression"]:
-		if key == "mic_mode": wake.mode = str(value)
+		if key == "mic_mode": wake.mode = "off"
 		_apply_mic_mode()
 	_save_settings()
 
@@ -240,10 +262,8 @@ func _on_amplitude(value: float) -> void:
 	speech_amplitude.emit(value)
 
 func _apply_mic_mode() -> void:
-	if not bool(settings.get("enabled", true)):
-		bridge.set_mode("off")
-		return
-	bridge.set_mode(str(settings.get("mic_mode", "wake_word")), _device_value(), _mic_options())
+	# Legacy saved modes are preserved as data, never auto-start capture.
+	bridge.set_mode("off")
 
 func _mic_options() -> Dictionary:
 	return {

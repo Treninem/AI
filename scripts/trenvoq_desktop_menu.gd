@@ -103,7 +103,7 @@ static func install(row: HBoxContainer, main: Control) -> void:
 
 	var view := _menu(row, &"DesktopViewMenu", "Вид")
 	view.add_check_item("Боковая панель", Action.SIDEBAR, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_S)
-	view.add_item("Evolution Engine", Action.EVOLUTION)
+	view.add_item("Управление развитием", Action.EVOLUTION)
 	view.add_separator()
 	view.add_item("Увеличить", Action.ZOOM_IN, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_EQUAL)
 	view.add_item("Уменьшить", Action.ZOOM_OUT, KEY_MASK_CTRL | KEY_MINUS)

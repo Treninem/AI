@@ -56,7 +56,7 @@ func _assert_personal_surfaces(main: Control) -> bool:
 		return false
 	return true
 
-func _assert_knowledge_surfaces(main: Control) -> bool:
+func _assert_knowledge_surfaces(main: Control, mobile: bool) -> bool:
 	var popup := main.find_child("KnowledgeBasePopup", true, false) as Window
 	var close := main.find_child("KnowledgeCloseButton", true, false) as Button
 	var cancel := main.find_child("KnowledgeCancelImportButton", true, false) as Button
@@ -64,8 +64,12 @@ func _assert_knowledge_surfaces(main: Control) -> bool:
 	if popup == null or close == null or cancel == null or actions == null:
 		_fail("Knowledge responsive controls are incomplete", 54)
 		return false
-	if close.text != "Готово" or close.custom_minimum_size.y < 40.0:
-		_fail("Knowledge close action is not a stable top-level Done control", 55)
+	# Owner-approved 1.6.0.1: replace the wide Done button with the existing
+	# close icon. Preserve stable top-level placement, label and close action.
+	var expected_min := Vector2(30, 44) if mobile else Vector2(30, 30)
+	if not (close.text.is_empty() and close.icon == preload("res://assets/ui/caption/close.png") and close.custom_minimum_size == expected_min and close.expand_icon and close.get_theme_constant(&"icon_max_width") == 25 and close.tooltip_text == "Закрыть базу знаний" and close.accessibility_name == close.tooltip_text and close.get_parent().name == "KnowledgeHeader" and close.pressed.get_connections().size() == 1):
+		print("KNOWLEDGE_CLOSE_DIAGNOSTIC text=", close.text, " icon=",close.icon, " min=",close.custom_minimum_size," tooltip=",close.tooltip_text," accessibility=",close.accessibility_name," parent=",close.get_parent().name," connections=",close.pressed.get_connections().size())
+		_fail("Knowledge close icon/action is not a stable accessible header control", 55)
 		return false
 	if not actions is HFlowContainer:
 		_fail("Knowledge actions must wrap instead of overflowing", 56)
@@ -183,8 +187,8 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 		return false
 
 	var settings_pages := main.find_child("SettingsPages", true, false) as TabContainer
-	if settings_pages == null or settings_pages.tabs_visible or settings_pages.get_child_count() < 8:
-		_fail("Settings must contain eight category pages including account/memory and developer tools", 30)
+	if settings_pages == null or settings_pages.tabs_visible or settings_pages.get_child_count() != 7:
+		_fail("Settings must contain seven categories, with update grouped in General and account/developer retained", 30)
 		return false
 	var settings_overlay := main.get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
 	if settings_overlay == null:
@@ -206,7 +210,7 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 
 	if not _assert_personal_surfaces(main):
 		return false
-	if not _assert_knowledge_surfaces(main):
+	if not _assert_knowledge_surfaces(main, mobile):
 		return false
 	if not _assert_owner_art(main, mobile):
 		return false
@@ -231,11 +235,11 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 			_fail("Dead model-management button leaked into normal UI", 36)
 			return false
 
-	var nav_names := ["SettingsNav_general", "SettingsNav_voice", "SettingsNav_files", "SettingsNav_autonomy", "SettingsNav_tools", "SettingsNav_updates", "SettingsNav_developer", "SettingsNav_account"]
+	var nav_names := ["SettingsNav_general", "SettingsNav_voice", "SettingsNav_files", "SettingsNav_autonomy", "SettingsNav_tools", "SettingsNav_developer", "SettingsNav_account"]
 	if mobile:
 		var selector := main.find_child("SettingsMobileNavigation", true, false) as OptionButton
-		if selector == null or selector.item_count != 8:
-			_fail("Mobile settings must expose one eight-page category selector", 37)
+		if selector == null or selector.item_count != 7:
+			_fail("Mobile settings must expose one seven-page category selector", 37)
 			return false
 		if main.find_child("SettingsMobileNavigationScroll", true, false) != null:
 			_fail("Legacy horizontally scrolling settings ribbon leaked back into mobile UI", 38)
@@ -243,7 +247,7 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 		if selector.custom_minimum_size.y < 44.0 or selector.custom_minimum_size.y > 60.0 or selector.size_flags_horizontal != Control.SIZE_EXPAND_FILL:
 			_fail("Mobile settings page selector has unsafe geometry", 39)
 			return false
-		var expected_keys := ["general", "voice", "files", "autonomy", "tools", "updates", "developer", "account"]
+		var expected_keys := ["general", "voice", "files", "autonomy", "tools", "account", "developer"]
 		for i in range(selector.item_count):
 			if selector.get_item_text(i).strip_edges().is_empty() or str(selector.get_item_metadata(i)) != expected_keys[i]:
 				_fail("Mobile settings selector contains an unreadable or mismatched page", 40)

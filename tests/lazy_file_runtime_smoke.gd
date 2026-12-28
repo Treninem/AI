@@ -48,6 +48,7 @@ func _require(ok: bool, message: String) -> bool:
 	return ok
 
 func _run() -> void:
+	root.get_node("AuroraUpdate").set_auto_check(false)
 	var probe := TCPServer.new()
 	if not _require(probe.listen(0, "127.0.0.1") == OK, "Could not reserve a loopback-only fixture port"):
 		return

@@ -1,5 +1,6 @@
 param(
     [string]$StateFile = "",
+    [string]$CancelFile = "",
     [switch]$PreparePortable
 )
 
@@ -14,13 +15,27 @@ $OcrPrepare = Join-Path $Root 'prepare_windows_ocr.ps1'
 $Venv = Join-Path $Root '.venv'
 $VenvPython = Join-Path $Venv 'Scripts\python.exe'
 
+function Write-AtomicText([string]$Path, [string]$Text) {
+    $tmp = "$Path.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, $Text, (New-Object Text.UTF8Encoding($false)))
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, $null) }
+        else { [IO.File]::Move($tmp, $Path) }
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
+}
+
 function Set-Stage([string]$Name, [int]$Progress, [string]$Message) {
+    if ($Name -notin @('error','ready') -and $CancelFile -and (Test-Path -LiteralPath $CancelFile)) {
+        throw [System.OperationCanceledException]::new('Подготовка отменена.')
+    }
     Write-Host ("[{0,3}%] {1}: {2}" -f $Progress, $Name, $Message) -ForegroundColor Cyan
     if ($StateFile) {
         $parent = Split-Path -Parent $StateFile
         if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
         $payload = @{ stage=$Name; progress=$Progress; message=$Message; time=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | ConvertTo-Json -Compress
-        [IO.File]::WriteAllText($StateFile, $payload, (New-Object Text.UTF8Encoding($false)))
+        Write-AtomicText $StateFile $payload
     }
 }
 
@@ -40,8 +55,16 @@ function Test-FileIntelligencePython([string]$Python, [string]$PythonPath, [stri
     }
 }
 
+$installHash = [Security.Cryptography.SHA256]::Create()
+try { $installKey = ([BitConverter]::ToString($installHash.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($AppRoot).ToLowerInvariant())))).Replace('-', '') }
+finally { $installHash.Dispose() }
+$installMutex = [Threading.Mutex]::new($false, "Local\TRENVOQ-install-$installKey")
+$ownsInstall = $false
 try {
-    Set-Stage 'runtime' 5 'Preparing AuroraFox managed Python runtime'
+    try { $ownsInstall = $installMutex.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $ownsInstall = $true }
+    if (-not $ownsInstall) { throw 'Другой модуль уже подготавливается.' }
+    Set-Stage 'runtime' 5 'Подготовка локальной среды Python'
     if (-not (Test-Path -LiteralPath $RuntimeScript)) { throw "runtime/ensure_uv.ps1 was not found: $RuntimeScript" }
     $null = & powershell -NoProfile -ExecutionPolicy Bypass -File $RuntimeScript -RuntimeRoot $RuntimeRoot
     if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare managed Python 3.11.' }
@@ -53,13 +76,13 @@ try {
     $managedPython = ((& $uv python find 3.11) | Select-Object -Last 1).Trim()
     if (-not (Test-Path -LiteralPath $managedPython)) { throw "Managed Python 3.11 was not found: $managedPython" }
 
-    Set-Stage 'ocr' 20 'Preparing pinned offline rus+eng OCR runtime'
+    Set-Stage 'ocr' 20 'Подготовка локального OCR'
     if (-not (Test-Path -LiteralPath $OcrPrepare)) { throw "OCR prepare helper was not found: $OcrPrepare" }
     $null = & powershell -NoProfile -ExecutionPolicy Bypass -File $OcrPrepare -RuntimeRoot (Join-Path $Root 'ocr_runtime')
     if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare local OCR runtime.' }
 
     if ($PreparePortable) {
-        Set-Stage 'portable' 35 'Building relocatable File Intelligence Python bundle'
+        Set-Stage 'portable' 35 'Подготовка переносимой среды'
         $portablePython = Join-Path $Root 'python'
         $vendor = Join-Path $Root 'vendor'
         if (Test-Path -LiteralPath $portablePython) { Remove-Item -LiteralPath $portablePython -Recurse -Force }
@@ -72,20 +95,25 @@ try {
         if (-not (Test-Path -LiteralPath $portableExe)) { throw "Portable Python missing: $portableExe" }
         Test-FileIntelligencePython $portableExe $vendor 'AURORA_FILE_PORTABLE_READY'
     } else {
-        Set-Stage 'venv' 35 'Creating isolated File Intelligence environment'
+        Set-Stage 'venv' 35 'Создание изолированной среды'
         if (-not (Test-Path -LiteralPath $VenvPython)) {
             & $uv venv --python 3.11 $Venv
             if ($LASTEXITCODE -ne 0) { throw 'Failed to create File Intelligence environment.' }
         }
-        Set-Stage 'dependencies' 55 'Installing local document/image/video parsers'
+        Set-Stage 'dependencies' 55 'Подготовка локальных парсеров'
         & $uv pip install --python $VenvPython --requirements $Requirements
         if ($LASTEXITCODE -ne 0) { throw 'Failed to install File Intelligence dependencies.' }
         Test-FileIntelligencePython $VenvPython '' 'AURORA_FILE_INTELLIGENCE_READY'
     }
 
-    Set-Stage 'ready' 100 'File Intelligence with offline OCR is ready'
+    Set-Stage 'verify' 98 'Проверка подготовленных компонентов'
+    if ($StateFile -and -not $PreparePortable) { Write-AtomicText (Join-Path $Root 'runtime_repair_managed.ok') 'managed-v1' }
+    Set-Stage 'ready' 100 'Компоненты подготовлены; требуется контрольный запуск' 
     Write-Host 'AuroraFox File Intelligence installed.' -ForegroundColor Green
 } catch {
     Set-Stage 'error' 0 $_.Exception.Message
     throw
+} finally {
+    if ($ownsInstall) { $installMutex.ReleaseMutex() }
+    $installMutex.Dispose()
 }

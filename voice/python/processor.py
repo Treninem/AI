@@ -262,7 +262,7 @@ class AuroraVoiceProcessor:
         self.config = config
 
     def process(self, audio, sample_rate: int, emotion: str = "neutral", intensity: float = 0.5,
-                mechanical_amount: float = 0.0, pitch_shift: float = 0.0, speed: float = 1.0):
+                mechanical_amount: float = 0.0, pitch_shift: float = 0.0, speed: float = 1.0, *, user_mechanical: float | None = None):
         x = np.asarray(audio, dtype=np.float32).reshape(-1)
         if x.size == 0:
             return x
@@ -285,6 +285,8 @@ class AuroraVoiceProcessor:
         x = self._apply_prosody(x, sample_rate, pitch_factor, tempo)
 
         mech = float(np.clip(mechanical_amount, 0.0, float(self.config.get("mechanical_max", 0.02))))
+        if user_mechanical is not None:
+            mech = float(np.clip(user_mechanical, 0.0, 0.10))
         if mech > 0:
             x = self._mechanical_layer(x, sample_rate, mech)
 
@@ -299,6 +301,17 @@ class AuroraVoiceProcessor:
 
         x = self._fade_edges(x, sample_rate, float(self.config.get("fade_ms", 5.0)))
         return np.clip(x, -1.0, 1.0).astype(np.float32)
+
+    def apply_user_speed(self, audio, sample_rate: int, speed: float) -> np.ndarray:
+        x = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if abs(speed - 1.0) <= 0.008:
+            return x
+        if torch is None or audio_functional is None:
+            raise RuntimeError("Регулировка скорости для выбранного голоса недоступна.")
+        adjusted = self._time_stretch(x, sample_rate, speed)
+        if len(adjusted) == len(x):
+            raise RuntimeError("Не удалось применить выбранную скорость речи.")
+        return adjusted
 
     def _apply_prosody(self, x: np.ndarray, sr: int, pitch_factor: float, tempo: float) -> np.ndarray:
         if bool(self.config.get("prosody_dsp", True)) and torch is not None and audio_functional is not None:

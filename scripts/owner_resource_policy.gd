@@ -488,20 +488,62 @@ static func _valid(key: String, candidate: Variant) -> bool:
 	# Representation only; no artificial maximum. A batch must make progress.
 	return is_finite(number) and number >= minimum(key) and number < 9223372036854775807.0 and number == floor(number)
 
+# Refuse to overwrite an unreadable or invalid existing owner policy. Defaults
+# remain the read-only compatibility fallback; they are not a write receipt.
 static func save(values: Dictionary, path: String = PATH) -> Error:
-	var current := limits(path)
+	var file := ConfigFile.new()
+	var loaded := file.load(path)
+	if loaded != OK and loaded != ERR_FILE_NOT_FOUND:
+		return loaded
+	var current := DEFAULTS.duplicate()
+	for key in DEFAULTS:
+		if file.has_section_key("resources", key):
+			var existing = file.get_value("resources", key)
+			if not _valid(key, existing):
+				return ERR_INVALID_DATA
+			current[key] = int(existing)
 	for key in values:
 		if not DEFAULTS.has(key) or not _valid(key, values[key]): return ERR_INVALID_PARAMETER
 		current[key] = int(values[key])
 	if int(current["voice_stft_hop_length"]) > int(current["voice_stft_n_fft"]) / 2:
 		return ERR_INVALID_PARAMETER
-	var file := ConfigFile.new()
+	# Keep unfamiliar keys and sections instead of resetting newer settings.
 	for key in current: file.set_value("resources", key, current[key])
-	var err := file.save(path)
-	if err == OK and path == PATH:
+	var expected := file.encode_to_text()
+	var temporary := path + ".resource-%d-%d.tmp" % [OS.get_process_id(), Time.get_ticks_usec()]
+	if FileAccess.file_exists(temporary) or DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(temporary)):
+		return ERR_ALREADY_EXISTS
+	var err := file.save(temporary)
+	if err == OK:
+		err = _verify_saved_policy(temporary, current, expected)
+	if err == OK:
+		err = DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(path))
+	if err != OK:
+		if FileAccess.file_exists(temporary):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary))
+		return err
+	# A successful write is not evidence that the desired values are readable.
+	err = _verify_saved_policy(path, current, expected)
+	if err != OK:
+		return err
+	if path == PATH:
 		_cached = current
 		revision += 1
-	return err
+	return OK
+
+static func _verify_saved_policy(path: String, expected: Dictionary, encoded: String) -> Error:
+	var readback := ConfigFile.new()
+	var err := readback.load(path)
+	if err != OK:
+		return err
+	for key in expected:
+		if not readback.has_section_key("resources", key):
+			return ERR_INVALID_DATA
+		var value = readback.get_value("resources", key)
+		if typeof(value) != TYPE_INT or value != expected[key]:
+			return ERR_INVALID_DATA
+	return OK if readback.encode_to_text() == encoded else ERR_INVALID_DATA
+
 
 static func clip(text: String, key: String) -> String:
 	var cap := value(key)

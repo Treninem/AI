@@ -6,6 +6,7 @@ file-intelligence CI suite imports and exercises the real file_service module.
 """
 import ast
 import hashlib
+import io
 import struct
 import tempfile
 import unittest
@@ -17,9 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def parser_namespace():
     source = ast.parse((ROOT / 'file_intelligence/file_service.py').read_text())
-    names = {'_text_from_xlsx', '_text_from_xls', '_cache_key'}
-    module = ast.Module(body=[n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[])
-    namespace = {'Path': Path, 'Any': Any, 'hashlib': hashlib,
+    names = {'_SpreadsheetText', '_text_from_xlsx', '_text_from_xls', '_cache_key'}
+    module = ast.Module(body=[n for n in source.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names], type_ignores=[])
+    namespace = {'Path': Path, 'Any': Any, 'hashlib': hashlib, 'io': io,
                  'MAX_SPREADSHEET_CELLS': 50000, 'MAX_XLS_ROWS': 10000,
                  'MAX_ARCHIVE_ENTRIES': 5000, 'MAX_ARCHIVE_EXPANDED': 512*1024*1024,
                  'MAX_ARCHIVE_TEXT_MEMBER_BYTES': 8*1024*1024, 'MAX_ARCHIVE_TEXT_TOTAL_BYTES': 32*1024*1024,

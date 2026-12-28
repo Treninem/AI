@@ -19,6 +19,8 @@ class FixtureVoiceBridge extends AuroraVoiceBridge:
 
 	func send_command(name: String, data: Dictionary = {}) -> void:
 		commands.append({"name": name, "data": data.duplicate(true)})
+		if name == "set_mode" and data.has("request_id"):
+			_handle_packet(JSON.stringify({"event":"mode_result", "ok":true, "request_id":data.request_id, "session_id":data.session_id, "mode":data.mode}))
 
 func _init() -> void:
 	call_deferred("_run")
@@ -41,13 +43,7 @@ func _run() -> void:
 	if not _require(health.get("standby", false) and fixture.connection_attempts == 0, "Passive voice health woke the backend"):
 		return
 	manager.set_mic_mode("wake_word")
-	if not _require(fixture.connection_attempts == 1 and fixture.process_launches == 0, "Explicit wake mode must probe the existing sidecar before launching"):
-		return
-	fixture._process(0.01)
-	if not _require(fixture.process_launches == 1, "Unavailable voice backend did not start on explicit use"):
-		return
-	fixture._handle_packet('{"event":"backend_ready"}')
-	if not _require(fixture.commands[-1].data.get("mode") == "wake_word", "Cold start lost the opted-in wake mode"):
+	if not _require(fixture.connection_attempts == 0 and fixture.process_launches == 0, "Legacy wake mode must not open microphone or launch backend"):
 		return
 	manager.queue_free()
 	await process_frame
@@ -56,14 +52,22 @@ func _run() -> void:
 	reloaded.bridge.free()
 	reloaded.bridge = reload_fixture
 	root.add_child(reloaded)
-	if not _require(reload_fixture.connection_attempts == 1 and reloaded.settings.get("mic_mode") == "wake_word", "Explicit saved wake mode was not restored"):
+	if not _require(reload_fixture.connection_attempts == 0 and reloaded.settings.get("mic_mode") == "wake_word", "Legacy preference must persist without resuming capture"):
 		return
-	reloaded.set_mic_mode("off")
-	reloaded.start_listening()
-	reload_fixture._handle_packet('{"event":"backend_ready"}')
-	if not _require(reload_fixture.commands[-1].data.get("mode") == "continuous", "Explicit listening lost its pending mode on handshake"):
+	reload_fixture.request_sidecar()
+	if not _require(reload_fixture.connection_attempts == 1 and reload_fixture.process_launches == 0, "Explicit use must probe first"):
+		return
+	reload_fixture._process(0.01)
+	if not _require(reload_fixture.process_launches == 1, "Cold explicit use must launch once"):
+		return
+	reload_fixture._handle_packet('{"event":"backend_ready","capture_protocol":1}')
+	if not _require(await reloaded.start_listening(), "Explicit listening did not obtain correlated confirmation"):
+		return
+	if not _require(not reload_fixture._capture_session.is_empty() and reload_fixture.commands[-1].data.get("mode") == "continuous", "Explicit listening lost its pending session"):
+		return
+	if not _require(await reloaded.stop_listening() and reload_fixture._capture_session.is_empty(), "Explicit stop did not obtain correlated confirmation"):
 		return
 	if not _require(not FileAccess.get_file_as_string("res://voice/voice_bridge.gd").contains('HTTP_BASE + "/shutdown"'), "Exit still sends unauthenticated shutdown to a fixed port"):
 		return
-	print("TRENVOQ_VOICE_SIDECAR_LAZY_OK boot=false passive=false wake_opt_in=true persisted=true explicit_listening=true fixed_port_shutdown=false")
+	print("TRENVOQ_VOICE_SIDECAR_LAZY_OK boot=false passive=false legacy_not_resumed=true persisted=true explicit_listening=true stop_confirmed=true fixed_port_shutdown=false")
 	quit(0)

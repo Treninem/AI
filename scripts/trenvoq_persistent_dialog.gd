@@ -16,7 +16,12 @@ static func create(parent: Node, title: String, preferred: Vector2i, style: Styl
 	background.add_to_group("desktop_popup_background")
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	background.add_theme_stylebox_override(&"panel", style)
+	# A borderless Window is rectangular even when a rounded panel is drawn
+	# inside it. Fill its corners with the same opaque surface, without
+	# mutating the caller's shared theme or any other control.
+	var window_style := style.duplicate() as StyleBoxFlat
+	window_style.set_corner_radius_all(0)
+	background.add_theme_stylebox_override(&"panel", window_style)
 	dialog.add_child(background)
 	return dialog
 

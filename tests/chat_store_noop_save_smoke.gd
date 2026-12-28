@@ -5,9 +5,9 @@ const STORE = preload("res://scripts/chat_store.gd")
 class CountedStore extends STORE:
 	var saves := 0
 
-	func save_all() -> void:
+	func _save_history(confirmed_delete: bool, confirmed_folder: bool = false) -> void:
 		saves += 1
-		super.save_all()
+		super._save_history(confirmed_delete, confirmed_folder)
 
 func _initialize() -> void:
 	call_deferred("_run")

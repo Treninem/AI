@@ -82,6 +82,54 @@ func create_project(title: String, instructions := "", idempotency_key: String =
 	_mark_dirty()
 	return project.duplicate(true)
 
+# Readback only: never retry a write with an unknown outcome.
+func project_persistence_confirmed(project_id: String) -> bool:
+	if recovery_blocked or project_id.is_empty() or _dirty:
+		return false
+	var current := get_project(project_id)
+	if current.is_empty():
+		return false
+	var saved := _read_store(store_path)
+	if not saved.get("projects") is Array:
+		return false
+	var matches := []
+	for candidate in saved.projects:
+		if candidate is Dictionary and str(candidate.get("id", "")) == project_id:
+			matches.append(candidate)
+	return matches.size() == 1 and _same_persisted_value(matches[0], current) and saved.get("active_project_id", "") is String and saved.get("active_project_id", "") == active_project_id
+
+# JSON decodes numbers as floats. Treat only exact, safely representable
+# integral values as equivalent across the int/float boundary; do not coerce
+# bools, strings, rounded large integers, missing keys or changed array order.
+func _same_persisted_value(actual: Variant, expected: Variant) -> bool:
+	var a := typeof(actual)
+	var b := typeof(expected)
+	if a != b:
+		if not ((a == TYPE_FLOAT and b == TYPE_INT) or (a == TYPE_INT and b == TYPE_FLOAT)):
+			return false
+		var integer: int = expected if b == TYPE_INT else actual
+		var fractional: float = actual if a == TYPE_FLOAT else expected
+		return integer >= -9007199254740991 and integer <= 9007199254740991 and is_finite(fractional) and fractional == float(integer)
+	if a == TYPE_DICTIONARY:
+		if actual.size() != expected.size():
+			return false
+		for key in expected:
+			if not actual.has(key) or not _same_persisted_value(actual[key], expected[key]):
+				return false
+		return true
+	if a == TYPE_ARRAY:
+		if actual.size() != expected.size():
+			return false
+		for i in range(expected.size()):
+			if not _same_persisted_value(actual[i], expected[i]):
+				return false
+		return true
+	if a == TYPE_INT:
+		return actual == expected and actual >= -9007199254740991 and actual <= 9007199254740991
+	if a == TYPE_FLOAT:
+		return is_finite(actual) and is_finite(expected) and actual == expected
+	return actual == expected
+
 func all_projects() -> Array:
 	return projects.duplicate(true)
 

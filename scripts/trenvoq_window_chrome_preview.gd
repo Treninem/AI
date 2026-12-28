@@ -50,10 +50,11 @@ static func install(main: Control, custom_caption := true) -> bool:
 	row.set_meta(&"trenvoq_chrome_installed", true)
 	if custom_caption:
 		bar.set_meta(DesktopLayout.STYLED_CAPTION_GEOMETRY, true)
-		# Keep native caption controls available until the custom row has been
-		# built and settled in the viewport. An interrupted startup must never
-		# leave the window without either set of controls.
-		window.borderless = false
+		# Native Windows is configured borderless from creation. Do not change
+		# frame style during a successful startup. Other platforms keep the
+		# diagnostic custom-caption admission flow.
+		if OS.get_name() != "Windows" or DisplayServer.get_name() == "headless":
+			window.borderless = false
 		# Reserve a dedicated 8 px hit area at the right/bottom. Shift the
 		# content inset (including the external scrollbar) rather than stealing
 		# mouse input from the scrollbar or the bottom action buttons.
@@ -330,13 +331,18 @@ static func startup_controls_ready(main: Control) -> bool:
 	if not is_instance_valid(bar) or bool(bar.get_meta(&"trenvoq_caption_transition_pending",false)):return false
 	if bool(bar.get_meta(&"trenvoq_native_caption_policy",false)):return _native_menu_ready(main,bar,row)
 	var group := main.find_child("PreviewCaptionControls", true, false) as Control
-	return _caption_layout_ready(bar, row, group) and _native_client_geometry_ready(main.get_window())
+	var window := main.get_window()
+	if OS.get_name() == "Windows" and DisplayServer.get_name() != "headless" and not window.borderless:
+		return false
+	return _caption_layout_ready(bar, row, group) and _native_client_geometry_ready(window)
 
 static func _guard_caption_layout(main: Control, window: Window, bar: Control, row: Control, group: Control, resize_edges: Control, resize_bar: Callable) -> void:
 	var tree := main.get_tree()
-	var state := {"phase":"native_start","good":0,"bad":0,"refit":false,"retries":0,"last_check":0}
+	var cold_windows := OS.get_name() == "Windows" and DisplayServer.get_name() != "headless"
+	var initial_phase := "custom" if cold_windows else "native_start"
+	var state := {"phase":initial_phase,"good":0,"bad":0,"refit":false,"retries":0,"last_check":0}
 	bar.set_meta(&"trenvoq_caption_transition_pending",true)
-	bar.set_meta(&"trenvoq_caption_phase","native_start")
+	bar.set_meta(&"trenvoq_caption_phase",initial_phase)
 	var refit := func() -> void:
 		if not main.is_inside_tree() or not is_instance_valid(bar) or not is_instance_valid(row):return
 		# An ordinary window must have its app menu. This runs before any
@@ -406,8 +412,13 @@ static func _guard_caption_layout(main: Control, window: Window, bar: Control, r
 		if is_instance_valid(tree) and tree.process_frame.is_connected(check):tree.process_frame.disconnect(check)
 		if is_instance_valid(window) and window.size_changed.is_connected(on_resize):window.size_changed.disconnect(on_resize)
 	,CONNECT_ONE_SHOT)
-	# Unconditional bounded initial reflow, independent of successful geometry.
-	settle.call_deferred()
+	# A launch override or failed initial native style keeps the OS frame;
+	# never try to repair it with a second cold-start decoration transition.
+	if cold_windows and not window.borderless:
+		fallback.call()
+	else:
+		# Bounded initial reflow independent of successful geometry.
+		settle.call_deferred()
 
 static func _queue_caption_redraw(node: Node) -> void:
 	if node is CanvasItem:

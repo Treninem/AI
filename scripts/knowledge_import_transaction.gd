@@ -86,6 +86,46 @@ func remove_source(store: KnowledgeStore, source: String) -> Dictionary:
 	result["transaction_serialized"] = true
 	return result
 
+# Resolve the requested source only after acquiring the transaction mutex and
+# completing recovery. Aliases must not bypass interrupted-operation recovery.
+func remove_registered_source(store: KnowledgeStore, source: String) -> Dictionary:
+	_transaction_mutex.lock()
+	var recovery := _recover_interrupted_transaction_locked()
+	var result: Dictionary
+	if not bool(recovery.get("ok", false)):
+		result = {
+			"ok": false,
+			"error": "Не удалось безопасно восстановить прерванную операцию Knowledge перед удалением источника",
+			"transaction": "recovery_failed",
+			"startup_recovery": recovery
+		}
+	else:
+		var row := registry.record_for_source(source)
+		var canonical := str(row.get("source", source)) if not row.is_empty() else source
+		var aliases: Array = row.get("aliases", []) if row.get("aliases", []) is Array else []
+		if canonical != source and source in aliases:
+			var detached := registry.remove_source(source)
+			result = {
+				"ok": bool(detached.get("ok", false)),
+				"canonical_source": canonical,
+				"alias_only": true,
+				"removed": 0,
+				"structured_removed": 0,
+				"registry_removed": detached.get("removed", 0),
+				"aliases_removed": detached.get("aliases_removed", 0),
+				"canonical_preserved": true,
+				"transaction": "alias_registry_only",
+				"error": "" if bool(detached.get("ok", false)) else "Не удалось удалить копию из реестра источников"
+			}
+		else:
+			result = _remove_source_locked(store, source)
+			result["canonical_source"] = canonical
+		if _recovery_changed_state(recovery):
+			result["startup_recovery"] = recovery
+	_transaction_mutex.unlock()
+	result["transaction_serialized"] = true
+	return result
+
 func recover_interrupted_transaction() -> Dictionary:
 	_transaction_mutex.lock()
 	var result := _recover_interrupted_transaction_locked()

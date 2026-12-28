@@ -56,7 +56,7 @@ func _run() -> void:
 	input.text_changed.emit()
 	if not _check(send.visible, "draft must show send"): return
 	send.pressed.emit()
-	if not _check(stop.visible and not send.visible and not voice.visible, "request must show only Stop"): return
+	if not _check(stop.visible and not send.visible and voice.visible, "request must show Stop and retain live voice control"): return
 	var capture := OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
@@ -76,7 +76,7 @@ func _run() -> void:
 	input.text = "Не сохраняй результат после отмены"
 	input.text_changed.emit()
 	send.pressed.emit()
-	if not _check(stop.visible and not send.visible and not voice.visible, "Work must show same Stop"): return
+	if not _check(stop.visible and not send.visible and voice.visible, "Work must show same Stop and retain voice control"): return
 	stop.pressed.emit()
 	for frame in 8:
 		await process_frame

@@ -56,42 +56,20 @@ func stats() -> Dictionary:
 	}
 
 func remove_source(source: String) -> Dictionary:
-	var row := registry.record_for_source(source)
-	var canonical := str(row.get("source", source)) if not row.is_empty() else source
-	var aliases: Array = row.get("aliases", []) if not row.is_empty() and row.get("aliases", []) is Array else []
-	var alias_only := not row.is_empty() and canonical != source and source in aliases
-	if alias_only:
-		# A byte-identical renamed source is an alias of one canonical set of
-		# chunks. Removing only that alias must not delete shared canonical data.
-		var alias_result := registry.remove_source(source)
-		_invalidate_scan()
-		return {
-			"ok": bool(alias_result.get("ok", false)),
-			"source": source,
-			"canonical_source": canonical,
-			"alias_only": true,
-			"removed": 0,
-			"structured_removed": 0,
-			"registry_removed": alias_result.get("removed", 0),
-			"aliases_removed": alias_result.get("aliases_removed", 0),
-			"canonical_preserved": true,
-			"transaction": "alias_registry_only"
-		}
-	# Canonical removal mutates the normalized store, structured store and source
-	# registry. Keep all three inside the same source-scoped snapshot so a process
-	# death between those writes restores the last fully committed state.
-	var removed := KnowledgeImportTransaction.new().remove_source(KnowledgeStore.new(), canonical)
+	# Both alias detach and canonical transaction are resolved under the same
+	# recovery gate; the manager must not make a pre-lock ownership decision.
+	var removed := KnowledgeImportTransaction.new().remove_registered_source(KnowledgeStore.new(), source)
 	_invalidate_scan()
 	return {
 		"ok": bool(removed.get("ok", false)),
 		"source": source,
-		"canonical_source": canonical,
-		"alias_only": false,
+		"canonical_source": removed.get("canonical_source", source),
+		"alias_only": removed.get("alias_only", false),
 		"removed": removed.get("removed", 0),
 		"structured_removed": removed.get("structured_removed", 0),
 		"registry_removed": removed.get("registry_removed", 0),
 		"aliases_removed": removed.get("aliases_removed", 0),
-		"canonical_preserved": false,
+		"canonical_preserved": removed.get("canonical_preserved", false),
 		"transaction": removed.get("transaction", ""),
 		"transaction_mode": removed.get("transaction_mode", ""),
 		"transaction_serialized": removed.get("transaction_serialized", false),

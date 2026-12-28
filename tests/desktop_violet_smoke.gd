@@ -1,5 +1,30 @@
 extends SceneTree
 
+class FakeVoice extends Node:
+	signal start_ack(ok: bool)
+	signal stop_ack(ok: bool)
+	var settings := {}
+	var bridge = null
+	var starts := 0
+	var stops := 0
+	var playback_stops := 0
+	func start_listening() -> bool:
+		starts += 1
+		return await start_ack
+	func stop_listening() -> bool:
+		stops += 1
+		return await stop_ack
+	func stop() -> void:
+		playback_stops += 1
+class FixtureOverlay extends "res://scripts/voice_overlay_compat.gd":
+	var fake := FakeVoice.new()
+	func _voice() -> Node:
+		return fake
+	func _ready() -> void:
+		add_child(fake)
+		await super._ready()
+
+
 const THEME: Theme = preload("res://ui/themes/TrenvoqDesktop.tres")
 const SURFACE := &"ChatSurface"
 
@@ -20,9 +45,16 @@ func _run() -> void:
 	root.size = Vector2i(1280, 800)
 	root.content_scale_size = root.size
 	var main := (load("res://main.tscn") as PackedScene).instantiate()
+	var old_overlay := main.get_node("VoiceOverlay")
+	main.remove_child(old_overlay)
+	old_overlay.free()
+	var overlay := FixtureOverlay.new()
+	overlay.name = "VoiceOverlay"
+	main.add_child(overlay)
 	root.add_child(main)
 	for _frame in range(10):
 		await process_frame
+	overlay.set_process(false)
 	if OS.get_name() != "Windows" and OS.get_environment("TRENVOQ_VIOLET_CAPTION_PREVIEW") == "1":
 		if not preload("res://scripts/trenvoq_window_chrome_preview.gd").install(main):
 			push_error("Could not install Windows caption preview")
@@ -87,45 +119,70 @@ func _run() -> void:
 	var wave := main.find_child("DesktopLiveVoiceButton", true, false) as Button
 	passed = _require(wave != null and wave.visible and not send.visible
 		and wave.icon.resource_path.ends_with("/voice_assistant.png")
-		and wave.get_global_rect() == send.get_global_rect(),
-		"Empty composer must show the owner wave in the Send slot") and passed
+		and field_frame.get_global_rect().grow(1).encloses(wave.get_global_rect())
+		and not wave.get_global_rect().intersects(mic.get_global_rect()),
+		"Empty composer must expose separate live voice and dictation controls") and passed
 	if wave != null:
 		field.insert_text_at_caret("А")
 		await process_frame
-		passed = _require(not wave.visible and send.visible
-			and wave.get_global_rect() == send.get_global_rect(),
-			"The first character must swap the wave for Send without moving either") and passed
+		await process_frame
+		passed = _require(wave.visible and send.visible
+			and field_frame.get_global_rect().grow(1).encloses(send.get_global_rect())
+			and not wave.get_global_rect().intersects(send.get_global_rect())
+			and not mic.get_global_rect().intersects(send.get_global_rect()),
+			"Text draft must show Send without covering either independent voice control") and passed
+		wave.pressed.emit()
+		passed = _require(overlay.fake.starts == 0 and not overlay.is_live_voice_active(),
+			"Text draft must not authorize capture") and passed
 		field.clear()
 		await process_frame
 		passed = _require(wave.visible and not send.visible,
-			"Clearing the draft must restore the wave") and passed
+			"Clearing the draft must restore the idle composer") and passed
 		var draft_file := {"name": "Проверка.txt", "path": "", "kind": "text"}
 		main.get("pending_attachments").append(draft_file)
 		main.call("_refresh_attachment_bar")
-		passed = _require(send.visible and not wave.visible, "File-only drafts must remain sendable") and passed
+		await process_frame
+		await process_frame
+		passed = _require(send.visible and wave.visible
+			and not wave.get_global_rect().intersects(send.get_global_rect()),
+			"File-only drafts must remain sendable with an independent live control") and passed
+		wave.pressed.emit()
+		passed = _require(overlay.fake.starts == 0 and overlay.live_response_token().is_empty(),
+			"File-only draft must not authorize capture") and passed
 		main.get("pending_attachments").clear()
 		main.call("_refresh_attachment_bar")
-		var manager := root.get_node("AuroraVoice")
-		if not bool(manager.get("backend_is_ready")):
-			wave.pressed.emit()
-			var status := main.find_child("MainStatus", true, false) as Label
-			passed = _require(status.text.contains("голосовой модуль не подключён")
-				and not bool(main.get_node("VoiceOverlay").call("is_live_voice_active")),
-				"Offline voice control must not pretend to begin a session") and passed
-			# Exercise the UI consent boundary with a simulated ready status,
-			# not an actual microphone. No audio or transcript is injected.
-			manager.set("backend_is_ready", true)
-			wave.pressed.emit()
-			var overlay := main.get_node("VoiceOverlay")
-			passed = _require(bool(overlay.call("is_live_voice_active")),
-				"A click must open the explicitly authorized session") and passed
-			field.insert_text_at_caret("А")
-			await process_frame
-			passed = _require(not bool(overlay.call("is_live_voice_active")) and send.visible,
-				"Typing must end the session before hiding its stop control") and passed
-			field.clear()
-			manager.set("backend_is_ready", false)
-			await process_frame
+		await process_frame
+		var status := main.find_child("MainStatus", true, false) as Label
+		wave.pressed.emit()
+		passed = _require(overlay.fake.starts == 1 and overlay.live_response_token().is_empty()
+			and status.text.contains("Запускаю"),
+			"Pending backend acknowledgement is not microphone readiness") and passed
+		overlay.fake.start_ack.emit(false)
+		await process_frame
+		passed = _require(status.text.contains("Не удалось") and not overlay.is_live_voice_active()
+			and overlay.live_response_token().is_empty(),
+			"Negative backend acknowledgement must not pretend to begin a session") and passed
+		wave.pressed.emit()
+		passed = _require(overlay.fake.starts == 2 and overlay.live_response_token().is_empty(),
+			"Explicit new click must await the new acknowledgement") and passed
+		overlay.fake.start_ack.emit(true)
+		await process_frame
+		passed = _require(overlay.is_live_voice_active() and not overlay.live_response_token().is_empty()
+			and status.text.contains("включён"),
+			"Only explicit positive acknowledgement makes the authorized session ready") and passed
+		field.insert_text_at_caret("А")
+		await process_frame
+		await process_frame
+		passed = _require(not overlay.is_live_voice_active() and overlay.live_response_token().is_empty()
+			and send.visible and wave.visible and wave.disabled and overlay.fake.stops == 1,
+			"Typing must revoke readiness and keep stop visible pending backend confirmation") and passed
+		overlay.fake.stop_ack.emit(true)
+		await process_frame
+		passed = _require(send.visible and wave.visible and not wave.disabled
+			and not wave.get_global_rect().intersects(send.get_global_rect()),
+			"Confirmed stop must leave independent controls accessible") and passed
+		field.clear()
+		await process_frame
 	if field != null:
 		var plus_action := main.find_child("ComposerMore", true, false) as Button
 		var hint_timer := field.get_node_or_null("TrenvoqComposerHintTimer") as Timer

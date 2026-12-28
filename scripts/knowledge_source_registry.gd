@@ -6,6 +6,7 @@ const REGISTRY_VERSION := 1
 const HASH_CHUNK_BYTES := 1024 * 1024
 const REGISTRY_TEMP := REGISTRY_PATH + ".tmp"
 const REGISTRY_ORIGINAL := REGISTRY_PATH + ".write.original"
+const REGISTRY_CORRUPT := REGISTRY_PATH + ".repair.corrupt"
 
 # Each registry instance keeps a deep-copied read cache. The static generation
 # invalidates sibling instances after any successful in-process write while
@@ -291,9 +292,9 @@ func _file_size(path: String) -> int:
 func _load_rows() -> Array:
 	var repaired := _repair_interrupted_save()
 	var active_path := REGISTRY_PATH
-	if not repaired and not FileAccess.file_exists(active_path) and FileAccess.file_exists(REGISTRY_ORIGINAL):
-		# Read the last committed original without mutating it. Future writes will
-		# fail closed until the replacement can be repaired.
+	if not repaired and not _valid_registry_file(active_path) and _valid_registry_file(REGISTRY_ORIGINAL):
+		# The committed original is still readable even if recovery is blocked.
+		# Writes remain fail-closed; do not cache it as the canonical target.
 		active_path = REGISTRY_ORIGINAL
 	if not FileAccess.file_exists(active_path):
 		_remember_cache([], 0, 0)
@@ -391,16 +392,27 @@ func _repair_interrupted_save() -> bool:
 	var temp_abs := ProjectSettings.globalize_path(REGISTRY_TEMP)
 
 	if original_exists:
-		if target_exists:
-			# New target already exists, so the previous replacement committed.
+		if target_exists and _valid_registry_file(REGISTRY_PATH):
+			# Only a validated target proves replacement committed.
 			if DirAccess.remove_absolute(original_abs) != OK:
 				return false
 		else:
-			# Target disappeared before the new temp was committed. Restore the last
-			# committed registry and discard any uncommitted temp below.
+			# Preserve the last committed original and the malformed target.
+			# Never overwrite evidence from an earlier repair.
+			if not _valid_registry_file(REGISTRY_ORIGINAL):
+				return false
+			if target_exists:
+				var corrupt_abs := ProjectSettings.globalize_path(REGISTRY_CORRUPT)
+				if FileAccess.file_exists(REGISTRY_CORRUPT) or DirAccess.dir_exists_absolute(corrupt_abs):
+					return false
+				if DirAccess.rename_absolute(target_abs, corrupt_abs) != OK:
+					return false
+			# If restoring fails, the original and archived damaged target stay
+			# intact; a missing target is recoverable on the next attempt.
 			if DirAccess.rename_absolute(original_abs, target_abs) != OK:
 				return false
 			target_exists = true
+			invalidate_runtime_cache()
 
 	if temp_exists:
 		if target_exists:
@@ -412,6 +424,7 @@ func _repair_interrupted_save() -> bool:
 			if DirAccess.rename_absolute(temp_abs, target_abs) != OK:
 				return false
 			target_exists = true
+			invalidate_runtime_cache()
 		else:
 			# Never promote a truncated registry. There was no committed registry yet.
 			if DirAccess.remove_absolute(temp_abs) != OK:

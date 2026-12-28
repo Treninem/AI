@@ -39,7 +39,7 @@ func describe(path: String) -> Dictionary:
 		result["content"] = file.get_as_text()
 		result["analyzed"] = true
 	elif ext in TEXT_EXTENSIONS:
-		result["content"] = "[Текстовый файл большой; будет обработан потоково локальным импортом/ File Intelligence.]"
+		result["content"] = "[Текстовый файл большой; будет обработан потоково локальным модулем обработки файлов.]"
 	else:
 		result["content"] = "[Ожидает локального анализа файла]"
 	file.close()
@@ -69,7 +69,14 @@ func analyze(path: String, question := "", visual := true) -> Dictionary:
 
 	if OS.get_name() not in ["Windows", "Android"]:
 		item["content"] = _processing_hint(str(item.get("kind", "binary")))
-		item["warnings"] = ["Расширенный File Intelligence на этой платформе пока не подключён."]
+		item["warnings"] = ["Расширенная обработка файлов на этой платформе пока недоступна."]
+		return item
+
+	if TrenvoqModuleSetupOperation.any_busy():
+		item["content"] = _processing_hint(str(item.get("kind", "binary")))
+		item["analysis_error"] = "Дождитесь завершения подготовки модуля."
+		item["warnings"] = [item["analysis_error"]]
+		item["visual_requested"] = visual
 		return item
 
 	# Windows File Intelligence asks the same local voice companion to
@@ -81,9 +88,9 @@ func analyze(path: String, question := "", visual := true) -> Dictionary:
 	var result := await intelligence.analyze_file(path, question, visual)
 	if not result.get("ok", false):
 		item["content"] = _processing_hint(str(item.get("kind", "binary")))
-		item["analysis_error"] = str(result.get("error", "File Intelligence недоступен"))
+		item["analysis_error"] = str(result.get("error", "Модуль обработки файлов недоступен."))
 		item["needs_setup"] = OS.get_name() == "Windows" and not intelligence.runtime_is_installed()
-		item["warnings"] = [str(result.get("error", "File Intelligence недоступен"))]
+		item["warnings"] = [str(result.get("error", "Модуль обработки файлов недоступен."))]
 		item["visual_requested"] = visual
 		if bool(item["needs_setup"]):
 			file_setup_required.emit()

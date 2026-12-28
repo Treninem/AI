@@ -6,6 +6,7 @@ Full service/Pydantic acceptance belongs to the separate CI integration suite.
 import ast
 import json
 import math
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,7 +24,7 @@ def production_functions(cache):
             node.decorator_list = []
             nodes.append(node)
     future = ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)
-    namespace = {'Path': Path, 'Any': Any, 'json': json, 'math': math, 'CACHE_DIR': cache, 'MAX_CACHE_EXCERPT_CHARS': 1200}
+    namespace = {'Path': Path, 'Any': Any, 'json': json, 'math': math, 'stat': stat, 'CACHE_DIR': cache, 'MAX_CACHE_EXCERPT_CHARS': 1200}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[future] + nodes, type_ignores=[])), 'file_intelligence/file_service.py', 'exec'), namespace)
     return namespace
 

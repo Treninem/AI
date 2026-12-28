@@ -26,8 +26,18 @@ const KNOWLEDGE_QUERY_SEPARATORS := [
 	"\n", "\r", "\t", ".", ",", ";", ":", "!", "?", "\"", "'", "`", "(", ")", "[", "]", "{", "}",
 	"<", ">", "|", "\\", "/", "=", "+", "*", "&", "^", "%", "$", "#", "@", "~"
 ]
-var compatibility_url := LEGACY_OLLAMA_DEFAULT_URL
-var compatibility_model := LEGACY_OLLAMA_DEFAULT_MODEL
+# A response belongs to the exact configuration at its start, including A→B→A.
+var _ollama_configuration_revision := 0
+var compatibility_url := LEGACY_OLLAMA_DEFAULT_URL:
+	set(value):
+		if compatibility_url != value:
+			compatibility_url = value
+			_ollama_configuration_revision += 1
+var compatibility_model := LEGACY_OLLAMA_DEFAULT_MODEL:
+	set(value):
+		if compatibility_model != value:
+			compatibility_model = value
+			_ollama_configuration_revision += 1
 var android_model_path := "user://models/aurorafox-main.gguf"
 var core_runtime := AuroraCoreRuntime.new()
 var knowledge := KnowledgeStore.new()
@@ -331,7 +341,10 @@ static func _is_optional_ollama_loopback(address: String) -> bool:
 	return port >= 1 and port <= 65535
 
 func ollama_status() -> Dictionary:
-	if not _is_optional_ollama_loopback(compatibility_url):
+	var address := compatibility_url
+	var model_tag := compatibility_model
+	var revision := _ollama_configuration_revision
+	if not _is_optional_ollama_loopback(address):
 		return {"ok": false, "required": false, "server": false, "error": "optional_ollama_requires_loopback"}
 	if OS.get_name() == "Android":
 		return {"ok": false, "required": false, "server": false, "compatibility_only": true}
@@ -350,15 +363,17 @@ func ollama_status() -> Dictionary:
 	request_node.body_size_limit = 1024 * 1024
 	request_node.max_redirects = 0
 	add_child(request_node)
-	var err := request_node.request(compatibility_url + "/api/tags")
+	var err := request_node.request(address + "/api/tags")
 	if err != OK:
 		request_node.queue_free()
 		return {"ok": false, "required": false, "server": false, "compatibility_only": true}
 	var result: Array = await request_node.request_completed
 	request_node.queue_free()
+	if _ollama_configuration_revision != revision:
+		return {"ok": false, "required": false, "server": false, "compatibility_only": true, "error": "optional_ollama_configuration_changed"}
 	if int(result[1]) != 200:
 		return {"ok": false, "required": false, "server": false, "compatibility_only": true, "http": int(result[1])}
-	var status := {"ok": false, "required": false, "server": true, "compatibility_only": true, "configured_model": compatibility_model, "model_installed": false}
+	var status := {"ok": false, "required": false, "server": true, "compatibility_only": true, "configured_model": model_tag, "model_installed": false}
 	if int(result[0]) != HTTPRequest.RESULT_SUCCESS:
 		status["error"] = "Could not read the optional Ollama model inventory"
 		return status
@@ -366,20 +381,27 @@ func ollama_status() -> Dictionary:
 	if not inventory is Dictionary or not inventory.get("models") is Array:
 		status["error"] = "Invalid optional Ollama model inventory"
 		return status
+	var matching_inventory := {}
 	for entry in inventory.models:
-		if entry is Dictionary and (str(entry.get("name", "")) == compatibility_model or str(entry.get("model", "")) == compatibility_model):
+		if entry is Dictionary and (str(entry.get("name", "")) == model_tag or str(entry.get("model", "")) == model_tag):
 			status["model_installed"] = true
-			status["model_digest"] = str(entry.get("digest", "")).trim_prefix("sha256:").to_lower()
+			var digest := str(entry.get("digest", "")).trim_prefix("sha256:").to_lower()
 			var bytes = entry.get("size", 0)
-			if not (bytes is int or bytes is float) or bytes <= 0 or bytes > 150 * 1024 * 1024 * 1024:
+			if not (bytes is int or bytes is float) or bytes <= 0 or bytes > 150 * 1024 * 1024 * 1024 or float(bytes) != floor(float(bytes)):
 				status["error"] = "Could not verify the optional model size"
 				return status
-			status["model_bytes"] = int(bytes)
-			if compatibility_model == LEGACY_OLLAMA_DEFAULT_MODEL and (status.model_digest != VERIFIED_QWEN_8B_MANIFEST or status.model_bytes < VERIFIED_QWEN_8B_BYTES):
-				status["error"] = "Optional default model does not match the pinned registry manifest"
+			var current := {"model_digest": digest, "model_bytes": int(bytes)}
+			if not matching_inventory.is_empty() and matching_inventory != current:
+				status["error"] = "Conflicting optional Ollama model inventory"
 				return status
-			status["ok"] = true
+			matching_inventory = current
+	if not matching_inventory.is_empty():
+		status.merge(matching_inventory, true)
+		if model_tag == LEGACY_OLLAMA_DEFAULT_MODEL and (status.model_digest != VERIFIED_QWEN_8B_MANIFEST or status.model_bytes < VERIFIED_QWEN_8B_BYTES):
+			status["error"] = "Optional default model does not match the pinned registry manifest"
 			return status
+		status["ok"] = true
+		return status
 	status["error"] = "Configured optional Ollama model is not installed"
 	return status
 
