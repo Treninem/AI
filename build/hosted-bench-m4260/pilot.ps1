@@ -178,14 +178,38 @@ function Set-ExactText($element,[string]$text){
   $window=Assert-ExactFocus $element
   if((Read-ExactText $element) -cne ''){throw 'Composer changed after focus'}
   $window=Assert-ExactFocus $element
-  [M4280Identity]::TypeUnicode($window,$text)
-  $sw=[Diagnostics.Stopwatch]::StartNew()
-  while($sw.Elapsed.TotalSeconds -lt 10){
-    $null=Assert-ExactFocus $element
-    if((Read-ExactText $element) -ceq $text){Write-Host 'M4320_TEXT_PATTERN_EXACT_READBACK';return}
-    Start-Sleep -Milliseconds 200
+  # M4330: verify every literal prefix separately; never retry a partial write.
+  # The failed whole-buffer attempt revealed Send but not the observed text.
+  # Record only bounded UTF-16 code units from this fresh synthetic composer.
+  $typingBudget=[Diagnostics.Stopwatch]::StartNew()
+  for($i=0; $i -lt $text.Length; $i++){
+    if($typingBudget.Elapsed.TotalSeconds -ge 30){throw 'Bounded composer typing budget expired; no submit'}
+    $prefix=$text.Substring(0,$i)
+    $expected=$text.Substring(0,$i+1)
+    $window=Assert-ExactFocus $element
+    if(![string]::Equals((Read-ExactText $element),$prefix,[StringComparison]::Ordinal)){throw 'Composer prefix changed before next character; no submit'}
+    [M4280Identity]::TypeUnicode($window,$text.Substring($i,1))
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    $observed=''
+    $matched=$false
+    while($sw.Elapsed.TotalSeconds -lt 3){
+      $null=Assert-ExactFocus $element
+      $observed=[string](Read-ExactText $element)
+      if([string]::Equals($observed,$expected,[StringComparison]::Ordinal)){$matched=$true;break}
+      Start-Sleep -Milliseconds 100
+    }
+    if(!$matched){
+      $bounded=$observed.Substring(0,[Math]::Min(528,$observed.Length))
+      $expectedHex=([char[]]$expected|ForEach-Object {([int]$_).ToString('X4')}) -join ' '
+      $observedHex=([char[]]$bounded|ForEach-Object {([int]$_).ToString('X4')}) -join ' '
+      Write-Host ('M4330_PREFIX_MISMATCH index='+$i+' expected_len='+$expected.Length+' seen_len='+$observed.Length+' expected_utf16='+$expectedHex+' seen_utf16='+$observedHex)
+      throw 'Exact prefix readback failed; no retry or submit'
+    }
+    if($i -eq 0){Write-Host 'M4330_FIRST_LITERAL_PREFIX_EXACT'}
   }
-  throw 'Exact text readback failed after bounded literal input; no submit'
+  $null=Assert-ExactFocus $element
+  if(![string]::Equals((Read-ExactText $element),$text,[StringComparison]::Ordinal)){throw 'Exact full composer readback mismatch'}
+  Write-Host ('M4330_ALL_LITERAL_PREFIXES_EXACT count='+$text.Length)
 }
 
 try {
@@ -225,7 +249,7 @@ try {
     $send=Wait-Control 'send' 20
     if(!$send){Write-UIEvidence 'send-after-text';throw 'Exact visible send control unavailable after typed value; no blind input'}
     $composer=Wait-Control 'input' 5
-    if(!$composer -or (Read-ExactText $composer) -cne [string]$row.prompt){throw 'Composer changed before send'}
+    if(!$composer -or ![string]::Equals((Read-ExactText $composer),[string]$row.prompt,[StringComparison]::Ordinal)){throw 'Composer changed before send'}
     Write-Host "M4310_EXACT_SEND_IDENTIFIED id=$($row.id)"
     $elapsed=[Diagnostics.Stopwatch]::StartNew(); Invoke-Exact $send
     $s=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -ceq $cid -and @($c.messages).Count -ge 1} 20
