@@ -1,5 +1,5 @@
 # Free public standard Windows runner; no product modification, no signing, no upload.
-name: TRENVOQ exact historical artifact native pilot M4310
+name: TRENVOQ exact historical artifact native pilot M4320
 on:
   push:
     branches: [work/trenvoq-bench-exact-m4260]
@@ -29,6 +29,13 @@ jobs:
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-bench-m4260/install.ps1'
           $tokens=$null; $err=$null
           foreach($file in @($p,(Join-Path (Split-Path $p) 'pilot.ps1'))) { $tokens=$null; $err=$null; $null=[System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$err); if($err.Count){throw ($err|Out-String)} }
+          $pilotPath=Join-Path (Split-Path $p) 'pilot.ps1'
+          $source=Get-Content -Raw -LiteralPath $pilotPath -Encoding utf8
+          $typeMatch=[regex]::Match($source,"(?s)Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@")
+          if(!$typeMatch.Success){throw 'Native guarded input type not found'}
+          Add-Type -TypeDefinition $typeMatch.Groups[1].Value
+          if([M4280Identity]::CheckLayout() -ne 40){throw 'Unexpected native x64 INPUT layout'}
+          Write-Host 'M4320_NATIVE_INPUT_LAYOUT_OK no_input_sent=true'
           $inputPath=Join-Path (Split-Path $p) 'pilot-input.json'
           $inputHash=(Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host "M4290_NATIVE_INPUT_SHA256=$inputHash"
