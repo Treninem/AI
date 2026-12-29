@@ -1,0 +1,37 @@
+# Free standard public Windows runner: diagnostic only, never sign, upload, publish.
+name: TRENVOQ 1.6.0.1 engine isolation M3640
+on:
+  push:
+    branches: [work/trenvoq-v1601-engine-isolation-m3640]
+    paths: [.github/workflows/trenvoq-1601-engine-isolation-m3640.yml]
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-1601-engine-isolation-m3640
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-engine-isolation-m3640'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - name: Checkout exact branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 64
+          persist-credentials: false
+      - name: Compare stock and clean engine startup
+        shell: pwsh
+        run: ./build/hosted-1601-m3640/run.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Discard exact disposable root
+        if: always()
+        shell: pwsh
+        run: |
+          $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+          $candidate=$env:TQ_M3640_ROOT
+          if ($candidate) {
+            $p=[IO.Path]::GetFullPath($candidate)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-m3640-engine-[a-f0-9]{32}$') {throw 'Refusing invalid cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          Write-Host 'M3640_FALLBACK_CLEANUP_OK'
