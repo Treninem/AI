@@ -25,11 +25,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3740'
-          $diag=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750'
+          $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750'
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior'
           $tokens=$null; $errors=$null
-          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $diag 'install.ps1'),[ref]$tokens,[ref]$errors)
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)
           if(@($errors).Count -ne 0){throw 'Native installer harness AST refused.'}
           $report=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'ReportOwnedSetupLog'},$true)
           if(!$report){throw 'Diagnostic report function missing.'}
@@ -54,6 +53,8 @@ jobs:
           foreach($name in $pins.Keys){if((Get-FileHash -LiteralPath (Join-Path $p $name)).Hash.ToLowerInvariant() -cne $pins[$name]){throw 'Wrong prior signed input.'}}
           & openssl dgst -sha256 -verify (Join-Path $p 'release_public.pub') -signature (Join-Path $p 'update.sig') (Join-Path $p 'update.json')
           if($LASTEXITCODE -ne 0){throw 'Prior signature refused.'}
+          $acq=Get-Content -LiteralPath (Join-Path $h 'acquire.py') -Raw
+          if(!$acq.Contains("'refs/heads/work/trenvoq-v1601-full-prior-m3750'") -or !$acq.Contains("'tq-full-prior-m3750'") -or $acq.Contains('m3740')){throw 'Acquisition guard identity mismatch.'}
           Push-Location $h
           try { python -m unittest -v test_acquire; if($LASTEXITCODE -ne 0){throw 'Acquisition guard tests failed.'} } finally { Pop-Location }
           Write-Host 'M3750_NATIVE_AST_SIGNED_INPUT_AND_GUARD_PREFLIGHT_OK'
@@ -64,7 +65,7 @@ jobs:
           if(Test-Path -LiteralPath $root){throw 'Owned directory collision.'}
           $null=New-Item -ItemType Directory -Path $root
           ('TQ_M3750_OWNED_ROOT='+$root) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          python ./build/hosted-1601-full-m3740/acquire.py $root
+          python ./build/hosted-1601-full-m3750/acquire.py $root
           if($LASTEXITCODE -ne 0){throw 'Pinned acquisition failed.'}
       - name: Install exact prior and verify actual signed inventory
         shell: pwsh
