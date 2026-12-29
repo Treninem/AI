@@ -44,4 +44,39 @@ class ArchiveTests(unittest.TestCase):
   p=self.pack();(self.root/'owned').mkdir();(self.root/'owned'/'keep').write_text('must stay')
   with self.assertRaisesRegex(ValueError,'output already'):self.verify(p)
   self.assertEqual((self.root/'owned'/'keep').read_text(),'must stay')
+ def historical(self, wrong=None, drop=None, unsafe=None):
+  original=self.pack()
+  path=self.root/'historical.zip'
+  with zipfile.ZipFile(original) as src,zipfile.ZipFile(path,'w') as dst:
+   for item in src.infolist():
+    name='dist/'+item.filename
+    if drop==item.filename: continue
+    dst.writestr(name,src.read(item))
+   for n in range(27):
+    name=a.DIAGNOSTIC_ROOTS[n%3]+f'fixture-{n:02d}.txt'
+    if n==0 and wrong: name=wrong
+    if n==1 and unsafe: name=unsafe
+    dst.writestr(name,b'diagnostic not read')
+  return path
+ def verify_historical(self,p):
+  return a.verify(p,self.root/'owned',pin(p.read_bytes()),self.pins,pin(self.model),historical=True)
+ def test_historical_layout(self):
+  p=self.historical()
+  from unittest.mock import patch
+  original=zipfile.ZipFile.open
+  def reject_diagnostic_read(z,name,*args,**kwargs):
+   path=name.filename if isinstance(name,zipfile.ZipInfo) else name
+   self.assertFalse(any(path.startswith(r) for r in a.DIAGNOSTIC_ROOTS))
+   return original(z,name,*args,**kwargs)
+  with patch.object(zipfile.ZipFile,'open',reject_diagnostic_read):
+   r=self.verify_historical(p)
+  self.assertEqual(r['portable_exe']['sha256'],pin(self.exe)[1])
+ def test_historical_unknown(self):
+  with self.assertRaisesRegex(ValueError,'diagnostic path'):self.verify_historical(self.historical(wrong='dist/extra.txt'))
+ def test_historical_missing_package(self):
+  with self.assertRaisesRegex(ValueError,'package paths or count'):self.verify_historical(self.historical(drop='x.exe'))
+ def test_historical_traversal(self):
+  with self.assertRaisesRegex(ValueError,'unsafe'):self.verify_historical(self.historical(unsafe='artifacts/windows-offline-voice/../evil'))
+ def test_historical_collision(self):
+  with self.assertRaisesRegex(ValueError,'duplicate'):self.verify_historical(self.historical(wrong='DIST/X.EXE'))
 if __name__=='__main__':unittest.main()
