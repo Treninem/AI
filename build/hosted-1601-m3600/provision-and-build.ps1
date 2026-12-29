@@ -11,13 +11,13 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-startup-probe-m3620') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-angle-product-m3720') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
 $sourceTree='229c416193ec160dce72908862f362202f6852e6'
 $baseCommit='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647'
-Need ((& git -C $Repo merge-base $sourceCommit HEAD).Trim() -ceq $sourceCommit -and (& git -C $Repo merge-base d586b189b0d5f5a8ffb47103f50277133fbebd68 HEAD).Trim() -ceq "d586b189b0d5f5a8ffb47103f50277133fbebd68") 'Wrong reviewed product ancestry or claim.'
+Need ((& git -C $Repo merge-base $sourceCommit HEAD).Trim() -ceq $sourceCommit -and (& git -C $Repo merge-base 90fcb3edc9a63503231f1cc3161a79238da32e21 HEAD).Trim() -ceq "90fcb3edc9a63503231f1cc3161a79238da32e21") 'Wrong reviewed product ancestry or claim.'
 $priorProductCommit='e64a987a79b918062d62bf9674f3163394c3d4bb'
 Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $priorProductCommit) 'Wrong reviewed prior product parent.'
 Need ((& git -C $Repo rev-parse "${priorProductCommit}^{tree}").Trim() -ceq 'eb3526057795ace40136cef63eb0936d13e512bc') 'Wrong prior product tree.'
@@ -44,7 +44,8 @@ $allowed=@('.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
     'build/hosted-1601-m3600/provision-and-build.ps1',
     'build/hosted-1601-m3600/verify_fixed_version_1601.py',
     'build/hosted-1601-m3600/verify_pe_icon.py',
-    'build/hosted-1601-m3600/direct-startup.ps1')
+    'build/hosted-1601-m3600/direct-startup.ps1',
+    '.github/workflows/trenvoq-1601-angle-product-m3720.yml')
 $changed=@(& git -C $Repo diff --no-renames --name-only $sourceCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
     @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from exact reviewed harness changes.'
@@ -57,7 +58,7 @@ foreach($checked in @($PSCommandPath,$fixtureScript,(Join-Path $PSScriptRoot 'bu
     [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
     Need ($errors.Count -eq 0) ('PowerShell syntax failure: '+$checked)
 }
-Write-Host 'M3620_HARNESS_AST_OK_NO_SIGNER'
+Write-Host 'M3720_HARNESS_AST_OK_NO_SIGNER'
 
 # Prove the exact registry creation primitive works before the expensive build.
 $reg=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
@@ -81,6 +82,19 @@ Write-Host 'TRENVOQ_M3460_REGISTRY_MISSING_ANCESTOR_PROBE_OK'
 $scratch=Join-Path $env:RUNNER_TEMP ('tq-hosted-inputs-'+[Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($scratch)
 Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3620_INPUT_ROOT=$scratch"
+ $angleZip=Join-Path $scratch 'angle.zip'
+ Grab 'https://github.com/godotengine/godot-angle-static/releases/download/chromium/7219/godot-angle-static-x86_64-gcc-release.zip' $angleZip 'ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd'
+ Need ((Get-Item -LiteralPath $angleZip).Length -eq 4739323) 'Unexpected ANGLE asset bytes.'
+ $angleRoot=Join-Path $scratch 'angle'
+ Expand-Archive -LiteralPath $angleZip -DestinationPath $angleRoot
+ $libs=@{
+  'libGLES.windows.x86_64.a'='e840d55299525bb489daa37938f3f4982e9f2e88d2bfda4808a2443d5f412067'
+  'libANGLE.windows.x86_64.a'='1d94ce96252a6c9e76e9cccb4491cb942f70226d991e0c68f0be9c137ef13dac'
+  'libEGL.windows.x86_64.a'='a0453a1c3fb34664ba927eea3e724f5680abb1ed4c1cadd7c2ad792871720a2b'
+ }
+ Need (@(Get-ChildItem -LiteralPath $angleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
+ foreach($lib in $libs.Keys){Need ((Sha (Join-Path $angleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
+ Write-Host 'M3720_ANGLE_STATIC_PIN_OK'
 $source=Join-Path $scratch 'source'
 & git -c core.autocrlf=false -C $Repo worktree add --detach $source $sourceCommit
 Need ($LASTEXITCODE -eq 0) 'Could not materialize reviewed source.'
@@ -136,7 +150,7 @@ foreach ($row in $rows) {
     Grab "https://api.nuget.org/v3-flatcontainer/$id/$version/$file" (Join-Path $feed $file) $m.Groups[1].Value
 }
 $builder=Join-Path $PSScriptRoot 'build_windows_hosted_unsigned_candidate.ps1'
-$result=@(& $builder -Repo $source -ProductCommit $sourceCommit -GodotSource $godot -EditorZip $editor -Python $py -Dotnet $dotnet -DotnetSha256 (Sha $dotnet) -PackageFeed $feed -PackageInventory $ledger -PackageInventorySha256 $ledgerPin)
+$result=@(& $builder -Repo $source -ProductCommit $sourceCommit -GodotSource $godot -EditorZip $editor -Python $py -Dotnet $dotnet -DotnetSha256 (Sha $dotnet) -PackageFeed $feed -PackageInventory $ledger -PackageInventorySha256 $ledgerPin -AngleRoot $angleRoot)
 $reports=@($result | Where-Object { $_ -is [Collections.IDictionary] -and $_.Contains('candidate_root') })
 Need ($reports.Count -eq 1) 'No single unsigned candidate directory.'
 $built=$reports[0]['candidate_root']
@@ -144,7 +158,7 @@ $exe=Join-Path $built 'AuroraFox.exe'
 $proof=Join-Path $built 'provenance.json'
 $details=Get-Content -Raw -LiteralPath $proof | ConvertFrom-Json
 Need ($details.source_commit -ceq $sourceCommit -and $details.source_tree -ceq $sourceTree -and $details.maintenance_revision -ceq '1.6.0.1' -and $details.weights_bundled -eq $false -and
-    $details.signed -eq $false -and $details.product_started -eq $false -and (Sha $exe) -ceq $details.executable_sha256) 'Incorrect unsigned artifact.'
+    $details.angle_archive_sha256 -ceq 'ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd' -and $details.angle_link_map_sha256 -cmatch '^[a-f0-9]{64}$' -and $details.signed -eq $false -and $details.product_started -eq $false -and (Sha $exe) -ceq $details.executable_sha256) 'Incorrect unsigned artifact.'
 Write-Host ('TRENVOQ_1601_UNSIGNED_QUALIFICATION_SHA256='+$details.executable_sha256)
 Write-Host ('TRENVOQ_1601_UNSIGNED_QUALIFICATION_BYTES='+$details.executable_bytes)
 Write-Host ('TRENVOQ_1601_UNSIGNED_QUALIFICATION_SOURCE='+$details.source_commit)
@@ -154,4 +168,4 @@ $artifactRoot=[IO.Path]::GetFullPath($built)
 Add-Content -LiteralPath $env:GITHUB_ENV -Value @("TQ_M3620_BUILD_ROOT=$artifactRoot","TQ_M3620_INPUT_ROOT=$scratch")
 & $fixtureScript -Exe $exe -ExpectedSha256 $details.executable_sha256 -Source $source
 Need ((Sha $exe) -ceq $details.executable_sha256) 'Build artifact was modified.'
-Write-Host 'M3620_DIRECT_DIAGNOSTIC_FINISHED_NO_SIGNING_NO_UPDATE_NO_RELEASE'
+Write-Host 'M3720_REAL_PRODUCT_DIRECT_FINISHED_NO_SIGNING_NO_UPDATE_NO_RELEASE'
