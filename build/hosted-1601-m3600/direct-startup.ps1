@@ -7,7 +7,7 @@ function Need([bool]$ok,[string]$why) {if(!$ok){throw $why}}
 function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
 Need ($IsWindows -and $env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -and
       $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
-      $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-startup-diag-m3600') 'Exact disposable hosted job only.'
+      $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-startup-probe-m3620') 'Exact disposable hosted job only.'
 foreach($name in @('GH_TOKEN','GITHUB_TOKEN','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64')){
     Need (![Environment]::GetEnvironmentVariable($name,'Process')) 'Credentials prohibited.'
 }
@@ -27,12 +27,27 @@ function Stamp([string]$path){
     return -1
 }
 $defaultStamp=Stamp $defaultLog
-$root=Join-Path $runner ('tq-m3600-'+[Guid]::NewGuid().ToString('N'))
+$root=Join-Path $runner ('tq-m3620-'+[Guid]::NewGuid().ToString('N'))
 $install=Join-Path $root 'custom install'
 $live=Join-Path $install 'AuroraFox.exe'
-$rule='TRENVOQ-M3600-'+[Guid]::NewGuid().ToString('N')
+$rule='TRENVOQ-M3620-'+[Guid]::NewGuid().ToString('N')
 $createdKey=$false; $createdRule=$false
 [void][IO.Directory]::CreateDirectory($install)
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class M3620ProcessIdentity {
+ [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true, EntryPoint="QueryFullProcessImageNameW")]
+ [return: MarshalAs(UnmanagedType.Bool)]
+ private static extern bool Query(IntPtr process, int flags, StringBuilder path, ref int length);
+ public static string Path(IntPtr process) {
+  var text=new StringBuilder(32768); int n=text.Capacity;
+  if(!Query(process,0,text,ref n)) return null;
+  return text.ToString();
+ }
+}
+'@
 # No raw logs leave the runner. Only bounded known markers and public res:// locations.
 function ReadBounded([string]$path){
     if(![IO.File]::Exists($path)){return ''}
@@ -41,7 +56,7 @@ function ReadBounded([string]$path){
         $cap=[Math]::Min([long]1048576,$f.Length)
         $buf=[byte[]]::new([int]$cap)
         $n=$f.Read($buf,0,$buf.Length)
-        if($f.Length -gt $cap){Write-Host 'M3600_LOG_CAPPED=true'}
+        if($f.Length -gt $cap){Write-Host 'M3620_LOG_CAPPED=true'}
         return [Text.Encoding]::UTF8.GetString($buf,0,$n)
     }finally{$f.Dispose()}
 }
@@ -68,16 +83,18 @@ function Markers([string]$case,[string]$channel,[string]$data){
         held_start='startup is held|startup held|startup admission'
         godot_engine='Godot Engine'
         angle='ANGLE'
+        opengl='OpenGL API'
+        audio_error='(?i)audio.*(failed|error)'
     }
     foreach($kv in $known.GetEnumerator()){
         if([regex]::IsMatch($data,$kv.Value,[Text.RegularExpressions.RegexOptions]::IgnoreCase)){
-            Write-Host "M3600_MARKER case=$case channel=$channel name=$($kv.Key)"
+            Write-Host "M3620_MARKER case=$case channel=$channel name=$($kv.Key)"
         }
     }
     $locations=@([regex]::Matches($data,'res://[a-zA-Z0-9_./-]{1,180}\.gd:\d{1,6}') | ForEach-Object {$_.Value} | Sort-Object -Unique | Select-Object -First 12)
-    foreach($location in $locations){Write-Host "M3600_SOURCE_LOCATION case=$case channel=$channel location=$location"}
+    foreach($location in $locations){Write-Host "M3620_SOURCE_LOCATION case=$case channel=$channel location=$location"}
 }
-function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative){
+function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$dummyAudio){
     $caseRoot=Join-Path $root $case
     $roaming=Join-Path $caseRoot 'Roaming';$local=Join-Path $caseRoot 'Local';$temp=Join-Path $caseRoot 'Temp'
     $profile=Join-Path $roaming 'Godot/app_userdata/AuroraFox'
@@ -99,15 +116,18 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative){
         [void]$psi.Environment.Remove($name)
     }
     if($headless){$psi.ArgumentList.Add('--headless')}
+    if($dummyAudio){$psi.ArgumentList.Add('--audio-driver');$psi.ArgumentList.Add('Dummy')}
     foreach($a in @('--log-file',$godotLog,'--verbose','--')){$psi.ArgumentList.Add($a)}
     if($boundNegative){
         foreach($a in @('--trenvoq-component-ready','1.6.0.1',$nonce)){$psi.ArgumentList.Add($a)}
     }else{
         foreach($a in @('--aurora-update-health',$health,'--aurora-update-version','1.6.0.1','--aurora-update-nonce',$nonce)){$psi.ArgumentList.Add($a)}
     }
+    Write-Host "M3620_CASE_START case=$case headless=$headless dummy_audio=$dummyAudio bound_negative=$boundNegative"
     $p=[Diagnostics.Process]::Start($psi)
     Need ($null -ne $p) 'Process did not start.'
     $stdout=$p.StandardOutput.ReadToEndAsync();$stderr=$p.StandardError.ReadToEndAsync()
+    $identity=$false;$queryMissing=0;$mainMissing=0;$mainDifferent=0
     $wasAlive=$false; $titleMatched=$false; $windowSeen=$false; $validReceipt=$false; $rejected=$false
     try{
         $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -115,7 +135,17 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative){
         while(!$p.HasExited -and $timer.Elapsed.TotalSeconds -lt 80){
             $p.Refresh()
             if($p.HasExited){break}
-            Need ($p.MainModule.FileName -ieq $live) 'Unexpected process image.'
+            $actual=[M3620ProcessIdentity]::Path($p.Handle)
+            if([string]::IsNullOrWhiteSpace($actual)){$queryMissing++}
+            else{
+                Need ([IO.Path]::GetFullPath($actual) -ieq $live) 'Handle points to different executable.'
+                $identity=$true
+            }
+            $oldPath=$null
+            try{$oldPath=$p.MainModule.FileName}catch{$oldPath=$null}
+            if([string]::IsNullOrWhiteSpace($oldPath)){$mainMissing++}
+            elseif([IO.Path]::GetFullPath($oldPath) -ine $live){$mainDifferent++}
+            if(!$identity){Start-Sleep -Milliseconds 250;continue}
             $wasAlive=$true
             $windowSeen=$windowSeen -or $p.MainWindowHandle -ne [IntPtr]::Zero
             $titleMatched=$titleMatched -or $p.MainWindowTitle -ceq 'TRENVOQ AI'
@@ -130,16 +160,31 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative){
             }
             if($boundNegative -and $rejected){break}
             if($timer.Elapsed.TotalSeconds -ge $next){
-                Write-Host "M3600_STATE case=$case elapsed=$([int]$timer.Elapsed.TotalSeconds) alive=true window=$windowSeen main_title=$titleMatched engine_log=$([IO.File]::Exists($godotLog)) updater_log=$([IO.File]::Exists($updateLog))"
+                Write-Host "M3620_STATE case=$case elapsed=$([int]$timer.Elapsed.TotalSeconds) alive=true window=$windowSeen main_title=$titleMatched engine_log=$([IO.File]::Exists($godotLog)) updater_log=$([IO.File]::Exists($updateLog))"
                 $next+=10
             }
             Start-Sleep -Milliseconds 500
         }
+        # A receipt is only evidence from the exact process, including if it exited between polls.
+        if($identity){
+            [string]$lastLog=ReadBounded $updateLog
+            $rejected=$rejected -or $lastLog.Contains('bound component startup claim rejected; no readiness proof emitted')
+            if([IO.File]::Exists($health)){
+                Need (!$boundNegative) 'Unbacked component claim unexpectedly wrote legacy receipt.'
+                Need ((Get-Item -LiteralPath $health).Length -le 512) 'Unexpected receipt size.'
+                $validReceipt=([IO.File]::ReadAllText($health) -ceq "ok|1.6.0.1|$nonce|$($p.Id)")
+                Need $validReceipt 'Incorrect real legacy receipt.'
+            }
+        }
         $ended=$p.HasExited
         $code=if($ended){$p.ExitCode}else{'still-running'}
-        Write-Host "M3600_CASE case=$case alive_seen=$wasAlive window_seen=$windowSeen main_title=$titleMatched exited=$ended code=$code reject_marker=$rejected legacy_receipt=$validReceipt"
+        Write-Host "M3620_CASE case=$case identity=$identity query_missing=$queryMissing main_missing=$mainMissing main_different=$mainDifferent alive_seen=$wasAlive window_seen=$windowSeen main_title=$titleMatched exited=$ended code=$code reject_marker=$rejected legacy_receipt=$validReceipt"
     }finally{
-        if(!$p.HasExited){$p.Kill($true);Need ($p.WaitForExit(10000)) 'Owned process did not stop.'}
+        if(!$p.HasExited){
+            $current=[M3620ProcessIdentity]::Path($p.Handle)
+            Need ($identity -and ![string]::IsNullOrWhiteSpace($current) -and [IO.Path]::GetFullPath($current) -ieq $live) 'Cannot positively identify process for cleanup; leave disposable runner to stop it.'
+            $p.Kill($true);Need ($p.WaitForExit(10000)) 'Owned process did not stop.'
+        }
         $nativeOut=$stdout.GetAwaiter().GetResult()
         $nativeErr=$stderr.GetAwaiter().GetResult()
         Markers $case 'stdout' $nativeOut
@@ -149,10 +194,10 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative){
     Markers $case 'engine_file' (ReadBounded $godotLog)
     Markers $case 'updater_file' (ReadBounded $updateLog)
     $logs=@(Get-ChildItem -LiteralPath $roaming -File -Recurse -Force | Where-Object {$_.Name -ceq 'aurora_update.log'})
-    Write-Host "M3600_PROFILE case=$case known_expected_profile=$([IO.Directory]::Exists((Join-Path $profile 'logs'))) update_log_count=$($logs.Count) default_log_unchanged=$((Stamp $defaultLog) -eq $defaultStamp)"
+    Write-Host "M3620_PROFILE case=$case known_expected_profile=$([IO.Directory]::Exists((Join-Path $profile 'logs'))) update_log_count=$($logs.Count) default_log_unchanged=$((Stamp $defaultLog) -eq $defaultStamp)"
     Need ((Stamp $defaultLog) -eq $defaultStamp) 'Unexpected default profile log write.'
     # Missing marker is a diagnostic result; do not call it a successful qualification.
-    return [ordered]@{case=$case;bound_negative=$boundNegative;headless=$headless;rejected=$rejected;visible_title=$titleMatched;legacy_receipt=$validReceipt}
+    return [ordered]@{case=$case;bound_negative=$boundNegative;headless=$headless;rejected=$rejected;visible_title=$titleMatched;legacy_receipt=$validReceipt;identity=$identity;dummy_audio=$dummyAudio}
 }
 try{
     [IO.File]::Copy($original,$live,$false)
@@ -171,19 +216,20 @@ try{
     $createdRule=$true
     $fr=Get-NetFirewallRule -DisplayName $rule;$af=$fr | Get-NetFirewallApplicationFilter
     Need ($fr.Enabled -eq 'True' -and $fr.Action -eq 'Block' -and $fr.Direction -eq 'Outbound' -and $af.Program -ieq $live) 'Firewall readback failed.'
-    $negative=Invoke-Case 'visible-bound-negative' $false $true
-    $visible=Invoke-Case 'visible-legacy' $false $false
-    $headless=Invoke-Case 'headless-legacy' $true $false
+    $headless=Invoke-Case 'headless-legacy' $true $false $false
+    $visible=Invoke-Case 'visible-legacy' $false $false $false
+    $dummy=Invoke-Case 'visible-legacy-dummy' $false $false $true
+    $negative=Invoke-Case 'visible-bound-negative' $false $true $false
     Need ((Sha $live) -ceq $ExpectedSha256 -and (Sha $original) -ceq $ExpectedSha256) 'Candidate changed.'
-    Write-Host "M3600_DIAGNOSTIC_RESULT invalid_claim_rejected=$($negative.rejected) visible_main_title=$($visible.visible_title) visible_actual_legacy_receipt=$($visible.legacy_receipt) headless_actual_legacy_receipt=$($headless.legacy_receipt) NO_COMPONENT_COMMIT"
+    Write-Host "M3620_DIAGNOSTIC_RESULT invalid_claim_rejected=$($negative.rejected) visible_main_title=$($visible.visible_title) visible_actual_legacy_receipt=$($visible.legacy_receipt) headless_actual_legacy_receipt=$($headless.legacy_receipt) dummy_actual_legacy_receipt=$($dummy.legacy_receipt) identities=$($headless.identity),$($visible.identity),$($dummy.identity),$($negative.identity) NO_COMPONENT_COMMIT"
 }finally{
     if($createdKey){
         Need ((Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation) -ceq $install) 'Registration changed, refusing cleanup.'
         Remove-Item -LiteralPath $key -Force -ErrorAction Stop
     }
     if($createdRule){Remove-NetFirewallRule -DisplayName $rule -ErrorAction Stop}
-    Need ($root.StartsWith($runner,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3600-[a-f0-9]{32}$') 'Unsafe cleanup root.'
+    Need ($root.StartsWith($runner,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3620-[a-f0-9]{32}$') 'Unsafe cleanup root.'
     if([IO.Directory]::Exists($root)){[IO.Directory]::Delete($root,$true)}
 }
 Need (!(Test-Path -LiteralPath $key) -and !(Test-Path -LiteralPath (Join-Path $knownLocal 'TRENVOQ.ManagedUpdate'))) 'Unexpected residual native state.'
-Write-Host 'M3600_OWNED_CLEANUP_OK'
+Write-Host 'M3620_OWNED_CLEANUP_OK'
