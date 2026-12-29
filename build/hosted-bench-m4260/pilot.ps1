@@ -17,7 +17,7 @@ if(Test-Path -LiteralPath $profileRoot){throw 'Pilot profile already exists'}
 $env:APPDATA=Join-Path $profileRoot 'Roaming'; $env:LOCALAPPDATA=Join-Path $profileRoot 'Local'
 New-Item -ItemType Directory -Force $env:APPDATA,$env:LOCALAPPDATA|Out-Null
 $history=Join-Path $env:APPDATA 'Godot\app_userdata\AuroraFox\aurorafox_chats.json'
-# No model or program writes. Use only native UIA patterns on exact process controls.
+# No model or program writes. UIA on exact controls; guarded literal native input only in the disposable owned runner.
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 if(@(Get-NetFirewallProfile | Where-Object Enabled -NE $true).Count -ne 0){throw 'Firewall profiles must be enabled'}
 $allFiles=@(Get-ChildItem -LiteralPath $install -Recurse -Force)
@@ -38,6 +38,32 @@ public static class M4280Identity {
   if(!Query(process,0,text,ref n)) return null;
   return text.ToString();
  }
+
+   [StructLayout(LayoutKind.Sequential)] private struct MOUSEINPUT { public int dx,dy; public uint data,flags,time; public UIntPtr extra; }
+   [StructLayout(LayoutKind.Sequential)] private struct KEYBDINPUT { public ushort vk,scan; public uint flags,time; public UIntPtr extra; }
+   [StructLayout(LayoutKind.Explicit)] private struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mouse; [FieldOffset(0)] public KEYBDINPUT key; }
+   [StructLayout(LayoutKind.Sequential)] private struct INPUT { public uint type; public INPUTUNION data; }
+   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+   [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+   [DllImport("user32.dll",SetLastError=true)] private static extern uint SendInput(uint count, INPUT[] input, int size);
+   public static int CheckLayout() {
+     int size=Marshal.SizeOf(typeof(INPUT)); if ((IntPtr.Size==8 && size!=40)||(IntPtr.Size==4 && size!=28)) throw new InvalidOperationException("INPUT layout mismatch"); return size;
+   }
+   public static void TypeUnicode(IntPtr expected, string text) {
+     if(expected==IntPtr.Zero || GetForegroundWindow()!=expected) throw new InvalidOperationException("Wrong foreground");
+     if(String.IsNullOrEmpty(text)||text.Length>512) throw new InvalidOperationException("Invalid bounded text");
+     foreach(int modifier in new int[]{0x10,0x11,0x12,0x5B,0x5C}) if((GetAsyncKeyState(modifier)&0x8000)!=0) throw new InvalidOperationException("Modifier already down");
+     var inputs=new INPUT[text.Length*2];
+     for(int i=0;i<text.Length;i++) {
+       char ch=text[i]; if(Char.IsControl(ch)||Char.IsSurrogate(ch)) throw new InvalidOperationException("Nonliteral character refused");
+       inputs[2*i].type=1; inputs[2*i].data.key.scan=ch; inputs[2*i].data.key.flags=4;
+       inputs[2*i+1].type=1; inputs[2*i+1].data.key.scan=ch; inputs[2*i+1].data.key.flags=6;
+     }
+     if(GetForegroundWindow()!=expected) throw new InvalidOperationException("Foreground changed before input");
+     if(SendInput((uint)inputs.Length,inputs,CheckLayout())!=(uint)inputs.Length) throw new InvalidOperationException("Unicode input was not fully admitted");
+     if(GetForegroundWindow()!=expected) throw new InvalidOperationException("Foreground changed during input");
+   }
+
 }
 '@
 $p=$null; $completed=0; $submitted=0
@@ -114,12 +140,54 @@ function Invoke-Exact($element){
   $pattern=$null; if(!$element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){throw 'Native InvokePattern unavailable'}
   $pattern.Invoke()
 }
-function Set-ExactText($element,[string]$text){
-  Assert-Process; if(!$element -or $element.Current.ProcessId -ne $p.Id -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen){throw 'Native composer identity unavailable'}
-  $pattern=$null; if(!$element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -or $pattern.Current.IsReadOnly){throw 'Native writable ValuePattern unavailable'}
-  $pattern.SetValue($text)
-  if($pattern.Current.Value -cne $text){throw 'Exact composer value readback mismatch'}
+
+function Read-ExactText($element){
+  Assert-Process
+  if(!$element -or $element.Current.ProcessId -ne $p.Id -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen){throw 'Exact composer identity unavailable'}
+  $value=$null
+  if($element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$value)){return [string]$value.Current.Value}
+  $read=$null
+  if(!$element.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern,[ref]$read)){throw 'Exact composer has no readable text pattern'}
+  return [string]$read.DocumentRange.GetText(-1)
 }
+function Assert-ExactFocus($element){
+  Assert-Process; $p.Refresh(); $window=$p.MainWindowHandle
+  if($window -eq 0 -or [M4280Identity]::GetForegroundWindow() -ne $window){throw 'Exact process is not foreground'}
+  $rootUi=Get-UIRoot; $current=Find-Control $rootUi 'input'
+  $focused=[Windows.Automation.AutomationElement]::FocusedElement
+  if(!$current -or !$focused -or $focused.Current.ProcessId -ne $p.Id -or !$current.Current.HasKeyboardFocus -or !$current.Current.IsEnabled -or $current.Current.IsOffscreen){throw 'Exact composer focus not proven'}
+  $id=$element.GetRuntimeId() -join ','
+  if(!$id -or ($current.GetRuntimeId() -join ',') -cne $id -or ($focused.GetRuntimeId() -join ',') -cne $id){throw 'Exact composer runtime identity mismatch'}
+  return $window
+}
+function Set-ExactText($element,[string]$text){
+  if((Read-ExactText $element) -cne ''){throw 'Composer must be empty before input'}
+  if(!$text -or $text.Length -gt 512 -or $text -match '[\p{Cc}\p{Cs}]'){throw 'Invalid bounded literal text'}
+  $pattern=$null
+  if($element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and !$pattern.Current.IsReadOnly){
+    $pattern.SetValue($text)
+    if((Read-ExactText $element) -cne $text){throw 'Exact composer value readback mismatch'}
+    return
+  }
+  # Historical Main.MessageInput is a TextEdit, and owned UIA reports TextPattern but not ValuePattern.
+  # Native input goes only to the exact foreground app and same focused composer. No key shortcuts, clipboard or Enter.
+  $p.Refresh()
+  if($p.MainWindowHandle -eq 0 -or [M4280Identity]::GetForegroundWindow() -ne $p.MainWindowHandle){throw 'Exact foreground unavailable before focusing'}
+  $element.SetFocus()
+  Start-Sleep -Milliseconds 200
+  $window=Assert-ExactFocus $element
+  if((Read-ExactText $element) -cne ''){throw 'Composer changed after focus'}
+  $window=Assert-ExactFocus $element
+  [M4280Identity]::TypeUnicode($window,$text)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  while($sw.Elapsed.TotalSeconds -lt 10){
+    $null=Assert-ExactFocus $element
+    if((Read-ExactText $element) -ceq $text){Write-Host 'M4320_TEXT_PATTERN_EXACT_READBACK';return}
+    Start-Sleep -Milliseconds 200
+  }
+  throw 'Exact text readback failed after bounded literal input; no submit'
+}
+
 try {
   foreach($program in $executables){
     $name='TQBenchM4280-'+[Guid]::NewGuid().ToString('N')
@@ -142,9 +210,7 @@ try {
   # Send intentionally does not exist in the visible UI while the composer is empty.
   $composer=Wait-Control 'input' 90
   if(!$composer){Write-UIEvidence 'input'; throw 'Exact native composer not identified; no blind input'}
-  $valuePattern=$null
-  if(!$composer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern) -or $valuePattern.Current.IsReadOnly){Write-UIEvidence 'input-pattern'; throw 'Native writable ValuePattern unavailable'}
-  if([string]$valuePattern.Current.Value -cne ''){throw 'Fresh composer not empty'}
+  if((Read-ExactText $composer) -cne ''){throw 'Fresh composer not empty'}
   Write-Host 'M4310_EXACT_NATIVE_COMPOSER_IDENTIFIED empty=true'
   $prior=''
   foreach($row in $rows){
@@ -158,8 +224,8 @@ try {
     Write-Host "M4310_EXACT_VALUE_READBACK id=$($row.id)"
     $send=Wait-Control 'send' 20
     if(!$send){Write-UIEvidence 'send-after-text';throw 'Exact visible send control unavailable after typed value; no blind input'}
-    $composer=Wait-Control 'input' 5; $verify=$null
-    if(!$composer -or !$composer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$verify) -or $verify.Current.Value -cne [string]$row.prompt){throw 'Composer changed before send'}
+    $composer=Wait-Control 'input' 5
+    if(!$composer -or (Read-ExactText $composer) -cne [string]$row.prompt){throw 'Composer changed before send'}
     Write-Host "M4310_EXACT_SEND_IDENTIFIED id=$($row.id)"
     $elapsed=[Diagnostics.Stopwatch]::StartNew(); Invoke-Exact $send
     $s=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -ceq $cid -and @($c.messages).Count -ge 1} 20
