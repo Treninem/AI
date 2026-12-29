@@ -1,0 +1,68 @@
+# Free, disposable Windows qualification of the already-public full 1.6.0.0 installer.
+# No production key, no release, no artifacts, no modification of product source.
+name: TRENVOQ prior full installer verification M3740
+on:
+  push:
+    branches: [work/trenvoq-v1601-full-prior-m3740]
+    paths: [.github/workflows/trenvoq-1601-full-prior-m3740.yml]
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-1601-full-prior-m3740
+  cancel-in-progress: false
+jobs:
+  qualify-prior:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-full-prior-m3740'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Checkout exact branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Native syntax and immutable signed metadata preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3740'
+          $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior'
+          $tokens=$null; $errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)
+          if(@($errors).Count -ne 0){throw 'Native installer harness AST refused.'}
+          $pins=@{
+            'update.json'='a0f705da786d10f62c82695b7236dc97355b61bbcf00a350035d97c6dda27250'
+            'update.sig'='f7398efe54810c60c0d51e8f890f89939d3ab8b5797faf1c782da79f99d43678'
+            'release_public.pub'='32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          }
+          foreach($name in $pins.Keys){if((Get-FileHash -LiteralPath (Join-Path $p $name)).Hash.ToLowerInvariant() -cne $pins[$name]){throw 'Wrong prior signed input.'}}
+          & openssl dgst -sha256 -verify (Join-Path $p 'release_public.pub') -signature (Join-Path $p 'update.sig') (Join-Path $p 'update.json')
+          if($LASTEXITCODE -ne 0){throw 'Prior signature refused.'}
+          Push-Location $h
+          try { python -m unittest -v test_acquire; if($LASTEXITCODE -ne 0){throw 'Acquisition guard tests failed.'} } finally { Pop-Location }
+          Write-Host 'M3740_NATIVE_AST_SIGNED_INPUT_AND_GUARD_PREFLIGHT_OK'
+      - name: Stream and independently hash both public installer parts
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3740'
+          if(Test-Path -LiteralPath $root){throw 'Owned directory collision.'}
+          $null=New-Item -ItemType Directory -Path $root
+          ('TQ_M3740_OWNED_ROOT='+$root) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          python ./build/hosted-1601-full-m3740/acquire.py $root
+          if($LASTEXITCODE -ne 0){throw 'Pinned acquisition failed.'}
+      - name: Install exact prior and verify actual signed inventory
+        shell: pwsh
+        run: |
+          ./build/hosted-1601-full-m3740/install.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3740') -Prior (Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior')
+      - name: Discard only owned directory on every outcome
+        if: always()
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3740'
+          if($env:TQ_M3740_OWNED_ROOT -and $env:TQ_M3740_OWNED_ROOT -cne $root){throw 'Unexpected owned directory marker.'}
+          if($env:TQ_M3740_OWNED_ROOT -and (Test-Path -LiteralPath $root)){
+            if((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing linked cleanup.'}
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+            if(Test-Path -LiteralPath $root){throw 'Owned cleanup incomplete.'}
+          }
+          Write-Host 'M3740_DISCARDED_NO_UPLOAD_NO_RELEASE'
