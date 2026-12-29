@@ -12,7 +12,7 @@ Need ($IsWindows -and $env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -
 foreach($name in @('GH_TOKEN','GITHUB_TOKEN','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64')){Need (![Environment]::GetEnvironmentVariable($name,'Process')) 'Credentials prohibited.'}
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout.'
-$claim='f3fb41de0f9366056e9a127e55d39795b3de9c6e'
+$claim='2f67c3f1942c5b6264b2c9ac108a86470481e2a6'
 $src='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
 $pin='a13da4feb8d8aefc283c3763d33a2f170a18d541'
 Need ((& git -C $Repo rev-parse "${src}^{tree}").Trim() -ceq '229c416193ec160dce72908862f362202f6852e6') 'Wrong product tree.'
@@ -37,13 +37,13 @@ foreach($checked in @($PSCommandPath,(Join-Path $prior 'helpers.ps1'))){
  [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
  Need ($errors.Count -eq 0) ("PowerShell AST failure: "+$checked)
 }
-Write-Host 'M3650_AST_SCOPE_OK'
+Write-Host 'M3660_AST_SCOPE_OK'
 Need (@(Get-NetFirewallProfile | Where-Object Enabled -NE $true).Count -eq 0) 'Firewall profiles must be enabled.'
 $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
-$root=Join-Path $prefix ('tq-m3650-angle-'+[Guid]::NewGuid().ToString('N'))
+$root=Join-Path $prefix ('tq-m3660-angle-'+[Guid]::NewGuid().ToString('N'))
 Need (!(Test-Path -LiteralPath $root)) 'Unexpected existing root.'
 [void][IO.Directory]::CreateDirectory($root)
-Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3650_ROOT=$root"
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3660_ROOT=$root"
 $rules=[Collections.Generic.List[string]]::new()
 . (Join-Path $prior 'helpers.ps1')
 function Export-Probe([string]$kind,[string]$template,[bool]$expectedNative){
@@ -84,13 +84,13 @@ application/modify_resources=false
  $textHash=(& $python -I (Join-Path $prior 'extract.py') compare $template $exe).Trim()
  Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}$') 'Fixture engine text differs.'
  $exePin=Sha $exe
- Write-Host "M3650_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
+ Write-Host "M3660_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
  Block $exe
  $h=Probe "$kind-headless" $exe $true $expectedNative
  $v=Probe "$kind-visible" $exe $false $expectedNative
  $a=Probe "$kind-angle" $exe $false $expectedNative 'opengl3_angle'
  Need ((Sha $exe) -ceq $exePin -and (Sha $template) -ceq $templateSha) 'Fixture changed.'
- Write-Host "M3650_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
+ Write-Host "M3660_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
  return [ordered]@{headless=$h;visible=$v;angle=$a}
 }
 try{
@@ -115,18 +115,35 @@ try{
  # Pinned ANGLE static libraries are the only intentional configuration change
  # compared with M3630 linked fixture. Keep d3d12=no and exact module tree.
  $angleZip=Join-Path $root 'angle.zip'
- Grab 'https://github.com/godotengine/godot-angle-static/releases/download/chromium/7219/godot-angle-static-x86_64-msvc-release.zip' $angleZip 'ccca7ac3d989858f853ad1a84d1a791f10ae5ced0b3b88cadc27204ffe34147b'
- Need ((Get-Item -LiteralPath $angleZip).Length -eq 31123250) 'Unexpected ANGLE asset bytes.'
+ Grab 'https://github.com/godotengine/godot-angle-static/releases/download/chromium/7219/godot-angle-static-x86_64-gcc-release.zip' $angleZip 'ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd'
+ Need ((Get-Item -LiteralPath $angleZip).Length -eq 4739323) 'Unexpected ANGLE asset bytes.'
  $angleRoot=Join-Path $root 'angle'
  Expand-Archive -LiteralPath $angleZip -DestinationPath $angleRoot
  $libs=@{
-  'libGLES.windows.x86_64.lib'='9de20eea788b323b76b338a724489eda23cd59b08d984ecac8ca9db2b32f24d3'
-  'libANGLE.windows.x86_64.lib'='4212a16caf5617e75f417387b90459180f6de976d7e33d6a077c629ca04b72ef'
-  'libEGL.windows.x86_64.lib'='4a5f10be525d991e3d5817ee8449335d46c07a5a7471b4468ed6b4b2cfc54f46'
+  'libGLES.windows.x86_64.a'='e840d55299525bb489daa37938f3f4982e9f2e88d2bfda4808a2443d5f412067'
+  'libANGLE.windows.x86_64.a'='1d94ce96252a6c9e76e9cccb4491cb942f70226d991e0c68f0be9c137ef13dac'
+  'libEGL.windows.x86_64.a'='a0453a1c3fb34664ba927eea3e724f5680abb1ed4c1cadd7c2ad792871720a2b'
  }
  Need (@(Get-ChildItem -LiteralPath $angleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
  foreach($lib in $libs.Keys){Need ((Sha (Join-Path $angleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
- Write-Host 'M3650_ANGLE_STATIC_PIN_OK'
+ Write-Host 'M3660_ANGLE_STATIC_PIN_OK'
+ # Compiler/library compatibility before the costly engine compilation. Link only; do not execute the probe.
+ $gcc=(Get-Command g++.exe -CommandType Application -ErrorAction Stop).Source
+ $triple=(& $gcc '-dumpmachine').Trim()
+ Need ($LASTEXITCODE -eq 0 -and $triple -ceq 'x86_64-w64-mingw32') 'Unexpected MinGW target.'
+ $ver=(& $gcc '-dumpfullversion').Trim()
+ Need ($LASTEXITCODE -eq 0 -and $ver -cmatch '^15\.2\.0$') 'Runner compiler changed from prior GCC 15.2.0; stop before building.'
+ foreach($lib in $libs.Keys){
+  $resolved=(& $gcc "-L$angleRoot" "-print-file-name=$lib").Trim()
+  Need ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) 'GNU linker library name/identity preflight failed.'
+ }
+ $linkCpp=Join-Path $root 'angle-link.cpp'
+ $linkExe=Join-Path $root 'angle-link.exe'
+ [IO.File]::WriteAllText($linkCpp,'extern "C" void* eglGetDisplay(void*); extern "C" unsigned int glGetError(); int main(){ return (eglGetDisplay(nullptr)==nullptr) + (glGetError()!=0); }',[Text.UTF8Encoding]::new($false))
+ & $gcc $linkCpp "-L$angleRoot" '-lEGL.windows.x86_64' '-lGLES.windows.x86_64' '-lANGLE.windows.x86_64' '-ldxgi' '-ld3d9' '-ld3d11' '-lmingw32' '-ldsound' '-lole32' '-lwinmm' '-lgdi32' '-liphlpapi' '-lshell32' '-lshlwapi' '-lshcore' '-lwsock32' '-lws2_32' '-lkernel32' '-loleaut32' '-lsapi' '-ldinput8' '-ldxguid' '-lksuser' '-limm32' '-lbcrypt' '-lcrypt32' '-lavrt' '-luuid' '-ldwmapi' '-ldwrite' '-lwbemuuid' '-lntdll' '-lhid' '-lmincore' '-luser32' '-static' '-o' $linkExe
+ Need ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($linkExe)) 'GNU ANGLE native link-only preflight failed.'
+ Write-Host "M3660_GNU_ANGLE_LINK_OK compiler=$ver target=$triple exe_sha256=$(Sha $linkExe)"
+
  $modulesZip=Join-Path $root 'modules.zip'
  & git -C $Repo archive --format=zip "--output=$modulesZip" $src native/godot_modules
  Need ($LASTEXITCODE -eq 0) 'Exact native module extraction failed.'
@@ -148,7 +165,7 @@ try{
  $log=Join-Path $root 'compile.log'
  Push-Location $source
  try{
-  & $python -I -m SCons platform=windows arch=x86_64 target=template_release d3d12=no angle=yes "angle_libs=$angleRoot" "custom_modules=$moduleBase" '-j4' *> $log
+  & $python -I -m SCons platform=windows arch=x86_64 target=template_release use_mingw=yes use_llvm=no d3d12=no angle=yes "angle_libs=$angleRoot" "custom_modules=$moduleBase" '-j4' *> $log
   $code=$LASTEXITCODE
  }finally{Pop-Location}
  if($code -ne 0){Get-Content -LiteralPath $log -Tail 35|Write-Host}
@@ -157,14 +174,14 @@ try{
  $header=[IO.File]::ReadAllText((Join-Path $source 'modules/modules_enabled.gen.h'))
  Need ($header -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Expected linked native module absent.'
  $linked=Join-Path $source 'bin/godot.windows.template_release.x86_64.exe'
- Write-Host "M3650_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes"
+ Write-Host "M3660_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes"
  $result=Export-Probe 'linked-angle' $linked $true
- Write-Host "M3650_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
+ Write-Host "M3660_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
  Need ($result.headless -and $result.visible -and $result.angle) 'Linked ANGLE minimal fixture not qualified.'
 
 }finally{
  foreach($name in $rules){Remove-NetFirewallRule -DisplayName $name -ErrorAction Stop}
- Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3650-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
+ Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3660-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
  if([IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
 }
-Write-Host 'M3650_DISCARDED_NO_UPLOAD_NO_RELEASE'
+Write-Host 'M3660_DISCARDED_NO_UPLOAD_NO_RELEASE'
