@@ -1,5 +1,5 @@
 # Free standard public Windows runner: diagnostic only, never sign, upload, publish.
-name: TRENVOQ 1.6.0.1 engine isolation M3690
+name: TRENVOQ 1.6.0.1 engine isolation M3700
 on:
   push:
     branches: [work/trenvoq-v1601-angle-probe-m3650]
@@ -20,7 +20,7 @@ jobs:
         with:
           fetch-depth: 64
           persist-credentials: false
-      - name: Verify linked engine with pinned GCC ANGLE
+      - name: Verify full linked engine with pinned GCC ANGLE and ASTC
         shell: pwsh
         run: ./build/hosted-1601-m3650/run.ps1 -Repo "$env:GITHUB_WORKSPACE"
       - name: Discard exact disposable root
@@ -28,10 +28,10 @@ jobs:
         shell: pwsh
         run: |
           $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
-          $candidate=$env:TQ_M3690_ROOT
+          $candidate=$env:TQ_M3700_ROOT
           if ($candidate) {
             $p=[IO.Path]::GetFullPath($candidate)
-            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-m3690-angle-[a-f0-9]{32}$') {throw 'Refusing invalid cleanup.'}
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-m3700-angle-[a-f0-9]{32}$') {throw 'Refusing invalid cleanup.'}
             if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
           }
-          Write-Host 'M3690_FALLBACK_CLEANUP_OK'
+          Write-Host 'M3700_FALLBACK_CLEANUP_OK'
