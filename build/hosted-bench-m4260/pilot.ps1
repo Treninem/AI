@@ -102,8 +102,10 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Executable firewall address readback failed'}
   }
   Write-Host "M4280_ALL_INSTALLED_EXE_FIREWALLED count=$($rules.Count)"
-  $p=Start-Process -FilePath $exe -WorkingDirectory $install -PassThru
-  # Actual unchanged installed executable; no --script, mock model, diagnostic mode, or altered startup gate.
+  # Actual unchanged installed executable; documented accessibility activation only, not a default-start qualification.
+  $p=Start-Process -FilePath $exe -ArgumentList @('--accessibility','always') -WorkingDirectory $install -PassThru
+  Assert-Process
+  Write-Host 'M4300_ACCESSIBILITY_ALWAYS exact_installed_exe=true nondefault_launch=true'
   $state=Wait-State {param($s) $c=Get-Active $s; $c -and @($c.messages).Count -eq 0} 180
   if(!$state){throw 'No app-authored fresh empty chat after startup; no question submitted'}
   $rootUi=$null; $new=$null; $send=$null; $composer=$null
@@ -113,6 +115,20 @@ try {
   }
   if(!$new -or !$send -or !$composer){
     if($rootUi){$types=@($rootUi.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.ProcessId -eq $p.Id}|ForEach-Object {$_.Current.ControlType.ProgrammaticName}|Group-Object|ForEach-Object {"$($_.Name):$($_.Count)"});Write-Host "M4280_UI_TYPES $($types -join ',')"}
+    if($rootUi){
+      $details=[Collections.Generic.List[object]]::new()
+      foreach($e in $rootUi.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
+        if($details.Count -ge 60){break}
+        try{
+          $c=$e.Current
+          if($c.ProcessId -ne $p.Id){continue}
+          $n=[string]$c.Name; if($n.Length -gt 120){$n=$n.Substring(0,120)}
+          $id=[string]$c.AutomationId; if($id.Length -gt 120){$id=$id.Substring(0,120)}
+          $details.Add([ordered]@{type=$c.ControlType.ProgrammaticName; name=$n; automation_id=$id; enabled=$c.IsEnabled; offscreen=$c.IsOffscreen})
+        } catch [Windows.Automation.ElementNotAvailableException] {continue}
+      }
+      Write-Host ('M4300_OWNED_UI_METADATA '+(ConvertTo-Json -InputObject @($details.ToArray()) -Compress -Depth 3))
+    }
     throw 'Exact native UIA composer controls not identified; no blind input'
   }
   Write-Host 'M4280_EXACT_NATIVE_COMPOSER_IDENTIFIED'
