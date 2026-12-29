@@ -12,7 +12,7 @@ Need ($IsWindows -and $env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -
 foreach($name in @('GH_TOKEN','GITHUB_TOKEN','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64')){Need (![Environment]::GetEnvironmentVariable($name,'Process')) 'Credentials prohibited.'}
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout.'
-$claim='daae0edc56031273fdb1c968105964e63d273c14'
+$claim='424ce2b122a58bb275bb7a0aa5f00f6483758fc1'
 $src='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
 $pin='a13da4feb8d8aefc283c3763d33a2f170a18d541'
 Need ((& git -C $Repo rev-parse "${src}^{tree}").Trim() -ceq '229c416193ec160dce72908862f362202f6852e6') 'Wrong product tree.'
@@ -37,13 +37,13 @@ foreach($checked in @($PSCommandPath,(Join-Path $prior 'helpers.ps1'))){
  [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
  Need ($errors.Count -eq 0) ("PowerShell AST failure: "+$checked)
 }
-Write-Host 'M3700_AST_SCOPE_OK'
+Write-Host 'M3710_AST_SCOPE_OK'
 Need (@(Get-NetFirewallProfile | Where-Object Enabled -NE $true).Count -eq 0) 'Firewall profiles must be enabled.'
 $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
-$root=Join-Path $prefix ('tq-m3700-angle-'+[Guid]::NewGuid().ToString('N'))
+$root=Join-Path $prefix ('tq-m3710-angle-'+[Guid]::NewGuid().ToString('N'))
 Need (!(Test-Path -LiteralPath $root)) 'Unexpected existing root.'
 [void][IO.Directory]::CreateDirectory($root)
-Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3700_ROOT=$root"
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3710_ROOT=$root"
 $rules=[Collections.Generic.List[string]]::new()
 . (Join-Path $prior 'helpers.ps1')
 function Export-Probe([string]$kind,[string]$template,[bool]$expectedNative){
@@ -84,13 +84,13 @@ application/modify_resources=false
  $textHash=(& $python -I (Join-Path $prior 'extract.py') compare $template $exe).Trim()
  Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}$') 'Fixture engine text differs.'
  $exePin=Sha $exe
- Write-Host "M3700_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
+ Write-Host "M3710_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
  Block $exe
  $h=Probe "$kind-headless" $exe $true $expectedNative
  $v=Probe "$kind-visible" $exe $false $expectedNative
  $a=Probe "$kind-angle" $exe $false $expectedNative 'opengl3_angle'
  Need ((Sha $exe) -ceq $exePin -and (Sha $template) -ceq $templateSha) 'Fixture changed.'
- Write-Host "M3700_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
+ Write-Host "M3710_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
  return [ordered]@{headless=$h;visible=$v;angle=$a}
 }
 try{
@@ -126,7 +126,7 @@ try{
  }
  Need (@(Get-ChildItem -LiteralPath $angleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
  foreach($lib in $libs.Keys){Need ((Sha (Join-Path $angleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
- Write-Host 'M3700_ANGLE_STATIC_PIN_OK'
+ Write-Host 'M3710_ANGLE_STATIC_PIN_OK'
  # Verify exact compiler and libraries before the real engine compilation.
  $gccPath='C:\mingw64\bin\g++.exe'
  $gccDir=Split-Path -Parent $gccPath
@@ -138,7 +138,7 @@ try{
   $selected=Get-Command $toolName -CommandType Application -All -ErrorAction Stop | Select-Object -First 1
   Need ($selected.Source -ieq (Join-Path $gccDir $toolName)) ('Unexpected first tool resolution: '+$toolName)
  }
- Write-Host "M3700_GCC_PATH_OK compiler=$gcc"
+ Write-Host "M3710_GCC_PATH_OK compiler=$gcc"
  $triple=(& $gcc '-dumpmachine').Trim()
  Need ($LASTEXITCODE -eq 0 -and $triple -ceq 'x86_64-w64-mingw32') 'Unexpected MinGW target.'
  $ver=(& $gcc '-dumpfullversion').Trim()
@@ -170,7 +170,7 @@ try{
  Need (!(Test-Path -LiteralPath $linkMap)) 'Unexpected existing linker map.'
  Push-Location $source
  try{
-  & $python -I -m SCons platform=windows arch=x86_64 target=template_release use_mingw=yes use_llvm=no d3d12=no angle=yes module_astcenc_enabled=yes "angle_libs=$angleRoot" "custom_modules=$moduleBase" "linkflags=-Wl,-Map,$linkMap" '-j4' $guiTarget *> $log
+  & $python -I -m SCons platform=windows arch=x86_64 target=template_release use_mingw=yes use_llvm=no d3d12=no angle=yes module_astcenc_enabled=yes redirect_build_objects=yes "angle_libs=$angleRoot" "custom_modules=$moduleBase" "linkflags=-Wl,-Map,$linkMap" '-j4' $guiTarget *> $log
   $code=$LASTEXITCODE
  }finally{Pop-Location}
  if($code -ne 0){Get-Content -LiteralPath $log -Tail 35|Write-Host}
@@ -184,26 +184,31 @@ try{
   $resolved=[IO.Path]::GetFullPath($matches[0],$source)
   $expected=[IO.Path]::GetFullPath((Join-Path $angleRoot $lib))
   Need ($resolved -ieq $expected -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) ('Actual GUI link archive path/hash mismatch: '+$lib)
-  Write-Host "M3700_GUI_LINK_MAP_PIN_OK archive=$lib"
+  Write-Host "M3710_GUI_LINK_MAP_PIN_OK archive=$lib"
  }
  $astcLoads=@($loads | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^libmodule_astcenc\..*\.a$' })
  Need ($astcLoads.Count -eq 1) 'Expected exact native ASTC module archive in actual GUI link.'
  $astcPath=[IO.Path]::GetFullPath($astcLoads[0],$source)
- $modulePrefix=[IO.Path]::GetFullPath((Join-Path $source 'modules')).TrimEnd('\')+'\'
- Need ($astcPath.StartsWith($modulePrefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.File]::Exists($astcPath)) 'Native ASTC library not in pinned source build.'
- Write-Host "M3700_ASTC_GUI_LINK_MAP_OK archive=$([IO.Path]::GetFileName($astcPath)) sha256=$(Sha $astcPath) map_sha256=$(Sha $linkMap)"
+ $modulePrefix=[IO.Path]::GetFullPath((Join-Path $source 'bin/obj/modules')).TrimEnd('\')+'\'
+ Write-Host "M3710_ASTC_MAP_LOAD path=$($astcLoads[0])"
+ Need ($astcPath.StartsWith($modulePrefix,[StringComparison]::OrdinalIgnoreCase)) 'Native ASTC library not in exact redirected source build.'
+ Need ([IO.File]::Exists($astcPath)) 'Native ASTC mapped library not present.'
+ $expectedAstc=[IO.Path]::GetFullPath((Join-Path $modulePrefix ([IO.Path]::GetFileName($astcPath))))
+ Need ($astcPath -ieq $expectedAstc) 'Unexpected ASTC module archive subpath.'
+ Need (!((Get-Item -LiteralPath $astcPath).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Unexpected ASTC archive reparse point.'
+ Write-Host "M3710_ASTC_GUI_LINK_MAP_OK archive=$([IO.Path]::GetFileName($astcPath)) sha256=$(Sha $astcPath) map_sha256=$(Sha $linkMap)"
  $header=[IO.File]::ReadAllText((Join-Path $source 'modules/modules_enabled.gen.h'))
  Need ($header -cmatch '(?m)^#define MODULE_ASTCENC_ENABLED\b') 'Expected ASTC module absent.'
  Need ($header -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Expected linked native module absent.'
  $linked=Join-Path $source 'bin/godot.windows.template_release.x86_64.exe'
- Write-Host "M3700_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes astcenc=yes"
+ Write-Host "M3710_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes astcenc=yes"
  $result=Export-Probe 'linked-angle' $linked $true
- Write-Host "M3700_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
+ Write-Host "M3710_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
  Need ($result.headless -and $result.visible -and $result.angle) 'Linked ANGLE minimal fixture not qualified.'
 
 }finally{
  foreach($name in $rules){Remove-NetFirewallRule -DisplayName $name -ErrorAction Stop}
- Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3700-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
+ Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3710-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
  if([IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
 }
-Write-Host 'M3700_DISCARDED_NO_UPLOAD_NO_RELEASE'
+Write-Host 'M3710_DISCARDED_NO_UPLOAD_NO_RELEASE'
