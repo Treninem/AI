@@ -1,0 +1,36 @@
+name: TRENVOQ M3610 stock renderer preflight
+on:
+  push:
+    branches: [work/trenvoq-v1601-renderer-probe-m3610]
+    paths: [.github/workflows/trenvoq-1601-renderer-probe-m3610.yml]
+permissions:
+  contents: read
+concurrency:
+  group: trenvoq-1601-renderer-probe-m3610
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-renderer-probe-m3610'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Probe stock engine startup and owned identity
+        shell: pwsh
+        run: ./build/hosted-1601-m3610/probe.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Discard disposable stock engine and fixture
+        if: always()
+        shell: pwsh
+        run: |
+          $root=$env:TQ_M3610_ROOT
+          if ($root) {
+            $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+            $p=[IO.Path]::GetFullPath($root)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-m3610-[a-f0-9]{32}$') {throw 'Refusing invalid cleanup root.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          Write-Host 'M3610_DISCARDED_NO_UPLOAD_NO_RELEASE'
