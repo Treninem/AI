@@ -1,5 +1,8 @@
 param([Parameter(Mandatory=$true)][string]$Root)
 $ErrorActionPreference='Stop'
+if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'Treninem/AI' -or $env:GITHUB_REF -cne 'refs/heads/work/trenvoq-bench-exact-m4260'){throw 'Exact isolated hosted runner required'}
+if([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA){throw 'STA clipboard guard requires native STA worker'}
+Add-Type -AssemblyName System.Windows.Forms
 $rootFull=[IO.Path]::GetFullPath($Root)
 $tempFull=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
 if (!$rootFull.StartsWith($tempFull,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($rootFull) -cne 'tq-bench-m4260') {throw 'Not job-owned bench root'}
@@ -48,6 +51,27 @@ public static class M4280Identity {
    [DllImport("user32.dll",SetLastError=true)] private static extern uint SendInput(uint count, INPUT[] input, int size);
    public static int CheckLayout() {
      int size=Marshal.SizeOf(typeof(INPUT)); if ((IntPtr.Size==8 && size!=40)||(IntPtr.Size==4 && size!=28)) throw new InvalidOperationException("INPUT layout mismatch"); return size;
+   }
+   [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+   [DllImport("user32.dll")] private static extern IntPtr GetClipboardOwner();
+   [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+   public static uint ClipboardOwnerPid() {
+     IntPtr owner=GetClipboardOwner(); uint pid=0;
+     if(owner!=IntPtr.Zero) GetWindowThreadProcessId(owner,out pid); return pid;
+   }
+   public static void SelectOrCopy(IntPtr expected, ushort key) {
+     if(key!=0x41 && key!=0x43) throw new InvalidOperationException("Only exact select and copy permitted");
+     if(expected==IntPtr.Zero || GetForegroundWindow()!=expected) throw new InvalidOperationException("Wrong foreground");
+     foreach(int modifier in new int[]{0x10,0x11,0x12,0x5B,0x5C}) if((GetAsyncKeyState(modifier)&0x8000)!=0) throw new InvalidOperationException("Modifier already down");
+     var inputs=new INPUT[4];
+     for(int i=0;i<4;i++) inputs[i].type=1;
+     inputs[0].data.key.vk=0x11;
+     inputs[1].data.key.vk=key;
+     inputs[2].data.key.vk=key; inputs[2].data.key.flags=2;
+     inputs[3].data.key.vk=0x11; inputs[3].data.key.flags=2;
+     if(GetForegroundWindow()!=expected) throw new InvalidOperationException("Foreground changed before copy");
+     if(SendInput(4,inputs,CheckLayout())!=4) throw new InvalidOperationException("Select or copy not fully admitted");
+     if(GetForegroundWindow()!=expected) throw new InvalidOperationException("Foreground changed during copy");
    }
    public static void TypeUnicode(IntPtr expected, string text) {
      if(expected==IntPtr.Zero || GetForegroundWindow()!=expected) throw new InvalidOperationException("Wrong foreground");
@@ -160,61 +184,52 @@ function Assert-ExactFocus($element){
   if(!$id -or ($current.GetRuntimeId() -join ',') -cne $id -or ($focused.GetRuntimeId() -join ',') -cne $id){throw 'Exact composer runtime identity mismatch'}
   return $window
 }
+function Confirm-ExactBuffer($element,[string]$expected){
+    # UIA wrapping may reorder its document range; the actual text selected by
+    # the native input control is copied to a fresh synthetic clipboard sentinel.
+    # Never read preexisting or another process's clipboard data.
+    $window=Assert-ExactFocus $element
+    $sentinel='TQ_SYNTHETIC_CLIPBOARD_'+[guid]::NewGuid().ToString('N')
+    [System.Windows.Forms.Clipboard]::SetText($sentinel,[System.Windows.Forms.TextDataFormat]::UnicodeText)
+    $seq0=[M4280Identity]::GetClipboardSequenceNumber()
+    $window=Assert-ExactFocus $element
+    [M4280Identity]::SelectOrCopy($window,0x41)
+    $window=Assert-ExactFocus $element
+    [M4280Identity]::SelectOrCopy($window,0x43)
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    $seq=0
+    while($watch.Elapsed.TotalSeconds -lt 3){
+        $null=Assert-ExactFocus $element
+        $seq=[M4280Identity]::GetClipboardSequenceNumber()
+        if($seq -ne $seq0 -and [M4280Identity]::ClipboardOwnerPid() -eq $p.Id){break}
+        Start-Sleep -Milliseconds 100
+    }
+    if($seq -eq $seq0 -or [M4280Identity]::ClipboardOwnerPid() -ne $p.Id){throw 'Exact composer clipboard ownership not proven; no submit'}
+    try{
+        $null=Assert-ExactFocus $element
+        if([M4280Identity]::GetClipboardSequenceNumber() -ne $seq -or [M4280Identity]::ClipboardOwnerPid() -ne $p.Id){throw 'Clipboard ownership changed; no submit'}
+        $observed=[System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::UnicodeText)
+        if([M4280Identity]::GetClipboardSequenceNumber() -ne $seq -or [M4280Identity]::ClipboardOwnerPid() -ne $p.Id){throw 'Clipboard changed while reading; no submit'}
+        if(![string]::Equals($observed,$expected,[StringComparison]::Ordinal)){Write-Host ('M4350_EXACT_COPY_MISMATCH length='+$observed.Length+' expected='+$expected.Length);throw 'Exact copied composer mismatch; no submit'}
+        Write-Host ('M4350_EXACT_COPY_OK chars='+$expected.Length)
+    }finally{
+        # Clear only the sequence owned by the exact synthetic app copy.
+        if([M4280Identity]::GetClipboardSequenceNumber() -eq $seq -and [M4280Identity]::ClipboardOwnerPid() -eq $p.Id){[System.Windows.Forms.Clipboard]::Clear()}
+    }
+}
 function Set-ExactText($element,[string]$text){
   if((Read-ExactText $element) -cne ''){throw 'Composer must be empty before input'}
   if(!$text -or $text.Length -gt 512 -or $text -match '[\p{Cc}\p{Cs}]'){throw 'Invalid bounded literal text'}
-  $pattern=$null
-  if($element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and !$pattern.Current.IsReadOnly){
-    $pattern.SetValue($text)
-    if((Read-ExactText $element) -cne $text){throw 'Exact composer value readback mismatch'}
-    return
-  }
-  # Historical Main.MessageInput is a TextEdit, and owned UIA reports TextPattern but not ValuePattern.
-  # Native input goes only to the exact foreground app and same focused composer. No key shortcuts, clipboard or Enter.
   $p.Refresh()
   if($p.MainWindowHandle -eq 0 -or [M4280Identity]::GetForegroundWindow() -ne $p.MainWindowHandle){throw 'Exact foreground unavailable before focusing'}
-  $element.SetFocus()
-  Start-Sleep -Milliseconds 200
+  $element.SetFocus(); Start-Sleep -Milliseconds 200
   $window=Assert-ExactFocus $element
   if((Read-ExactText $element) -cne ''){throw 'Composer changed after focus'}
-  $window=Assert-ExactFocus $element
-  # M4330: verify every literal prefix separately; never retry a partial write.
-  # The failed whole-buffer attempt revealed Send but not the observed text.
-  # Record only bounded UTF-16 code units from this fresh synthetic composer.
-  # M4340: the native UIA round trips consumed the previous fixed 30-second budget without a mismatch.
-  # Retain exact prefix/focus checks; budget is proportional to the frozen literal length, not relaxed matching.
-  $typingLimit=[Math]::Min(1200,[Math]::Max(60,8*$text.Length))
-  $typingBudget=[Diagnostics.Stopwatch]::StartNew()
-  Write-Host ('M4340_TYPING_BUDGET chars='+$text.Length+' seconds='+$typingLimit)
-  for($i=0; $i -lt $text.Length; $i++){
-    if($typingBudget.Elapsed.TotalSeconds -ge $typingLimit){Write-Host ('M4340_TYPING_BUDGET_EXPIRED completed_prefix_chars='+$i+' elapsed_ms='+$typingBudget.ElapsedMilliseconds);throw 'Bounded composer typing budget expired; no submit'}
-    $prefix=$text.Substring(0,$i)
-    $expected=$text.Substring(0,$i+1)
-    $window=Assert-ExactFocus $element
-    if(![string]::Equals((Read-ExactText $element),$prefix,[StringComparison]::Ordinal)){throw 'Composer prefix changed before next character; no submit'}
-    [M4280Identity]::TypeUnicode($window,$text.Substring($i,1))
-    $sw=[Diagnostics.Stopwatch]::StartNew()
-    $observed=''
-    $matched=$false
-    while($sw.Elapsed.TotalSeconds -lt 3){
-      $null=Assert-ExactFocus $element
-      $observed=[string](Read-ExactText $element)
-      if([string]::Equals($observed,$expected,[StringComparison]::Ordinal)){$matched=$true;break}
-      Start-Sleep -Milliseconds 100
-    }
-    if(!$matched){
-      $bounded=$observed.Substring(0,[Math]::Min(528,$observed.Length))
-      $expectedHex=([char[]]$expected|ForEach-Object {([int]$_).ToString('X4')}) -join ' '
-      $observedHex=([char[]]$bounded|ForEach-Object {([int]$_).ToString('X4')}) -join ' '
-      Write-Host ('M4330_PREFIX_MISMATCH index='+$i+' expected_len='+$expected.Length+' seen_len='+$observed.Length+' expected_utf16='+$expectedHex+' seen_utf16='+$observedHex)
-      throw 'Exact prefix readback failed; no retry or submit'
-    }
-    if($i -eq 0){Write-Host 'M4330_FIRST_LITERAL_PREFIX_EXACT'}
-    if(($i+1)%10 -eq 0){Write-Host ('M4340_PREFIX_PROGRESS chars='+($i+1)+' elapsed_ms='+$typingBudget.ElapsedMilliseconds)}
-  }
-  $null=Assert-ExactFocus $element
-  if(![string]::Equals((Read-ExactText $element),$text,[StringComparison]::Ordinal)){throw 'Exact full composer readback mismatch'}
-  Write-Host ('M4330_ALL_LITERAL_PREFIXES_EXACT count='+$text.Length)
+  $pattern=$null
+  if($element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and !$pattern.Current.IsReadOnly){$pattern.SetValue($text)}
+  else{[M4280Identity]::TypeUnicode($window,$text)}
+  Start-Sleep -Milliseconds 400
+  Confirm-ExactBuffer $element $text
 }
 
 try {
@@ -257,7 +272,8 @@ try {
     $send=Wait-Control 'send' 20
     if(!$send){Write-UIEvidence 'send-after-text';throw 'Exact visible send control unavailable after typed value; no blind input'}
     $composer=Wait-Control 'input' 5
-    if(!$composer -or ![string]::Equals((Read-ExactText $composer),[string]$row.prompt,[StringComparison]::Ordinal)){throw 'Composer changed before send'}
+    if(!$composer){throw 'Exact composer unavailable before send'}
+    Confirm-ExactBuffer $composer ([string]$row.prompt)
     Write-Host "M4310_EXACT_SEND_IDENTIFIED id=$($row.id)"
     $elapsed=[Diagnostics.Stopwatch]::StartNew(); Invoke-Exact $send
     $s=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -ceq $cid -and @($c.messages).Count -ge 1} 20

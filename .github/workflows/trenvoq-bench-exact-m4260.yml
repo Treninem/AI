@@ -1,5 +1,5 @@
 # Free public standard Windows runner; no product modification, no signing, no upload.
-name: TRENVOQ exact historical artifact native pilot M4340
+name: TRENVOQ exact historical artifact native pilot M4350
 on:
   push:
     branches: [work/trenvoq-bench-exact-m4260]
@@ -36,10 +36,8 @@ jobs:
           Add-Type -TypeDefinition $typeMatch.Groups[1].Value
           if([M4280Identity]::CheckLayout() -ne 40){throw 'Unexpected native x64 INPUT layout'}
           Write-Host 'M4320_NATIVE_INPUT_LAYOUT_OK no_input_sent=true'
-          if(!$source.Contains('M4330_PREFIX_MISMATCH') -or !$source.Contains('M4330_ALL_LITERAL_PREFIXES_EXACT')){throw 'Prefix diagnostics absent'}
-          Write-Host 'M4330_NATIVE_PREFIX_PREFLIGHT_OK no_input_sent=true'
-          if(!$source.Contains('M4340_TYPING_BUDGET_EXPIRED') -or !$source.Contains('M4340_PILOT_BUDGET_STOP') -or !$source.Contains('[Math]::Min(1200,[Math]::Max(60,8*$text.Length))')){throw 'Length-scaled budget or guard missing'}
-          Write-Host 'M4340_NATIVE_BUDGET_PREFLIGHT_OK no_input_sent=true'
+          if(!$source.Contains('M4350_EXACT_COPY_OK') -or !$source.Contains('ClipboardOwnerPid()') -or !$source.Contains('[StringComparison]::Ordinal') -or !$source.Contains('Confirm-ExactBuffer $composer') -or !$source.Contains('Persisted typed prompt does not match frozen input')){throw 'Exact native copy and persisted prompt gates missing'}
+          Write-Host 'M4350_NATIVE_COPY_PREFLIGHT_OK no_input_sent=true'
           $inputPath=Join-Path (Split-Path $p) 'pilot-input.json'
           $inputHash=(Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host "M4290_NATIVE_INPUT_SHA256=$inputHash"
@@ -64,7 +62,8 @@ jobs:
       - name: Run actual original installed native composer pilot with verified composer lifecycle
         shell: pwsh
         run: |
-          ./build/hosted-bench-m4260/pilot.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-bench-m4260')
+          pwsh -NoLogo -NoProfile -STA -File ./build/hosted-bench-m4260/pilot.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-bench-m4260')
+          if($LASTEXITCODE -ne 0){throw 'Native STA pilot failed'}
       - name: Remove disposable package and profile, no upload
         if: always()
         shell: pwsh
