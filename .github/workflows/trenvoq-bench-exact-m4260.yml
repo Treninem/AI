@@ -1,0 +1,66 @@
+# Free public standard Windows runner; no product modification, no signing, no upload.
+name: TRENVOQ exact historical artifact installation M4260
+on:
+  push:
+    branches: [work/trenvoq-bench-exact-m4260]
+    paths: [.github/workflows/trenvoq-bench-exact-m4260.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-bench-exact-m4260
+  cancel-in-progress: false
+jobs:
+  exact-install:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-bench-exact-m4260'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Checkout only the verified benchmark harness
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: build/hosted-bench-m4260
+          fetch-depth: 1
+      - name: Preflight native syntax and deterministic guards
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-bench-m4260/install.ps1'
+          $tokens=$null; $err=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile($p,[ref]$tokens,[ref]$err)
+          if($err.Count){throw ($err|Out-String)}
+          Push-Location (Split-Path $p)
+          try { python -m unittest -v test_harness test_verify_archive; if($LASTEXITCODE -ne 0){throw 'Guard failed'} } finally {Pop-Location}
+          $root=Join-Path $env:RUNNER_TEMP 'tq-bench-m4260'
+          if(Test-Path -LiteralPath $root){throw 'Root already exists'}
+          New-Item -ItemType Directory -Path $root | Out-Null
+      - name: Acquire and independently hash historical artifact and both inner packages
+        shell: pwsh
+        env:
+          BENCH_READ_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          python build/hosted-bench-m4260/acquire.py (Join-Path $env:RUNNER_TEMP 'tq-bench-m4260')
+          if($LASTEXITCODE -ne 0){throw 'Exact acquisition failed'}
+      - name: Install original verified executable, compare exact portable program and model hashes
+        shell: pwsh
+        run: |
+          ./build/hosted-bench-m4260/install.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-bench-m4260')
+      - name: Remove disposable package and profile, no upload
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'tq-bench-m4260'
+          if(Test-Path -LiteralPath $root){
+            $prefix=[IO.Path]::GetFullPath($root).TrimEnd('\')+'\'
+            # Stop only processes with exact executable path contained within this job-owned directory.
+            Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
+              $again=Get-CimInstance Win32_Process -Filter ('ProcessId='+$_.ProcessId)
+              if($again -and $again.ExecutablePath -ceq $_.ExecutablePath -and $again.CreationDate -eq $_.CreationDate){Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}
+            }
+            Remove-Item -LiteralPath $root -Recurse -Force
+            if(Test-Path -LiteralPath $root){throw 'Cleanup incomplete'}
+          }
+          Write-Host 'M4260_DISCARDED_NO_UPLOAD_NO_RELEASE'
