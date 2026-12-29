@@ -7,7 +7,7 @@ function Need([bool]$ok,[string]$why) {if(!$ok){throw $why}}
 function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
 Need ($IsWindows -and $env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -and
       $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
-      $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3800') 'Exact disposable hosted job only.'
+      $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3810') 'Exact disposable hosted job only.'
 foreach($name in @('GH_TOKEN','GITHUB_TOKEN','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64')){
     Need (![Environment]::GetEnvironmentVariable($name,'Process')) 'Credentials prohibited.'
 }
@@ -94,13 +94,59 @@ function Markers([string]$case,[string]$channel,[string]$data){
     $locations=@([regex]::Matches($data,'res://[a-zA-Z0-9_./-]{1,180}\.gd:\d{1,6}') | ForEach-Object {$_.Value} | Sort-Object -Unique | Select-Object -First 12)
     foreach($location in $locations){Write-Host "M3620_SOURCE_LOCATION case=$case channel=$channel location=$location"}
 }
-function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$dummyAudio,[bool]$explicitAngle=$false){
+# Read-only actual GUI accessibility gate before any signing or inference.
+function Test-OwnedComposer([Diagnostics.Process]$p){
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    $lastCount=0; $lastOwned=0
+    while(!$p.HasExited -and $watch.Elapsed.TotalSeconds -lt 30){
+        $p.Refresh()
+        if($p.HasExited){break}
+        Need ([M3620ProcessIdentity]::Path($p.Handle) -ieq $live) 'AccessKit process identity changed.'
+        if($p.MainWindowHandle -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 250;continue}
+        try{
+            $u=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            Need ($u -and $u.Current.ProcessId -eq $p.Id) 'AccessKit UI root identity changed.'
+            $matches=[Collections.Generic.List[Windows.Automation.AutomationElement]]::new()
+            $lastOwned=0
+            foreach($e in $u.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
+                try{
+                    $c=$e.Current
+                    if($c.ProcessId -ne $p.Id){continue}
+                    $lastOwned++
+                    if(!$c.IsEnabled -or $c.IsOffscreen){continue}
+                    $isEdit=$c.ControlType -in @([Windows.Automation.ControlType]::Edit,[Windows.Automation.ControlType]::Document)
+                    if($isEdit -and ($c.AutomationId -ceq 'MessageInput' -or $c.Name -ceq 'Текст сообщения' -or $c.Name -like 'Сообщение для *' -or $c.HelpText -like 'Сообщение для *')){$matches.Add($e)}
+                }catch [Windows.Automation.ElementNotAvailableException]{continue}
+            }
+            $lastCount=$matches.Count
+            if($lastCount -eq 1){
+                $e=$matches[0]
+                $v=$null; $t=$null; $readable=$false; $contents=$null
+                if($e.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$v)){$readable=$true;$contents=[string]$v.Current.Value}
+                elseif($e.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern,[ref]$t)){$readable=$true;$contents=[string]$t.DocumentRange.GetText(-1)}
+                if($readable -and $contents -ceq ''){
+                    Write-Host "M3810_ACCESSKIT_OWNED_COMPOSER_OK descendants=$lastOwned matches=$lastCount readable=true empty=true NO_INPUT_SENT"
+                    return $true
+                }
+            }
+        }catch [Windows.Automation.ElementNotAvailableException]{}
+        Start-Sleep -Milliseconds 250
+    }
+    Write-Host "M3810_ACCESSKIT_OWNED_COMPOSER_MISSING descendants=$lastOwned matches=$lastCount NO_INPUT_SENT"
+    return $false
+}
+function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$dummyAudio,[bool]$explicitAngle=$false,[bool]$accessKit=$false){
     $caseRoot=Join-Path $root $case
     $roaming=Join-Path $caseRoot 'Roaming';$local=Join-Path $caseRoot 'Local';$temp=Join-Path $caseRoot 'Temp'
     $profile=Join-Path $roaming 'Godot/app_userdata/AuroraFox'
     foreach($p in @($roaming,$local,$temp,$profile)){[void][IO.Directory]::CreateDirectory($p)}
     $settings=Join-Path $profile 'aurora_update_settings.json'
     [IO.File]::WriteAllText($settings,'{"auto_check":false,"auto_download":false,"auto_apply":false,"channel":"stable"}')
+    if($accessKit){
+        [IO.File]::WriteAllText((Join-Path $profile 'aurorafox_chats.json'),'{"active_chat_id":"fixture-chat","chats":[{"id":"fixture-chat","title":"Fixture history","created_at":"2026-12-28T00:00:00","updated_at":"2026-12-28T00:00:00","messages":[{"id":"fixture-msg","role":"user","content":"synthetic persisted message","attachments":[],"time":"2026-12-28T00:00:00","metadata":{},"feedback":{}}],"attachments":[]}]}')
+        [IO.File]::WriteAllText((Join-Path $profile 'aurora_voice_settings.json'),'{"enabled":false,"auto_speak":false,"startup_greeting":false,"mic_mode":"off"}')
+    }
     $godotLog=Join-Path $caseRoot 'engine.log'
     $updateLog=Join-Path $profile 'logs/aurora_update.log'
     $health=Join-Path $profile 'updates/health-1.6.0.1.ok'
@@ -118,6 +164,7 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$d
     if($headless){$psi.ArgumentList.Add('--headless')}
     if($dummyAudio){$psi.ArgumentList.Add('--audio-driver');$psi.ArgumentList.Add('Dummy')}
     if($explicitAngle){$psi.ArgumentList.Add('--rendering-driver');$psi.ArgumentList.Add('opengl3_angle')}
+    if($accessKit){$psi.ArgumentList.Add('--accessibility');$psi.ArgumentList.Add('always')}
     foreach($a in @('--log-file',$godotLog,'--verbose','--')){$psi.ArgumentList.Add($a)}
     if($boundNegative){
         foreach($a in @('--trenvoq-component-ready','1.6.0.1',$nonce)){$psi.ArgumentList.Add($a)}
@@ -128,7 +175,7 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$d
     $p=[Diagnostics.Process]::Start($psi)
     Need ($null -ne $p) 'Process did not start.'
     $stdout=$p.StandardOutput.ReadToEndAsync();$stderr=$p.StandardError.ReadToEndAsync()
-    $identity=$false;$queryMissing=0;$mainMissing=0;$mainDifferent=0
+    $composer=$false;$identity=$false;$queryMissing=0;$mainMissing=0;$mainDifferent=0
     $wasAlive=$false; $titleMatched=$false; $windowSeen=$false; $validReceipt=$false; $rejected=$false; $firstRejectedAt=-1
     try{
         $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -181,6 +228,7 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$d
                 Need $validReceipt 'Incorrect real legacy receipt.'
             }
         }
+        if($accessKit -and $validReceipt -and $identity -and !$p.HasExited){$composer=Test-OwnedComposer $p}
         $ended=$p.HasExited
         $code=if($ended){$p.ExitCode}else{'still-running'}
         Write-Host "M3620_CASE case=$case identity=$identity query_missing=$queryMissing main_missing=$mainMissing main_different=$mainDifferent alive_seen=$wasAlive window_seen=$windowSeen main_title=$titleMatched exited=$ended code=$code reject_marker=$rejected legacy_receipt=$validReceipt"
@@ -202,7 +250,7 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$d
     Write-Host "M3620_PROFILE case=$case known_expected_profile=$([IO.Directory]::Exists((Join-Path $profile 'logs'))) update_log_count=$($logs.Count) default_log_unchanged=$((Stamp $defaultLog) -eq $defaultStamp)"
     Need ((Stamp $defaultLog) -eq $defaultStamp) 'Unexpected default profile log write.'
     # Missing marker is a diagnostic result; do not call it a successful qualification.
-    return [ordered]@{case=$case;bound_negative=$boundNegative;headless=$headless;rejected=$rejected;visible_title=$titleMatched;visible_window=$windowSeen;legacy_receipt=$validReceipt;identity=$identity;dummy_audio=$dummyAudio;code=$code}
+    return [ordered]@{case=$case;bound_negative=$boundNegative;headless=$headless;rejected=$rejected;visible_title=$titleMatched;visible_window=$windowSeen;legacy_receipt=$validReceipt;identity=$identity;dummy_audio=$dummyAudio;code=$code;composer=$composer}
 }
 try{
     [IO.File]::Copy($original,$live,$false)
@@ -225,11 +273,13 @@ try{
     $visible=Invoke-Case 'visible-legacy' $false $false $false
     $dummy=Invoke-Case 'visible-legacy-dummy' $false $false $true
     $angle=Invoke-Case 'visible-legacy-explicit-angle' $false $false $false $true
+    $accessible=Invoke-Case 'visible-accesskit-composer' $false $false $false $false $true
     $negative=Invoke-Case 'visible-bound-negative' $false $true $false
     Need ((Sha $live) -ceq $ExpectedSha256 -and (Sha $original) -ceq $ExpectedSha256) 'Candidate changed.'
     Write-Host "M3620_DIAGNOSTIC_RESULT invalid_claim_rejected=$($negative.rejected) visible_main_title=$($visible.visible_title) visible_actual_legacy_receipt=$($visible.legacy_receipt) headless_actual_legacy_receipt=$($headless.legacy_receipt) dummy_actual_legacy_receipt=$($dummy.legacy_receipt) identities=$($headless.identity),$($visible.identity),$($dummy.identity),$($negative.identity) NO_COMPONENT_COMMIT"
     Write-Host "M3720_REAL_PRODUCT_RESULTS visible_window=$($visible.visible_window) visible_title=$($visible.visible_title) visible_receipt=$($visible.legacy_receipt) dummy_window=$($dummy.visible_window) dummy_receipt=$($dummy.legacy_receipt) explicit_angle_window=$($angle.visible_window) explicit_angle_receipt=$($angle.legacy_receipt) invalid_rejected=$($negative.rejected) invalid_exit=$($negative.code) headless_receipt=$($headless.legacy_receipt)"
     Need ($headless.identity -and $headless.legacy_receipt -and $visible.identity -and $visible.visible_window -and $visible.legacy_receipt -and $dummy.identity -and $dummy.visible_window -and $dummy.legacy_receipt -and $angle.identity -and $angle.visible_window -and $angle.legacy_receipt -and $negative.identity -and $negative.rejected -and !$negative.legacy_receipt) 'Actual product startup gates not all qualified.'
+    Need ($accessible.identity -and $accessible.visible_window -and $accessible.legacy_receipt -and $accessible.composer) 'Actual unsigned composer accessibility gate refused; do not sign.'
     Write-Host 'M3720_REAL_UNSIGNED_PRODUCT_DIRECT_GATES_OK_NO_COMPONENT_COMMIT'
 }finally{
     if($createdKey){

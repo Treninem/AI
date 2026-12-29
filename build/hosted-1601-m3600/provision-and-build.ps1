@@ -11,7 +11,7 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3800') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3810') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
@@ -27,14 +27,12 @@ $expectedProductDelta=@('.github/workflows/voice-acoustic-ci.yml','docs/PROJECT_
 Need ($LASTEXITCODE -eq 0 -and $productDelta.Count -eq $expectedProductDelta.Count -and @(Compare-Object -ReferenceObject ($expectedProductDelta | Sort-Object -CaseSensitive) -DifferenceObject ($productDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected corrected product delta.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq 'fe7c66446d817557b3837070677f1c002306a70e') 'Wrong reviewed M3790 parent.'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq '4d28d1ee22fcef8a05a436d9c54bdc53e094d27e') 'Wrong reviewed M3800 parent.'
 $allowedDelta=@(
-    '.github/workflows/trenvoq-1601-inference-m3800.yml',
+    '.github/workflows/trenvoq-1601-inference-m3810.yml',
     'build/hosted-1601-full-m3750/acquire.py',
-    'build/hosted-1601-full-m3750/firewall_verify.py',
     'build/hosted-1601-full-m3750/install.ps1',
     'build/hosted-1601-full-m3750/pilot.ps1',
-    'build/hosted-1601-full-m3750/test_firewall_verify.py',
     'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
     'build/hosted-1601-m3600/closed-rollback.ps1',
     'build/hosted-1601-m3600/closed-sign.ps1',
@@ -48,6 +46,7 @@ $allowed=@(
     '.github/workflows/trenvoq-1601-angle-product-m3720.yml',
     '.github/workflows/trenvoq-1601-closed-angle-m3730.yml',
     '.github/workflows/trenvoq-1601-inference-m3800.yml',
+    '.github/workflows/trenvoq-1601-inference-m3810.yml',
     '.github/workflows/trenvoq-1601-installed-m3790.yml',
     '.github/workflows/trenvoq-1601-renderer-probe-m3610.yml',
     '.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
@@ -157,6 +156,33 @@ Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3620_INPUT_ROOT=$scratch"
  Need (@(Get-ChildItem -LiteralPath $angleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
  foreach($lib in $libs.Keys){Need ((Sha (Join-Path $angleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
  Write-Host 'M3720_ANGLE_STATIC_PIN_OK'
+ # Exact official AccessKit package for the pinned Godot MinGW SDK.
+ $accessZip=Join-Path $scratch 'accesskit.zip'
+ Grab 'https://github.com/godotengine/godot-accesskit-c-static/releases/download/0.21.2/accesskit-c-0.21.2.zip' $accessZip '02a08691b78fc6f8f88f6546e997b9f90b4ecbedf5ca5c621dbab144a4b18964'
+ Need ((Get-Item -LiteralPath $accessZip).Length -eq 95929259) 'Unexpected AccessKit archive bytes.'
+ $accessRoot=Join-Path $scratch 'accesskit/accesskit-c-0.21.2'
+ [void][IO.Directory]::CreateDirectory($accessRoot)
+ $accessPins=@{
+  'lib/windows/x86_64/mingw/static/libaccesskit.a'='18505b6dfcf907390a306d2a773dc9c66294cf8bc8bd09ebe87e431b8fbf0160'
+  'include/accesskit.h'='ad663585317feb694494fe1544d356feb186b74c8169717a067e0a254960270b'
+  'LICENSE-MIT'='23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3'
+  'LICENSE.chromium'='845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308'
+  'LICENSE-APACHE'='62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a'
+ }
+ # Extract only exact reviewed members; never trust archive destination paths.
+ Add-Type -AssemblyName System.IO.Compression.FileSystem
+ $zip=[IO.Compression.ZipFile]::OpenRead($accessZip)
+ try {
+  foreach($member in $accessPins.Keys){
+   $entries=@($zip.Entries | Where-Object FullName -CEQ ('accesskit-c-0.21.2/'+$member))
+   Need ($entries.Count -eq 1) 'Missing or duplicate AccessKit SDK member.'
+   $dest=Join-Path $accessRoot $member
+   [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest))
+   [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],$dest,$false)
+   Need ((Sha $dest) -ceq $accessPins[$member]) 'AccessKit member hash mismatch.'
+  }
+ } finally {$zip.Dispose()}
+ Write-Host 'M3810_ACCESSKIT_STATIC_SDK_PIN_OK'
 $source=Join-Path $scratch 'source'
 & git -c core.autocrlf=false -C $Repo worktree add --detach $source $sourceCommit
 Need ($LASTEXITCODE -eq 0) 'Could not materialize reviewed source.'
@@ -212,7 +238,7 @@ foreach ($row in $rows) {
     Grab "https://api.nuget.org/v3-flatcontainer/$id/$version/$file" (Join-Path $feed $file) $m.Groups[1].Value
 }
 $builder=Join-Path $PSScriptRoot 'build_windows_hosted_unsigned_candidate.ps1'
-$result=@(& $builder -Repo $source -ProductCommit $sourceCommit -GodotSource $godot -EditorZip $editor -Python $py -Dotnet $dotnet -DotnetSha256 (Sha $dotnet) -PackageFeed $feed -PackageInventory $ledger -PackageInventorySha256 $ledgerPin -AngleRoot $angleRoot)
+$result=@(& $builder -Repo $source -ProductCommit $sourceCommit -GodotSource $godot -EditorZip $editor -Python $py -Dotnet $dotnet -DotnetSha256 (Sha $dotnet) -PackageFeed $feed -PackageInventory $ledger -PackageInventorySha256 $ledgerPin -AngleRoot $angleRoot -AccessKitRoot $accessRoot)
 $reports=@($result | Where-Object { $_ -is [Collections.IDictionary] -and $_.Contains('candidate_root') })
 Need ($reports.Count -eq 1) 'No single unsigned candidate directory.'
 $built=$reports[0]['candidate_root']
@@ -220,7 +246,7 @@ $exe=Join-Path $built 'AuroraFox.exe'
 $proof=Join-Path $built 'provenance.json'
 $details=Get-Content -Raw -LiteralPath $proof | ConvertFrom-Json
 Need ($details.source_commit -ceq $sourceCommit -and $details.source_tree -ceq $sourceTree -and $details.maintenance_revision -ceq '1.6.0.1' -and $details.weights_bundled -eq $false -and
-    $details.angle_archive_sha256 -ceq 'ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd' -and $details.angle_link_map_sha256 -cmatch '^[a-f0-9]{64}$' -and $details.signed -eq $false -and $details.product_started -eq $false -and (Sha $exe) -ceq $details.executable_sha256) 'Incorrect unsigned artifact.'
+    $details.angle_archive_sha256 -ceq 'ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd' -and $details.angle_link_map_sha256 -cmatch '^[a-f0-9]{64}$' -and $details.accesskit_archive_sha256 -ceq '02a08691b78fc6f8f88f6546e997b9f90b4ecbedf5ca5c621dbab144a4b18964' -and $details.accesskit_link_map_sha256 -ceq $details.angle_link_map_sha256 -and $details.signed -eq $false -and $details.product_started -eq $false -and (Sha $exe) -ceq $details.executable_sha256) 'Incorrect unsigned artifact.'
 Write-Host ('TRENVOQ_1601_UNSIGNED_QUALIFICATION_SHA256='+$details.executable_sha256)
 Write-Host ('TRENVOQ_1601_UNSIGNED_QUALIFICATION_BYTES='+$details.executable_bytes)
 Write-Host ('TRENVOQ_1601_UNSIGNED_QUALIFICATION_SOURCE='+$details.source_commit)

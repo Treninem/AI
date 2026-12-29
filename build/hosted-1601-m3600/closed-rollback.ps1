@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Source
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3800') 'Wrong closed native rollback environment.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3810') 'Wrong closed native rollback environment.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Sign key must not be inherited.'
 $manifest=Join-Path $Offer 'update.json'
 $sig=Join-Path $Offer 'update.sig'

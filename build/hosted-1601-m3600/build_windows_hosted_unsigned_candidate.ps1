@@ -12,6 +12,7 @@ param(
     [Parameter(Mandatory=$true)][string]$PackageInventory,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$PackageInventorySha256,
     [Parameter(Mandatory=$true)][string]$AngleRoot,
+    [Parameter(Mandatory=$true)][string]$AccessKitRoot,
     [ValidateRange(1,12)][int]$Jobs=4
 )
 $ErrorActionPreference='Stop'
@@ -24,7 +25,7 @@ function Sha([string]$p) { return (Get-FileHash -LiteralPath $p -Algorithm SHA25
 function RequireHostedBuild {
     Need ($env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -and
           $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
-          $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3800' -and
+          $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3810' -and
           $env:GITHUB_EVENT_NAME -ceq 'push') 'Requires exact unsigned hosted Windows build job.'
     foreach ($secretName in @('AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64','GH_TOKEN','GITHUB_TOKEN')) {
         Need (![Environment]::GetEnvironmentVariable($secretName,'Process')) 'Credentials prohibited in hosted compiler process.'
@@ -306,6 +307,19 @@ $helper=[Trenvoq.Packaging.OrdinaryBridgeResource]::ReadPinnedHelper(
  }
  Need (@(Get-ChildItem -LiteralPath $AngleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
  foreach($lib in $libs.Keys){Need ((Sha (Join-Path $AngleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
+ $accessPins=@{
+  'lib/windows/x86_64/mingw/static/libaccesskit.a'='18505b6dfcf907390a306d2a773dc9c66294cf8bc8bd09ebe87e431b8fbf0160'
+  'include/accesskit.h'='ad663585317feb694494fe1544d356feb186b74c8169717a067e0a254960270b'
+  'LICENSE-MIT'='23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3'
+  'LICENSE.chromium'='845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308'
+  'LICENSE-APACHE'='62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a'
+ }
+ Need (@(Get-ChildItem -LiteralPath $AccessKitRoot -Recurse -File).Count -eq $accessPins.Count) 'Unexpected AccessKit SDK members.'
+ foreach($member in $accessPins.Keys){
+  $file=Join-Path $AccessKitRoot $member
+  Need ([IO.File]::Exists($file) -and !((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Sha $file) -ceq $accessPins[$member]) 'AccessKit SDK member mismatch.'
+ }
+ $accessLib='lib/windows/x86_64/mingw/static/libaccesskit.a'
  $gccPath='C:\mingw64\bin\g++.exe'
  $gccDir=Split-Path -Parent $gccPath
  $gccMatches=@(Get-Command g++.exe -CommandType Application -All -ErrorAction Stop | Where-Object { $_.Source -ieq $gccPath })
@@ -324,7 +338,7 @@ $helper=[Trenvoq.Packaging.OrdinaryBridgeResource]::ReadPinnedHelper(
 $linkMap=Join-Path $root 'godot-gui.map'
 Need ($linkMap -notmatch '[\s,]' -and !(Test-Path -LiteralPath $linkMap)) 'Invalid or preexisting GUI linker map path.'
 $guiTarget='bin/godot.windows.template_release.x86_64.exe'
-$args=@('-I','-m','SCons','platform=windows','arch=x86_64','target=template_release','use_mingw=yes','use_llvm=no','d3d12=no','angle=yes','module_astcenc_enabled=yes','redirect_build_objects=yes',"angle_libs=$AngleRoot","custom_modules=$moduleBase","-j$Jobs")
+$args=@('-I','-m','SCons','platform=windows','arch=x86_64','target=template_release','use_mingw=yes','use_llvm=no','d3d12=no','angle=yes','accesskit=yes','module_astcenc_enabled=yes','redirect_build_objects=yes',"angle_libs=$AngleRoot","accesskit_sdk_path=$AccessKitRoot","custom_modules=$moduleBase","-j$Jobs")
 # Compile the three application-specific translation units first, using
 # the exact same engine tree, target, architecture, modules and toolchain.
 # A successful preflight flows automatically into the full release link.
@@ -336,6 +350,7 @@ $null=Invoke-Bounded $Python $nativeArgs $engine (Join-Path $logs 'scons-native-
 $fullArgs=@($args + @("linkflags=-Wl,-Map,$linkMap",$guiTarget))
 $null=Invoke-Bounded $Python $fullArgs $engine (Join-Path $logs 'scons-release.log') 7200
  Need (!(Select-String -LiteralPath (Join-Path $logs 'scons-release.log') -Pattern 'The ANGLE rendering driver requires dependencies' -Quiet)) 'ANGLE silently disabled.'
+ Need (!(Select-String -LiteralPath (Join-Path $logs 'scons-release.log') -Pattern 'The screen reader support driver requires dependencies' -Quiet)) 'AccessKit silently disabled.'
  Need ([IO.File]::Exists($linkMap)) 'Actual GUI linker map absent.'
  $loads=@([IO.File]::ReadLines($linkMap) | Where-Object { $_ -cmatch '^LOAD ' } | ForEach-Object { $_.Substring(5).Trim().Trim('"') })
  foreach($lib in $libs.Keys){
@@ -346,6 +361,12 @@ $null=Invoke-Bounded $Python $fullArgs $engine (Join-Path $logs 'scons-release.l
   Need ($resolved -ieq $expected -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) ('Actual GUI link archive path/hash mismatch: '+$lib)
   Write-Host "M3720_GUI_LINK_MAP_PIN_OK archive=$lib"
  }
+ $accessLoads=@($loads | Where-Object { [IO.Path]::GetFileName($_) -ieq 'libaccesskit.a' })
+ Need ($accessLoads.Count -eq 1) 'Expected exact AccessKit archive in actual GUI link.'
+ $accessResolved=[IO.Path]::GetFullPath($accessLoads[0],$engine)
+ $accessExpected=[IO.Path]::GetFullPath((Join-Path $AccessKitRoot $accessLib))
+ Need ($accessResolved -ieq $accessExpected -and [IO.File]::Exists($accessResolved) -and (Sha $accessResolved) -ceq $accessPins[$accessLib]) 'Actual AccessKit GUI link archive path/hash mismatch.'
+ Write-Host "M3810_ACCESSKIT_GUI_LINK_MAP_PIN_OK sha256=$(Sha $accessResolved)"
  $astcLoads=@($loads | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^libmodule_astcenc\..*\.a$' })
  Need ($astcLoads.Count -eq 1) 'Expected exact native ASTC module archive in actual GUI link.'
  $astcPath=[IO.Path]::GetFullPath($astcLoads[0],$engine)
@@ -437,7 +458,7 @@ Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}\z') 'Packaged na
 $provenance=[ordered]@{
   schema='trenvoq.windows.unsigned.hosted-review.v1'; maintenance_revision='1.6.0.1'; windows_custom_features='trenvoq_component_candidate'; ordinary_native_methods=$approved; helper_project_sha256=$helperProjectSha; sdk_version="10.0.405"; offline_package_inventory_sha256=$PackageInventorySha256; source_commit=$Exact; source_tree=$sourceTree; godot_commit=$Godot;
   editor_zip_sha256=$EditorSha; editor_sha256=(Sha $editor); python_scons=$guard;
-  compile_args=$fullArgs; angle_archive_sha256='ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd'; angle_members=$libs; angle_link_map_sha256=(Sha $linkMap); astc_archive_sha256=(Sha $astcPath); native_compiler=$gccVersion; module_sources=$moduleHashes; module_objects=$objects;
+  compile_args=$fullArgs; angle_archive_sha256='ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd'; angle_members=$libs; angle_link_map_sha256=(Sha $linkMap); accesskit_archive_sha256='02a08691b78fc6f8f88f6546e997b9f90b4ecbedf5ca5c621dbab144a4b18964'; accesskit_members=$accessPins; accesskit_link_map_sha256=(Sha $linkMap); astc_archive_sha256=(Sha $astcPath); native_compiler=$gccVersion; module_sources=$moduleHashes; module_objects=$objects;
   template_sha256=(Sha $template); unmodified_template_sha256=(Sha $originalTemplate); pre_pck_resource='10:21585:0409'; dispatcher_sha256=$DispatcherSha256; dispatcher_bytes=$helper.Length; original_preset_sha256=$originalPreset; scratch_preset_sha256=(Sha $preset);
   linked_pe_text_sha256=$textHash; brand_icon_sha256=(Sha $brandIcon); brand_icon_resource='exact_seven_images'; source_provider_ready=$false; runtime_provider_ready='unverified';
   executable_sha256=(Sha $exe); executable_bytes=(Get-Item -LiteralPath $exe).Length; win32_file_version=$fixedVersion.ToString();
