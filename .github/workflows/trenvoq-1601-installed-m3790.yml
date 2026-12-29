@@ -1,0 +1,169 @@
+# Public repo, closed signing qualification on one free disposable Windows job.
+# No signed artifacts, no publish, no write token, no project key in build.
+name: TRENVOQ 1.6.0.1 installed signed update qualification
+on:
+  push:
+    branches: [work/trenvoq-v1601-installed-m3790]
+    paths: [.github/workflows/trenvoq-1601-installed-m3790.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1601-installed-m3790
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-installed-m3790'
+    runs-on: windows-2025
+    timeout-minutes: 240
+    steps:
+      - name: Checkout exact isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 32
+          persist-credentials: false
+      - name: Verify native PowerShell module resolution before build
+        shell: pwsh
+        run: |
+          $native=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+          $modules=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/Modules'
+          $prior=$env:PSModulePath
+          try {
+            $env:PSModulePath=$modules
+            & $native -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; $null=Get-Acl -LiteralPath $env:RUNNER_TEMP; if((Get-Command Get-Acl).ModuleName -cne "Microsoft.PowerShell.Security"){throw "Wrong ACL module"}; Write-Output "M3590_NATIVE_ACL_PREFLIGHT_OK"'
+            if($LASTEXITCODE -ne 0){throw 'Native ACL module preflight failed.'}
+          } finally {$env:PSModulePath=$prior}
+      - name: Native syntax and immutable signed metadata preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750'
+          $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)
+          if(@($errors).Count -ne 0){throw 'Native installer harness AST refused.'}
+          $source=Get-Content -LiteralPath (Join-Path $h 'install.ps1') -Raw
+          $launch=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -ceq 'RunOwned' -and $n.Extent.Text.StartsWith('RunOwned $setup ')},$true))
+          if($launch.Count -ne 1 -or $launch[0].Extent.Text -cne 'RunOwned $setup @(''/VERYSILENT'',''/SUPPRESSMSGBOXES'',''/NORESTART'',''/NOICONS'',(''/LOG=''+$log)) 1800'){throw 'Wrong native default installer invocation.'}
+          if(!$source.Contains("'Programs/AuroraFox'") -or !$source.Contains("'Programs/TRENVOQ AI'") -or !$source.Contains('M3760_FRESH_NATIVE_DEFAULT_ROOT_ADMITTED')){throw 'Default root preflight refused.'}
+          Write-Host 'M3760_NATIVE_DEFAULT_ARGUMENTS_AST_OK'
+          $nameAst=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'RegisteredName'},$true)
+          if(!$nameAst){throw 'Registration predicate missing.'}
+          $nameCheck=$nameAst.Body.GetScriptBlock()
+          foreach($valid in @('TRENVOQ AI','TRENVOQ AI 1.6.0.0','TRENVOQ AI version 1.6.0.0','TRENVOQ AI, версия 1.6.0.0')){if(!(& $nameCheck $valid)){throw 'Exact known display name refused.'}}
+          foreach($invalid in @('','TRENVOQ AI 1.6.0.1','Other TRENVOQ AI','TRENVOQ AI extra','trenvoq ai','TRENVOQ AI ','TRENVOQ AI version 1.6.0.1','TRENVOQ AI, версия 1.6.0.1','TRENVOQ AI version 1.6.0.0 extra','TRENVOQ AI, версия 1.6.0.0 ')){if(& $nameCheck $invalid){throw 'Unknown display name admitted.'}}
+          Write-Host 'M3780_LOCALIZED_REGISTRATION_NAME_FIXTURE_OK'
+          $report=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'ReportOwnedSetupLog'},$true)
+          if(!$report){throw 'Diagnostic report function missing.'}
+          $Root=Join-Path $env:RUNNER_TEMP ('m3750-log-fixture-'+[guid]::NewGuid().ToString('N'))
+          $null=New-Item -ItemType Directory -Path $Root
+          try{
+            $log=Join-Path $Root 'fixture.log'
+            $knownLocal='C:\SyntheticLocal'; $knownRoaming='C:\SyntheticRoaming'
+            function PlainFile([string]$p){[IO.File]::Exists($p) -and !((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)}
+            Set-Content -LiteralPath $log -Value ("Error path="+$Root+" password=fixture-sensitive ::test::")
+            $helper=$report.Body.GetScriptBlock()
+            $output=@(& $helper 6>&1 | ForEach-Object {[string]$_})
+            $joined=$output -join [Environment]::NewLine
+            if($joined -notmatch 'M3750_SETUP_LOG Error path=<OWNED_ROOT> password=<REDACTED>' -or $joined.Contains($Root) -or $joined.Contains('fixture-sensitive')){throw 'Diagnostic redaction failure.'}
+            Write-Host 'M3750_DIAGNOSTIC_REPORT_NATIVE_FIXTURE_OK'
+          }finally{Remove-Item -LiteralPath $Root -Recurse -Force}
+          $pins=@{
+            'update.json'='a0f705da786d10f62c82695b7236dc97355b61bbcf00a350035d97c6dda27250'
+            'update.sig'='f7398efe54810c60c0d51e8f890f89939d3ab8b5797faf1c782da79f99d43678'
+            'release_public.pub'='32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          }
+          foreach($name in $pins.Keys){if((Get-FileHash -LiteralPath (Join-Path $p $name)).Hash.ToLowerInvariant() -cne $pins[$name]){throw 'Wrong prior signed input.'}}
+          & openssl dgst -sha256 -verify (Join-Path $p 'release_public.pub') -signature (Join-Path $p 'update.sig') (Join-Path $p 'update.json')
+          if($LASTEXITCODE -ne 0){throw 'Prior signature refused.'}
+          $acq=Get-Content -LiteralPath (Join-Path $h 'acquire.py') -Raw
+          if(!$acq.Contains("'refs/heads/work/trenvoq-v1601-installed-m3790'") -or !$acq.Contains("'tq-full-prior-m3750'") -or $acq.Contains('m3740')){throw 'Acquisition guard identity mismatch.'}
+          Push-Location $h
+          try { python -m unittest -v test_acquire; if($LASTEXITCODE -ne 0){throw 'Acquisition guard tests failed.'} } finally { Pop-Location }
+          Write-Host 'M3750_NATIVE_AST_SIGNED_INPUT_AND_GUARD_PREFLIGHT_OK'
+      - name: Build current EXE and independently bind exact private package
+        shell: pwsh
+        run: ./build/hosted-1601-m3600/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Sign only reviewed same-job manifest
+        shell: pwsh
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+        run: ./build/hosted-1601-m3600/closed-sign.ps1 -Offer "$env:TQ_CLOSED_OFFER" -PublicKey "$env:TQ_EXACT_SOURCE/update/release_public.pub"
+      - name: Independently verify signed bytes and real EXE replacement with rollback
+        shell: pwsh
+        run: ./build/hosted-1601-m3600/closed-rollback.ps1 -Offer "$env:TQ_CLOSED_OFFER" -Source "$env:TQ_EXACT_SOURCE"
+      - name: Free only the verified build scratch after signing
+        shell: pwsh
+        run: |
+          $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+          $p=[IO.Path]::GetFullPath($env:TQ_M3720_FULL_BUILD_ROOT)
+          if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-release-local-[a-f0-9]{32}$') {throw 'Refusing invalid build cleanup.'}
+          foreach($keep in @($env:TQ_CLOSED_OFFER,$env:TQ_EXACT_SOURCE)){
+            if(!$keep -or [IO.Path]::GetFullPath($keep).StartsWith($p+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Build cleanup intersects required signed inputs.'}
+          }
+          if((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked build root refused.'}
+          Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
+          Write-Host 'M3790_OWNED_BUILD_SCRATCH_RELEASED'
+      - name: Stream and independently hash both public installer parts
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'
+          if(Test-Path -LiteralPath $root){throw 'Owned directory collision.'}
+          $null=New-Item -ItemType Directory -Path $root
+          ('TQ_M3750_OWNED_ROOT='+$root) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          python ./build/hosted-1601-full-m3750/acquire.py $root
+          if($LASTEXITCODE -ne 0){throw 'Pinned acquisition failed.'}
+      - name: Genuine prior install, signed helper update and native uninstall
+        shell: pwsh
+        run: |
+          ./build/hosted-1601-full-m3750/install.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750') -Prior (Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior') -Offer "$env:TQ_CLOSED_OFFER" -Source "$env:TQ_EXACT_SOURCE"
+      - name: Discard closed offer on any outcome
+        if: always()
+        shell: pwsh
+        run: |
+          $p=$env:TQ_CLOSED_OFFER
+          if ($p -and (Test-Path -LiteralPath $p)) {
+            $r=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+            $f=[IO.Path]::GetFullPath($p)
+            if (!$f.StartsWith($r,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($f) -cne 'closed-offer') { throw 'Refusing cleanup outside disposable offer.' }
+            Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction Stop
+            if (Test-Path -LiteralPath $f) { throw 'Closed offer cleanup did not complete.' }
+          }
+          Write-Host 'TRENVOQ_M3550_CLOSED_OFFER_DISCARDED_NO_UPLOAD_NO_RELEASE'
+
+      - name: Discard exact disposable candidate and input tree
+        if: always()
+        shell: pwsh
+        run: |
+          $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+          $candidate=$env:TQ_M3620_BUILD_ROOT
+          if ($candidate) {
+            $p=[IO.Path]::GetFullPath($candidate)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cne 'unsigned-review') {throw 'Refusing invalid candidate cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          $ownedBuild=$env:TQ_M3720_FULL_BUILD_ROOT
+          if ($ownedBuild) {
+            $p=[IO.Path]::GetFullPath($ownedBuild)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-release-local-[a-f0-9]{32}$') {throw 'Refusing invalid full build cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          $inputTree=$env:TQ_M3620_INPUT_ROOT
+          if ($inputTree) {
+            $p=[IO.Path]::GetFullPath($inputTree)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-hosted-inputs-[a-f0-9]{32}$') {throw 'Refusing invalid input cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          Write-Host 'M3730_DISCARDED_NO_UPLOAD_NO_RELEASE'
+      - name: Discard only owned directory on every outcome
+        if: always()
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'
+          if($env:TQ_M3750_OWNED_ROOT -and $env:TQ_M3750_OWNED_ROOT -cne $root){throw 'Unexpected owned directory marker.'}
+          if($env:TQ_M3750_OWNED_ROOT -and (Test-Path -LiteralPath $root)){
+            if((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing linked cleanup.'}
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+            if(Test-Path -LiteralPath $root){throw 'Owned cleanup incomplete.'}
+          }
+          Write-Host 'M3750_DISCARDED_NO_UPLOAD_NO_RELEASE'

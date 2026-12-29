@@ -11,7 +11,7 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-closed-angle-m3730') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-installed-m3790') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
@@ -27,21 +27,18 @@ $expectedProductDelta=@('.github/workflows/voice-acoustic-ci.yml','docs/PROJECT_
 Need ($LASTEXITCODE -eq 0 -and $productDelta.Count -eq $expectedProductDelta.Count -and @(Compare-Object -ReferenceObject ($expectedProductDelta | Sort-Object -CaseSensitive) -DifferenceObject ($productDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected corrected product delta.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq 'afdd908fcd08f56bf84c7008da5820318478e64b') 'Wrong reviewed M3720 direct-test parent.'
-$allowedDelta=@('.github/workflows/trenvoq-1601-closed-angle-m3730.yml',
-    'docs/PROJECT_MASTER_LOG.md',
-    'build/hosted-1601-m3600/closed-sign.ps1',
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq 'a82713849fcbc72c78a3b56a36d4d6f08cac0d47') 'Wrong reviewed M3730 parent.'
+$allowedDelta=@('build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
     'build/hosted-1601-m3600/closed-rollback.ps1',
+    'build/hosted-1601-m3600/closed-sign.ps1',
     'build/hosted-1601-m3600/closed-startup-handoff.ps1',
-    'build/hosted-1601-m3600/prepare.py',
-    'build/hosted-1601-m3600/manifest_preflight.py',
-    'build/hosted-1601-m3600/test_prepare.py',
-    'build/hosted-1601-m3600/prior/update.json',
-    'build/hosted-1601-m3600/prior/update.sig',
-    'build/hosted-1601-m3600/prior/release_public.pub',
-    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
     'build/hosted-1601-m3600/direct-startup.ps1',
-    'build/hosted-1601-m3600/provision-and-build.ps1')
+    'build/hosted-1601-m3600/provision-and-build.ps1',
+    '.github/workflows/trenvoq-1601-installed-m3790.yml',
+    'build/hosted-1601-m3600/installed-handoff.ps1',
+    'build/hosted-1601-full-m3750/acquire.py',
+    'build/hosted-1601-full-m3750/test_acquire.py',
+    'build/hosted-1601-full-m3750/install.ps1')
 $actualDelta=@(& git -C $Repo diff --no-renames --name-only HEAD^ HEAD)
 Need ($LASTEXITCODE -eq 0 -and $actualDelta.Count -eq $allowedDelta.Count -and @(Compare-Object -ReferenceObject ($allowedDelta | Sort-Object -CaseSensitive) -DifferenceObject ($actualDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected signed qualification-only delta.'
 $allowed=@('.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
@@ -72,7 +69,12 @@ $allowed=@('.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
     'build/hosted-1601-m3600/test_prepare.py',
     'build/hosted-1601-m3600/prior/update.json',
     'build/hosted-1601-m3600/prior/update.sig',
-    'build/hosted-1601-m3600/prior/release_public.pub')
+    'build/hosted-1601-m3600/prior/release_public.pub',
+    '.github/workflows/trenvoq-1601-installed-m3790.yml',
+    'build/hosted-1601-m3600/installed-handoff.ps1',
+    'build/hosted-1601-full-m3750/acquire.py',
+    'build/hosted-1601-full-m3750/test_acquire.py',
+    'build/hosted-1601-full-m3750/install.ps1')
 $changed=@(& git -C $Repo diff --no-renames --name-only $sourceCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
     @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from exact reviewed harness changes.'
@@ -86,7 +88,7 @@ foreach($checked in @($PSCommandPath,$fixtureScript,(Join-Path $PSScriptRoot 'bu
     Need ($errors.Count -eq 0) ('PowerShell syntax failure: '+$checked)
 }
 # All new PS scripts and signer C# compile before expensive provisioning, without secrets.
-foreach($n in @('closed-sign.ps1','closed-rollback.ps1','closed-startup-handoff.ps1')) {
+foreach($n in @('closed-sign.ps1','closed-rollback.ps1','closed-startup-handoff.ps1','installed-handoff.ps1','../hosted-1601-full-m3750/install.ps1')) {
     $tokens=$null; $errors=$null
     [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $n),[ref]$tokens,[ref]$errors)
     Need ($errors.Count -eq 0) ('Closed qualification syntax failure: '+$n)
