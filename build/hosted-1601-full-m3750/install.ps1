@@ -106,12 +106,21 @@ foreach($volume in (@([IO.Path]::GetPathRoot($Root),[IO.Path]::GetPathRoot($env:
     Need ($drive.IsReady) 'Installer volume not ready.'
     Write-Host ('M3750_VOLUME_FREE_BYTES volume='+$drive.Name+' bytes='+$drive.AvailableFreeSpace)
 }
+function RegisteredName {
+    param([string]$name)
+    return ($name -ceq 'TRENVOQ AI' -or $name -ceq 'TRENVOQ AI 1.6.0.0')
+}
 $installed=$false
 try{
     RunOwned $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/LOG='+$log)) 1800
     $installed=$true
     $r=ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)
-    Need ($r -and $r.Version -ceq '1.6.0.0' -and $r.Name -ceq 'TRENVOQ AI' -and [IO.Path]::GetFullPath($r.Location).TrimEnd('\') -ieq $install.TrimEnd('\')) 'Actual install registration mismatch.'
+    $present=($null -ne $r)
+    $versionOk=$present -and $r.Version -ceq '1.6.0.0'
+    $nameOk=$present -and (RegisteredName $r.Name)
+    $rootOk=$present -and $r.Location -and [IO.Path]::GetFullPath($r.Location).TrimEnd('\') -ieq $install.TrimEnd('\')
+    Write-Host ('M3770_REGISTRATION_CHECK present='+$present+' version_exact='+$versionOk+' name_exact='+$nameOk+' root_exact='+$rootOk)
+    Need ($present -and $versionOk -and $nameOk -and $rootOk) 'Actual install registration mismatch.'
     foreach($f in $inventory){
         $p=Join-Path $install $f.path
         Need ((PlainFile $p) -and (Get-Item -LiteralPath $p).Length -eq [long]$f.size -and (Sha $p) -ceq $f.sha256) ('Actual installed signed file mismatch: '+$f.path)

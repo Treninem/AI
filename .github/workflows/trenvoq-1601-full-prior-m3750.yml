@@ -1,6 +1,6 @@
 # Free, disposable Windows qualification of the already-public full 1.6.0.0 installer.
 # No production key, no release, no artifacts, no modification of product source.
-name: TRENVOQ prior full installer verification M3750
+name: TRENVOQ prior full installer verification M3770
 on:
   push:
     branches: [work/trenvoq-v1601-full-prior-m3750]
@@ -35,6 +35,12 @@ jobs:
           if($launch.Count -ne 1 -or $launch[0].Extent.Text -cne 'RunOwned $setup @(''/VERYSILENT'',''/SUPPRESSMSGBOXES'',''/NORESTART'',''/NOICONS'',(''/LOG=''+$log)) 1800'){throw 'Wrong native default installer invocation.'}
           if(!$source.Contains("'Programs/AuroraFox'") -or !$source.Contains("'Programs/TRENVOQ AI'") -or !$source.Contains('M3760_FRESH_NATIVE_DEFAULT_ROOT_ADMITTED')){throw 'Default root preflight refused.'}
           Write-Host 'M3760_NATIVE_DEFAULT_ARGUMENTS_AST_OK'
+          $nameAst=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'RegisteredName'},$true)
+          if(!$nameAst){throw 'Registration predicate missing.'}
+          $nameCheck=$nameAst.Body.GetScriptBlock()
+          foreach($valid in @('TRENVOQ AI','TRENVOQ AI 1.6.0.0')){if(!(& $nameCheck $valid)){throw 'Exact known display name refused.'}}
+          foreach($invalid in @('','TRENVOQ AI 1.6.0.1','Other TRENVOQ AI','TRENVOQ AI extra','trenvoq ai','TRENVOQ AI ')){if(& $nameCheck $invalid){throw 'Unknown display name admitted.'}}
+          Write-Host 'M3770_REGISTRATION_NAME_FIXTURE_OK'
           $report=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'ReportOwnedSetupLog'},$true)
           if(!$report){throw 'Diagnostic report function missing.'}
           $Root=Join-Path $env:RUNNER_TEMP ('m3750-log-fixture-'+[guid]::NewGuid().ToString('N'))
