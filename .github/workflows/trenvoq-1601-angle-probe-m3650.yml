@@ -1,5 +1,5 @@
 # Free standard public Windows runner: diagnostic only, never sign, upload, publish.
-name: TRENVOQ 1.6.0.1 engine isolation M3660
+name: TRENVOQ 1.6.0.1 engine isolation M3670
 on:
   push:
     branches: [work/trenvoq-v1601-angle-probe-m3650]
@@ -28,10 +28,10 @@ jobs:
         shell: pwsh
         run: |
           $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
-          $candidate=$env:TQ_M3660_ROOT
+          $candidate=$env:TQ_M3670_ROOT
           if ($candidate) {
             $p=[IO.Path]::GetFullPath($candidate)
-            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-m3660-angle-[a-f0-9]{32}$') {throw 'Refusing invalid cleanup.'}
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-m3670-angle-[a-f0-9]{32}$') {throw 'Refusing invalid cleanup.'}
             if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
           }
-          Write-Host 'M3660_FALLBACK_CLEANUP_OK'
+          Write-Host 'M3670_FALLBACK_CLEANUP_OK'
