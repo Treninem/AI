@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory=$true)][string]$PackageFeed,
     [Parameter(Mandatory=$true)][string]$PackageInventory,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$PackageInventorySha256,
+    [Parameter(Mandatory=$true)][string]$AngleRoot,
     [ValidateRange(1,12)][int]$Jobs=4
 )
 $ErrorActionPreference='Stop'
@@ -23,7 +24,7 @@ function Sha([string]$p) { return (Get-FileHash -LiteralPath $p -Algorithm SHA25
 function RequireHostedBuild {
     Need ($env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -and
           $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
-          $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-startup-probe-m3620' -and
+          $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-angle-product-m3720' -and
           $env:GITHUB_EVENT_NAME -ceq 'push') 'Requires exact unsigned hosted Windows build job.'
     foreach ($secretName in @('AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64','GH_TOKEN','GITHUB_TOKEN')) {
         Need (![Environment]::GetEnvironmentVariable($secretName,'Process')) 'Credentials prohibited in hosted compiler process.'
@@ -135,6 +136,7 @@ Need ($LASTEXITCODE -eq 0 -and $guard -ceq '3.12/4.9.1') 'Expected preloaded off
 Need ($env:RUNNER_TEMP -and [IO.Path]::IsPathFullyQualified($env:RUNNER_TEMP) -and [IO.Directory]::Exists($env:RUNNER_TEMP)) 'Exact disposable runner scratch is required.'
 $root=Join-Path $env:RUNNER_TEMP ('tq-release-local-'+[Guid]::NewGuid().ToString('N'))
 $null=[IO.Directory]::CreateDirectory($root)
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3720_FULL_BUILD_ROOT=$root"
 $engine=Join-Path $root 'engine'
 $app=Join-Path $root 'app'
 $editorRoot=Join-Path $root 'editor'
@@ -297,7 +299,32 @@ $helper=[Trenvoq.Packaging.OrdinaryBridgeResource]::ReadPinnedHelper(
     [IO.Path]::GetFullPath($DispatcherExe),$DispatcherSha256)
 # Only start expensive native linkage after exact SDK, package audit,
 # ordinary helper AOT, resource code and helper contents have passed.
-$args=@('-I','-m','SCons','platform=windows','arch=x86_64','target=template_release','d3d12=no',"custom_modules=$moduleBase","-j$Jobs")
+ $libs=@{
+  'libGLES.windows.x86_64.a'='e840d55299525bb489daa37938f3f4982e9f2e88d2bfda4808a2443d5f412067'
+  'libANGLE.windows.x86_64.a'='1d94ce96252a6c9e76e9cccb4491cb942f70226d991e0c68f0be9c137ef13dac'
+  'libEGL.windows.x86_64.a'='a0453a1c3fb34664ba927eea3e724f5680abb1ed4c1cadd7c2ad792871720a2b'
+ }
+ Need (@(Get-ChildItem -LiteralPath $AngleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
+ foreach($lib in $libs.Keys){Need ((Sha (Join-Path $AngleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
+ $gccPath='C:\mingw64\bin\g++.exe'
+ $gccDir=Split-Path -Parent $gccPath
+ $gccMatches=@(Get-Command g++.exe -CommandType Application -All -ErrorAction Stop | Where-Object { $_.Source -ieq $gccPath })
+ Need ($gccMatches.Count -eq 1 -and [IO.File]::Exists($gccPath)) 'Expected single pinned MinGW compiler path absent.'
+ $gcc=$gccMatches[0].Source
+ $env:PATH=$gccDir+';'+$env:PATH
+ foreach($toolName in @('g++.exe','gcc.exe','ar.exe','windres.exe')){
+  $selected=Get-Command $toolName -CommandType Application -All -ErrorAction Stop | Select-Object -First 1
+  Need ($selected.Source -ieq (Join-Path $gccDir $toolName)) ('Unexpected first tool resolution: '+$toolName)
+ }
+ Write-Host "M3720_GCC_PATH_OK compiler=$gcc"
+ $triple=(& $gcc '-dumpmachine').Trim()
+ Need ($LASTEXITCODE -eq 0 -and $triple -ceq 'x86_64-w64-mingw32') 'Unexpected MinGW target.'
+ $gccVersion=(& $gcc '-dumpfullversion').Trim()
+ Need ($LASTEXITCODE -eq 0 -and $gccVersion -cmatch '^15\.2\.0) 'Runner compiler changed from prior GCC 15.2.0; stop before building.'
+$linkMap=Join-Path $root 'godot-gui.map'
+Need ($linkMap -notmatch '[\s,]' -and !(Test-Path -LiteralPath $linkMap)) 'Invalid or preexisting GUI linker map path.'
+$guiTarget='bin/godot.windows.template_release.x86_64.exe'
+$args=@('-I','-m','SCons','platform=windows','arch=x86_64','target=template_release','use_mingw=yes','use_llvm=no','d3d12=no','angle=yes','module_astcenc_enabled=yes','redirect_build_objects=yes',"angle_libs=$AngleRoot","custom_modules=$moduleBase","-j$Jobs")
 # Compile the three application-specific translation units first, using
 # the exact same engine tree, target, architecture, modules and toolchain.
 # A successful preflight flows automatically into the full release link.
@@ -306,7 +333,33 @@ $nativeTargets=@(foreach($unit in @('register_types','release_trust','managed_in
 })
 $nativeArgs=@($args + @('-k') + $nativeTargets)
 $null=Invoke-Bounded $Python $nativeArgs $engine (Join-Path $logs 'scons-native-preflight.log') 900
-$null=Invoke-Bounded $Python $args $engine (Join-Path $logs 'scons-release.log') 7200
+$fullArgs=@($args + @("linkflags=-Wl,-Map,$linkMap",$guiTarget))
+$null=Invoke-Bounded $Python $fullArgs $engine (Join-Path $logs 'scons-release.log') 7200
+ Need (!(Select-String -LiteralPath (Join-Path $logs 'scons-release.log') -Pattern 'The ANGLE rendering driver requires dependencies' -Quiet)) 'ANGLE silently disabled.'
+ Need ([IO.File]::Exists($linkMap)) 'Actual GUI linker map absent.'
+ $loads=@([IO.File]::ReadLines($linkMap) | Where-Object { $_ -cmatch '^LOAD ' } | ForEach-Object { $_.Substring(5).Trim().Trim('"') })
+ foreach($lib in $libs.Keys){
+  $matches=@($loads | Where-Object { [IO.Path]::GetFileName($_) -ieq $lib })
+  Need ($matches.Count -eq 1) ('Expected exactly one actual GUI linker LOAD entry: '+$lib)
+  $resolved=[IO.Path]::GetFullPath($matches[0],$engine)
+  $expected=[IO.Path]::GetFullPath((Join-Path $AngleRoot $lib))
+  Need ($resolved -ieq $expected -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) ('Actual GUI link archive path/hash mismatch: '+$lib)
+  Write-Host "M3720_GUI_LINK_MAP_PIN_OK archive=$lib"
+ }
+ $astcLoads=@($loads | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^libmodule_astcenc\..*\.a$' })
+ Need ($astcLoads.Count -eq 1) 'Expected exact native ASTC module archive in actual GUI link.'
+ $astcPath=[IO.Path]::GetFullPath($astcLoads[0],$engine)
+ $modulePrefix=[IO.Path]::GetFullPath((Join-Path $engine 'bin/obj/modules')).TrimEnd('\')+'\'
+ Write-Host "M3720_ASTC_MAP_LOAD path=$($astcLoads[0])"
+ Need ($astcPath.StartsWith($modulePrefix,[StringComparison]::OrdinalIgnoreCase)) 'Native ASTC library not in exact redirected source build.'
+ Need ([IO.File]::Exists($astcPath)) 'Native ASTC mapped library not present.'
+ $expectedAstc=[IO.Path]::GetFullPath((Join-Path $modulePrefix ([IO.Path]::GetFileName($astcPath))))
+ Need ($astcPath -ieq $expectedAstc) 'Unexpected ASTC module archive subpath.'
+ Need (!((Get-Item -LiteralPath $astcPath).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Unexpected ASTC archive reparse point.'
+ Write-Host "M3720_ASTC_GUI_LINK_MAP_OK archive=$([IO.Path]::GetFileName($astcPath)) sha256=$(Sha $astcPath) map_sha256=$(Sha $linkMap)"
+ $header=[IO.File]::ReadAllText((Join-Path $engine 'modules/modules_enabled.gen.h'))
+ Need ($header -cmatch '(?m)^#define MODULE_ASTCENC_ENABLED\b') 'Expected ASTC module absent.'
+ Need ($header -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Expected linked native module absent.'
 $template=Join-Path $engine 'bin/godot.windows.template_release.x86_64.exe'
 Need ([IO.File]::Exists($template)) 'No real module-linked release template.'
 $objects=[ordered]@{}
@@ -384,7 +437,138 @@ Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}\z') 'Packaged na
 $provenance=[ordered]@{
   schema='trenvoq.windows.unsigned.hosted-review.v1'; maintenance_revision='1.6.0.1'; windows_custom_features='trenvoq_component_candidate'; ordinary_native_methods=$approved; helper_project_sha256=$helperProjectSha; sdk_version="10.0.405"; offline_package_inventory_sha256=$PackageInventorySha256; source_commit=$Exact; source_tree=$sourceTree; godot_commit=$Godot;
   editor_zip_sha256=$EditorSha; editor_sha256=(Sha $editor); python_scons=$guard;
-  compile_args=$args; module_sources=$moduleHashes; module_objects=$objects;
+  compile_args=$fullArgs; angle_archive_sha256='ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd'; angle_members=$libs; angle_link_map_sha256=(Sha $linkMap); astc_archive_sha256=(Sha $astcPath); native_compiler=$gccVersion; module_sources=$moduleHashes; module_objects=$objects;
+  template_sha256=(Sha $template); unmodified_template_sha256=(Sha $originalTemplate); pre_pck_resource='10:21585:0409'; dispatcher_sha256=$DispatcherSha256; dispatcher_bytes=$helper.Length; original_preset_sha256=$originalPreset; scratch_preset_sha256=(Sha $preset);
+  linked_pe_text_sha256=$textHash; brand_icon_sha256=(Sha $brandIcon); brand_icon_resource='exact_seven_images'; source_provider_ready=$false; runtime_provider_ready='unverified';
+  executable_sha256=(Sha $exe); executable_bytes=(Get-Item -LiteralPath $exe).Length; win32_file_version=$fixedVersion.ToString();
+  product_started=$false; ready_flag='source_pinned_false';
+  compile_log_sha256=(Sha (Join-Path $logs 'scons-release.log'));
+  dependency_audit_source='https://api.nuget.org/v3/index.json'; dependency_audit_mode='all';
+  dependency_audit_log_sha256=(Sha (Join-Path $logs 'helper-restore.log'));
+  signed_installed_go=$false; ordinary_signed_switch_rollback='not_exercised';
+  signed=$false; upload=$false; helper_launched=$false; weights_bundled=$false; full_setup=$false
+}
+$provenance | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $drop 'provenance.json') -Encoding utf8NoBOM
+Write-Host "TRENVOQ_UNSIGNED_WINDOWS_HOSTED_REVIEW_OK root=$drop sha256=$($provenance.executable_sha256) no_upload=true release_ready=false"
+[ordered]@{candidate_root=$drop}
+) 'Runner compiler changed from prior GCC 15.2.0; stop before building.'
+$linkMap=Join-Path $root 'godot-gui.map'
+Need ($linkMap -notmatch '[\s,]' -and !(Test-Path -LiteralPath $linkMap)) 'Invalid or preexisting GUI linker map path.'
+$guiTarget='bin/godot.windows.template_release.x86_64.exe'
+$args=@('-I','-m','SCons','platform=windows','arch=x86_64','target=template_release','use_mingw=yes','use_llvm=no','d3d12=no','angle=yes','module_astcenc_enabled=yes','redirect_build_objects=yes',"angle_libs=$AngleRoot","custom_modules=$moduleBase","-j$Jobs")
+# Compile the three application-specific translation units first, using
+# the exact same engine tree, target, architecture, modules and toolchain.
+# A successful preflight flows automatically into the full release link.
+$nativeTargets=@(foreach($unit in @('register_types','release_trust','managed_inventory')) {
+    "bin/obj/external/trenvoq_windows_managed_native/$unit.windows.template_release.x86_64.o"
+})
+$nativeArgs=@($args + @('-k') + $nativeTargets)
+$null=Invoke-Bounded $Python $nativeArgs $engine (Join-Path $logs 'scons-native-preflight.log') 900
+$fullArgs=@($args + @("linkflags=-Wl,-Map,$linkMap",$guiTarget))
+$null=Invoke-Bounded $Python $fullArgs $engine (Join-Path $logs 'scons-release.log') 7200
+ Need (!(Select-String -LiteralPath (Join-Path $logs 'scons-release.log') -Pattern 'The ANGLE rendering driver requires dependencies' -Quiet)) 'ANGLE silently disabled.'
+ Need ([IO.File]::Exists($linkMap)) 'Actual GUI linker map absent.'
+ $loads=@([IO.File]::ReadLines($linkMap) | Where-Object { $_ -cmatch '^LOAD ' } | ForEach-Object { $_.Substring(5).Trim().Trim('"') })
+ foreach($lib in $libs.Keys){
+  $matches=@($loads | Where-Object { [IO.Path]::GetFileName($_) -ieq $lib })
+  Need ($matches.Count -eq 1) ('Expected exactly one actual GUI linker LOAD entry: '+$lib)
+  $resolved=[IO.Path]::GetFullPath($matches[0],$engine)
+  $expected=[IO.Path]::GetFullPath((Join-Path $AngleRoot $lib))
+  Need ($resolved -ieq $expected -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) ('Actual GUI link archive path/hash mismatch: '+$lib)
+  Write-Host "M3720_GUI_LINK_MAP_PIN_OK archive=$lib"
+ }
+ $astcLoads=@($loads | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^libmodule_astcenc\..*\.a$' })
+ Need ($astcLoads.Count -eq 1) 'Expected exact native ASTC module archive in actual GUI link.'
+ $astcPath=[IO.Path]::GetFullPath($astcLoads[0],$engine)
+ $modulePrefix=[IO.Path]::GetFullPath((Join-Path $engine 'bin/obj/modules')).TrimEnd('\')+'\'
+ Write-Host "M3720_ASTC_MAP_LOAD path=$($astcLoads[0])"
+ Need ($astcPath.StartsWith($modulePrefix,[StringComparison]::OrdinalIgnoreCase)) 'Native ASTC library not in exact redirected source build.'
+ Need ([IO.File]::Exists($astcPath)) 'Native ASTC mapped library not present.'
+ $expectedAstc=[IO.Path]::GetFullPath((Join-Path $modulePrefix ([IO.Path]::GetFileName($astcPath))))
+ Need ($astcPath -ieq $expectedAstc) 'Unexpected ASTC module archive subpath.'
+ Need (!((Get-Item -LiteralPath $astcPath).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Unexpected ASTC archive reparse point.'
+ Write-Host "M3720_ASTC_GUI_LINK_MAP_OK archive=$([IO.Path]::GetFileName($astcPath)) sha256=$(Sha $astcPath) map_sha256=$(Sha $linkMap)"
+ $header=[IO.File]::ReadAllText((Join-Path $engine 'modules/modules_enabled.gen.h'))
+ Need ($header -cmatch '(?m)^#define MODULE_ASTCENC_ENABLED\b') 'Expected ASTC module absent.'
+ Need ($header -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Expected linked native module absent.'
+$template=Join-Path $engine 'bin/godot.windows.template_release.x86_64.exe'
+Need ([IO.File]::Exists($template)) 'No real module-linked release template.'
+$objects=[ordered]@{}
+foreach($unit in @('register_types','release_trust','managed_inventory')) {
+    $hits=@(Get-ChildItem -LiteralPath (Join-Path $engine 'bin/obj') -File -Recurse |
+        Where-Object { $_.Name -cmatch ('^'+$unit+'\.windows\.template_release\.x86_64\.(o|obj)$') -and $_.FullName -match 'trenvoq_windows_managed_native' })
+    Need ($hits.Count -eq 1 -and $hits[0].Length -gt 0) "No unique native release object: $unit"
+    $objects[$unit]=Sha $hits[0].FullName
+}
+$moduleHead=[IO.File]::ReadAllText((Join-Path $engine 'modules/modules_enabled.gen.h'))
+Need ($moduleHead -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Module absent from generated registration.'
+$originalTemplate=$template
+$template=Join-Path $root 'ordinary-linked-template.exe'
+[IO.File]::Copy($originalTemplate,$template,$false)
+[Trenvoq.Packaging.OrdinaryBridgeResource]::EmbedBeforeExport($template,$helper,$DispatcherSha256)
+[Trenvoq.Packaging.OrdinaryBrandIcon]::EmbedBeforeExport($template,$brandIcon)
+[Trenvoq.Packaging.OrdinaryBridgeResource]::AssertExactResourceAndVersion($template,$helper.Length,$DispatcherSha256)
+[Trenvoq.Packaging.OrdinaryBrandIcon]::AssertExact($template,$brandIcon)
+$exe=Join-Path $drop 'AuroraFox.exe'
+$preset=Join-Path $app 'export_presets.cfg'
+$originalPreset=Sha $preset
+Use-ReleaseTemplate $preset $template
+$null=Invoke-Bounded $editor @('--headless','--path',$app,'--export-release','Windows Desktop',$exe) $app (Join-Path $logs 'app-export.log') 300 (Join-Path $root 'editor-profile')
+Need ([IO.File]::Exists($exe) -and -not [IO.File]::Exists((Join-Path $drop 'AuroraFox.pck'))) 'Expected embedded PCK.'
+Need ((Sha $project) -ceq $sourceProjectSha) 'Application config changed.'
+[Trenvoq.Packaging.OrdinaryBridgeResource]::AssertExactResourceAndVersion($exe,$helper.Length,$DispatcherSha256)
+[Trenvoq.Packaging.OrdinaryBrandIcon]::AssertExact($exe,$brandIcon)
+$brandProof=Invoke-Bounded $Python @('-I',(Join-Path $PSScriptRoot 'verify_pe_icon.py'),$exe,$brandIcon) $app (Join-Path $logs 'brand-icon-proof.log') 60
+Need ($brandProof.stdout.Contains('BRAND_ICON_RESOURCE_EXACT')) 'Final exported Windows icon mismatch.'
+Write-Host 'BRAND_ICON_RESOURCE_EXACT'
+
+$ver=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+$fixedVersion=Get-FixedOrdinaryVersion $ver
+Need (((Get-AuthenticodeSignature -LiteralPath $exe).Status -eq 'NotSigned') -and $fixedVersion -eq [Version]'1.6.0.1') 'Unexpected signed image or Win32 version.'
+$productVersion=[Version]::new($ver.ProductMajorPart,$ver.ProductMinorPart,$ver.ProductBuildPart,$ver.ProductPrivatePart)
+Need ($productVersion -eq [Version]'1.6.0.1') 'Unexpected Win32 product version.'
+$fixedProof=Invoke-Bounded $Python @('-I',(Join-Path $PSScriptRoot 'verify_fixed_version_1601.py'),$exe,'--sha256',(Sha $exe)) $app (Join-Path $logs 'fixed-version-proof.log') 60
+Need ($fixedProof.stdout.Contains('FIXED_VERSION_1601_BOTH_LANGUAGES_EXACT')) 'Final fixed version resources differ.'
+Write-Host 'FIXED_VERSION_1601_BOTH_LANGUAGES_EXACT' 
+RequireHostedBuild
+$peScript=Join-Path $root 'compare_pe_text.py'
+@'
+import hashlib, struct, sys
+def text_hash(p):
+    with open(p,"rb") as f:
+        assert f.read(2)==b"MZ"
+        f.seek(60); where=int.from_bytes(f.read(4),"little")
+        assert 64<=where<1048576
+        f.seek(where)
+        sig,machine,n,_,_,_,opt,_=struct.unpack("<4sHHIIIHH",f.read(24))
+        assert sig==b"PE\0\0" and machine==0x8664 and 0<n<=32
+        f.seek(where+24+opt)
+        match=[]
+        for _ in range(n):
+            name,_,_,size,offset,*_=struct.unpack("<8sIIIIIIHHI",f.read(40))
+            if name.rstrip(b"\0")==b".text": match.append((size,offset))
+        assert len(match)==1
+        size,where=match[0]
+        assert 0<size<536870912 and where>0
+        f.seek(where)
+        h=hashlib.sha256()
+        while size:
+            b=f.read(min(size,1048576))
+            assert b
+            h.update(b); size-=len(b)
+        return h.hexdigest()
+t=[text_hash(p) for p in sys.argv[1:]]
+assert len(set(t))==1, t
+print(t[0])
+'@ | Set-Content -LiteralPath $peScript -Encoding utf8NoBOM
+$textHash=(& $Python -I $peScript $originalTemplate $template $exe).Trim()
+Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}\z') 'Packaged native executable section differs.'
+# Product launches and native singleton probe are reserved for later
+# isolated Windows qualification. This stage never starts the built app.
+$provenance=[ordered]@{
+  schema='trenvoq.windows.unsigned.hosted-review.v1'; maintenance_revision='1.6.0.1'; windows_custom_features='trenvoq_component_candidate'; ordinary_native_methods=$approved; helper_project_sha256=$helperProjectSha; sdk_version="10.0.405"; offline_package_inventory_sha256=$PackageInventorySha256; source_commit=$Exact; source_tree=$sourceTree; godot_commit=$Godot;
+  editor_zip_sha256=$EditorSha; editor_sha256=(Sha $editor); python_scons=$guard;
+  compile_args=$fullArgs; angle_archive_sha256='ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd'; angle_members=$libs; angle_link_map_sha256=(Sha $linkMap); astc_archive_sha256=(Sha $astcPath); native_compiler=$ver; module_sources=$moduleHashes; module_objects=$objects;
   template_sha256=(Sha $template); unmodified_template_sha256=(Sha $originalTemplate); pre_pck_resource='10:21585:0409'; dispatcher_sha256=$DispatcherSha256; dispatcher_bytes=$helper.Length; original_preset_sha256=$originalPreset; scratch_preset_sha256=(Sha $preset);
   linked_pe_text_sha256=$textHash; brand_icon_sha256=(Sha $brandIcon); brand_icon_resource='exact_seven_images'; source_provider_ready=$false; runtime_provider_ready='unverified';
   executable_sha256=(Sha $exe); executable_bytes=(Get-Item -LiteralPath $exe).Length; win32_file_version=$fixedVersion.ToString();
