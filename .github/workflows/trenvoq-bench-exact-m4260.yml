@@ -1,5 +1,5 @@
 # Free public standard Windows runner; no product modification, no signing, no upload.
-name: TRENVOQ exact historical artifact native pilot M4290
+name: TRENVOQ exact historical artifact native pilot M4300
 on:
   push:
     branches: [work/trenvoq-bench-exact-m4260]
@@ -50,7 +50,7 @@ jobs:
         shell: pwsh
         run: |
           ./build/hosted-bench-m4260/install.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-bench-m4260')
-      - name: Run actual original installed native composer pilot
+      - name: Run actual original installed native composer pilot with accessibility enabled
         shell: pwsh
         run: |
           ./build/hosted-bench-m4260/pilot.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-bench-m4260')
