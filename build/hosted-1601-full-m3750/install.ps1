@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$reason){if(!$ok){throw $reason}}
 function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
 function PlainFile([string]$p){[IO.File]::Exists($p) -and !((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)}
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-installed-m3790') 'Exact disposable Windows runner required.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3800') 'Exact disposable Windows runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach installer.'
 $expected=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'))
 Need ([IO.Path]::GetFullPath($Root) -ieq $expected) 'Unexpected owned directory.'
@@ -143,6 +143,10 @@ try{
     Write-Host 'M3760_NATIVE_DEFAULT_INSTALL_ROOT_AND_CLEAN_TRANSACTIONS_OK'
     Write-Host 'M3750_ACTUAL_PRIOR_INSTALL_OK SIGNED_INVENTORY_VERIFIED NO_APP_START NO_CURRENT_INSTALL'
     & (Join-Path $PSScriptRoot '../hosted-1601-m3600/installed-handoff.ps1') -Offer $Offer -Source $Source -Install $install -Root $Root -Profile $profile
+    # Real installed local model from the exact current signed version; separate STA worker.
+    & pwsh -NoLogo -NoProfile -NonInteractive -STA -File (Join-Path $PSScriptRoot 'pilot.ps1') -Offer $Offer -Source $Source -Install $install -Root $Root -Profile $profile
+    Need ($LASTEXITCODE -eq 0) 'Real installed model chat pilot failed.'
+    Write-Host 'M3800_NATIVE_PILOT_EXIT_OK'
 }catch{
     $failure=$_
     try{ReportOwnedSetupLog}catch{Write-Host 'M3750_SETUP_LOG_REPORT_FAILED'}

@@ -11,7 +11,7 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-installed-m3790') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3800') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
@@ -27,54 +27,62 @@ $expectedProductDelta=@('.github/workflows/voice-acoustic-ci.yml','docs/PROJECT_
 Need ($LASTEXITCODE -eq 0 -and $productDelta.Count -eq $expectedProductDelta.Count -and @(Compare-Object -ReferenceObject ($expectedProductDelta | Sort-Object -CaseSensitive) -DifferenceObject ($productDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected corrected product delta.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq 'a82713849fcbc72c78a3b56a36d4d6f08cac0d47') 'Wrong reviewed M3730 parent.'
-$allowedDelta=@('build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq 'fe7c66446d817557b3837070677f1c002306a70e') 'Wrong reviewed M3790 parent.'
+$allowedDelta=@(
+    '.github/workflows/trenvoq-1601-inference-m3800.yml',
+    'build/hosted-1601-full-m3750/acquire.py',
+    'build/hosted-1601-full-m3750/firewall_verify.py',
+    'build/hosted-1601-full-m3750/install.ps1',
+    'build/hosted-1601-full-m3750/pilot.ps1',
+    'build/hosted-1601-full-m3750/test_firewall_verify.py',
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
     'build/hosted-1601-m3600/closed-rollback.ps1',
     'build/hosted-1601-m3600/closed-sign.ps1',
     'build/hosted-1601-m3600/closed-startup-handoff.ps1',
     'build/hosted-1601-m3600/direct-startup.ps1',
-    'build/hosted-1601-m3600/provision-and-build.ps1',
-    '.github/workflows/trenvoq-1601-installed-m3790.yml',
     'build/hosted-1601-m3600/installed-handoff.ps1',
-    'build/hosted-1601-full-m3750/acquire.py',
-    'build/hosted-1601-full-m3750/test_acquire.py',
-    'build/hosted-1601-full-m3750/install.ps1')
+    'build/hosted-1601-m3600/provision-and-build.ps1')
 $actualDelta=@(& git -C $Repo diff --no-renames --name-only HEAD^ HEAD)
 Need ($LASTEXITCODE -eq 0 -and $actualDelta.Count -eq $allowedDelta.Count -and @(Compare-Object -ReferenceObject ($allowedDelta | Sort-Object -CaseSensitive) -DifferenceObject ($actualDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected signed qualification-only delta.'
-$allowed=@('.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
-    'docs/PROJECT_MASTER_LOG.md',
-    'docs/AURORAFOX_ENGINEERING_MEMORY.md',
+$allowed=@(
+    '.github/workflows/trenvoq-1601-angle-product-m3720.yml',
+    '.github/workflows/trenvoq-1601-closed-angle-m3730.yml',
+    '.github/workflows/trenvoq-1601-inference-m3800.yml',
+    '.github/workflows/trenvoq-1601-installed-m3790.yml',
     '.github/workflows/trenvoq-1601-renderer-probe-m3610.yml',
-    'build/hosted-1601-m3610/fixture.gd',
-    'build/hosted-1601-m3610/probe.ps1',
-    'build/hosted-1601-m3610/project.godot',
+    '.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
     '.github/workflows/trenvoq-1601-startup-probe-m3620.yml',
+    'build/hosted-1601-full-m3750/acquire.py',
+    'build/hosted-1601-full-m3750/firewall_verify.py',
+    'build/hosted-1601-full-m3750/install.ps1',
+    'build/hosted-1601-full-m3750/pilot.ps1',
+    'build/hosted-1601-full-m3750/test_acquire.py',
+    'build/hosted-1601-full-m3750/test_firewall_verify.py',
     'build/hosted-1601-m3600/.gitattributes',
     'build/hosted-1601-m3600/baseline/verify_pe_icon.py',
     'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
+    'build/hosted-1601-m3600/closed-rollback.ps1',
+    'build/hosted-1601-m3600/closed-sign.ps1',
+    'build/hosted-1601-m3600/closed-startup-handoff.ps1',
+    'build/hosted-1601-m3600/direct-startup.ps1',
+    'build/hosted-1601-m3600/installed-handoff.ps1',
+    'build/hosted-1601-m3600/manifest_preflight.py',
     'build/hosted-1601-m3600/ordinary_brand_icon.cs',
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs',
     'build/hosted-1601-m3600/packages.win-x64.sha256',
-    'build/hosted-1601-m3600/provision-and-build.ps1',
-    'build/hosted-1601-m3600/verify_fixed_version_1601.py',
-    'build/hosted-1601-m3600/verify_pe_icon.py',
-    'build/hosted-1601-m3600/direct-startup.ps1',
-    '.github/workflows/trenvoq-1601-angle-product-m3720.yml',
-    '.github/workflows/trenvoq-1601-closed-angle-m3730.yml',
-    'build/hosted-1601-m3600/closed-sign.ps1',
-    'build/hosted-1601-m3600/closed-rollback.ps1',
-    'build/hosted-1601-m3600/closed-startup-handoff.ps1',
     'build/hosted-1601-m3600/prepare.py',
-    'build/hosted-1601-m3600/manifest_preflight.py',
-    'build/hosted-1601-m3600/test_prepare.py',
+    'build/hosted-1601-m3600/prior/release_public.pub',
     'build/hosted-1601-m3600/prior/update.json',
     'build/hosted-1601-m3600/prior/update.sig',
-    'build/hosted-1601-m3600/prior/release_public.pub',
-    '.github/workflows/trenvoq-1601-installed-m3790.yml',
-    'build/hosted-1601-m3600/installed-handoff.ps1',
-    'build/hosted-1601-full-m3750/acquire.py',
-    'build/hosted-1601-full-m3750/test_acquire.py',
-    'build/hosted-1601-full-m3750/install.ps1')
+    'build/hosted-1601-m3600/provision-and-build.ps1',
+    'build/hosted-1601-m3600/test_prepare.py',
+    'build/hosted-1601-m3600/verify_fixed_version_1601.py',
+    'build/hosted-1601-m3600/verify_pe_icon.py',
+    'build/hosted-1601-m3610/fixture.gd',
+    'build/hosted-1601-m3610/probe.ps1',
+    'build/hosted-1601-m3610/project.godot',
+    'docs/AURORAFOX_ENGINEERING_MEMORY.md',
+    'docs/PROJECT_MASTER_LOG.md')
 $changed=@(& git -C $Repo diff --no-renames --name-only $sourceCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
     @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from exact reviewed harness changes.'
