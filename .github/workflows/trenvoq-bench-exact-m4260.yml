@@ -1,5 +1,5 @@
 # Free public standard Windows runner; no product modification, no signing, no upload.
-name: TRENVOQ exact historical artifact installation M4270
+name: TRENVOQ exact historical artifact native pilot M4280
 on:
   push:
     branches: [work/trenvoq-bench-exact-m4260]
@@ -11,10 +11,10 @@ concurrency:
   group: trenvoq-bench-exact-m4260
   cancel-in-progress: false
 jobs:
-  exact-install:
+  exact-pilot:
     if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-bench-exact-m4260'
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 100
     steps:
       - name: Checkout only the verified benchmark harness
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -28,8 +28,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-bench-m4260/install.ps1'
           $tokens=$null; $err=$null
-          $null=[System.Management.Automation.Language.Parser]::ParseFile($p,[ref]$tokens,[ref]$err)
-          if($err.Count){throw ($err|Out-String)}
+          foreach($file in @($p,(Join-Path (Split-Path $p) 'pilot.ps1'))) { $tokens=$null; $err=$null; $null=[System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$err); if($err.Count){throw ($err|Out-String)} }
           Push-Location (Split-Path $p)
           try { python -m unittest -v test_harness test_verify_archive; if($LASTEXITCODE -ne 0){throw 'Guard failed'} } finally {Pop-Location}
           $root=Join-Path $env:RUNNER_TEMP 'tq-bench-m4260'
@@ -47,6 +46,10 @@ jobs:
         shell: pwsh
         run: |
           ./build/hosted-bench-m4260/install.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-bench-m4260')
+      - name: Run actual original installed native composer pilot
+        shell: pwsh
+        run: |
+          ./build/hosted-bench-m4260/pilot.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-bench-m4260')
       - name: Remove disposable package and profile, no upload
         if: always()
         shell: pwsh
