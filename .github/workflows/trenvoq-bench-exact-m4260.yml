@@ -1,5 +1,5 @@
 # Free public standard Windows runner; no product modification, no signing, no upload.
-name: TRENVOQ exact historical artifact installation M4260
+name: TRENVOQ exact historical artifact installation M4270
 on:
   push:
     branches: [work/trenvoq-bench-exact-m4260]
@@ -35,7 +35,7 @@ jobs:
           $root=Join-Path $env:RUNNER_TEMP 'tq-bench-m4260'
           if(Test-Path -LiteralPath $root){throw 'Root already exists'}
           New-Item -ItemType Directory -Path $root | Out-Null
-      - name: Acquire and independently hash historical artifact and both inner packages
+      - name: Acquire exact historical layout and independently hash both inner packages
         shell: pwsh
         env:
           BENCH_READ_TOKEN: ${{ github.token }}
