@@ -7,7 +7,7 @@ function Need([bool]$ok,[string]$why) {if(!$ok){throw $why}}
 function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
 Need ($IsWindows -and $env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -and
       $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
-      $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-startup-probe-m3620') 'Exact disposable hosted job only.'
+      $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-angle-product-m3720') 'Exact disposable hosted job only.'
 foreach($name in @('GH_TOKEN','GITHUB_TOKEN','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64')){
     Need (![Environment]::GetEnvironmentVariable($name,'Process')) 'Credentials prohibited.'
 }
@@ -94,7 +94,7 @@ function Markers([string]$case,[string]$channel,[string]$data){
     $locations=@([regex]::Matches($data,'res://[a-zA-Z0-9_./-]{1,180}\.gd:\d{1,6}') | ForEach-Object {$_.Value} | Sort-Object -Unique | Select-Object -First 12)
     foreach($location in $locations){Write-Host "M3620_SOURCE_LOCATION case=$case channel=$channel location=$location"}
 }
-function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$dummyAudio){
+function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$dummyAudio,[bool]$explicitAngle=$false){
     $caseRoot=Join-Path $root $case
     $roaming=Join-Path $caseRoot 'Roaming';$local=Join-Path $caseRoot 'Local';$temp=Join-Path $caseRoot 'Temp'
     $profile=Join-Path $roaming 'Godot/app_userdata/AuroraFox'
@@ -117,6 +117,7 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$d
     }
     if($headless){$psi.ArgumentList.Add('--headless')}
     if($dummyAudio){$psi.ArgumentList.Add('--audio-driver');$psi.ArgumentList.Add('Dummy')}
+    if($explicitAngle){$psi.ArgumentList.Add('--rendering-driver');$psi.ArgumentList.Add('opengl3_angle')}
     foreach($a in @('--log-file',$godotLog,'--verbose','--')){$psi.ArgumentList.Add($a)}
     if($boundNegative){
         foreach($a in @('--trenvoq-component-ready','1.6.0.1',$nonce)){$psi.ArgumentList.Add($a)}
@@ -128,7 +129,7 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$d
     Need ($null -ne $p) 'Process did not start.'
     $stdout=$p.StandardOutput.ReadToEndAsync();$stderr=$p.StandardError.ReadToEndAsync()
     $identity=$false;$queryMissing=0;$mainMissing=0;$mainDifferent=0
-    $wasAlive=$false; $titleMatched=$false; $windowSeen=$false; $validReceipt=$false; $rejected=$false
+    $wasAlive=$false; $titleMatched=$false; $windowSeen=$false; $validReceipt=$false; $rejected=$false; $firstRejectedAt=-1
     try{
         $timer=[Diagnostics.Stopwatch]::StartNew()
         $next=0
@@ -158,7 +159,11 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$d
                 Need $validReceipt 'Incorrect real legacy receipt.'
                 break
             }
-            if($boundNegative -and $rejected){break}
+            # Rejection is a normal logged return, not process exit, in the exact product.
+            if($boundNegative -and $rejected){
+                if($firstRejectedAt -lt 0){$firstRejectedAt=$timer.Elapsed.TotalSeconds}
+                if($timer.Elapsed.TotalSeconds -ge ($firstRejectedAt+3)){break}
+            }
             if($timer.Elapsed.TotalSeconds -ge $next){
                 Write-Host "M3620_STATE case=$case elapsed=$([int]$timer.Elapsed.TotalSeconds) alive=true window=$windowSeen main_title=$titleMatched engine_log=$([IO.File]::Exists($godotLog)) updater_log=$([IO.File]::Exists($updateLog))"
                 $next+=10
@@ -197,7 +202,7 @@ function Invoke-Case([string]$case,[bool]$headless,[bool]$boundNegative,[bool]$d
     Write-Host "M3620_PROFILE case=$case known_expected_profile=$([IO.Directory]::Exists((Join-Path $profile 'logs'))) update_log_count=$($logs.Count) default_log_unchanged=$((Stamp $defaultLog) -eq $defaultStamp)"
     Need ((Stamp $defaultLog) -eq $defaultStamp) 'Unexpected default profile log write.'
     # Missing marker is a diagnostic result; do not call it a successful qualification.
-    return [ordered]@{case=$case;bound_negative=$boundNegative;headless=$headless;rejected=$rejected;visible_title=$titleMatched;legacy_receipt=$validReceipt;identity=$identity;dummy_audio=$dummyAudio}
+    return [ordered]@{case=$case;bound_negative=$boundNegative;headless=$headless;rejected=$rejected;visible_title=$titleMatched;visible_window=$windowSeen;legacy_receipt=$validReceipt;identity=$identity;dummy_audio=$dummyAudio;code=$code}
 }
 try{
     [IO.File]::Copy($original,$live,$false)
@@ -219,9 +224,13 @@ try{
     $headless=Invoke-Case 'headless-legacy' $true $false $false
     $visible=Invoke-Case 'visible-legacy' $false $false $false
     $dummy=Invoke-Case 'visible-legacy-dummy' $false $false $true
+    $angle=Invoke-Case 'visible-legacy-explicit-angle' $false $false $false $true
     $negative=Invoke-Case 'visible-bound-negative' $false $true $false
     Need ((Sha $live) -ceq $ExpectedSha256 -and (Sha $original) -ceq $ExpectedSha256) 'Candidate changed.'
     Write-Host "M3620_DIAGNOSTIC_RESULT invalid_claim_rejected=$($negative.rejected) visible_main_title=$($visible.visible_title) visible_actual_legacy_receipt=$($visible.legacy_receipt) headless_actual_legacy_receipt=$($headless.legacy_receipt) dummy_actual_legacy_receipt=$($dummy.legacy_receipt) identities=$($headless.identity),$($visible.identity),$($dummy.identity),$($negative.identity) NO_COMPONENT_COMMIT"
+    Write-Host "M3720_REAL_PRODUCT_RESULTS visible_window=$($visible.visible_window) visible_title=$($visible.visible_title) visible_receipt=$($visible.legacy_receipt) dummy_window=$($dummy.visible_window) dummy_receipt=$($dummy.legacy_receipt) explicit_angle_window=$($angle.visible_window) explicit_angle_receipt=$($angle.legacy_receipt) invalid_rejected=$($negative.rejected) invalid_exit=$($negative.code) headless_receipt=$($headless.legacy_receipt)"
+    Need ($headless.identity -and $headless.legacy_receipt -and $visible.identity -and $visible.visible_window -and $visible.legacy_receipt -and $dummy.identity -and $dummy.visible_window -and $dummy.legacy_receipt -and $angle.identity -and $angle.visible_window -and $angle.legacy_receipt -and $negative.identity -and $negative.rejected -and !$negative.legacy_receipt) 'Actual product startup gates not all qualified.'
+    Write-Host 'M3720_REAL_UNSIGNED_PRODUCT_DIRECT_GATES_OK_NO_COMPONENT_COMMIT'
 }finally{
     if($createdKey){
         Need ((Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation) -ceq $install) 'Registration changed, refusing cleanup.'
