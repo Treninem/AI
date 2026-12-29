@@ -181,9 +181,13 @@ function Set-ExactText($element,[string]$text){
   # M4330: verify every literal prefix separately; never retry a partial write.
   # The failed whole-buffer attempt revealed Send but not the observed text.
   # Record only bounded UTF-16 code units from this fresh synthetic composer.
+  # M4340: the native UIA round trips consumed the previous fixed 30-second budget without a mismatch.
+  # Retain exact prefix/focus checks; budget is proportional to the frozen literal length, not relaxed matching.
+  $typingLimit=[Math]::Min(1200,[Math]::Max(60,8*$text.Length))
   $typingBudget=[Diagnostics.Stopwatch]::StartNew()
+  Write-Host ('M4340_TYPING_BUDGET chars='+$text.Length+' seconds='+$typingLimit)
   for($i=0; $i -lt $text.Length; $i++){
-    if($typingBudget.Elapsed.TotalSeconds -ge 30){throw 'Bounded composer typing budget expired; no submit'}
+    if($typingBudget.Elapsed.TotalSeconds -ge $typingLimit){Write-Host ('M4340_TYPING_BUDGET_EXPIRED completed_prefix_chars='+$i+' elapsed_ms='+$typingBudget.ElapsedMilliseconds);throw 'Bounded composer typing budget expired; no submit'}
     $prefix=$text.Substring(0,$i)
     $expected=$text.Substring(0,$i+1)
     $window=Assert-ExactFocus $element
@@ -206,6 +210,7 @@ function Set-ExactText($element,[string]$text){
       throw 'Exact prefix readback failed; no retry or submit'
     }
     if($i -eq 0){Write-Host 'M4330_FIRST_LITERAL_PREFIX_EXACT'}
+    if(($i+1)%10 -eq 0){Write-Host ('M4340_PREFIX_PROGRESS chars='+($i+1)+' elapsed_ms='+$typingBudget.ElapsedMilliseconds)}
   }
   $null=Assert-ExactFocus $element
   if(![string]::Equals((Read-ExactText $element),$text,[StringComparison]::Ordinal)){throw 'Exact full composer readback mismatch'}
@@ -237,7 +242,10 @@ try {
   if((Read-ExactText $composer) -cne ''){throw 'Fresh composer not empty'}
   Write-Host 'M4310_EXACT_NATIVE_COMPOSER_IDENTIFIED empty=true'
   $prior=''
+  $pilotBudget=[Diagnostics.Stopwatch]::StartNew()
   foreach($row in $rows){
+    # Stop before a fresh row if the run has consumed 55 minutes; retain cleanup margin under the 100-minute job cap.
+    if($pilotBudget.Elapsed.TotalMinutes -ge 55){Write-Host ('M4340_PILOT_BUDGET_STOP completed='+$completed);break}
     $state=Read-Chat; $chat=Get-Active $state
     if(!$chat){throw 'No current active chat'}
     if($prior){$new=Wait-Control 'new' 20; if(!$new){Write-UIEvidence 'new';throw 'Exact new-chat control unavailable'}; Invoke-Exact $new;$state=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -cne $prior -and @($c.messages).Count -eq 0} 20; if(!$state){throw 'New empty chat not persisted'}; $chat=Get-Active $state}
