@@ -41,20 +41,47 @@ def index(z):
         if fold in keys: raise ValueError('case-insensitive duplicate')
         keys.add(fold);seen[k]=i
     return seen
-def verify(outer, output, outer_pin=(OUTER_SIZE,OUTER_SHA), file_pins=FILES, model_pin=(MODEL_SIZE,MODEL_SHA)):
+DIAGNOSTIC_ROOTS = (
+    'artifacts/windows-offline-voice/',
+    'artifacts/windows-offline-services/',
+    'artifacts/windows-offline-knowledge-pack/',
+)
+def outer_entries(z, file_pins, historical):
+    # The original uploader's historical job reports the repository as its
+    # common root and exactly 30 files. Only three dist files are data inputs;
+    # the 27 diagnostic files are intentionally never opened or extracted.
+    entries=index(z)
+    actual={p:i for p,i in entries.items() if not i.is_dir()}
+    wanted={**file_pins,'SHA256SUMS.txt':None}
+    if not historical:
+        if set(actual)!=set(wanted): raise ValueError('unexpected artifact member names')
+        return actual
+    wanted_paths={'dist/'+p for p in wanted}
+    if not wanted_paths <= set(actual) or len(actual)!=30:
+        raise ValueError('historical artifact package paths or count mismatch')
+    extras=set(actual)-wanted_paths
+    if len(extras)!=27 or not all(any(p.startswith(r) for r in DIAGNOSTIC_ROOTS) for p in extras):
+        raise ValueError('unexpected historical artifact diagnostic path')
+    if not all(any(p.startswith(r) for p in extras) for r in DIAGNOSTIC_ROOTS):
+        raise ValueError('missing historical diagnostic subtree')
+    # Also refuse unrelated directory entries; directories only if parents
+    # of known file members, never materialized.
+    for p,i in entries.items():
+        if i.is_dir() and not any(q.startswith(p+'/') for q in actual):
+            raise ValueError('unexpected historical directory')
+    return {p:actual['dist/'+p] for p in wanted}
+def verify(outer, output, outer_pin=(OUTER_SIZE,OUTER_SHA), file_pins=FILES, model_pin=(MODEL_SIZE,MODEL_SHA), historical=None):
     outer=pathlib.Path(outer); output=pathlib.Path(output)
     if outer.is_symlink() or not outer.is_file() or output.exists(): raise ValueError('unsafe path / output already exists')
     if outer.stat().st_size != outer_pin[0]: raise ValueError('outer size mismatch')
     with outer.open('rb') as f:
         if digest(f,cap=outer_pin[0])!=outer_pin: raise ValueError('outer hash mismatch')
     output.mkdir()
-    wanted={**file_pins,'SHA256SUMS.txt':None}
+    historical=(outer_pin==(OUTER_SIZE,OUTER_SHA)) if historical is None else historical
     result={}
     try:
         with zipfile.ZipFile(outer) as z:
-            files=index(z)
-            actual={p:i for p,i in files.items() if not i.is_dir()}
-            if set(actual)!=set(wanted): raise ValueError('unexpected artifact member names')
+            actual=outer_entries(z,file_pins,historical)
             if actual['SHA256SUMS.txt'].file_size>512: raise ValueError('manifest oversized')
             manifest=z.read(actual['SHA256SUMS.txt']).decode('utf-8-sig').splitlines()
             hashes={}
