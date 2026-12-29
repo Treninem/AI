@@ -37,13 +37,13 @@ foreach($checked in @($PSCommandPath,(Join-Path $prior 'helpers.ps1'))){
  [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
  Need ($errors.Count -eq 0) ("PowerShell AST failure: "+$checked)
 }
-Write-Host 'M3670_AST_SCOPE_OK'
+Write-Host 'M3680_AST_SCOPE_OK'
 Need (@(Get-NetFirewallProfile | Where-Object Enabled -NE $true).Count -eq 0) 'Firewall profiles must be enabled.'
 $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
-$root=Join-Path $prefix ('tq-m3670-angle-'+[Guid]::NewGuid().ToString('N'))
+$root=Join-Path $prefix ('tq-m3680-angle-'+[Guid]::NewGuid().ToString('N'))
 Need (!(Test-Path -LiteralPath $root)) 'Unexpected existing root.'
 [void][IO.Directory]::CreateDirectory($root)
-Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3670_ROOT=$root"
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3680_ROOT=$root"
 $rules=[Collections.Generic.List[string]]::new()
 . (Join-Path $prior 'helpers.ps1')
 function Export-Probe([string]$kind,[string]$template,[bool]$expectedNative){
@@ -84,13 +84,13 @@ application/modify_resources=false
  $textHash=(& $python -I (Join-Path $prior 'extract.py') compare $template $exe).Trim()
  Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}$') 'Fixture engine text differs.'
  $exePin=Sha $exe
- Write-Host "M3670_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
+ Write-Host "M3680_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
  Block $exe
  $h=Probe "$kind-headless" $exe $true $expectedNative
  $v=Probe "$kind-visible" $exe $false $expectedNative
  $a=Probe "$kind-angle" $exe $false $expectedNative 'opengl3_angle'
  Need ((Sha $exe) -ceq $exePin -and (Sha $template) -ceq $templateSha) 'Fixture changed.'
- Write-Host "M3670_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
+ Write-Host "M3680_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
  return [ordered]@{headless=$h;visible=$v;angle=$a}
 }
 try{
@@ -126,7 +126,7 @@ try{
  }
  Need (@(Get-ChildItem -LiteralPath $angleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
  foreach($lib in $libs.Keys){Need ((Sha (Join-Path $angleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
- Write-Host 'M3670_ANGLE_STATIC_PIN_OK'
+ Write-Host 'M3680_ANGLE_STATIC_PIN_OK'
  # Compiler/library compatibility before the costly engine compilation. Link only; do not execute the probe.
  $gccPath='C:\mingw64\bin\g++.exe'
  $gccDir=Split-Path -Parent $gccPath
@@ -138,21 +138,31 @@ try{
   $selected=Get-Command $toolName -CommandType Application -All -ErrorAction Stop | Select-Object -First 1
   Need ($selected.Source -ieq (Join-Path $gccDir $toolName)) ('Unexpected first tool resolution: '+$toolName)
  }
- Write-Host "M3670_GCC_PATH_OK compiler=$gcc"
+ Write-Host "M3680_GCC_PATH_OK compiler=$gcc"
  $triple=(& $gcc '-dumpmachine').Trim()
  Need ($LASTEXITCODE -eq 0 -and $triple -ceq 'x86_64-w64-mingw32') 'Unexpected MinGW target.'
  $ver=(& $gcc '-dumpfullversion').Trim()
  Need ($LASTEXITCODE -eq 0 -and $ver -cmatch '^15\.2\.0$') 'Runner compiler changed from prior GCC 15.2.0; stop before building.'
- foreach($lib in $libs.Keys){
-  $resolved=(& $gcc "-L$angleRoot" "-print-file-name=$lib").Trim()
-  Need ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) 'GNU linker library name/identity preflight failed.'
- }
+ # -print-file-name searches GCC internal paths, not the actual -L linker
+ # search. Instead prove the real link selected the pinned archive via its map.
  $linkCpp=Join-Path $root 'angle-link.cpp'
  $linkExe=Join-Path $root 'angle-link.exe'
+ $linkMap=Join-Path $root 'angle-link.map'
  [IO.File]::WriteAllText($linkCpp,'extern "C" void* eglGetDisplay(void*); extern "C" unsigned int glGetError(); int main(){ return (eglGetDisplay(nullptr)==nullptr) + (glGetError()!=0); }',[Text.UTF8Encoding]::new($false))
- & $gcc $linkCpp "-L$angleRoot" '-lEGL.windows.x86_64' '-lGLES.windows.x86_64' '-lANGLE.windows.x86_64' '-ldxgi' '-ld3d9' '-ld3d11' '-lmingw32' '-ldsound' '-lole32' '-lwinmm' '-lgdi32' '-liphlpapi' '-lshell32' '-lshlwapi' '-lshcore' '-lwsock32' '-lws2_32' '-lkernel32' '-loleaut32' '-lsapi' '-ldinput8' '-ldxguid' '-lksuser' '-limm32' '-lbcrypt' '-lcrypt32' '-lavrt' '-luuid' '-ldwmapi' '-ldwrite' '-lwbemuuid' '-lntdll' '-lhid' '-lmincore' '-luser32' '-static' '-o' $linkExe
+ & $gcc $linkCpp "-L$angleRoot" '-lEGL.windows.x86_64' '-lGLES.windows.x86_64' '-lANGLE.windows.x86_64' '-ldxgi' '-ld3d9' '-ld3d11' '-lmingw32' '-ldsound' '-lole32' '-lwinmm' '-lgdi32' '-liphlpapi' '-lshell32' '-lshlwapi' '-lshcore' '-lwsock32' '-lws2_32' '-lkernel32' '-loleaut32' '-lsapi' '-ldinput8' '-ldxguid' '-lksuser' '-limm32' '-lbcrypt' '-lcrypt32' '-lavrt' '-luuid' '-ldwmapi' '-ldwrite' '-lwbemuuid' '-lntdll' '-lhid' '-lmincore' '-luser32' '-static' "-Wl,-Map,$linkMap" '-o' $linkExe
  Need ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($linkExe)) 'GNU ANGLE native link-only preflight failed.'
- Write-Host "M3670_GNU_ANGLE_LINK_OK compiler=$ver target=$triple exe_sha256=$(Sha $linkExe)"
+ Need ([IO.File]::Exists($linkMap)) 'Native linker map absent.'
+ $loads=@([IO.File]::ReadAllLines($linkMap) | Where-Object { $_ -cmatch '^LOAD ' } | ForEach-Object { $_.Substring(5).Trim().Trim('"') })
+ foreach($lib in $libs.Keys){
+  $matches=@($loads | Where-Object { [IO.Path]::GetFileName($_) -ieq $lib })
+  Need ($matches.Count -eq 1) ('Expected exactly one native linker LOAD entry: '+$lib)
+  $resolved=[IO.Path]::GetFullPath($matches[0])
+  $expected=[IO.Path]::GetFullPath((Join-Path $angleRoot $lib))
+  Need ($resolved -ieq $expected -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) ('Actual native link archive path/hash mismatch: '+$lib)
+  Write-Host "M3680_GNU_LINK_MAP_PIN_OK archive=$lib"
+ }
+
+ Write-Host "M3680_GNU_ANGLE_LINK_OK compiler=$ver target=$triple exe_sha256=$(Sha $linkExe)"
 
  $modulesZip=Join-Path $root 'modules.zip'
  & git -C $Repo archive --format=zip "--output=$modulesZip" $src native/godot_modules
@@ -184,14 +194,14 @@ try{
  $header=[IO.File]::ReadAllText((Join-Path $source 'modules/modules_enabled.gen.h'))
  Need ($header -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Expected linked native module absent.'
  $linked=Join-Path $source 'bin/godot.windows.template_release.x86_64.exe'
- Write-Host "M3670_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes"
+ Write-Host "M3680_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes"
  $result=Export-Probe 'linked-angle' $linked $true
- Write-Host "M3670_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
+ Write-Host "M3680_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
  Need ($result.headless -and $result.visible -and $result.angle) 'Linked ANGLE minimal fixture not qualified.'
 
 }finally{
  foreach($name in $rules){Remove-NetFirewallRule -DisplayName $name -ErrorAction Stop}
- Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3670-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
+ Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3680-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
  if([IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
 }
-Write-Host 'M3670_DISCARDED_NO_UPLOAD_NO_RELEASE'
+Write-Host 'M3680_DISCARDED_NO_UPLOAD_NO_RELEASE'
