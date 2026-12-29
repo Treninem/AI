@@ -1,6 +1,6 @@
 # Free, disposable Windows qualification of the already-public full 1.6.0.0 installer.
 # No production key, no release, no artifacts, no modification of product source.
-name: TRENVOQ prior full installer verification M3770
+name: TRENVOQ prior full installer verification M3780
 on:
   push:
     branches: [work/trenvoq-v1601-full-prior-m3750]
@@ -38,9 +38,9 @@ jobs:
           $nameAst=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'RegisteredName'},$true)
           if(!$nameAst){throw 'Registration predicate missing.'}
           $nameCheck=$nameAst.Body.GetScriptBlock()
-          foreach($valid in @('TRENVOQ AI','TRENVOQ AI 1.6.0.0')){if(!(& $nameCheck $valid)){throw 'Exact known display name refused.'}}
-          foreach($invalid in @('','TRENVOQ AI 1.6.0.1','Other TRENVOQ AI','TRENVOQ AI extra','trenvoq ai','TRENVOQ AI ')){if(& $nameCheck $invalid){throw 'Unknown display name admitted.'}}
-          Write-Host 'M3770_REGISTRATION_NAME_FIXTURE_OK'
+          foreach($valid in @('TRENVOQ AI','TRENVOQ AI 1.6.0.0','TRENVOQ AI version 1.6.0.0','TRENVOQ AI, версия 1.6.0.0')){if(!(& $nameCheck $valid)){throw 'Exact known display name refused.'}}
+          foreach($invalid in @('','TRENVOQ AI 1.6.0.1','Other TRENVOQ AI','TRENVOQ AI extra','trenvoq ai','TRENVOQ AI ','TRENVOQ AI version 1.6.0.1','TRENVOQ AI, версия 1.6.0.1','TRENVOQ AI version 1.6.0.0 extra','TRENVOQ AI, версия 1.6.0.0 ')){if(& $nameCheck $invalid){throw 'Unknown display name admitted.'}}
+          Write-Host 'M3780_LOCALIZED_REGISTRATION_NAME_FIXTURE_OK'
           $report=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'ReportOwnedSetupLog'},$true)
           if(!$report){throw 'Diagnostic report function missing.'}
           $Root=Join-Path $env:RUNNER_TEMP ('m3750-log-fixture-'+[guid]::NewGuid().ToString('N'))

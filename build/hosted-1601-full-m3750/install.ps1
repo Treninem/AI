@@ -108,7 +108,9 @@ foreach($volume in (@([IO.Path]::GetPathRoot($Root),[IO.Path]::GetPathRoot($env:
 }
 function RegisteredName {
     param([string]$name)
-    return ($name -ceq 'TRENVOQ AI' -or $name -ceq 'TRENVOQ AI 1.6.0.0')
+    # The exact published package was built by Inno Setup 6.7.1.
+    # Its defaults localize AppVerName using the English/Russian NameAndVersion message.
+    return (@('TRENVOQ AI','TRENVOQ AI 1.6.0.0','TRENVOQ AI version 1.6.0.0','TRENVOQ AI, версия 1.6.0.0') -ccontains $name)
 }
 $installed=$false
 try{
@@ -119,7 +121,17 @@ try{
     $versionOk=$present -and $r.Version -ceq '1.6.0.0'
     $nameOk=$present -and (RegisteredName $r.Name)
     $rootOk=$present -and $r.Location -and [IO.Path]::GetFullPath($r.Location).TrimEnd('\') -ieq $install.TrimEnd('\')
-    Write-Host ('M3770_REGISTRATION_CHECK present='+$present+' version_exact='+$versionOk+' name_exact='+$nameOk+' root_exact='+$rootOk)
+    Write-Host ('M3780_REGISTRATION_CHECK present='+$present+' version_exact='+$versionOk+' name_exact='+$nameOk+' root_exact='+$rootOk)
+    if($present){
+        # The value comes only from the fixed public product registry key populated by
+        # our pinned installer on the disposable runner. No arbitrary registry values.
+        if($r.Name.Length -le 80 -and $r.Name -cmatch '^TRENVOQ AI[ ,().0-9A-Za-zА-Яа-яЁё-]*$'){
+            Write-Host ('M3780_PUBLIC_PRODUCT_DISPLAY_NAME='+$r.Name)
+        }else{
+            $nameHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes([string]$r.Name))).ToLowerInvariant()
+            Write-Host ('M3780_UNKNOWN_DISPLAY_NAME length='+$r.Name.Length+' sha256='+$nameHash)
+        }
+    }
     Need ($present -and $versionOk -and $nameOk -and $rootOk) 'Actual install registration mismatch.'
     foreach($f in $inventory){
         $p=Join-Path $install $f.path
