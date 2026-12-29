@@ -11,7 +11,7 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-angle-product-m3720') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-closed-angle-m3730') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
@@ -27,6 +27,23 @@ $expectedProductDelta=@('.github/workflows/voice-acoustic-ci.yml','docs/PROJECT_
 Need ($LASTEXITCODE -eq 0 -and $productDelta.Count -eq $expectedProductDelta.Count -and @(Compare-Object -ReferenceObject ($expectedProductDelta | Sort-Object -CaseSensitive) -DifferenceObject ($productDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected corrected product delta.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq 'afdd908fcd08f56bf84c7008da5820318478e64b') 'Wrong reviewed M3720 direct-test parent.'
+$allowedDelta=@('.github/workflows/trenvoq-1601-closed-angle-m3730.yml',
+    'docs/PROJECT_MASTER_LOG.md',
+    'build/hosted-1601-m3600/closed-sign.ps1',
+    'build/hosted-1601-m3600/closed-rollback.ps1',
+    'build/hosted-1601-m3600/closed-startup-handoff.ps1',
+    'build/hosted-1601-m3600/prepare.py',
+    'build/hosted-1601-m3600/manifest_preflight.py',
+    'build/hosted-1601-m3600/test_prepare.py',
+    'build/hosted-1601-m3600/prior/update.json',
+    'build/hosted-1601-m3600/prior/update.sig',
+    'build/hosted-1601-m3600/prior/release_public.pub',
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
+    'build/hosted-1601-m3600/direct-startup.ps1',
+    'build/hosted-1601-m3600/provision-and-build.ps1')
+$actualDelta=@(& git -C $Repo diff --no-renames --name-only HEAD^ HEAD)
+Need ($LASTEXITCODE -eq 0 -and $actualDelta.Count -eq $allowedDelta.Count -and @(Compare-Object -ReferenceObject ($allowedDelta | Sort-Object -CaseSensitive) -DifferenceObject ($actualDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected signed qualification-only delta.'
 $allowed=@('.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
     'docs/PROJECT_MASTER_LOG.md',
     'docs/AURORAFOX_ENGINEERING_MEMORY.md',
@@ -45,7 +62,17 @@ $allowed=@('.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
     'build/hosted-1601-m3600/verify_fixed_version_1601.py',
     'build/hosted-1601-m3600/verify_pe_icon.py',
     'build/hosted-1601-m3600/direct-startup.ps1',
-    '.github/workflows/trenvoq-1601-angle-product-m3720.yml')
+    '.github/workflows/trenvoq-1601-angle-product-m3720.yml',
+    '.github/workflows/trenvoq-1601-closed-angle-m3730.yml',
+    'build/hosted-1601-m3600/closed-sign.ps1',
+    'build/hosted-1601-m3600/closed-rollback.ps1',
+    'build/hosted-1601-m3600/closed-startup-handoff.ps1',
+    'build/hosted-1601-m3600/prepare.py',
+    'build/hosted-1601-m3600/manifest_preflight.py',
+    'build/hosted-1601-m3600/test_prepare.py',
+    'build/hosted-1601-m3600/prior/update.json',
+    'build/hosted-1601-m3600/prior/update.sig',
+    'build/hosted-1601-m3600/prior/release_public.pub')
 $changed=@(& git -C $Repo diff --no-renames --name-only $sourceCommit HEAD)
 Need ($LASTEXITCODE -eq 0 -and $changed.Count -eq $allowed.Count -and
     @(Compare-Object -ReferenceObject ($allowed | Sort-Object -CaseSensitive) -DifferenceObject ($changed | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Workflow branch differs from exact reviewed harness changes.'
@@ -58,7 +85,32 @@ foreach($checked in @($PSCommandPath,$fixtureScript,(Join-Path $PSScriptRoot 'bu
     [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
     Need ($errors.Count -eq 0) ('PowerShell syntax failure: '+$checked)
 }
-Write-Host 'M3720_HARNESS_AST_OK_NO_SIGNER'
+# All new PS scripts and signer C# compile before expensive provisioning, without secrets.
+foreach($n in @('closed-sign.ps1','closed-rollback.ps1','closed-startup-handoff.ps1')) {
+    $tokens=$null; $errors=$null
+    [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $n),[ref]$tokens,[ref]$errors)
+    Need ($errors.Count -eq 0) ('Closed qualification syntax failure: '+$n)
+}
+$signerSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'closed-sign.ps1') -Raw
+$match=[regex]::Match($signerSource,"(?s)Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@")
+Need $match.Success 'Could not identify bounded signing helper source.'
+Add-Type -TypeDefinition $match.Groups[1].Value
+$openssl=(Get-Command openssl.exe -ErrorAction SilentlyContinue)
+if(!$openssl) {
+    $gitBin=Join-Path $env:ProgramFiles 'Git/usr/bin'
+    Need (Test-Path -LiteralPath (Join-Path $gitBin 'openssl.exe') -PathType Leaf) 'Windows standard OpenSSL unavailable.'
+    $env:PATH=$env:PATH+';'+$gitBin
+    Add-Content -LiteralPath $env:GITHUB_PATH -Value $gitBin
+}
+& openssl version
+Need ($LASTEXITCODE -eq 0) 'OpenSSL unavailable.'
+& py -3.12 -m unittest discover -s $PSScriptRoot -p 'test_prepare.py'
+Need ($LASTEXITCODE -eq 0) 'Closed package preflight failed.'
+& py -3.12 (Join-Path $PSScriptRoot 'manifest_preflight.py') (Join-Path $PSScriptRoot 'prior')
+Need ($LASTEXITCODE -eq 0) 'Prior signature/manifest metadata preflight failed.'
+Write-Host 'TRENVOQ_M3550_HARNESS_PARSE_AND_NO_SECRET_SIGNER_COMPILE_OK'
+
+Write-Host 'M3730_HARNESS_AST_OK_NO_SECRET_IN_BUILD'
 
 # Prove the exact registry creation primitive works before the expensive build.
 $reg=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
@@ -168,4 +220,31 @@ $artifactRoot=[IO.Path]::GetFullPath($built)
 Add-Content -LiteralPath $env:GITHUB_ENV -Value @("TQ_M3620_BUILD_ROOT=$artifactRoot","TQ_M3620_INPUT_ROOT=$scratch")
 & $fixtureScript -Exe $exe -ExpectedSha256 $details.executable_sha256 -Source $source
 Need ((Sha $exe) -ceq $details.executable_sha256) 'Build artifact was modified.'
-Write-Host 'M3720_REAL_PRODUCT_DIRECT_FINISHED_NO_SIGNING_NO_UPDATE_NO_RELEASE'
+Write-Host 'M3730_SAME_JOB_DIRECT_GATES_OK_BEFORE_SIGNATURE'
+
+# Same-job exact predecessor input; no engine or model downloads.
+$oldZip=Join-Path $scratch 'prior-overlay.zip'
+Grab 'https://github.com/Treninem/AI/releases/download/v1.6.0.0/TRENVOQ-AI-Windows-components.zip' $oldZip '8627d7f72c2bfbe7503e27c939440d126724925c9ce4ffb474055f9282b14c56'
+$offer=Join-Path $scratch 'closed-offer'
+& $py (Join-Path $PSScriptRoot 'prepare.py') $built (Join-Path $PSScriptRoot 'prior') $oldZip $offer
+Need ($LASTEXITCODE -eq 0) 'Exact prepared offer failed.'
+$manifest=Join-Path $offer 'update.json'
+$manifestSha=Sha $manifest
+Need ($manifestSha -cmatch '^[a-f0-9]{64}$') 'Offer identity missing.'
+$m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+$r=$m.windows_components; $descriptor=$r.descriptor
+$oldFile=@($r.base_files | Where-Object path -CEQ 'AuroraFox.exe')
+$newFile=@($descriptor.files | Where-Object path -CEQ 'AuroraFox.exe')
+Need ($m.version -ceq '1.6.0.1' -and @($m.windows_component_variants).Count -eq 6 -and $descriptor.base_version -ceq '1.6.0.0' -and $descriptor.target_commit -ceq $sourceCommit -and $oldFile.Count -eq 1 -and $newFile.Count -eq 1) 'Exact offer metadata mismatch.'
+Need ($newFile[0].sha256 -ceq (Sha $exe) -and $newFile[0].size -eq (Get-Item -LiteralPath $exe).Length -and $oldFile[0].sha256 -ceq (Sha (Join-Path $offer 'prior.exe'))) 'Offer executable identity mismatch.'
+$overlay=Join-Path $offer 'TRENVOQ-AI-Windows-components.zip'
+Need ((Sha $overlay) -ceq $descriptor.overlay.sha256 -and (Get-Item -LiteralPath $overlay).Length -eq $descriptor.overlay.size -and $r.asset.sha256 -ceq $descriptor.overlay.sha256 -and @($r.asset.parts).Count -eq 1 -and $r.asset.parts[0].sha256 -ceq $descriptor.overlay.sha256) 'Independent offer overlay binding mismatch.'
+foreach($item in @($r)+@($m.windows_component_variants)) {
+    $from=@($item.base_files | Where-Object path -CNE 'AuroraFox.exe')
+    $to=@($item.descriptor.files | Where-Object path -CNE 'AuroraFox.exe')
+    Need ($from.Count -eq 2 -and $to.Count -eq 2 -and (ConvertTo-Json -Compress -InputObject $from) -ceq (ConvertTo-Json -Compress -InputObject $to)) 'Engine/model reuse mismatch.'
+}
+# Only runner-private paths and a digest pass to next step, never secret material.
+Add-Content -LiteralPath $env:GITHUB_ENV -Value @("TQ_CLOSED_OFFER=$offer","TQ_EXACT_SOURCE=$source","TQ_UNSIGNED_MANIFEST_SHA=$manifestSha")
+Write-Host "TRENVOQ_M3550_UNSIGNED_OFFER_INDEPENDENT_BYTE_CHECK_OK manifest_sha256=$manifestSha NO_SIGNATURE_YET NO_RELEASE NO_ARTIFACT_UPLOAD"
+ 
