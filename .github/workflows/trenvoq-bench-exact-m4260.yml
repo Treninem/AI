@@ -1,5 +1,5 @@
 # Free public standard Windows runner; no product modification, no signing, no upload.
-name: TRENVOQ exact historical artifact native pilot M4280
+name: TRENVOQ exact historical artifact native pilot M4290
 on:
   push:
     branches: [work/trenvoq-bench-exact-m4260]
@@ -29,6 +29,10 @@ jobs:
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-bench-m4260/install.ps1'
           $tokens=$null; $err=$null
           foreach($file in @($p,(Join-Path (Split-Path $p) 'pilot.ps1'))) { $tokens=$null; $err=$null; $null=[System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$err); if($err.Count){throw ($err|Out-String)} }
+          $inputPath=Join-Path (Split-Path $p) 'pilot-input.json'
+          $inputHash=(Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "M4290_NATIVE_INPUT_SHA256=$inputHash"
+          if($inputHash -cne '40ed095b609ee7399f84320d80a95801e299b8150e718c39c39c557a3d8eb3c2'){throw 'Exact frozen input checkout mismatch before acquisition'}
           Push-Location (Split-Path $p)
           try { python -m unittest -v test_harness test_verify_archive; if($LASTEXITCODE -ne 0){throw 'Guard failed'} } finally {Pop-Location}
           $root=Join-Path $env:RUNNER_TEMP 'tq-bench-m4260'
