@@ -11,13 +11,13 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-startup-diag-m3600') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-startup-probe-m3620') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
 $sourceTree='229c416193ec160dce72908862f362202f6852e6'
 $baseCommit='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647'
-Need ((& git -C $Repo rev-parse "HEAD~2").Trim() -ceq $sourceCommit -and (& git -C $Repo rev-parse HEAD^).Trim() -ceq "c7a25cee1f5f69418fd0fb1989c58ec6ef5312d3") 'Wrong reviewed product parent.'
+Need ((& git -C $Repo merge-base $sourceCommit HEAD).Trim() -ceq $sourceCommit -and (& git -C $Repo merge-base d586b189b0d5f5a8ffb47103f50277133fbebd68 HEAD).Trim() -ceq "d586b189b0d5f5a8ffb47103f50277133fbebd68") 'Wrong reviewed product ancestry or claim.'
 $priorProductCommit='e64a987a79b918062d62bf9674f3163394c3d4bb'
 Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $priorProductCommit) 'Wrong reviewed prior product parent.'
 Need ((& git -C $Repo rev-parse "${priorProductCommit}^{tree}").Trim() -ceq 'eb3526057795ace40136cef63eb0936d13e512bc') 'Wrong prior product tree.'
@@ -29,6 +29,12 @@ Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTre
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
 $allowed=@('.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
     'docs/PROJECT_MASTER_LOG.md',
+    'docs/AURORAFOX_ENGINEERING_MEMORY.md',
+    '.github/workflows/trenvoq-1601-renderer-probe-m3610.yml',
+    'build/hosted-1601-m3610/fixture.gd',
+    'build/hosted-1601-m3610/probe.ps1',
+    'build/hosted-1601-m3610/project.godot',
+    '.github/workflows/trenvoq-1601-startup-probe-m3620.yml',
     'build/hosted-1601-m3600/.gitattributes',
     'build/hosted-1601-m3600/baseline/verify_pe_icon.py',
     'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
@@ -51,7 +57,7 @@ foreach($checked in @($PSCommandPath,$fixtureScript,(Join-Path $PSScriptRoot 'bu
     [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
     Need ($errors.Count -eq 0) ('PowerShell syntax failure: '+$checked)
 }
-Write-Host 'M3600_HARNESS_AST_OK_NO_SIGNER'
+Write-Host 'M3620_HARNESS_AST_OK_NO_SIGNER'
 
 # Prove the exact registry creation primitive works before the expensive build.
 $reg=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
@@ -74,6 +80,7 @@ Write-Host 'TRENVOQ_M3460_REGISTRY_MISSING_ANCESTOR_PROBE_OK'
 
 $scratch=Join-Path $env:RUNNER_TEMP ('tq-hosted-inputs-'+[Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($scratch)
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3620_INPUT_ROOT=$scratch"
 $source=Join-Path $scratch 'source'
 & git -c core.autocrlf=false -C $Repo worktree add --detach $source $sourceCommit
 Need ($LASTEXITCODE -eq 0) 'Could not materialize reviewed source.'
@@ -144,7 +151,7 @@ Write-Host ('TRENVOQ_1601_UNSIGNED_QUALIFICATION_SOURCE='+$details.source_commit
 Write-Host ('TRENVOQ_1601_UNSIGNED_QUALIFICATION_TREE='+$details.source_tree)
 # Direct diagnostics only, no predecessor package, signing or component swap.
 $artifactRoot=[IO.Path]::GetFullPath($built)
-Add-Content -LiteralPath $env:GITHUB_ENV -Value @("TQ_M3600_BUILD_ROOT=$artifactRoot","TQ_M3600_INPUT_ROOT=$scratch")
+Add-Content -LiteralPath $env:GITHUB_ENV -Value @("TQ_M3620_BUILD_ROOT=$artifactRoot","TQ_M3620_INPUT_ROOT=$scratch")
 & $fixtureScript -Exe $exe -ExpectedSha256 $details.executable_sha256 -Source $source
 Need ((Sha $exe) -ceq $details.executable_sha256) 'Build artifact was modified.'
-Write-Host 'M3600_DIRECT_DIAGNOSTIC_FINISHED_NO_SIGNING_NO_UPDATE_NO_RELEASE'
+Write-Host 'M3620_DIRECT_DIAGNOSTIC_FINISHED_NO_SIGNING_NO_UPDATE_NO_RELEASE'
