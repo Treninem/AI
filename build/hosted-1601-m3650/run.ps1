@@ -12,7 +12,7 @@ Need ($IsWindows -and $env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -
 foreach($name in @('GH_TOKEN','GITHUB_TOKEN','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64')){Need (![Environment]::GetEnvironmentVariable($name,'Process')) 'Credentials prohibited.'}
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout.'
-$claim='a8339d4338abfaa640c9287ab1464aff59bc6f52'
+$claim='06f4e9ab4bf25dcda39521bde4030a9293cf4bfe'
 $src='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
 $pin='a13da4feb8d8aefc283c3763d33a2f170a18d541'
 Need ((& git -C $Repo rev-parse "${src}^{tree}").Trim() -ceq '229c416193ec160dce72908862f362202f6852e6') 'Wrong product tree.'
@@ -37,13 +37,13 @@ foreach($checked in @($PSCommandPath,(Join-Path $prior 'helpers.ps1'))){
  [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
  Need ($errors.Count -eq 0) ("PowerShell AST failure: "+$checked)
 }
-Write-Host 'M3680_AST_SCOPE_OK'
+Write-Host 'M3690_AST_SCOPE_OK'
 Need (@(Get-NetFirewallProfile | Where-Object Enabled -NE $true).Count -eq 0) 'Firewall profiles must be enabled.'
 $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
-$root=Join-Path $prefix ('tq-m3680-angle-'+[Guid]::NewGuid().ToString('N'))
+$root=Join-Path $prefix ('tq-m3690-angle-'+[Guid]::NewGuid().ToString('N'))
 Need (!(Test-Path -LiteralPath $root)) 'Unexpected existing root.'
 [void][IO.Directory]::CreateDirectory($root)
-Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3680_ROOT=$root"
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3690_ROOT=$root"
 $rules=[Collections.Generic.List[string]]::new()
 . (Join-Path $prior 'helpers.ps1')
 function Export-Probe([string]$kind,[string]$template,[bool]$expectedNative){
@@ -84,13 +84,13 @@ application/modify_resources=false
  $textHash=(& $python -I (Join-Path $prior 'extract.py') compare $template $exe).Trim()
  Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}$') 'Fixture engine text differs.'
  $exePin=Sha $exe
- Write-Host "M3680_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
+ Write-Host "M3690_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
  Block $exe
  $h=Probe "$kind-headless" $exe $true $expectedNative
  $v=Probe "$kind-visible" $exe $false $expectedNative
  $a=Probe "$kind-angle" $exe $false $expectedNative 'opengl3_angle'
  Need ((Sha $exe) -ceq $exePin -and (Sha $template) -ceq $templateSha) 'Fixture changed.'
- Write-Host "M3680_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
+ Write-Host "M3690_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
  return [ordered]@{headless=$h;visible=$v;angle=$a}
 }
 try{
@@ -126,7 +126,7 @@ try{
  }
  Need (@(Get-ChildItem -LiteralPath $angleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
  foreach($lib in $libs.Keys){Need ((Sha (Join-Path $angleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
- Write-Host 'M3680_ANGLE_STATIC_PIN_OK'
+ Write-Host 'M3690_ANGLE_STATIC_PIN_OK'
  # Compiler/library compatibility before the costly engine compilation. Link only; do not execute the probe.
  $gccPath='C:\mingw64\bin\g++.exe'
  $gccDir=Split-Path -Parent $gccPath
@@ -138,7 +138,7 @@ try{
   $selected=Get-Command $toolName -CommandType Application -All -ErrorAction Stop | Select-Object -First 1
   Need ($selected.Source -ieq (Join-Path $gccDir $toolName)) ('Unexpected first tool resolution: '+$toolName)
  }
- Write-Host "M3680_GCC_PATH_OK compiler=$gcc"
+ Write-Host "M3690_GCC_PATH_OK compiler=$gcc"
  $triple=(& $gcc '-dumpmachine').Trim()
  Need ($LASTEXITCODE -eq 0 -and $triple -ceq 'x86_64-w64-mingw32') 'Unexpected MinGW target.'
  $ver=(& $gcc '-dumpfullversion').Trim()
@@ -159,10 +159,10 @@ try{
   $resolved=[IO.Path]::GetFullPath($matches[0])
   $expected=[IO.Path]::GetFullPath((Join-Path $angleRoot $lib))
   Need ($resolved -ieq $expected -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) ('Actual native link archive path/hash mismatch: '+$lib)
-  Write-Host "M3680_GNU_LINK_MAP_PIN_OK archive=$lib"
+  Write-Host "M3690_GNU_LINK_MAP_PIN_OK archive=$lib"
  }
 
- Write-Host "M3680_GNU_ANGLE_LINK_OK compiler=$ver target=$triple exe_sha256=$(Sha $linkExe)"
+ Write-Host "M3690_GNU_ANGLE_LINK_OK compiler=$ver target=$triple exe_sha256=$(Sha $linkExe)"
 
  $modulesZip=Join-Path $root 'modules.zip'
  & git -C $Repo archive --format=zip "--output=$modulesZip" $src native/godot_modules
@@ -194,14 +194,14 @@ try{
  $header=[IO.File]::ReadAllText((Join-Path $source 'modules/modules_enabled.gen.h'))
  Need ($header -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Expected linked native module absent.'
  $linked=Join-Path $source 'bin/godot.windows.template_release.x86_64.exe'
- Write-Host "M3680_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes"
+ Write-Host "M3690_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes"
  $result=Export-Probe 'linked-angle' $linked $true
- Write-Host "M3680_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
+ Write-Host "M3690_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
  Need ($result.headless -and $result.visible -and $result.angle) 'Linked ANGLE minimal fixture not qualified.'
 
 }finally{
  foreach($name in $rules){Remove-NetFirewallRule -DisplayName $name -ErrorAction Stop}
- Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3680-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
+ Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3690-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
  if([IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
 }
-Write-Host 'M3680_DISCARDED_NO_UPLOAD_NO_RELEASE'
+Write-Host 'M3690_DISCARDED_NO_UPLOAD_NO_RELEASE'
