@@ -1,0 +1,44 @@
+# Public standard hosted Windows diagnostic; unsigned only; no publish or artifact upload.
+name: TRENVOQ 1.6.0.1 direct startup diagnostic M3600
+on:
+  push:
+    branches: [work/trenvoq-v1601-startup-diag-m3600]
+    paths: [.github/workflows/trenvoq-1601-startup-diag-m3600.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1601-startup-diag-m3600
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-startup-diag-m3600'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - name: Checkout exact branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Build exact unsigned executable and diagnose direct startup
+        shell: pwsh
+        run: ./build/hosted-1601-m3600/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Discard exact disposable candidate and input tree
+        if: always()
+        shell: pwsh
+        run: |
+          $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+          $candidate=$env:TQ_M3600_BUILD_ROOT
+          if ($candidate) {
+            $p=[IO.Path]::GetFullPath($candidate)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cne 'unsigned-review') {throw 'Refusing invalid candidate cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          $inputTree=$env:TQ_M3600_INPUT_ROOT
+          if ($inputTree) {
+            $p=[IO.Path]::GetFullPath($inputTree)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-hosted-inputs-[a-f0-9]{32}$') {throw 'Refusing invalid input cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          Write-Host 'M3600_DISCARDED_NO_UPLOAD_NO_RELEASE'
