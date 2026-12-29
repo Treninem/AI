@@ -1,6 +1,6 @@
 """Acquire exact existing artifact, verify and stage only installer in runner-owned dir."""
 import hashlib, json, os, pathlib, shutil, sys, urllib.error, urllib.parse, urllib.request, zipfile
-from verify_archive import OUTER_SIZE, OUTER_SHA, FILES, digest, index, verify
+from verify_archive import OUTER_SIZE, OUTER_SHA, FILES, digest, outer_entries, verify
 API='https://api.github.com/repos/Treninem/AI/actions/artifacts/17196518936/zip'
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -34,15 +34,15 @@ def acquire(root):
     proof=verify(target,root/'portable-verification')
     setup=next(n for n in FILES if n.endswith('.exe'))
     with zipfile.ZipFile(target) as z:
-        entries=index(z)
+        entries=outer_entries(z,FILES,True)
         with z.open(entries[setup]) as stream,(root/setup).open('xb') as out:
             if digest(stream,out,FILES[setup][0])!=FILES[setup]:raise ValueError('setup staging hash mismatch')
     target.unlink()
-    print('M4260_EXACT_ARTIFACT_VERIFIED '+json.dumps(proof,sort_keys=True),flush=True)
+    print('M4270_EXACT_ARTIFACT_VERIFIED '+json.dumps(proof,sort_keys=True),flush=True)
     (root/'proof.json').write_text(json.dumps(proof,sort_keys=True),encoding='utf-8')
 if __name__=='__main__':
     try: acquire(sys.argv[1])
     except Exception as e:
         # Never print a signed redirect URL, token, or an exception repr containing a URL.
-        print('M4260_ACQUISITION_FAILED '+type(e).__name__+': '+str(e)[:200] if isinstance(e,ValueError) else 'M4260_ACQUISITION_FAILED '+type(e).__name__,file=sys.stderr)
+        print('M4270_ACQUISITION_FAILED '+type(e).__name__+': '+str(e)[:200] if isinstance(e,ValueError) else 'M4270_ACQUISITION_FAILED '+type(e).__name__,file=sys.stderr)
         sys.exit(1)
