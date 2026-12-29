@@ -12,7 +12,7 @@ Need ($IsWindows -and $env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -
 foreach($name in @('GH_TOKEN','GITHUB_TOKEN','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64')){Need (![Environment]::GetEnvironmentVariable($name,'Process')) 'Credentials prohibited.'}
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong checkout.'
-$claim='06f4e9ab4bf25dcda39521bde4030a9293cf4bfe'
+$claim='daae0edc56031273fdb1c968105964e63d273c14'
 $src='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
 $pin='a13da4feb8d8aefc283c3763d33a2f170a18d541'
 Need ((& git -C $Repo rev-parse "${src}^{tree}").Trim() -ceq '229c416193ec160dce72908862f362202f6852e6') 'Wrong product tree.'
@@ -37,13 +37,13 @@ foreach($checked in @($PSCommandPath,(Join-Path $prior 'helpers.ps1'))){
  [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
  Need ($errors.Count -eq 0) ("PowerShell AST failure: "+$checked)
 }
-Write-Host 'M3690_AST_SCOPE_OK'
+Write-Host 'M3700_AST_SCOPE_OK'
 Need (@(Get-NetFirewallProfile | Where-Object Enabled -NE $true).Count -eq 0) 'Firewall profiles must be enabled.'
 $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
-$root=Join-Path $prefix ('tq-m3690-angle-'+[Guid]::NewGuid().ToString('N'))
+$root=Join-Path $prefix ('tq-m3700-angle-'+[Guid]::NewGuid().ToString('N'))
 Need (!(Test-Path -LiteralPath $root)) 'Unexpected existing root.'
 [void][IO.Directory]::CreateDirectory($root)
-Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3690_ROOT=$root"
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3700_ROOT=$root"
 $rules=[Collections.Generic.List[string]]::new()
 . (Join-Path $prior 'helpers.ps1')
 function Export-Probe([string]$kind,[string]$template,[bool]$expectedNative){
@@ -84,13 +84,13 @@ application/modify_resources=false
  $textHash=(& $python -I (Join-Path $prior 'extract.py') compare $template $exe).Trim()
  Need ($LASTEXITCODE -eq 0 -and $textHash -cmatch '^[a-f0-9]{64}$') 'Fixture engine text differs.'
  $exePin=Sha $exe
- Write-Host "M3690_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
+ Write-Host "M3700_FIXTURE kind=$kind template_sha256=$templateSha executable_sha256=$exePin text_sha256=$textHash"
  Block $exe
  $h=Probe "$kind-headless" $exe $true $expectedNative
  $v=Probe "$kind-visible" $exe $false $expectedNative
  $a=Probe "$kind-angle" $exe $false $expectedNative 'opengl3_angle'
  Need ((Sha $exe) -ceq $exePin -and (Sha $template) -ceq $templateSha) 'Fixture changed.'
- Write-Host "M3690_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
+ Write-Host "M3700_ENGINE_SUMMARY kind=$kind headless=$h visible=$v explicit_angle=$a"
  return [ordered]@{headless=$h;visible=$v;angle=$a}
 }
 try{
@@ -112,7 +112,7 @@ try{
  foreach($name in @('project.godot','fixture.gd','fixture.tscn')){[IO.File]::Copy((Join-Path $prior $name),(Join-Path $project $name),$false)}
  $import=Start-Owned 'fixture-import' $editor $project @('--headless','--path',$project,'--editor','--import','--quit') 120
  Need (!$import.timedOut -and $import.code -eq 0 -and $import.all -notmatch 'SCRIPT ERROR:|Parse Error:') 'Fixture import failed.'
- # Pinned ANGLE static libraries are the only intentional configuration change
+ # Pinned ANGLE and explicit existing ASTC module are the intentional configuration changes
  # compared with M3630 linked fixture. Keep d3d12=no and exact module tree.
  $angleZip=Join-Path $root 'angle.zip'
  Grab 'https://github.com/godotengine/godot-angle-static/releases/download/chromium/7219/godot-angle-static-x86_64-gcc-release.zip' $angleZip 'ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd'
@@ -126,8 +126,8 @@ try{
  }
  Need (@(Get-ChildItem -LiteralPath $angleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
  foreach($lib in $libs.Keys){Need ((Sha (Join-Path $angleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
- Write-Host 'M3690_ANGLE_STATIC_PIN_OK'
- # Compiler/library compatibility before the costly engine compilation. Link only; do not execute the probe.
+ Write-Host 'M3700_ANGLE_STATIC_PIN_OK'
+ # Verify exact compiler and libraries before the real engine compilation.
  $gccPath='C:\mingw64\bin\g++.exe'
  $gccDir=Split-Path -Parent $gccPath
  $gccMatches=@(Get-Command g++.exe -CommandType Application -All -ErrorAction Stop | Where-Object { $_.Source -ieq $gccPath })
@@ -138,32 +138,13 @@ try{
   $selected=Get-Command $toolName -CommandType Application -All -ErrorAction Stop | Select-Object -First 1
   Need ($selected.Source -ieq (Join-Path $gccDir $toolName)) ('Unexpected first tool resolution: '+$toolName)
  }
- Write-Host "M3690_GCC_PATH_OK compiler=$gcc"
+ Write-Host "M3700_GCC_PATH_OK compiler=$gcc"
  $triple=(& $gcc '-dumpmachine').Trim()
  Need ($LASTEXITCODE -eq 0 -and $triple -ceq 'x86_64-w64-mingw32') 'Unexpected MinGW target.'
  $ver=(& $gcc '-dumpfullversion').Trim()
  Need ($LASTEXITCODE -eq 0 -and $ver -cmatch '^15\.2\.0$') 'Runner compiler changed from prior GCC 15.2.0; stop before building.'
- # -print-file-name searches GCC internal paths, not the actual -L linker
- # search. Instead prove the real link selected the pinned archive via its map.
- $linkCpp=Join-Path $root 'angle-link.cpp'
- $linkExe=Join-Path $root 'angle-link.exe'
- $linkMap=Join-Path $root 'angle-link.map'
- [IO.File]::WriteAllText($linkCpp,'extern "C" void* eglGetDisplay(void*); extern "C" unsigned int glGetError(); int main(){ return (eglGetDisplay(nullptr)==nullptr) + (glGetError()!=0); }',[Text.UTF8Encoding]::new($false))
- & $gcc $linkCpp "-L$angleRoot" '-lEGL.windows.x86_64' '-lGLES.windows.x86_64' '-lANGLE.windows.x86_64' '-ldxgi' '-ld3d9' '-ld3d11' '-lmingw32' '-ldsound' '-lole32' '-lwinmm' '-lgdi32' '-liphlpapi' '-lshell32' '-lshlwapi' '-lshcore' '-lwsock32' '-lws2_32' '-lkernel32' '-loleaut32' '-lsapi' '-ldinput8' '-ldxguid' '-lksuser' '-limm32' '-lbcrypt' '-lcrypt32' '-lavrt' '-luuid' '-ldwmapi' '-ldwrite' '-lwbemuuid' '-lntdll' '-lhid' '-lmincore' '-luser32' '-static' "-Wl,-Map,$linkMap" '-o' $linkExe
- Need ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($linkExe)) 'GNU ANGLE native link-only preflight failed.'
- Need ([IO.File]::Exists($linkMap)) 'Native linker map absent.'
- $loads=@([IO.File]::ReadAllLines($linkMap) | Where-Object { $_ -cmatch '^LOAD ' } | ForEach-Object { $_.Substring(5).Trim().Trim('"') })
- foreach($lib in $libs.Keys){
-  $matches=@($loads | Where-Object { [IO.Path]::GetFileName($_) -ieq $lib })
-  Need ($matches.Count -eq 1) ('Expected exactly one native linker LOAD entry: '+$lib)
-  $resolved=[IO.Path]::GetFullPath($matches[0])
-  $expected=[IO.Path]::GetFullPath((Join-Path $angleRoot $lib))
-  Need ($resolved -ieq $expected -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) ('Actual native link archive path/hash mismatch: '+$lib)
-  Write-Host "M3690_GNU_LINK_MAP_PIN_OK archive=$lib"
- }
-
- Write-Host "M3690_GNU_ANGLE_LINK_OK compiler=$ver target=$triple exe_sha256=$(Sha $linkExe)"
-
+ # M3690 standalone link omitted the real ASTC implementation. Do not stub it.
+ # Use the pinned Godot SCons module and verify the actual GUI executable map.
  $modulesZip=Join-Path $root 'modules.zip'
  & git -C $Repo archive --format=zip "--output=$modulesZip" $src native/godot_modules
  Need ($LASTEXITCODE -eq 0) 'Exact native module extraction failed.'
@@ -183,25 +164,46 @@ try{
  & git -c core.autocrlf=false -C $source checkout --detach $pin
  Need ($LASTEXITCODE -eq 0 -and (& git -C $source rev-parse HEAD).Trim() -ceq $pin) 'Wrong source checkout.'
  $log=Join-Path $root 'compile.log'
+ $linkMap=Join-Path $root 'godot-gui.map'
+ Need ($linkMap -notmatch '[\s,]') 'Runner map path must not contain whitespace or commas.'
+ $guiTarget='bin/godot.windows.template_release.x86_64.exe'
+ Need (!(Test-Path -LiteralPath $linkMap)) 'Unexpected existing linker map.'
  Push-Location $source
  try{
-  & $python -I -m SCons platform=windows arch=x86_64 target=template_release use_mingw=yes use_llvm=no d3d12=no angle=yes "angle_libs=$angleRoot" "custom_modules=$moduleBase" '-j4' *> $log
+  & $python -I -m SCons platform=windows arch=x86_64 target=template_release use_mingw=yes use_llvm=no d3d12=no angle=yes module_astcenc_enabled=yes "angle_libs=$angleRoot" "custom_modules=$moduleBase" "linkflags=-Wl,-Map,$linkMap" '-j4' $guiTarget *> $log
   $code=$LASTEXITCODE
  }finally{Pop-Location}
  if($code -ne 0){Get-Content -LiteralPath $log -Tail 35|Write-Host}
  Need ($code -eq 0) 'Linked ANGLE compilation failed.'
  Need (!(Select-String -LiteralPath $log -Pattern 'The ANGLE rendering driver requires dependencies' -Quiet)) 'ANGLE silently disabled.'
+ Need ([IO.File]::Exists($linkMap)) 'Actual GUI linker map absent.'
+ $loads=@([IO.File]::ReadLines($linkMap) | Where-Object { $_ -cmatch '^LOAD ' } | ForEach-Object { $_.Substring(5).Trim().Trim('"') })
+ foreach($lib in $libs.Keys){
+  $matches=@($loads | Where-Object { [IO.Path]::GetFileName($_) -ieq $lib })
+  Need ($matches.Count -eq 1) ('Expected exactly one actual GUI linker LOAD entry: '+$lib)
+  $resolved=[IO.Path]::GetFullPath($matches[0],$source)
+  $expected=[IO.Path]::GetFullPath((Join-Path $angleRoot $lib))
+  Need ($resolved -ieq $expected -and [IO.File]::Exists($resolved) -and (Sha $resolved) -ceq $libs[$lib]) ('Actual GUI link archive path/hash mismatch: '+$lib)
+  Write-Host "M3700_GUI_LINK_MAP_PIN_OK archive=$lib"
+ }
+ $astcLoads=@($loads | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^libmodule_astcenc\..*\.a$' })
+ Need ($astcLoads.Count -eq 1) 'Expected exact native ASTC module archive in actual GUI link.'
+ $astcPath=[IO.Path]::GetFullPath($astcLoads[0],$source)
+ $modulePrefix=[IO.Path]::GetFullPath((Join-Path $source 'modules')).TrimEnd('\')+'\'
+ Need ($astcPath.StartsWith($modulePrefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.File]::Exists($astcPath)) 'Native ASTC library not in pinned source build.'
+ Write-Host "M3700_ASTC_GUI_LINK_MAP_OK archive=$([IO.Path]::GetFileName($astcPath)) sha256=$(Sha $astcPath) map_sha256=$(Sha $linkMap)"
  $header=[IO.File]::ReadAllText((Join-Path $source 'modules/modules_enabled.gen.h'))
+ Need ($header -cmatch '(?m)^#define MODULE_ASTCENC_ENABLED\b') 'Expected ASTC module absent.'
  Need ($header -cmatch '(?m)^#define MODULE_TRENVOQ_WINDOWS_MANAGED_NATIVE_ENABLED\b') 'Expected linked native module absent.'
  $linked=Join-Path $source 'bin/godot.windows.template_release.x86_64.exe'
- Write-Host "M3690_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes"
+ Write-Host "M3700_LINKED_TEMPLATE_BUILT source=$pin compile_log_sha256=$(Sha $log) module=true angle=yes astcenc=yes"
  $result=Export-Probe 'linked-angle' $linked $true
- Write-Host "M3690_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
+ Write-Host "M3700_FINAL headless=$($result.headless) visible=$($result.visible) explicit_angle=$($result.angle) diagnostic_only=true"
  Need ($result.headless -and $result.visible -and $result.angle) 'Linked ANGLE minimal fixture not qualified.'
 
 }finally{
  foreach($name in $rules){Remove-NetFirewallRule -DisplayName $name -ErrorAction Stop}
- Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3690-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
+ Need ($root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($root) -cmatch '^tq-m3700-angle-[a-f0-9]{32}$') 'Unsafe cleanup root.'
  if([IO.Directory]::Exists($root)){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}
 }
-Write-Host 'M3690_DISCARDED_NO_UPLOAD_NO_RELEASE'
+Write-Host 'M3700_DISCARDED_NO_UPLOAD_NO_RELEASE'
