@@ -30,6 +30,11 @@ jobs:
           $tokens=$null; $errors=$null
           $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)
           if(@($errors).Count -ne 0){throw 'Native installer harness AST refused.'}
+          $source=Get-Content -LiteralPath (Join-Path $h 'install.ps1') -Raw
+          $launch=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -ceq 'RunOwned' -and $n.Extent.Text.StartsWith('RunOwned $setup ')},$true))
+          if($launch.Count -ne 1 -or $launch[0].Extent.Text -cne 'RunOwned $setup @(''/VERYSILENT'',''/SUPPRESSMSGBOXES'',''/NORESTART'',''/NOICONS'',(''/LOG=''+$log)) 1800'){throw 'Wrong native default installer invocation.'}
+          if(!$source.Contains("'Programs/AuroraFox'") -or !$source.Contains("'Programs/TRENVOQ AI'") -or !$source.Contains('M3760_FRESH_NATIVE_DEFAULT_ROOT_ADMITTED')){throw 'Default root preflight refused.'}
+          Write-Host 'M3760_NATIVE_DEFAULT_ARGUMENTS_AST_OK'
           $report=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'ReportOwnedSetupLog'},$true)
           if(!$report){throw 'Diagnostic report function missing.'}
           $Root=Join-Path $env:RUNNER_TEMP ('m3750-log-fixture-'+[guid]::NewGuid().ToString('N'))

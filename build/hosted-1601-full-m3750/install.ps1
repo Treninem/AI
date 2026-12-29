@@ -27,7 +27,7 @@ foreach($v in $variants){
 }
 $setup=Join-Path $Root 'TRENVOQ-1.6.0.0-Windows-Full-Setup.exe'
 Need ((PlainFile $setup) -and (Get-Item -LiteralPath $setup).Length -eq 2755667052 -and (Sha $setup) -ceq '9b41b9124daa1c6816265f9d260fe3d03ee629bbf5429cefacfc8e0dd249dc94') 'Exact full setup bytes mismatch.'
-$install=Join-Path $Root 'install'; $log=Join-Path $Root 'install.log'
+$log=Join-Path $Root 'install.log'
 $regPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE-4FA3-A150-78C80829B6BF}_is1'
 function ReadRegistration([Microsoft.Win32.RegistryView]$view){
     $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,$view)
@@ -43,8 +43,24 @@ Need (!(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)) -and !(Re
 $knownLocal=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
 $knownRoaming=[Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
 Need ($knownLocal -and $knownRoaming) 'Known folders unavailable.'
-foreach($p in @((Join-Path $knownLocal 'Programs/AuroraFox'),(Join-Path $knownLocal 'TRENVOQ.ManagedUpdate'),(Join-Path $knownRoaming 'Godot/app_userdata/AuroraFox'))){Need (!(Test-Path -LiteralPath $p)) 'Existing product data; refuse.'}
-Need (!(Test-Path -LiteralPath $install)) 'Install collision.'
+# The released installer admits only its native OldRoot/RecoveryRoot, not /DIR overrides.
+# Replicate the previously qualified clean invocation; never create or delete a prior journal.
+$install=Join-Path $knownLocal 'Programs/AuroraFox'
+$alternate=Join-Path $knownLocal 'Programs/TRENVOQ AI'
+$managed=Join-Path $knownLocal 'TRENVOQ.ManagedUpdate'
+$profile=Join-Path $knownRoaming 'Godot/app_userdata/AuroraFox'
+function JournalFor([string]$path){
+    $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($path.ToLowerInvariant()))).Substring(0,32).ToLowerInvariant()
+    Join-Path (Split-Path -Parent $path) ('.tq-upd-'+$hash)
+}
+$oldJournal=JournalFor $install; $altJournal=JournalFor $alternate
+foreach($p in @($install,$alternate,$managed,$profile,$oldJournal,$altJournal)){
+    Need (!(Test-Path -LiteralPath $p)) 'Existing product data or journal; refuse.'
+}
+foreach($p in @($knownLocal,(Split-Path -Parent $install))){
+    if(Test-Path -LiteralPath $p){Need (!((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Linked native parent; refuse.'}
+}
+Write-Host 'M3760_FRESH_NATIVE_DEFAULT_ROOT_ADMITTED'
 function RunOwned([string]$image,[string[]]$arguments,[int]$seconds){
     Need (PlainFile $image) 'Owned executable missing or linked.'
     $psi=[Diagnostics.ProcessStartInfo]::new()
@@ -92,7 +108,7 @@ foreach($volume in (@([IO.Path]::GetPathRoot($Root),[IO.Path]::GetPathRoot($env:
 }
 $installed=$false
 try{
-    RunOwned $setup @('/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LANG=english','/TASKS=',('/DIR='+$install),('/LOG='+$log)) 1800
+    RunOwned $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/LOG='+$log)) 1800
     $installed=$true
     $r=ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)
     Need ($r -and $r.Version -ceq '1.6.0.0' -and $r.Name -ceq 'TRENVOQ AI' -and [IO.Path]::GetFullPath($r.Location).TrimEnd('\') -ieq $install.TrimEnd('\')) 'Actual install registration mismatch.'
@@ -102,6 +118,8 @@ try{
         Write-Host ('M3750_ACTUAL_INSTALLED_FILE_VERIFIED path='+$f.path+' bytes='+$f.size+' sha256='+$f.sha256)
     }
     Need ((PlainFile (Join-Path $install 'unins000.exe')) -and (PlainFile (Join-Path $install 'unins000.dat'))) 'Native uninstaller missing.'
+    foreach($p in @($alternate,$managed,$oldJournal,$altJournal)){Need (!(Test-Path -LiteralPath $p)) 'Unexpected recovery root or update journal after fresh install.'}
+    Write-Host 'M3760_NATIVE_DEFAULT_INSTALL_ROOT_AND_CLEAN_TRANSACTIONS_OK'
     Write-Host 'M3750_ACTUAL_PRIOR_INSTALL_OK SIGNED_INVENTORY_VERIFIED NO_APP_START NO_CURRENT_INSTALL'
 }catch{
     $failure=$_
@@ -113,6 +131,7 @@ try{
     if($r -and $r.Location -and [IO.Path]::GetFullPath($r.Location).TrimEnd('\') -ieq $install.TrimEnd('\') -and (PlainFile (Join-Path $install 'unins000.exe'))){
         RunOwned (Join-Path $install 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') 300
         Need (!(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)) -and !(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry32))) 'Owned registration not removed.'
+        foreach($p in @($managed,$oldJournal,$altJournal)){Need (!(Test-Path -LiteralPath $p)) 'Unexpected update journal after uninstall.'}
         Write-Host 'M3750_ACTUAL_PRIOR_UNINSTALL_OK'
     }elseif($installed){throw 'Owned uninstall not safely admitted.'}
 }
