@@ -1,0 +1,118 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)][string]$Prior)
+$ErrorActionPreference='Stop'
+function Need([bool]$ok,[string]$reason){if(!$ok){throw $reason}}
+function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
+function PlainFile([string]$p){[IO.File]::Exists($p) -and !((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)}
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-full-prior-m3750') 'Exact disposable Windows runner required.'
+Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach installer.'
+$expected=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'))
+Need ([IO.Path]::GetFullPath($Root) -ieq $expected) 'Unexpected owned directory.'
+Need ((Test-Path -LiteralPath $Root -PathType Container) -and !((Get-Item -LiteralPath $Root).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Missing or linked root.'
+$manifest=Join-Path $Prior 'update.json'; $sig=Join-Path $Prior 'update.sig'; $pub=Join-Path $Prior 'release_public.pub'
+Need ((Sha $manifest) -ceq 'a0f705da786d10f62c82695b7236dc97355b61bbcf00a350035d97c6dda27250' -and (Sha $sig) -ceq 'f7398efe54810c60c0d51e8f890f89939d3ab8b5797faf1c782da79f99d43678' -and (Sha $pub) -ceq '32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36') 'Pinned prior signed inputs mismatch.'
+& openssl dgst -sha256 -verify $pub -signature $sig $manifest
+Need ($LASTEXITCODE -eq 0) 'Prior signature refused.'
+$m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+Need ($m.version -ceq '1.6.0.0' -and $m.channel -ceq 'stable') 'Wrong prior version.'
+$variants=@($m.windows_component_variants)
+Need ($variants.Count -gt 0) 'Missing signed descriptor.'
+$inventory=@($variants[0].descriptor.files)
+$allowed=@('AuroraFox.exe','core_runtime/engine/aurorafox-core.gguf','core_runtime/engine/llama-server.exe')
+Need ($inventory.Count -eq $allowed.Count) 'Unexpected descriptor count.'
+foreach($name in $allowed){Need (@($inventory | Where-Object path -CEQ $name).Count -eq 1) 'Missing or duplicate signed descriptor path.'}
+foreach($v in $variants){
+    Need ($v.descriptor.target_commit -ceq '62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647' -and $v.descriptor.target_version -ceq '1.6.0.0') 'Unexpected signed descriptor target.'
+    Need ((ConvertTo-Json -Compress -Depth 6 $v.descriptor.files) -ceq (ConvertTo-Json -Compress -Depth 6 $inventory)) 'Conflicting signed inventories.'
+}
+$setup=Join-Path $Root 'TRENVOQ-1.6.0.0-Windows-Full-Setup.exe'
+Need ((PlainFile $setup) -and (Get-Item -LiteralPath $setup).Length -eq 2755667052 -and (Sha $setup) -ceq '9b41b9124daa1c6816265f9d260fe3d03ee629bbf5429cefacfc8e0dd249dc94') 'Exact full setup bytes mismatch.'
+$install=Join-Path $Root 'install'; $log=Join-Path $Root 'install.log'
+$regPath='Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE-4FA3-A150-78C80829B6BF}_is1'
+function ReadRegistration([Microsoft.Win32.RegistryView]$view){
+    $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,$view)
+    try{
+        $key=$base.OpenSubKey($regPath)
+        if(!$key){return $null}
+        try{
+            [pscustomobject]@{Version=[string]$key.GetValue('DisplayVersion');Name=[string]$key.GetValue('DisplayName');Location=[string]$key.GetValue('InstallLocation')}
+        }finally{$key.Dispose()}
+    }finally{$base.Dispose()}
+}
+Need (!(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)) -and !(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry32))) 'Existing product registration; refuse.'
+$knownLocal=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+$knownRoaming=[Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
+Need ($knownLocal -and $knownRoaming) 'Known folders unavailable.'
+foreach($p in @((Join-Path $knownLocal 'Programs/AuroraFox'),(Join-Path $knownLocal 'TRENVOQ.ManagedUpdate'),(Join-Path $knownRoaming 'Godot/app_userdata/AuroraFox'))){Need (!(Test-Path -LiteralPath $p)) 'Existing product data; refuse.'}
+Need (!(Test-Path -LiteralPath $install)) 'Install collision.'
+function RunOwned([string]$image,[string[]]$arguments,[int]$seconds){
+    Need (PlainFile $image) 'Owned executable missing or linked.'
+    $psi=[Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName=$image
+    $psi.WorkingDirectory=$Root
+    $psi.UseShellExecute=$false
+    foreach($a in $arguments){$psi.ArgumentList.Add($a)}
+    $proc=[Diagnostics.Process]::Start($psi)
+    try{
+        if(!$proc.WaitForExit($seconds*1000)){$proc.Kill($true);$null=$proc.WaitForExit(15000);throw 'Owned installer timed out.'}
+        Need ($proc.ExitCode -eq 0) ('Owned installer exit '+$proc.ExitCode)
+    }finally{$proc.Dispose()}
+}
+# Read only the bounded log produced by our exact public installer in the owned root.
+# No production key or credentials are provided to this job. Prefix every line to
+# prevent workflow command interpretation; strip control characters and known paths.
+function ReportOwnedSetupLog {
+    if(!(PlainFile $log)){Write-Host 'M3750_SETUP_LOG_MISSING';return}
+    $size=(Get-Item -LiteralPath $log).Length
+    Write-Host ('M3750_SETUP_LOG_SIZE='+$size)
+    $known=@(
+        @($Root,'<OWNED_ROOT>'),
+        @($env:GITHUB_WORKSPACE,'<WORKSPACE>'),
+        @($env:USERPROFILE,'<PROFILE>'),
+        @($env:RUNNER_TEMP,'<RUNNER_TEMP>'),
+        @($knownLocal,'<LOCAL_APPDATA>'),
+        @($knownRoaming,'<ROAMING_APPDATA>')
+    )
+    $lines=@(Get-Content -LiteralPath $log -Tail 160)
+    $selected=@($lines | Where-Object {$_ -match '(?i)error|failed|cannot|unable|abort|cancel|prepar|restart|disk|space|message box|require|exception|exit code|terminat|locked|in use|close application|warning'})
+    if($selected.Count -eq 0){$selected=@($lines | Select-Object -Last 15)}
+    foreach($line in @($selected | Select-Object -Last 60)){
+        $safe=[string]$line
+        foreach($pair in $known){if($pair[0]){$safe=$safe -replace [regex]::Escape([string]$pair[0]),[string]$pair[1]}}
+        $safe=$safe -replace '[\x00-\x1F\x7F]','?'
+        $safe=$safe -replace '(?i)(token|password|secret|authorization|apikey)\s*[:=]\s*\S+','$1=<REDACTED>'
+        if($safe.Length -gt 500){$safe=$safe.Substring(0,500)}
+        Write-Host ('M3750_SETUP_LOG '+$safe)
+    }
+}
+foreach($volume in (@([IO.Path]::GetPathRoot($Root),[IO.Path]::GetPathRoot($env:TEMP)) | Select-Object -Unique)){
+    $drive=[IO.DriveInfo]::new($volume)
+    Need ($drive.IsReady) 'Installer volume not ready.'
+    Write-Host ('M3750_VOLUME_FREE_BYTES volume='+$drive.Name+' bytes='+$drive.AvailableFreeSpace)
+}
+$installed=$false
+try{
+    RunOwned $setup @('/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LANG=english','/TASKS=',('/DIR='+$install),('/LOG='+$log)) 1800
+    $installed=$true
+    $r=ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)
+    Need ($r -and $r.Version -ceq '1.6.0.0' -and $r.Name -ceq 'TRENVOQ AI' -and [IO.Path]::GetFullPath($r.Location).TrimEnd('\') -ieq $install.TrimEnd('\')) 'Actual install registration mismatch.'
+    foreach($f in $inventory){
+        $p=Join-Path $install $f.path
+        Need ((PlainFile $p) -and (Get-Item -LiteralPath $p).Length -eq [long]$f.size -and (Sha $p) -ceq $f.sha256) ('Actual installed signed file mismatch: '+$f.path)
+        Write-Host ('M3750_ACTUAL_INSTALLED_FILE_VERIFIED path='+$f.path+' bytes='+$f.size+' sha256='+$f.sha256)
+    }
+    Need ((PlainFile (Join-Path $install 'unins000.exe')) -and (PlainFile (Join-Path $install 'unins000.dat'))) 'Native uninstaller missing.'
+    Write-Host 'M3750_ACTUAL_PRIOR_INSTALL_OK SIGNED_INVENTORY_VERIFIED NO_APP_START NO_CURRENT_INSTALL'
+}catch{
+    $failure=$_
+    try{ReportOwnedSetupLog}catch{Write-Host 'M3750_SETUP_LOG_REPORT_FAILED'}
+    throw $failure
+}finally{
+    # Never invoke an uninstaller from an unverified registration/location or an arbitrary path.
+    $r=ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)
+    if($r -and $r.Location -and [IO.Path]::GetFullPath($r.Location).TrimEnd('\') -ieq $install.TrimEnd('\') -and (PlainFile (Join-Path $install 'unins000.exe'))){
+        RunOwned (Join-Path $install 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') 300
+        Need (!(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)) -and !(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry32))) 'Owned registration not removed.'
+        Write-Host 'M3750_ACTUAL_PRIOR_UNINSTALL_OK'
+    }elseif($installed){throw 'Owned uninstall not safely admitted.'}
+}
