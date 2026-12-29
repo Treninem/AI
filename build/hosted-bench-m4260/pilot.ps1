@@ -70,21 +70,52 @@ function Find-Control($root,[string]$kind){
       $isButton=$c.ControlType -eq [Windows.Automation.ControlType]::Button
       $isEdit=$c.ControlType -in @([Windows.Automation.ControlType]::Edit,[Windows.Automation.ControlType]::Document)
       $ok=switch($kind){
-        'new' {$isButton -and ($c.Name -ceq 'Новый чат' -or $c.AutomationId -ceq 'NewChatButton')}
+        'new' {$isButton -and ($c.Name -ceq 'Новый чат' -or $c.AutomationId -cin @('NewChatButton','SidebarIconNewChat'))}
         'send' {$isButton -and ($c.Name -ceq 'Отправить' -or $c.HelpText -ceq 'Отправить' -or $c.AutomationId -ceq 'SendButton')}
-        'input' {$isEdit -and ($c.AutomationId -ceq 'MessageInput' -or $c.Name -like 'Сообщение для *' -or $c.HelpText -like 'Сообщение для *')}
+        'input' {$isEdit -and ($c.AutomationId -ceq 'MessageInput' -or $c.Name -ceq 'Текст сообщения' -or $c.Name -like 'Сообщение для *' -or $c.HelpText -like 'Сообщение для *')}
         default {throw 'Unknown control selector'}
       }; if($ok){$matches.Add($e)}
     } catch [Windows.Automation.ElementNotAvailableException] {continue}
-  }; if($matches.Count -ne 1){return $null}; return $matches[0]
+  }
+  # Historical exact source: only the regular and icon-rail new-chat controls invoke the same handler.
+  # Choose the widest exact match when both are exposed, but never accept more than two.
+  if($kind -ceq 'new'){
+    if($matches.Count -lt 1 -or $matches.Count -gt 2){return $null}
+    if($matches.Count -eq 2){
+      if(@($matches|Where-Object {$_.Current.Name -cne 'Новый чат'}).Count){return $null}
+      return @($matches|Sort-Object -Property @{Expression={$_.Current.BoundingRectangle.Width};Descending=$true})[0]
+    }
+  }
+  if($matches.Count -ne 1){return $null}; return $matches[0]
+}
+function Wait-Control([string]$kind,[int]$seconds){
+  $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt $seconds){
+    $rootUi=Get-UIRoot; if($rootUi){$control=Find-Control $rootUi $kind; if($control){return $control}}
+    Start-Sleep -Milliseconds 250
+  }; return $null
+}
+function Write-UIEvidence([string]$stage){
+    $rootUi=Get-UIRoot; if(!$rootUi){return}
+    $details=[Collections.Generic.List[object]]::new()
+    foreach($e in $rootUi.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
+      if($details.Count -ge 60){break}
+      try{
+        $c=$e.Current; if($c.ProcessId -ne $p.Id){continue}
+        $n=[string]$c.Name; if($n.Length -gt 120){$n=$n.Substring(0,120)}
+        $id=[string]$c.AutomationId; if($id.Length -gt 120){$id=$id.Substring(0,120)}
+        $help=[string]$c.HelpText; if($help.Length -gt 120){$help=$help.Substring(0,120)}
+        $details.Add([ordered]@{type=$c.ControlType.ProgrammaticName; name=$n; automation_id=$id; help=$help; enabled=$c.IsEnabled; offscreen=$c.IsOffscreen; patterns=@($e.GetSupportedPatterns()|ForEach-Object {$_.ProgrammaticName})})
+      } catch [Windows.Automation.ElementNotAvailableException] {continue}
+    }
+    Write-Host ('M4310_OWNED_UI_METADATA stage='+$stage+' '+(ConvertTo-Json -InputObject @($details.ToArray()) -Compress -Depth 4))
 }
 function Invoke-Exact($element){
-  Assert-Process; if(!$element -or $element.Current.ProcessId -ne $p.Id -or !$element.Current.IsEnabled){throw 'UI target unavailable'}
+  Assert-Process; if(!$element -or $element.Current.ProcessId -ne $p.Id -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen){throw 'UI target unavailable'}
   $pattern=$null; if(!$element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){throw 'Native InvokePattern unavailable'}
   $pattern.Invoke()
 }
 function Set-ExactText($element,[string]$text){
-  Assert-Process; if(!$element -or $element.Current.ProcessId -ne $p.Id -or !$element.Current.IsEnabled){throw 'Native composer identity unavailable'}
+  Assert-Process; if(!$element -or $element.Current.ProcessId -ne $p.Id -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen){throw 'Native composer identity unavailable'}
   $pattern=$null; if(!$element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -or $pattern.Current.IsReadOnly){throw 'Native writable ValuePattern unavailable'}
   $pattern.SetValue($text)
   if($pattern.Current.Value -cne $text){throw 'Exact composer value readback mismatch'}
@@ -108,38 +139,28 @@ try {
   Write-Host 'M4300_ACCESSIBILITY_ALWAYS exact_installed_exe=true nondefault_launch=true'
   $state=Wait-State {param($s) $c=Get-Active $s; $c -and @($c.messages).Count -eq 0} 180
   if(!$state){throw 'No app-authored fresh empty chat after startup; no question submitted'}
-  $rootUi=$null; $new=$null; $send=$null; $composer=$null
-  $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 90){
-    $rootUi=Get-UIRoot; if($rootUi){$new=Find-Control $rootUi 'new';$send=Find-Control $rootUi 'send';$composer=Find-Control $rootUi 'input'; if($new -and $send -and $composer){break}}
-    Start-Sleep -Seconds 1
-  }
-  if(!$new -or !$send -or !$composer){
-    if($rootUi){$types=@($rootUi.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.ProcessId -eq $p.Id}|ForEach-Object {$_.Current.ControlType.ProgrammaticName}|Group-Object|ForEach-Object {"$($_.Name):$($_.Count)"});Write-Host "M4280_UI_TYPES $($types -join ',')"}
-    if($rootUi){
-      $details=[Collections.Generic.List[object]]::new()
-      foreach($e in $rootUi.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
-        if($details.Count -ge 60){break}
-        try{
-          $c=$e.Current
-          if($c.ProcessId -ne $p.Id){continue}
-          $n=[string]$c.Name; if($n.Length -gt 120){$n=$n.Substring(0,120)}
-          $id=[string]$c.AutomationId; if($id.Length -gt 120){$id=$id.Substring(0,120)}
-          $details.Add([ordered]@{type=$c.ControlType.ProgrammaticName; name=$n; automation_id=$id; enabled=$c.IsEnabled; offscreen=$c.IsOffscreen})
-        } catch [Windows.Automation.ElementNotAvailableException] {continue}
-      }
-      Write-Host ('M4300_OWNED_UI_METADATA '+(ConvertTo-Json -InputObject @($details.ToArray()) -Compress -Depth 3))
-    }
-    throw 'Exact native UIA composer controls not identified; no blind input'
-  }
-  Write-Host 'M4280_EXACT_NATIVE_COMPOSER_IDENTIFIED'
+  # Send intentionally does not exist in the visible UI while the composer is empty.
+  $composer=Wait-Control 'input' 90
+  if(!$composer){Write-UIEvidence 'input'; throw 'Exact native composer not identified; no blind input'}
+  $valuePattern=$null
+  if(!$composer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern) -or $valuePattern.Current.IsReadOnly){Write-UIEvidence 'input-pattern'; throw 'Native writable ValuePattern unavailable'}
+  if([string]$valuePattern.Current.Value -cne ''){throw 'Fresh composer not empty'}
+  Write-Host 'M4310_EXACT_NATIVE_COMPOSER_IDENTIFIED empty=true'
   $prior=''
   foreach($row in $rows){
     $state=Read-Chat; $chat=Get-Active $state
     if(!$chat){throw 'No current active chat'}
-    if($prior){$rootUi=Get-UIRoot; Invoke-Exact (Find-Control $rootUi 'new');$state=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -cne $prior -and @($c.messages).Count -eq 0} 20; if(!$state){throw 'New empty chat not persisted'}; $chat=Get-Active $state}
+    if($prior){$new=Wait-Control 'new' 20; if(!$new){Write-UIEvidence 'new';throw 'Exact new-chat control unavailable'}; Invoke-Exact $new;$state=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -cne $prior -and @($c.messages).Count -eq 0} 20; if(!$state){throw 'New empty chat not persisted'}; $chat=Get-Active $state}
     if(@($chat.messages).Count -ne 0 -or $chat.id -ceq $prior){throw 'Chat not newly empty'}
-    $cid=[string]$chat.id; $rootUi=Get-UIRoot; $composer=Find-Control $rootUi 'input'; $send=Find-Control $rootUi 'send'
-    Set-ExactText $composer ([string]$row.prompt)
+    $cid=[string]$chat.id; $composer=Wait-Control 'input' 20
+    if(!$composer){Write-UIEvidence 'input';throw 'Exact native composer unavailable'}
+    try {Set-ExactText $composer ([string]$row.prompt)} catch {Write-UIEvidence 'set-text'; throw}
+    Write-Host "M4310_EXACT_VALUE_READBACK id=$($row.id)"
+    $send=Wait-Control 'send' 20
+    if(!$send){Write-UIEvidence 'send-after-text';throw 'Exact visible send control unavailable after typed value; no blind input'}
+    $composer=Wait-Control 'input' 5; $verify=$null
+    if(!$composer -or !$composer.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$verify) -or $verify.Current.Value -cne [string]$row.prompt){throw 'Composer changed before send'}
+    Write-Host "M4310_EXACT_SEND_IDENTIFIED id=$($row.id)"
     $elapsed=[Diagnostics.Stopwatch]::StartNew(); Invoke-Exact $send
     $s=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -ceq $cid -and @($c.messages).Count -ge 1} 20
     if(!$s){throw 'Submission not confirmed by application storage'}
