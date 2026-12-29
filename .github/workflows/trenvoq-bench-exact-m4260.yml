@@ -1,5 +1,5 @@
 # Free public standard Windows runner; no product modification, no signing, no upload.
-name: TRENVOQ exact historical artifact native pilot M4330
+name: TRENVOQ exact historical artifact native pilot M4340
 on:
   push:
     branches: [work/trenvoq-bench-exact-m4260]
@@ -38,6 +38,8 @@ jobs:
           Write-Host 'M4320_NATIVE_INPUT_LAYOUT_OK no_input_sent=true'
           if(!$source.Contains('M4330_PREFIX_MISMATCH') -or !$source.Contains('M4330_ALL_LITERAL_PREFIXES_EXACT')){throw 'Prefix diagnostics absent'}
           Write-Host 'M4330_NATIVE_PREFIX_PREFLIGHT_OK no_input_sent=true'
+          if(!$source.Contains('M4340_TYPING_BUDGET_EXPIRED') -or !$source.Contains('M4340_PILOT_BUDGET_STOP') -or !$source.Contains('[Math]::Min(1200,[Math]::Max(60,8*$text.Length))')){throw 'Length-scaled budget or guard missing'}
+          Write-Host 'M4340_NATIVE_BUDGET_PREFLIGHT_OK no_input_sent=true'
           $inputPath=Join-Path (Split-Path $p) 'pilot-input.json'
           $inputHash=(Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host "M4290_NATIVE_INPUT_SHA256=$inputHash"
