@@ -11,26 +11,31 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3830') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-final-m3890') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
-$sourceCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
-$sourceTree='229c416193ec160dce72908862f362202f6852e6'
+$reviewedProductCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
+$sourceCommit='22ea3b90dbffb808548764eadeb3d4f37248c54b'
+$sourceTree='ab029bd8e91f62b4aecb5c392ed9291cc885b08d'
 $baseCommit='62e2ebc9cd3c14c54c06ef38b6416ce47ca5a647'
 Need ((& git -C $Repo merge-base $sourceCommit HEAD).Trim() -ceq $sourceCommit -and (& git -C $Repo merge-base 90fcb3edc9a63503231f1cc3161a79238da32e21 HEAD).Trim() -ceq "90fcb3edc9a63503231f1cc3161a79238da32e21") 'Wrong reviewed product ancestry or claim.'
 $priorProductCommit='e64a987a79b918062d62bf9674f3163394c3d4bb'
-Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $priorProductCommit) 'Wrong reviewed prior product parent.'
+Need ((& git -C $Repo rev-parse "$reviewedProductCommit^").Trim() -ceq $priorProductCommit) 'Wrong reviewed prior product parent.'
 Need ((& git -C $Repo rev-parse "${priorProductCommit}^{tree}").Trim() -ceq 'eb3526057795ace40136cef63eb0936d13e512bc') 'Wrong prior product tree.'
 Need ((& git -C $Repo rev-parse "$priorProductCommit^").Trim() -ceq $baseCommit) 'Wrong exact original parent.'
-$productDelta=@(& git -C $Repo diff --no-renames --name-only $priorProductCommit $sourceCommit)
+$productDelta=@(& git -C $Repo diff --no-renames --name-only $priorProductCommit $reviewedProductCommit)
 $expectedProductDelta=@('.github/workflows/voice-acoustic-ci.yml','docs/PROJECT_MASTER_LOG.md','tests/chat_deadline_status_smoke.gd')
 Need ($LASTEXITCODE -eq 0 -and $productDelta.Count -eq $expectedProductDelta.Count -and @(Compare-Object -ReferenceObject ($expectedProductDelta | Sort-Object -CaseSensitive) -DifferenceObject ($productDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected corrected product delta.'
+Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $reviewedProductCommit) 'Wrong final product parent.'
+$newProductDelta=@(& git -C $Repo diff --no-renames --name-only $reviewedProductCommit $sourceCommit)
+$expectedNewProductDelta=@('scripts/agent_core.gd','scripts/main.gd','scripts/local_exact_math.gd','tests/m3880_math_composer.gd','tests/m3880_properties.gd','tests/m3880_properties.json')
+Need ($LASTEXITCODE -eq 0 -and $newProductDelta.Count -eq $expectedNewProductDelta.Count -and @(Compare-Object -ReferenceObject ($expectedNewProductDelta | Sort-Object -CaseSensitive) -DifferenceObject ($newProductDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected final exact-math product delta.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq '380165cbb8c39a56560bf0175375cc5b0657d5ae') 'Wrong reviewed M3822 parent.'
-Need ((& git -C $Repo rev-parse 'HEAD^^{tree}').Trim() -ceq '28b46107f9bc49ca35c41a4970ab721832cab889') 'Wrong reviewed M3822 tree.'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq '7b89b4a3fbc8a3281afa5b92ebf50adba91fe0d2') 'Wrong reviewed M3830 parent.'
+Need ((& git -C $Repo rev-parse 'HEAD^^{tree}').Trim() -ceq '0b597a61fe3073e69106c6fbd0e2a6e7b846ab59') 'Wrong reviewed M3830 tree.'
 $allowedDelta=@(
-    '.github/workflows/trenvoq-1601-inference-m3830.yml',
+    '.github/workflows/trenvoq-1601-final-m3890.yml',
     'build/hosted-1601-full-m3750/acquire.py',
     'build/hosted-1601-full-m3750/install.ps1',
     'build/hosted-1601-full-m3750/pilot.ps1',
@@ -40,7 +45,15 @@ $allowedDelta=@(
     'build/hosted-1601-m3600/closed-startup-handoff.ps1',
     'build/hosted-1601-m3600/direct-startup.ps1',
     'build/hosted-1601-m3600/installed-handoff.ps1',
-    'build/hosted-1601-m3600/provision-and-build.ps1')
+    'build/hosted-1601-m3600/provision-and-build.ps1',
+    'scripts/agent_core.gd',
+    'scripts/main.gd',
+    'scripts/local_exact_math.gd',
+    'tests/m3880_math_composer.gd',
+    'tests/m3880_properties.gd',
+    'tests/m3880_properties.json',
+    'docs/PROJECT_MASTER_LOG.md',
+    'docs/AURORAFOX_ENGINEERING_MEMORY.md')
 $actualDelta=@(& git -C $Repo diff --no-renames --name-only HEAD^ HEAD)
 Need ($LASTEXITCODE -eq 0 -and $actualDelta.Count -eq $allowedDelta.Count -and @(Compare-Object -ReferenceObject ($allowedDelta | Sort-Object -CaseSensitive) -DifferenceObject ($actualDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected signed qualification-only delta.'
 $allowed=@(
@@ -50,6 +63,7 @@ $allowed=@(
     '.github/workflows/trenvoq-1601-inference-m3810.yml',
     '.github/workflows/trenvoq-1601-inference-m3822.yml',
     '.github/workflows/trenvoq-1601-inference-m3830.yml',
+    '.github/workflows/trenvoq-1601-final-m3890.yml',
     '.github/workflows/trenvoq-1601-installed-m3790.yml',
     '.github/workflows/trenvoq-1601-renderer-probe-m3610.yml',
     '.github/workflows/trenvoq-1601-startup-diag-m3600.yml',

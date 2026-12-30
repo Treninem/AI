@@ -7,7 +7,7 @@ function Need([bool]$ok,[string]$why) {if(!$ok){throw $why}}
 function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
 Need ($IsWindows -and $env:CI -ceq 'true' -and $env:GITHUB_ACTIONS -ceq 'true' -and
       $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and
-      $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3830') 'Exact disposable hosted job only.'
+      $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-final-m3890') 'Exact disposable hosted job only.'
 foreach($name in @('GH_TOKEN','GITHUB_TOKEN','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64','AURORA_ANDROID_KEYSTORE_BASE64')){
     Need (![Environment]::GetEnvironmentVariable($name,'Process')) 'Credentials prohibited.'
 }
@@ -15,7 +15,7 @@ $runner=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
 $original=(Resolve-Path -LiteralPath $Exe).Path
 Need ($original.StartsWith($runner,[StringComparison]::OrdinalIgnoreCase) -and (Sha $original) -ceq $ExpectedSha256 -and
     (Get-AuthenticodeSignature -LiteralPath $original).Status -eq 'NotSigned') 'Exact unsigned artifact required.'
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8') 'Wrong exact product.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '22ea3b90dbffb808548764eadeb3d4f37248c54b') 'Wrong exact product.'
 $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE-4FA3-A150-78C80829B6BF}_is1'
 $knownLocal=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
 $knownRoaming=[Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)

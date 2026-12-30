@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Source
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3830') 'Exact disposable runner required.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-final-m3890') 'Exact disposable runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach runtime.'
 Need ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq [System.Threading.ApartmentState]::STA) 'STA clipboard guard requires native STA worker.'
 Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes
@@ -20,12 +20,12 @@ $manifest=Join-Path $Offer 'update.json'
 Need ($LASTEXITCODE -eq 0 -and (Sha $manifest) -ceq $env:TQ_UNSIGNED_MANIFEST_SHA) 'Manifest signature/identity mismatch.'
 $m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
 $d=$m.windows_components.descriptor
-Need ($m.version -ceq '1.6.0.1' -and $d.target_version -ceq '1.6.0.1' -and $d.target_commit -ceq '294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8') 'Unexpected exact candidate.'
+Need ($m.version -ceq '1.6.0.1' -and $d.target_version -ceq '1.6.0.1' -and $d.target_commit -ceq '22ea3b90dbffb808548764eadeb3d4f37248c54b') 'Unexpected exact candidate.'
 Need (@($d.files).Count -eq 3) 'Unexpected signed inventory.'
 foreach($path in @('AuroraFox.exe','core_runtime/engine/aurorafox-core.gguf','core_runtime/engine/llama-server.exe')){
   Need (@($d.files | Where-Object path -CEQ $path).Count -eq 1) 'Missing or duplicate signed inventory path.'
 }
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8') 'Wrong exact candidate source.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '22ea3b90dbffb808548764eadeb3d4f37248c54b') 'Wrong exact candidate source.'
 foreach($name in @('AURORAFOX_INSTALLED_SMOKE_MODE','AURORAFOX_KNOWLEDGE_SMOKE_RESULT')){
   Need ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name,'Process'))) 'Smoke fixture environment present.'
 }
@@ -37,12 +37,12 @@ foreach($row in @($d.files)){
 $seed=Get-Content -LiteralPath $history -Raw | ConvertFrom-Json
 Need ($seed.active_chat_id -ceq 'fixture-chat' -and @($seed.chats).Count -eq 1 -and $seed.chats[0].messages[0].id -ceq 'fixture-msg' -and $seed.chats[0].messages[0].content -ceq 'synthetic persisted message') 'Prior synthetic history missing.'
 $rows=@(
-  @{id='P26-T001-001';prompt='Чему равна сумма 183−97+17−103? Как её удобно посчитать без длинной цепочки действий?'},
-  @{id='P26-T002-001';prompt='Сократи дробь 66/90 до несократимого вида.'},
-  @{id='P26-T003-001';prompt='В лабораторном отчёте доля примеси записана десятичным числом 0,0075. Как записать ту же долю в процентах?'},
-  @{id='P26-T005-001';prompt='В треугольнике два внутренних угла равны 34° и 71°. Найди третий.'},
-  @{id='P26-T006-001';prompt='Кубическое помещение имеет ребро 3 м. Какова длина от вершины пола до противоположной вершины потолка?'},
-  @{id='P26-T009-001';prompt='В коробке ровно 64 детали. Вероятность случайно достать исправную равна 7/8. Сколько деталей дефектны?'}
+  @{id='M3890-M001';kind='model';prompt='Как называется столица Италии?'},
+  @{id='M3890-A001';kind='math';prompt='В треугольнике два внутренних угла равны 43° и 68°. Найди третий угол.';exact='Третий угол: 180° − 43° − 68° = 69°.'},
+  @{id='M3890-M002';kind='model';prompt='Какая планета Солнечной системы находится ближе всего к Солнцу?'},
+  @{id='M3890-A002';kind='math';prompt='Сократи дробь 96/144 до несократимого вида.';exact='96/144 = 2/3.'},
+  @{id='M3890-M003';kind='model';prompt='Как называется переход вещества из жидкого состояния в газообразное?'},
+  @{id='M3890-A003';kind='math';prompt='Вычисли 18 + 7 * 9.';exact='18 + 7 * 9 = 81.'}
 )
 $addresses=@('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 $rules=[Collections.Generic.List[string]]::new()
@@ -122,7 +122,7 @@ public static class M4280Identity {
 
 }
 '@
-$p=$null; $completed=0; $submitted=0
+$p=$null; $completed=0; $submitted=0; $mathCompleted=0; $modelCompleted=0
 function Assert-Process {
   $p.Refresh(); if($p.HasExited){throw 'Product exited before pilot completed'}
   $actual=[M4280Identity]::Path($p.Handle)
@@ -424,8 +424,14 @@ try {
     if(!$s){Write-Host "M4280_TIMEOUT id=$($row.id) elapsed_ms=$($elapsed.ElapsedMilliseconds)";break}
     $c=Get-Active $s; $a=@($c.messages)[1]; $u=@($c.messages)[0]
     if(@($c.messages).Count -ne 2 -or $u.role -cne 'user' -or $u.content -cne $row.prompt -or $a.role -cne 'assistant' -or !$a.id -or $a.id -ceq $u.id -or $a.metadata.app_version -notmatch '^V?1\.6\.0\.1$'){throw 'Unexpected application-authored answer evidence'}
-    Need ($a.metadata.response_origin -ceq 'aurorafox_core' -and $a.metadata.core_failed -is [bool] -and !$a.metadata.core_failed -and ![string]::IsNullOrWhiteSpace([string]$a.content)) 'No actual local model response.'
-    Need ($a.metadata.active_model -ceq 'aurorafox-core.gguf' -and @($a.metadata.composer_activity).Count -eq 0) 'Expected exact local model and no composer tool activity.'
+    Need ($a.metadata.core_failed -is [bool] -and !$a.metadata.core_failed -and ![string]::IsNullOrWhiteSpace([string]$a.content) -and @($a.metadata.composer_activity).Count -eq 0) 'Expected successful response without tool activity.'
+    if($row.kind -ceq 'math'){
+      Need ($a.metadata.response_origin -ceq 'deterministic_local_math' -and $a.metadata.runtime -ceq 'local_exact_math' -and [string]::IsNullOrEmpty([string]$a.metadata.active_model) -and $a.content -ceq $row.exact) 'Exact local math response or origin mismatch.'
+      $mathCompleted++
+    } elseif($row.kind -ceq 'model'){
+      Need ($a.metadata.response_origin -ceq 'aurorafox_core' -and $a.metadata.active_model -ceq 'aurorafox-core.gguf') 'No actual pinned local model response.'
+      $modelCompleted++
+    } else {throw 'Unexpected frozen question kind.'}
     $completed++; $prior=$cid
     $retainedRows.Add([ordered]@{id=$cid;prompt=[string]$u.content;answer=[string]$a.content;answer_id=[string]$a.id})
     $result=[ordered]@{id=$row.id; elapsed_ms=$elapsed.ElapsedMilliseconds; answer=[string]$a.content; origin=[string]$a.metadata.response_origin; active_model=[string]$a.metadata.active_model; runtime=[string]$a.metadata.runtime; core_failed=[bool]$a.metadata.core_failed; version=[string]$a.metadata.app_version}
@@ -435,13 +441,13 @@ try {
     Write-Host ("M3820_PARTIAL_ENGINE_MEMORY id=$($row.id) engine_observed=$script:observedEngine exact_model_arg=$script:observedModelArg samples=$script:memorySamples total_physical_kib=$script:totalPhysicalKiB min_free_kib=$script:minFreePhysicalKiB peak_owned_working_set_bytes=$script:peakOwnedWorkingSet peak_owned_private_bytes=$script:peakOwnedPrivate")
 
   }
-  Need ($submitted -eq 6 -and $completed -eq 6) 'Current candidate six-question benchmark incomplete.'
+  Need ($submitted -eq 6 -and $completed -eq 6 -and $mathCompleted -eq 3 -and $modelCompleted -eq 3) 'Current candidate six-question benchmark incomplete.'
   $allChats=@((Read-Chat).chats)
   foreach($rr in $retainedRows){
     $found=@($allChats|Where-Object id -CEQ $rr.id)
     Need ($found.Count -eq 1 -and @($found[0].messages).Count -eq 2 -and $found[0].messages[0].content -ceq $rr.prompt -and $found[0].messages[1].content -ceq $rr.answer -and $found[0].messages[1].id -ceq $rr.answer_id) 'Prior distinct benchmark chat did not persist unchanged.'
   }
-  Write-Host 'M3830_SIX_DISTINCT_PERSISTED_CHAT_PAIRS_OK'
+  Write-Host 'M3890_SIX_DISTINCT_PERSISTED_CHAT_PAIRS_OK'
 
   $retained=@((Read-Chat).chats|Where-Object id -CEQ 'fixture-chat')
   Need ($retained.Count -eq 1 -and @($retained[0].messages).Count -eq 1 -and $retained[0].messages[0].content -ceq 'synthetic persisted message') 'Fixture chat not preserved after generation.'
@@ -453,9 +459,9 @@ try {
   Write-Host 'M3800_ACTUAL_ENGINE_PROCESS_AND_PINNED_MODEL_ARG_OBSERVED'
   Need ($script:memorySamples -ge 2 -and $script:peakOwnedWorkingSet -gt 0 -and $script:peakOwnedPrivate -gt 0) 'Memory samples unavailable.'
   Write-Host ("M3800_OBSERVED_MEMORY samples=$script:memorySamples total_physical_kib=$script:totalPhysicalKiB min_free_kib=$script:minFreePhysicalKiB peak_owned_working_set_bytes=$script:peakOwnedWorkingSet peak_owned_private_bytes=$script:peakOwnedPrivate")
-  Write-Host 'M3830_ACTUAL_UPDATED_LOCAL_BENCHMARK_OK SIX_LOCAL_RESPONSES NO_BUTTON_NO_EXTERNAL_HTTP NO_4GB_CLAIM'
+  Write-Host 'M3890_ACTUAL_UPDATED_LOCAL_BENCHMARK_OK THREE_MODEL_THREE_EXACT_MATH NO_BUTTON_NO_EXTERNAL_HTTP NO_4GB_CLAIM'
 } finally {
-  Write-Host "M4280_PILOT_SUMMARY submitted=$submitted completed=$completed planned=6"
+  Write-Host "M4280_PILOT_SUMMARY submitted=$submitted completed=$completed math=$mathCompleted model=$modelCompleted planned=6"
   # Close only job-owned process images; keep network block until processes stop.
   $prefix=$installExpected.TrimEnd('\')+'\'
   Get-CimInstance Win32_Process | Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)} | ForEach-Object {

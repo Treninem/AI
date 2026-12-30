@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$reason){if(!$ok){throw $reason}}
 function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
 function PlainFile([string]$p){[IO.File]::Exists($p) -and !((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)}
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3830') 'Exact disposable Windows runner required.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-final-m3890') 'Exact disposable Windows runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach installer.'
 $expected=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'))
 Need ([IO.Path]::GetFullPath($Root) -ieq $expected) 'Unexpected owned directory.'

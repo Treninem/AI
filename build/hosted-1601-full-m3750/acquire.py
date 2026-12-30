@@ -37,7 +37,7 @@ def append_verified(stream,out,size,digest,total_hash):
 
 def acquire(root):
     root=pathlib.Path(root)
-    if os.name!='nt' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('GITHUB_REPOSITORY')!='Treninem/AI' or os.environ.get('GITHUB_REF')!='refs/heads/work/trenvoq-v1601-inference-m3830': raise ValueError('Owned Windows runner only')
+    if os.name!='nt' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or os.environ.get('GITHUB_REPOSITORY')!='Treninem/AI' or os.environ.get('GITHUB_REF')!='refs/heads/work/trenvoq-v1601-final-m3890': raise ValueError('Owned Windows runner only')
     target=pathlib.Path(os.environ['RUNNER_TEMP']).resolve()/'tq-full-prior-m3750'
     if root.resolve()!=target or not root.is_dir() or root.is_symlink() or any(root.iterdir()): raise ValueError('Owned empty root only')
     if shutil.disk_usage(root).free<10*1024**3: raise ValueError('Insufficient free disk for full installer and extraction')
