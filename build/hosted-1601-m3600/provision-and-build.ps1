@@ -11,7 +11,7 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3810') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3820') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8'
@@ -29,7 +29,7 @@ Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTre
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
 Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq '4d28d1ee22fcef8a05a436d9c54bdc53e094d27e') 'Wrong reviewed M3800 parent.'
 $allowedDelta=@(
-    '.github/workflows/trenvoq-1601-inference-m3810.yml',
+    '.github/workflows/trenvoq-1601-inference-m3820.yml',
     'build/hosted-1601-full-m3750/acquire.py',
     'build/hosted-1601-full-m3750/install.ps1',
     'build/hosted-1601-full-m3750/pilot.ps1',
@@ -46,7 +46,7 @@ $allowed=@(
     '.github/workflows/trenvoq-1601-angle-product-m3720.yml',
     '.github/workflows/trenvoq-1601-closed-angle-m3730.yml',
     '.github/workflows/trenvoq-1601-inference-m3800.yml',
-    '.github/workflows/trenvoq-1601-inference-m3810.yml',
+    '.github/workflows/trenvoq-1601-inference-m3820.yml',
     '.github/workflows/trenvoq-1601-installed-m3790.yml',
     '.github/workflows/trenvoq-1601-renderer-probe-m3610.yml',
     '.github/workflows/trenvoq-1601-startup-diag-m3600.yml',
