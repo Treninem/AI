@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Source
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3810') 'Exact disposable runner required.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3822') 'Exact disposable runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach runtime.'
 Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8') 'Wrong exact candidate source.'
 $manifest=Join-Path $Offer 'update.json'; $sig=Join-Path $Offer 'update.sig'; $public=Join-Path $Source 'update/release_public.pub'

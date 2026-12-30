@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Public
 # No key file is created, no secret is printed or placed on a command line.
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3810') 'Unexpected sign environment.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3822') 'Unexpected sign environment.'
 Need ((Get-FileHash -LiteralPath $PublicKey -Algorithm SHA256).Hash.ToLowerInvariant() -ceq '32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36') 'Unexpected public key.'
 Need (!(Test-Path -LiteralPath (Join-Path $Offer 'update.sig'))) 'Signature already exists.'
 $manifest=Join-Path $Offer 'update.json'

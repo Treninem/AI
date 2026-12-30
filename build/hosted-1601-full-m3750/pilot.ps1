@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Source
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3810') 'Exact disposable runner required.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3822') 'Exact disposable runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach runtime.'
 Need ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq [System.Threading.ApartmentState]::STA) 'STA clipboard guard requires native STA worker.'
 Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes
@@ -91,6 +91,16 @@ public static class M4280Identity {
      if(GetForegroundWindow()!=expected) throw new InvalidOperationException("Foreground changed before copy");
      if(SendInput(4,inputs,CheckLayout())!=4) throw new InvalidOperationException("Select or copy not fully admitted");
      if(GetForegroundWindow()!=expected) throw new InvalidOperationException("Foreground changed during copy");
+   }
+   public static void PressFocusedNewChat(IntPtr expected) {
+     if(expected==IntPtr.Zero || GetForegroundWindow()!=expected) throw new InvalidOperationException("Wrong foreground");
+     foreach(int modifier in new int[]{0x10,0x11,0x12,0x5B,0x5C,0x20}) if((GetAsyncKeyState(modifier)&0x8000)!=0) throw new InvalidOperationException("Modifier or space already down");
+     var inputs=new INPUT[2];
+     inputs[0].type=1; inputs[0].data.key.vk=0x20;
+     inputs[1].type=1; inputs[1].data.key.vk=0x20; inputs[1].data.key.flags=2;
+     if(GetForegroundWindow()!=expected) throw new InvalidOperationException("Foreground changed before focused button action");
+     if(SendInput(2,inputs,CheckLayout())!=2) throw new InvalidOperationException("Focused button action was not fully admitted");
+     if(GetForegroundWindow()!=expected) throw new InvalidOperationException("Foreground changed after focused button action");
    }
    public static void TypeUnicode(IntPtr expected, string text) {
      if(expected==IntPtr.Zero || GetForegroundWindow()!=expected) throw new InvalidOperationException("Wrong foreground");
@@ -190,7 +200,9 @@ function Find-Control($root,[string]$kind){
     if($matches.Count -lt 1 -or $matches.Count -gt 2){return $null}
     if($matches.Count -eq 2){
       if(@($matches|Where-Object {$_.Current.Name -cne 'Новый чат'}).Count){return $null}
-      return @($matches|Sort-Object -Property @{Expression={$_.Current.BoundingRectangle.Width};Descending=$true})[0]
+      $ordered=@($matches|Sort-Object -Property @{Expression={$_.Current.BoundingRectangle.Width};Descending=$true})
+      if($ordered[0].Current.BoundingRectangle.Width -le $ordered[1].Current.BoundingRectangle.Width){return $null}
+      return $ordered[0]
     }
   }
   if($matches.Count -ne 1){return $null}; return $matches[0]
@@ -222,6 +234,50 @@ function Invoke-Exact($element){
   $pattern.Invoke()
 }
 
+function Wait-IdleComposer([int]$seconds){
+  $watch=[Diagnostics.Stopwatch]::StartNew(); $stable=0; $stableId=''
+  while($watch.Elapsed.TotalSeconds -lt $seconds){
+    $rootUi=Get-UIRoot
+    if($rootUi){
+      $hasStop=$false
+      foreach($e in $rootUi.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
+        try {
+          $c=$e.Current
+          if($c.ProcessId -eq $p.Id -and !$c.IsOffscreen -and $c.ControlType -eq [Windows.Automation.ControlType]::Button -and ($c.Name -ceq 'Остановить ответ' -or $c.AutomationId -ceq 'DesktopComposerStop')){$hasStop=$true}
+        }catch [Windows.Automation.ElementNotAvailableException]{continue}
+      }
+      $composer=Find-Control $rootUi 'input'
+      if(!$hasStop -and $composer -and (Read-ExactText $composer) -ceq ''){
+        $id=$composer.GetRuntimeId() -join ','
+        if(!$id -or $id -cne $stableId){$stable=0; $stableId=$id}
+        if($id){$stable++; if($stable -ge 5){return $composer}}
+      } else {$stable=0; $stableId=''}
+    }else{$stable=0; $stableId=''}
+    Start-Sleep -Milliseconds 250
+  }
+  return $null
+}
+function Invoke-FocusedNewChat($element){
+  Assert-Process; $p.Refresh(); $window=$p.MainWindowHandle
+  if(!$window -or [M4280Identity]::GetForegroundWindow() -ne $window){throw 'Exact new-chat foreground unavailable'}
+  if(!$element -or $element.Current.ProcessId -ne $p.Id -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen -or !$element.Current.IsKeyboardFocusable){throw 'Exact new-chat button not focusable'}
+  $id=$element.GetRuntimeId() -join ','
+  if(!$id){throw 'Exact new-chat runtime identity unavailable'}
+  $element.SetFocus(); Start-Sleep -Milliseconds 200
+  $rootUi=Get-UIRoot; $current=Find-Control $rootUi 'new'
+  $focused=[Windows.Automation.AutomationElement]::FocusedElement
+  if(!$current -or !$focused -or $focused.Current.ProcessId -ne $p.Id -or !$current.Current.IsEnabled -or $current.Current.IsOffscreen -or !$current.Current.HasKeyboardFocus -or ($current.GetRuntimeId() -join ',') -cne $id -or ($focused.GetRuntimeId() -join ',') -cne $id){throw 'Exact new-chat focus/runtime identity not proven'}
+  if([M4280Identity]::GetForegroundWindow() -ne $window){throw 'Exact foreground changed before button action'}
+  Write-Host 'M3820_OWNED_NEW_CHAT_FOCUS_OK'
+  [M4280Identity]::PressFocusedNewChat($window)
+  Write-Host 'M3820_FOCUSED_NEW_CHAT_KEY_SENT_ONCE'
+}
+function Write-ChatTransitionEvidence([string]$prior){
+  $state=Read-Chat; $chat=Get-Active $state
+  $old=@($state.chats|Where-Object id -CEQ $prior)
+  Write-Host ('M3820_CHAT_TRANSITION_EVIDENCE valid_state='+[bool]$state+' active_found='+[bool]$chat+' active_is_prior='+[bool]($chat -and $chat.id -ceq $prior)+' chat_count='+@($state.chats).Count+' active_rows='+@($chat.messages).Count+' prior_matches='+$old.Count+' prior_rows='+@($old.messages).Count)
+  Write-UIEvidence 'new-chat-transition'
+}
 function Read-ExactText($element){
   Assert-Process
   if(!$element -or $element.Current.ProcessId -ne $p.Id -or !$element.Current.IsEnabled -or $element.Current.IsOffscreen){throw 'Exact composer identity unavailable'}
@@ -331,7 +387,16 @@ try {
     if($pilotBudget.Elapsed.TotalMinutes -ge 13){Write-Host ('M4340_PILOT_BUDGET_STOP completed='+$completed);break}
     $state=Read-Chat; $chat=Get-Active $state
     if(!$chat){throw 'No current active chat'}
-    if($prior){$new=Wait-Control 'new' 20; if(!$new){Write-UIEvidence 'new';throw 'Exact new-chat control unavailable'}; Invoke-Exact $new;$state=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -cne $prior -and @($c.messages).Count -eq 0} 20; if(!$state){throw 'New empty chat not persisted'}; $chat=Get-Active $state}
+    if($prior){
+      if(!(Wait-IdleComposer 30)){Write-ChatTransitionEvidence $prior;throw 'Idle composer not proven before new chat'}
+      $new=Wait-Control 'new' 20
+      if(!$new){Write-ChatTransitionEvidence $prior;throw 'Exact new-chat control unavailable'}
+      try {Invoke-FocusedNewChat $new} catch {Write-ChatTransitionEvidence $prior;throw}
+      $state=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -cne $prior -and @($c.messages).Count -eq 0} 20
+      if(!$state){Write-ChatTransitionEvidence $prior;throw 'New empty chat not persisted after one focused action'}
+      $chat=Get-Active $state
+      Write-Host 'M3820_NEW_EMPTY_CHAT_PERSISTED'
+    }
     if(@($chat.messages).Count -ne 0 -or $chat.id -ceq $prior){throw 'Chat not newly empty'}
     $cid=[string]$chat.id; $composer=Wait-Control 'input' 20
     if(!$composer){Write-UIEvidence 'input';throw 'Exact native composer unavailable'}
@@ -360,6 +425,8 @@ try {
     # Only public synthetic question output, no profile paths, messages from users, tokens, or uploads.
     if($result.answer.Length -gt 12000){throw 'Unexpectedly large synthetic answer; not printed'}
     Write-Host ('M4280_ANSWER '+($result|ConvertTo-Json -Compress -Depth 4))
+    Write-Host ("M3820_PARTIAL_ENGINE_MEMORY id=$($row.id) engine_observed=$script:observedEngine exact_model_arg=$script:observedModelArg samples=$script:memorySamples total_physical_kib=$script:totalPhysicalKiB min_free_kib=$script:minFreePhysicalKiB peak_owned_working_set_bytes=$script:peakOwnedWorkingSet peak_owned_private_bytes=$script:peakOwnedPrivate")
+
   }
   Need ($submitted -eq 3 -and $completed -eq 3) 'Current candidate local inference incomplete.'
   $retained=@((Read-Chat).chats|Where-Object id -CEQ 'fixture-chat')
