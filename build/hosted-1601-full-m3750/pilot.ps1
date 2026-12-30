@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Source
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3822') 'Exact disposable runner required.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3830') 'Exact disposable runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach runtime.'
 Need ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq [System.Threading.ApartmentState]::STA) 'STA clipboard guard requires native STA worker.'
 Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes
@@ -37,9 +37,12 @@ foreach($row in @($d.files)){
 $seed=Get-Content -LiteralPath $history -Raw | ConvertFrom-Json
 Need ($seed.active_chat_id -ceq 'fixture-chat' -and @($seed.chats).Count -eq 1 -and $seed.chats[0].messages[0].id -ceq 'fixture-msg' -and $seed.chats[0].messages[0].content -ceq 'synthetic persisted message') 'Prior synthetic history missing.'
 $rows=@(
-  @{id='FIRST';prompt='Почему зимой на холодном окне появляются капли воды? Ответь двумя предложениями.'},
-  @{id='WARM1';prompt='Чем оперативная память отличается от SSD? Объясни кратко.'},
-  @{id='WARM2';prompt='Почему стекло обычно пропускает видимый свет? Ответь простыми словами.'}
+  @{id='P26-T001-001';prompt='Чему равна сумма 183−97+17−103? Как её удобно посчитать без длинной цепочки действий?'},
+  @{id='P26-T002-001';prompt='Сократи дробь 66/90 до несократимого вида.'},
+  @{id='P26-T003-001';prompt='В лабораторном отчёте доля примеси записана десятичным числом 0,0075. Как записать ту же долю в процентах?'},
+  @{id='P26-T005-001';prompt='В треугольнике два внутренних угла равны 34° и 71°. Найди третий.'},
+  @{id='P26-T006-001';prompt='Кубическое помещение имеет ребро 3 м. Какова длина от вершины пола до противоположной вершины потолка?'},
+  @{id='P26-T009-001';prompt='В коробке ровно 64 детали. Вероятность случайно достать исправную равна 7/8. Сколько деталей дефектны?'}
 )
 $addresses=@('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 $rules=[Collections.Generic.List[string]]::new()
@@ -381,6 +384,9 @@ try {
   if((Read-ExactText $composer) -cne ''){throw 'Fresh composer not empty'}
   Write-Host 'M4310_EXACT_NATIVE_COMPOSER_IDENTIFIED empty=true'
   $prior='fixture-chat'
+  $seenIds=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  [void]$seenIds.Add($prior)
+  $retainedRows=[Collections.Generic.List[object]]::new()
   $pilotBudget=[Diagnostics.Stopwatch]::StartNew()
   foreach($row in $rows){
     # Retain cleanup margin; measure first request after normal startup, not unloaded-model cold start.
@@ -398,7 +404,7 @@ try {
       Write-Host 'M3820_NEW_EMPTY_CHAT_PERSISTED'
     }
     if(@($chat.messages).Count -ne 0 -or $chat.id -ceq $prior){throw 'Chat not newly empty'}
-    $cid=[string]$chat.id; $composer=Wait-Control 'input' 20
+    $cid=[string]$chat.id; Need ($seenIds.Add($cid)) 'Fresh chat ID repeated.'; $composer=Wait-Control 'input' 20
     if(!$composer){Write-UIEvidence 'input';throw 'Exact native composer unavailable'}
     try {Set-ExactText $composer ([string]$row.prompt)} catch {Write-UIEvidence 'set-text'; throw}
     Write-Host "M4310_EXACT_VALUE_READBACK id=$($row.id)"
@@ -421,6 +427,7 @@ try {
     Need ($a.metadata.response_origin -ceq 'aurorafox_core' -and $a.metadata.core_failed -is [bool] -and !$a.metadata.core_failed -and ![string]::IsNullOrWhiteSpace([string]$a.content)) 'No actual local model response.'
     Need ($a.metadata.active_model -ceq 'aurorafox-core.gguf' -and @($a.metadata.composer_activity).Count -eq 0) 'Expected exact local model and no composer tool activity.'
     $completed++; $prior=$cid
+    $retainedRows.Add([ordered]@{id=$cid;prompt=[string]$u.content;answer=[string]$a.content;answer_id=[string]$a.id})
     $result=[ordered]@{id=$row.id; elapsed_ms=$elapsed.ElapsedMilliseconds; answer=[string]$a.content; origin=[string]$a.metadata.response_origin; active_model=[string]$a.metadata.active_model; runtime=[string]$a.metadata.runtime; core_failed=[bool]$a.metadata.core_failed; version=[string]$a.metadata.app_version}
     # Only public synthetic question output, no profile paths, messages from users, tokens, or uploads.
     if($result.answer.Length -gt 12000){throw 'Unexpectedly large synthetic answer; not printed'}
@@ -428,7 +435,14 @@ try {
     Write-Host ("M3820_PARTIAL_ENGINE_MEMORY id=$($row.id) engine_observed=$script:observedEngine exact_model_arg=$script:observedModelArg samples=$script:memorySamples total_physical_kib=$script:totalPhysicalKiB min_free_kib=$script:minFreePhysicalKiB peak_owned_working_set_bytes=$script:peakOwnedWorkingSet peak_owned_private_bytes=$script:peakOwnedPrivate")
 
   }
-  Need ($submitted -eq 3 -and $completed -eq 3) 'Current candidate local inference incomplete.'
+  Need ($submitted -eq 6 -and $completed -eq 6) 'Current candidate six-question benchmark incomplete.'
+  $allChats=@((Read-Chat).chats)
+  foreach($rr in $retainedRows){
+    $found=@($allChats|Where-Object id -CEQ $rr.id)
+    Need ($found.Count -eq 1 -and @($found[0].messages).Count -eq 2 -and $found[0].messages[0].content -ceq $rr.prompt -and $found[0].messages[1].content -ceq $rr.answer -and $found[0].messages[1].id -ceq $rr.answer_id) 'Prior distinct benchmark chat did not persist unchanged.'
+  }
+  Write-Host 'M3830_SIX_DISTINCT_PERSISTED_CHAT_PAIRS_OK'
+
   $retained=@((Read-Chat).chats|Where-Object id -CEQ 'fixture-chat')
   Need ($retained.Count -eq 1 -and @($retained[0].messages).Count -eq 1 -and $retained[0].messages[0].content -ceq 'synthetic persisted message') 'Fixture chat not preserved after generation.'
   foreach($row in @($d.files)){
@@ -439,9 +453,9 @@ try {
   Write-Host 'M3800_ACTUAL_ENGINE_PROCESS_AND_PINNED_MODEL_ARG_OBSERVED'
   Need ($script:memorySamples -ge 2 -and $script:peakOwnedWorkingSet -gt 0 -and $script:peakOwnedPrivate -gt 0) 'Memory samples unavailable.'
   Write-Host ("M3800_OBSERVED_MEMORY samples=$script:memorySamples total_physical_kib=$script:totalPhysicalKiB min_free_kib=$script:minFreePhysicalKiB peak_owned_working_set_bytes=$script:peakOwnedWorkingSet peak_owned_private_bytes=$script:peakOwnedPrivate")
-  Write-Host 'M3800_ACTUAL_UPDATED_LOCAL_CHAT_OK THREE_LOCAL_RESPONSES NO_BUTTON_NO_EXTERNAL_HTTP NO_4GB_CLAIM'
+  Write-Host 'M3830_ACTUAL_UPDATED_LOCAL_BENCHMARK_OK SIX_LOCAL_RESPONSES NO_BUTTON_NO_EXTERNAL_HTTP NO_4GB_CLAIM'
 } finally {
-  Write-Host "M4280_PILOT_SUMMARY submitted=$submitted completed=$completed planned=3"
+  Write-Host "M4280_PILOT_SUMMARY submitted=$submitted completed=$completed planned=6"
   # Close only job-owned process images; keep network block until processes stop.
   $prefix=$installExpected.TrimEnd('\')+'\'
   Get-CimInstance Win32_Process | Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)} | ForEach-Object {
