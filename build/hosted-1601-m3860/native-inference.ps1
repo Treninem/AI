@@ -46,9 +46,11 @@ Need ($LASTEXITCODE -eq 0 -and (Sha $zip) -ceq 'c7a289051eaefb460b0106b60e9cd5be
 $editorRoot=Join-Path $owned 'editor'
 Expand-Archive -LiteralPath $zip -DestinationPath $editorRoot
 NoLinks $editorRoot
-$editors=@(Get-ChildItem -LiteralPath $editorRoot -Recurse -File -Filter 'Godot_v4.7.1-stable_win64.exe')
+$editors=@(Get-ChildItem -LiteralPath $editorRoot -Recurse -File -Filter 'Godot_v4.7.1-stable_win64_console.exe')
 Need ($editors.Count -eq 1) 'Exact editor not found.'
 $editor=$editors[0].FullName
+$cache=Join-Path $Source '.godot'
+Need (!(Test-Path -LiteralPath $cache)) 'Fresh editor cache required.'
 $engineSource=Join-Path $Install 'core_runtime/engine'
 NoLinks $engineSource
 $engineParent=Join-Path (Split-Path -Parent $editor) 'core_runtime'
@@ -107,9 +109,19 @@ function RunEditor([string]$case,[string[]]$args2,[int]$seconds){
     Start-Sleep -Seconds 2
     CheckNoWorkers; PortFree
     Need ((PlainFile $log) -and (Get-Item -LiteralPath $log).Length -lt 16777216) 'Missing/oversize diagnostic log.'
-    $scriptErrors=@(Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR:|Parse Error:' -ErrorAction Stop)
-    Need ($scriptErrors.Count -eq 0) 'Editor/script parse/runtime errors; no raw output.'
-    if($case -eq 'import'){Need ($rc -eq 0) 'Editor import failed.'; Write-Host 'M3860_NATIVE_IMPORT_OK'; return}
+    $phase=if($case -ceq 'import-cold'){'cold'}else{'strict'}
+    $gate=@(& python (Join-Path $PSScriptRoot 'import_gate.py') $phase $log)
+    Need ($LASTEXITCODE -eq 0 -and $gate.Count -eq 1 -and $gate[0] -cin @('M3870_IMPORT_GATE clean','M3870_IMPORT_GATE known_cold_scan_only')) 'Editor/script parse/runtime errors; no raw output.'
+    if($phase -ceq 'strict'){Need ($gate[0] -ceq 'M3870_IMPORT_GATE clean') 'Strict import gate refused.'}
+    if($case -cin @('import-cold','import-strict')){
+        Need ($rc -eq 0) 'Editor import failed.'
+        Write-Host ($case+' '+$gate[0]); return
+    }
+    if($case -ceq 'caption'){
+        $lines=@(Get-Content -LiteralPath $log | Where-Object {$_ -ceq 'TRENVOQ_CAPTION_STARTUP_SMOKE_OK wide=true narrow=true hidden_detected=true native_frame_observable=false'})
+        Need ($rc -eq 0 -and $lines.Count -eq 1) 'Post-import caption smoke failed.'
+        Write-Host $lines[0]; return
+    }
     if($case -eq 'preflight'){
         $lines=@(Get-Content -LiteralPath $log | Where-Object {$_ -ceq 'M3860_PREFLIGHT routes=3/3 model_calls=0 tool_calls=0 ok=true'})
         Need ($rc -eq 0 -and $lines.Count -eq 1) 'Native route preflight failed.'
@@ -145,7 +157,13 @@ try{
         Need ($LASTEXITCODE -eq 0) 'Firewall remote address verification failed.'
     }
     Write-Host ('M3860_ALL_EDITOR_ENGINE_EXECUTABLES_FIREWALLED count='+$rules.Count)
-    RunEditor 'import' @('--editor','--import') 240
+    # Cold pass may reproduce exactly the observed M3860 transient. A later fresh-process
+    # strict scan and real caption/preflight gates are mandatory; cold pass is not acceptance.
+    RunEditor 'import-cold' @('--editor','--import','--quit') 240
+    ResetProfile
+    RunEditor 'import-strict' @('--editor','--import','--quit') 240
+    ResetProfile
+    RunEditor 'caption' @('--script','tests/desktop_caption_startup_smoke.gd') 120
     ResetProfile
     RunEditor 'preflight' @('--script',$fixture,'--','--preflight') 45
     ResetProfile

@@ -95,7 +95,10 @@ jobs:
           $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750'
           Push-Location $h
           try { python -m unittest -v test_firewall_verify; if($LASTEXITCODE -ne 0){throw 'Firewall range fixtures failed.'} } finally { Pop-Location }
-          Write-Host 'M3860_NATIVE_AST_AND_FIREWALL_PREFLIGHT_OK'
+          $g=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3860'
+          Push-Location $g
+          try { python -m unittest -v test_import_gate; if($LASTEXITCODE -ne 0){throw 'Cold scan gate fixtures failed.'} } finally { Pop-Location }
+          Write-Host 'M3870_NATIVE_AST_FIREWALL_AND_COLD_SCAN_PREFLIGHT_OK'
       - name: Checkout pinned product source separately
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
