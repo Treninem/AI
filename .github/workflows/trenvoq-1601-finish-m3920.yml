@@ -1,0 +1,150 @@
+name: TRENVOQ 1.6.0.1 finish verified draft M3920
+on:
+  push:
+    branches: [work/trenvoq-v1601-finish-m3920]
+    paths: [.github/workflows/trenvoq-1601-finish-m3920.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verify existing signed draft and publish once
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PYCODE'
+          import os, json, hashlib, subprocess, urllib.request, urllib.error, urllib.parse, tempfile, pathlib, time, zipfile, copy
+          
+          REPO = 'Treninem/AI'
+          API = 'https://api.github.com/repos/' + REPO
+          FEED = 'https://github.com/' + REPO + '/releases/'
+          SOURCE = '22ea3b90dbffb808548764eadeb3d4f37248c54b'
+          RID = 503745661
+          TAG = 'v1.6.0.1'
+          DRAFT_TAG = 'untagged-415f88377ffaaa3d7018'
+          PRIOR = 'v1.6.0.0'
+          BRANCH = 'refs/heads/work/trenvoq-v1601-finish-m3920'
+          KEY_SHA = '32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          EXE_SHA = '87b8de9e60c707f3a214f7a843921a0935bb784c2e2257988815ef7a9625c482'
+          ZIP = 'TRENVOQ-AI-Windows-components.zip'
+          PINS = {
+           'update.json': (970914135,12350,'02f8df4385494aa4ceb6ee7cb1232b04d1eca8b14ba789d29b7123a4639c9703'),
+           'update.sig': (970914205,512,'2b3da4866060973cd2cbb40f5cac055f537c37390d0453beca87eddcc1d4b0e2'),
+           ZIP: (970914279,50672540,'e23887ca3f179a5acd16489496a93a41ecc4429c72935ef18706b3a17f56cb92'),
+           ZIP+'.chunk-000': (970926348,50672540,'e23887ca3f179a5acd16489496a93a41ecc4429c72935ef18706b3a17f56cb92')
+          }
+          
+          def need(ok,msg):
+              if not ok: raise ValueError(msg)
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          
+          def api(path,token=None,method='GET',data=None,missing=False):
+              need(path.startswith('/') and not path.startswith('//'), 'API path')
+              headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'TRENVOQ-existing-draft'}
+              if token: headers['Authorization']='Bearer '+token
+              if data is not None: headers['Content-Type']='application/json'
+              try:
+                  req=urllib.request.Request(API+path,method=method,headers=headers,data=None if data is None else json.dumps(data).encode())
+                  with urllib.request.build_opener(NoRedirect()).open(req,timeout=60) as f: return json.load(f)
+              except urllib.error.HTTPError as ex:
+                  if missing and ex.code==404:return None
+                  raise RuntimeError(f'API {method} HTTP {ex.code}') from None
+          
+          def check_release(r,draft):
+              need(r['id']==RID and r['tag_name']==TAG and r['target_commitish']==SOURCE and r['draft'] is draft and r['prerelease'] is False,'release identity')
+              need(len(r['assets'])==len(PINS) and {a['name'] for a in r['assets']}==set(PINS),'asset set')
+              for a in r['assets']:
+                  name=a['name'];aid,size,sha=PINS[name]
+                  need(a['id']==aid and a['state']=='uploaded' and a['size']==size and a['digest']=='sha256:'+sha,'asset identity '+name)
+                  need(a['url']==API+'/releases/assets/'+str(aid),'asset API address')
+                  need(a['browser_download_url']==FEED+'download/'+(DRAFT_TAG if draft else TAG)+'/'+name,'asset browser address '+name)
+          
+          def stream(response, dest, size, sha):
+              h=hashlib.sha256();n=0
+              with response as f, dest.open('wb') as out:
+                  while b:=f.read(1<<20):
+                      n+=len(b);need(n<=size,'oversized asset');h.update(b);out.write(b)
+              need((n,h.hexdigest())==(size,sha),'download bytes mismatch '+dest.name)
+          
+          def safe_open(url):
+              u=urllib.parse.urlsplit(url)
+              need(u.scheme=='https' and u.hostname in ('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','raw.githubusercontent.com') and not u.username and not u.password and u.port in (None,443),'download redirect scope')
+              # Deliberately never transfer the authenticated API header to a redirect.
+              req=urllib.request.Request(url,headers={'User-Agent':'TRENVOQ-existing-draft','Cache-Control':'no-cache'})
+              return urllib.request.build_opener(NoRedirect()).open(req,timeout=120)
+          
+          def asset(name,dest,token):
+              aid,size,sha=PINS[name]
+              req=urllib.request.Request(API+'/releases/assets/'+str(aid),headers={'User-Agent':'TRENVOQ-existing-draft','X-GitHub-Api-Version':'2022-11-28','Accept':'application/octet-stream','Authorization':'Bearer '+token})
+              try: resp=urllib.request.build_opener(NoRedirect()).open(req,timeout=120)
+              except urllib.error.HTTPError as ex:
+                  if ex.code not in (301,302,303,307,308):raise RuntimeError('draft asset HTTP '+str(ex.code)) from None
+                  resp=safe_open(ex.headers['Location'])
+              stream(resp,dest,size,sha)
+          
+          def public(name,dest,latest=False):
+              _,size,sha=PINS[name]
+              url=FEED+('latest/download/' if latest else 'download/'+TAG+'/')+name
+              for _ in range(5):
+                  try:return stream(safe_open(url),dest,size,sha)
+                  except urllib.error.HTTPError as ex:
+                      if ex.code not in (301,302,303,307,308):raise RuntimeError('public asset HTTP '+str(ex.code)) from None
+                      url=ex.headers['Location']
+              raise RuntimeError('too many redirects')
+          
+          def before(token):
+              need(api('/releases/latest',token)['tag_name']==PRIOR,'prior latest changed')
+              need(api('/git/ref/tags/'+TAG,token,missing=True) is None,'tag already exists')
+              need(api('/releases/tags/'+TAG,token,missing=True) is None,'release already exists')
+              check_release(api('/releases/'+str(RID),token),True)
+          
+          def main():
+              need(os.environ.get('GITHUB_REPOSITORY')==REPO and os.environ.get('GITHUB_REF')==BRANCH and os.environ.get('GITHUB_EVENT_NAME')=='push' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','job guard')
+              token=os.environ.pop('GH_TOKEN')
+              need(bool(token) and not os.environ.get('UPDATE_KEY_B64'),'token scope')
+              before(token)
+              with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as td:
+                  root=pathlib.Path(td)
+                  for name in PINS:
+                      asset(name,root/name,token);print('M3920_DRAFT_BYTE_OK',name,flush=True)
+                  key=root/'release_public.pub'
+                  with safe_open('https://raw.githubusercontent.com/'+REPO+'/'+SOURCE+'/update/release_public.pub') as f:key.write_bytes(f.read(8192))
+                  need(hashlib.sha256(key.read_bytes()).hexdigest()==KEY_SHA,'public key identity')
+                  subprocess.run(['openssl','dgst','-sha256','-verify',str(key),'-signature',str(root/'update.sig'),str(root/'update.json')],check=True)
+                  m=json.loads((root/'update.json').read_bytes())
+                  d=m['windows_components']['descriptor']
+                  need(d['target_commit']==SOURCE and d['target_version']=='1.6.0.1' and d['overlay']=={'size':PINS[ZIP][1],'sha256':PINS[ZIP][2]},'signed manifest target')
+                  with zipfile.ZipFile(root/ZIP) as z:
+                      members=z.infolist()
+                      need(len(members)==1 and members[0].filename=='AuroraFox.exe' and members[0].file_size==115264792,'exact executable member')
+                      h=hashlib.sha256()
+                      with z.open(members[0]) as f:
+                          while b:=f.read(1<<20):h.update(b)
+                      need(h.hexdigest()==EXE_SHA,'qualified executable bytes')
+                  print('M3920_EXACT_M3910_SIGNED_DRAFT_VERIFIED',flush=True)
+                  before(token)
+                  # One mutation only; do not retry an uncertain PATCH.
+                  r=api('/releases/'+str(RID),token,'PATCH',{'draft':False,'make_latest':'true'})
+                  check_release(r,False)
+                  print('M3920_PUBLISHED',RID,flush=True)
+                  for attempt in range(6):
+                      try:
+                          check_release(api('/releases/latest'),False)
+                          check_release(api('/releases/tags/'+TAG),False)
+                          tag=api('/git/ref/tags/'+TAG)['object']
+                          need(tag['type']=='commit' and tag['sha']==SOURCE,'tag source')
+                          for name in PINS:public(name,root/('published-'+name))
+                          for name in PINS:public(name,root/('latest-'+name),True)
+                          print('M3920_PUBLIC_TAG_LATEST_ALL_FOUR_BYTES_OK',flush=True)
+                          return
+                      except (ValueError,RuntimeError,urllib.error.URLError,TimeoutError):
+                          if attempt==5:raise RuntimeError('Published but readback unconfirmed; inspect release, do not republish') from None
+                          time.sleep(20)
+          
+          if __name__=='__main__':main()
+          PYCODE
