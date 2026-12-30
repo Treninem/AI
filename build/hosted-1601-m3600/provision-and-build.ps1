@@ -32,10 +32,15 @@ $expectedNewProductDelta=@('scripts/agent_core.gd','scripts/main.gd','scripts/lo
 Need ($LASTEXITCODE -eq 0 -and $newProductDelta.Count -eq $expectedNewProductDelta.Count -and @(Compare-Object -ReferenceObject ($expectedNewProductDelta | Sort-Object -CaseSensitive) -DifferenceObject ($newProductDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected final exact-math product delta.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
+$m3900='93c13c205b4772232aeae6840b7d8337a552aa8d'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $m3900 -and (& git -C $Repo rev-parse "${m3900}^{tree}").Trim() -ceq '42c4f58f3b7ef727f7306ef9fd2738d9ba2dc3c5') 'Wrong qualified M3900 parent/tree.'
+$publicationDelta=@(& git -C $Repo diff --no-renames --name-only $m3900 HEAD)
+$expectedPublicationDelta=@('.github/workflows/trenvoq-1601-final-m3890.yml','build/hosted-1601-m3600/provision-and-build.ps1','build/hosted-1601-m3600/publish_update.py')
+Need ($LASTEXITCODE -eq 0 -and $publicationDelta.Count -eq $expectedPublicationDelta.Count -and @(Compare-Object -ReferenceObject ($expectedPublicationDelta | Sort-Object -CaseSensitive) -DifferenceObject ($publicationDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected release-only delta.'
 $m3890='e33b735a03df5e02e076003e43a87c9d63d681d0'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $m3890 -and (& git -C $Repo rev-parse "${m3890}^{tree}").Trim() -ceq '47204b1fa2c1a5d012790165140c9ffa4e09c109') 'Wrong reviewed M3890 parent/tree.'
+Need ((& git -C $Repo rev-parse "$m3900^").Trim() -ceq $m3890 -and (& git -C $Repo rev-parse "${m3890}^{tree}").Trim() -ceq '47204b1fa2c1a5d012790165140c9ffa4e09c109') 'Wrong reviewed M3890 parent/tree.'
 Need ((& git -C $Repo rev-parse "$m3890^").Trim() -ceq '7b89b4a3fbc8a3281afa5b92ebf50adba91fe0d2' -and (& git -C $Repo rev-parse "$m3890^^{tree}").Trim() -ceq '0b597a61fe3073e69106c6fbd0e2a6e7b846ab59') 'Wrong reviewed M3830 ancestry/tree.'
-$retryDelta=@(& git -C $Repo diff --no-renames --name-only $m3890 HEAD)
+$retryDelta=@(& git -C $Repo diff --no-renames --name-only $m3890 $m3900)
 $expectedRetryDelta=@('.github/workflows/trenvoq-1601-final-m3890.yml','build/hosted-1601-m3600/manifest_preflight.py','build/hosted-1601-m3600/prepare.py','build/hosted-1601-m3600/provision-and-build.ps1','build/hosted-1601-m3600/test_prepare.py')
 Need ($LASTEXITCODE -eq 0 -and $retryDelta.Count -eq $expectedRetryDelta.Count -and @(Compare-Object -ReferenceObject ($expectedRetryDelta | Sort-Object -CaseSensitive) -DifferenceObject ($retryDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected M3900 packaging-only delta.'
 $allowedDelta=@(
@@ -91,6 +96,7 @@ $allowed=@(
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs',
     'build/hosted-1601-m3600/packages.win-x64.sha256',
     'build/hosted-1601-m3600/prepare.py',
+    'build/hosted-1601-m3600/publish_update.py',
     'build/hosted-1601-m3600/prior/release_public.pub',
     'build/hosted-1601-m3600/prior/update.json',
     'build/hosted-1601-m3600/prior/update.sig',
