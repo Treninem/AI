@@ -1,0 +1,122 @@
+# Free isolated standard Windows runner; unsigned editor-only diagnostic.
+# No sign, build, upload, publish, or owner PC.
+name: TRENVOQ 1.6.0.1 native editor inference diagnostic
+on:
+  push:
+    branches: [work/trenvoq-v1601-inference-m3860]
+    paths: [.github/workflows/trenvoq-1601-inference-m3860.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trenvoq-1601-inference-m3860
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1601-inference-m3860'
+    runs-on: windows-2025
+    timeout-minutes: 65
+    steps:
+      - name: Preserve source bytes on disposable runner
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - name: Checkout exact isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 32
+          persist-credentials: false
+      - name: Verify native PowerShell module resolution before build
+        shell: pwsh
+        run: |
+          $native=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+          $modules=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/Modules'
+          $prior=$env:PSModulePath
+          try {
+            $env:PSModulePath=$modules
+            & $native -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; $null=Get-Acl -LiteralPath $env:RUNNER_TEMP; if((Get-Command Get-Acl).ModuleName -cne "Microsoft.PowerShell.Security"){throw "Wrong ACL module"}; Write-Output "M3590_NATIVE_ACL_PREFLIGHT_OK"'
+            if($LASTEXITCODE -ne 0){throw 'Native ACL module preflight failed.'}
+          } finally {$env:PSModulePath=$prior}
+      - name: Native syntax and immutable signed metadata preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750'
+          $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)
+          if(@($errors).Count -ne 0){throw 'Native installer harness AST refused.'}
+          $source=Get-Content -LiteralPath (Join-Path $h 'install.ps1') -Raw
+          $launch=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -ceq 'RunOwned' -and $n.Extent.Text.StartsWith('RunOwned $setup ')},$true))
+          if($launch.Count -ne 1 -or $launch[0].Extent.Text -cne 'RunOwned $setup @(''/VERYSILENT'',''/SUPPRESSMSGBOXES'',''/NORESTART'',''/NOICONS'',(''/LOG=''+$log)) 1800'){throw 'Wrong native default installer invocation.'}
+          if(!$source.Contains("'Programs/AuroraFox'") -or !$source.Contains("'Programs/TRENVOQ AI'") -or !$source.Contains('M3760_FRESH_NATIVE_DEFAULT_ROOT_ADMITTED')){throw 'Default root preflight refused.'}
+          Write-Host 'M3760_NATIVE_DEFAULT_ARGUMENTS_AST_OK'
+          $nameAst=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'RegisteredName'},$true)
+          if(!$nameAst){throw 'Registration predicate missing.'}
+          $nameCheck=$nameAst.Body.GetScriptBlock()
+          foreach($valid in @('TRENVOQ AI','TRENVOQ AI 1.6.0.0','TRENVOQ AI version 1.6.0.0','TRENVOQ AI, версия 1.6.0.0')){if(!(& $nameCheck $valid)){throw 'Exact known display name refused.'}}
+          foreach($invalid in @('','TRENVOQ AI 1.6.0.1','Other TRENVOQ AI','TRENVOQ AI extra','trenvoq ai','TRENVOQ AI ','TRENVOQ AI version 1.6.0.1','TRENVOQ AI, версия 1.6.0.1','TRENVOQ AI version 1.6.0.0 extra','TRENVOQ AI, версия 1.6.0.0 ')){if(& $nameCheck $invalid){throw 'Unknown display name admitted.'}}
+          Write-Host 'M3780_LOCALIZED_REGISTRATION_NAME_FIXTURE_OK'
+          $report=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'ReportOwnedSetupLog'},$true)
+          if(!$report){throw 'Diagnostic report function missing.'}
+          $Root=Join-Path $env:RUNNER_TEMP ('m3750-log-fixture-'+[guid]::NewGuid().ToString('N'))
+          $null=New-Item -ItemType Directory -Path $Root
+          try{
+            $log=Join-Path $Root 'fixture.log'
+            $knownLocal='C:\SyntheticLocal'; $knownRoaming='C:\SyntheticRoaming'
+            function PlainFile([string]$p){[IO.File]::Exists($p) -and !((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)}
+            Set-Content -LiteralPath $log -Value ("Error path="+$Root+" password=fixture-sensitive ::test::")
+            $helper=$report.Body.GetScriptBlock()
+            $output=@(& $helper 6>&1 | ForEach-Object {[string]$_})
+            $joined=$output -join [Environment]::NewLine
+            if($joined -notmatch 'M3750_SETUP_LOG Error path=<OWNED_ROOT> password=<REDACTED>' -or $joined.Contains($Root) -or $joined.Contains('fixture-sensitive')){throw 'Diagnostic redaction failure.'}
+            Write-Host 'M3750_DIAGNOSTIC_REPORT_NATIVE_FIXTURE_OK'
+          }finally{Remove-Item -LiteralPath $Root -Recurse -Force}
+          $pins=@{
+            'update.json'='a0f705da786d10f62c82695b7236dc97355b61bbcf00a350035d97c6dda27250'
+            'update.sig'='f7398efe54810c60c0d51e8f890f89939d3ab8b5797faf1c782da79f99d43678'
+            'release_public.pub'='32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          }
+          foreach($name in $pins.Keys){if((Get-FileHash -LiteralPath (Join-Path $p $name)).Hash.ToLowerInvariant() -cne $pins[$name]){throw 'Wrong prior signed input.'}}
+          & openssl dgst -sha256 -verify (Join-Path $p 'release_public.pub') -signature (Join-Path $p 'update.sig') (Join-Path $p 'update.json')
+          if($LASTEXITCODE -ne 0){throw 'Prior signature refused.'}
+          $acq=Get-Content -LiteralPath (Join-Path $h 'acquire.py') -Raw
+          if(!$acq.Contains("'refs/heads/work/trenvoq-v1601-inference-m3860'") -or !$acq.Contains("'tq-full-prior-m3750'") -or $acq.Contains('m3740')){throw 'Acquisition guard identity mismatch.'}
+          Push-Location $h
+          try { python -m unittest -v test_acquire; if($LASTEXITCODE -ne 0){throw 'Acquisition guard tests failed.'} } finally { Pop-Location }
+          Write-Host 'M3750_NATIVE_AST_SIGNED_INPUT_AND_GUARD_PREFLIGHT_OK'
+      - name: Native diagnostic AST and firewall preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3860/native-inference.ps1'
+          $tokens=$null; $err=$null
+          $null=[Management.Automation.Language.Parser]::ParseFile($p,[ref]$tokens,[ref]$err)
+          if(@($err).Count){throw 'Native editor diagnostic AST failed.'}
+          $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750'
+          Push-Location $h
+          try { python -m unittest -v test_firewall_verify; if($LASTEXITCODE -ne 0){throw 'Firewall range fixtures failed.'} } finally { Pop-Location }
+          Write-Host 'M3860_NATIVE_AST_AND_FIREWALL_PREFLIGHT_OK'
+      - name: Checkout pinned product source separately
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 294dcb600d27f0c1aeb5cc2280f4ae00f65ec9d8
+          path: m3860-product
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Stream and independently hash both public installer parts
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'
+          if(Test-Path -LiteralPath $root){throw 'Owned directory collision.'}
+          $null=New-Item -ItemType Directory -Path $root
+          ('TQ_M3750_OWNED_ROOT='+$root) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          python ./build/hosted-1601-full-m3750/acquire.py $root
+          if($LASTEXITCODE -ne 0){throw 'Pinned acquisition failed.'}
+      - name: Genuine prior install and unsigned native editor inference
+        shell: pwsh
+        run: |
+          ./build/hosted-1601-full-m3750/install.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750') -Prior (Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior') -Source (Join-Path $env:GITHUB_WORKSPACE 'm3860-product')
+      - name: Confirm no publication
+        if: always()
+        shell: pwsh
+        run: Write-Host 'M3860_DISPOSABLE_RUNNER_NO_SIGN_NO_UPLOAD_NO_RELEASE'

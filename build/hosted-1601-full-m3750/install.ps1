@@ -1,10 +1,10 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)][string]$Prior,[Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Source)
+param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)][string]$Prior,[Parameter(Mandatory)][string]$Source)
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$reason){if(!$ok){throw $reason}}
 function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
 function PlainFile([string]$p){[IO.File]::Exists($p) -and !((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)}
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3830') 'Exact disposable Windows runner required.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1601-inference-m3860') 'Exact disposable Windows runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach installer.'
 $expected=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'))
 Need ([IO.Path]::GetFullPath($Root) -ieq $expected) 'Unexpected owned directory.'
@@ -142,11 +142,12 @@ try{
     foreach($p in @($alternate,$managed,$oldJournal,$altJournal)){Need (!(Test-Path -LiteralPath $p)) 'Unexpected recovery root or update journal after fresh install.'}
     Write-Host 'M3760_NATIVE_DEFAULT_INSTALL_ROOT_AND_CLEAN_TRANSACTIONS_OK'
     Write-Host 'M3750_ACTUAL_PRIOR_INSTALL_OK SIGNED_INVENTORY_VERIFIED NO_APP_START NO_CURRENT_INSTALL'
-    & (Join-Path $PSScriptRoot '../hosted-1601-m3600/installed-handoff.ps1') -Offer $Offer -Source $Source -Install $install -Root $Root -Profile $profile
-    # Real installed local model from the exact current signed version; separate STA worker.
-    & pwsh -NoLogo -NoProfile -NonInteractive -STA -File (Join-Path $PSScriptRoot 'pilot.ps1') -Offer $Offer -Source $Source -Install $install -Root $Root -Profile $profile
-    Need ($LASTEXITCODE -eq 0) 'Real installed model chat pilot failed.'
-    Write-Host 'M3800_NATIVE_PILOT_EXIT_OK'
+    & (Join-Path $PSScriptRoot '../hosted-1601-m3860/native-inference.ps1') -Source $Source -Install $install -Root $Root -Profile $profile
+    foreach($f in $inventory){
+        $p=Join-Path $install $f.path
+        Need ((PlainFile $p) -and (Get-Item -LiteralPath $p).Length -eq [long]$f.size -and (Sha $p) -ceq $f.sha256) 'Installed signed input changed.'
+    }
+    Write-Host 'M3860_INSTALLED_SIGNED_INPUTS_UNCHANGED'
 }catch{
     $failure=$_
     try{ReportOwnedSetupLog}catch{Write-Host 'M3750_SETUP_LOG_REPORT_FAILED'}
@@ -158,15 +159,7 @@ try{
         RunOwned (Join-Path $install 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') 300
         Need (!(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry64)) -and !(ReadRegistration ([Microsoft.Win32.RegistryView]::Registry32))) 'Owned registration not removed.'
         foreach($p in @($managed,$altJournal)){Need (!(Test-Path -LiteralPath $p)) 'Unexpected unrelated recovery data after uninstall.'}
-        if(Test-Path -LiteralPath $oldJournal){
-            $qualification=Join-Path $Root 'installed-handoff/qualification.json'
-            Need (PlainFile $qualification) 'Unverified native journal left after uninstall; preserve.'
-            $qual=Get-Content -LiteralPath $qualification -Raw | ConvertFrom-Json
-            $prepared=Join-Path $oldJournal 'prepared.json';$committed=Join-Path $oldJournal 'committed.json'
-            Need ($qual.tx -ieq $oldJournal -and $qual.nonce -cmatch '^[a-f0-9]{64}$' -and (PlainFile $prepared) -and (PlainFile $committed) -and (Sha $prepared) -ceq $qual.prepared_sha -and (Sha $committed) -ceq $qual.prepared_sha) 'Unrecognized committed native journal; preserve.'
-            # Do not delete the product's committed journal. Runner disposal is the isolation boundary.
-            Write-Host 'M3790_COMMITTED_NATIVE_JOURNAL_RETAINED_AFTER_UNINSTALL'
-        }else{Write-Host 'M3790_NATIVE_JOURNAL_REMOVED_BY_UNINSTALL'}
+        Need (!(Test-Path -LiteralPath $oldJournal)) 'Unexpected update journal; preserve.'
         Write-Host 'M3750_ACTUAL_PRIOR_UNINSTALL_OK'
     }elseif($installed){throw 'Owned uninstall not safely admitted.'}
 }
