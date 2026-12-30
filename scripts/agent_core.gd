@@ -375,6 +375,7 @@ func _is_direct_conversation(task: String) -> bool:
 	for tool_name in tools.tools.keys():
 		if q.contains(str(tool_name).to_lower()):
 			return false
+	var local_math := _is_bounded_local_math(q) if q.contains("найди") or q.contains("исправ") else false
 	for marker in [
 		"[вложение", "прикреп", "файл", "документ", "изображен", "архив",
 		"найди", "поищи", "интернет", "сайт", "сегодня", "сейчас", "актуальн",
@@ -387,8 +388,32 @@ func _is_direct_conversation(task: String) -> bool:
 		"offline", "integration"
 	]:
 		if q.contains(marker):
+			# Only the two ambiguous stems may be exempted, and only after
+			# a full, bounded, data-only math statement matches. All other
+			# action markers and named tools retain their original precedence.
+			if local_math and marker in ["найди", "исправ"]:
+				continue
 			return false
 	return true
+
+func _is_bounded_local_math(q: String) -> bool:
+	# Deliberately narrow admission: no general intent prediction, no
+	# calculation or answer synthesis, no new authority. Unknown or compound
+	# requests follow the pre-existing planner path.
+	if q.length() > 350:
+		return false
+	var amount := r"[0-9]+(?:[,.][0-9]+)?"
+	var angle := amount + r" ?°"
+	var patterns: Array[String] = [
+		r"\A(?:в треугольнике (?:два (?:внутренних )?)?угл(?:а|ы) равны|два (?:внутренних )?угла треугольника равны) " + angle + r" и " + angle + r"\. найди (?:третий(?: угол)?|оставшийся угол)[.?!]?\z",
+		r"\Aнайди (?:значение выражения|сумму|разность|произведение|частное) [0-9() +*/,.−–-]+[.?!]?\z",
+		r"\Aв (?:коробке|ящике|партии|контейнере) (?:ровно )?[0-9]+ детал(?:ь|и|ей)\. вероятность (?:случайно )?(?:достать|выбрать|взять) исправную(?: деталь)? равна " + amount + r"(?:/[0-9]+| ?%)?\. сколько деталей (?:дефектны|неисправны|исправны)\?\z"
+	]
+	for pattern in patterns:
+		var expression := RegEx.new()
+		if expression.compile(pattern) == OK and expression.search(q.strip_edges()) != null:
+			return true
+	return false
 
 func _complete_tool_args(task: String, tool_name: String, original_args: Dictionary) -> Dictionary:
 	var args := original_args.duplicate(true)

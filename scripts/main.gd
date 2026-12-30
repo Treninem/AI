@@ -1314,9 +1314,9 @@ func _add_message_card(message: Dictionary) -> void:
 		content.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_fit_desktop_card(card, content, bubble_width)
 	var metadata: Dictionary = message.get("metadata", {})
-	if not is_user and str(metadata.get("response_origin", "")) == "deterministic_ui_greeting":
+	if not is_user and str(metadata.get("response_origin", "")) in ["deterministic_ui_greeting", "deterministic_local_math"]:
 		var origin := Label.new()
-		origin.text = "Быстрый системный ответ • локальное ядро не использовалось"
+		origin.text = "Точный локальный расчёт • модель не использовалась" if str(metadata.get("response_origin", "")) == "deterministic_local_math" else "Быстрый системный ответ • локальное ядро не использовалось"
 		if adaptive:
 			origin.clip_text = true
 			origin.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1906,6 +1906,12 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 		quoted_context.append({"role": "assistant", "content": "Выбранный предыдущий ответ:\n" + reply_context})
 	var answer := _fast_local_reply(shown, attachment_copy) if reply_context.is_empty() else ""
 	var response_origin := "deterministic_ui_greeting" if not answer.is_empty() else "aurorafox_core"
+	# Only a fresh, self-contained request may bypass ordinary context routing.
+	var submitted_rows: Array = chats.get_chat(submitted_chat_id).get("messages", [])
+	if answer.is_empty() and attachment_copy.is_empty() and reply_context.is_empty() and urls.is_empty() and not bool(web_result.get("handled", false)) and submitted_rows.size() == 1 and str(submitted_rows[0].get("id", "")) == submitted_message_id:
+		answer = _bounded_local_math_reply(shown)
+		if not answer.is_empty():
+			response_origin = "deterministic_local_math"
 	var core_failed := false
 	var core_startup_failed := false
 	var core_unavailable := false
@@ -1950,8 +1956,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 	var runtime := ai.runtime_info()
 	var saved_response_id := chats.add_message("assistant", answer, [], {
 		"response_origin": response_origin,
-		"runtime": str(runtime.get("runtime", "AuroraFox Core")),
-		"active_model": str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
+		"runtime": "local_exact_math" if response_origin == "deterministic_local_math" else str(runtime.get("runtime", "AuroraFox Core")),
+		"active_model": "" if response_origin == "deterministic_local_math" else str(runtime.get("last_model_path", runtime.get("model_path", ""))).get_file(),
 		"app_version": _current_version(),
 		"core_failed": core_failed,
 		"composer_activity": _composer_activity_steps.duplicate()
@@ -1971,6 +1977,8 @@ func _submit_current(authorized_voice_text := "", voice_origin := "") -> void:
 			_set_status("Последний запрос к Core завершился ошибкой • повторите сообщение")
 	elif response_origin == "url_permission_required":
 		_set_status("Ссылка не открывалась • требуется явная команда")
+	elif response_origin == "deterministic_local_math":
+		_set_status("Точный локальный расчёт • модель не использовалась", true)
 	elif response_origin == "deterministic_ui_greeting":
 		# A canned greeting does not establish that the local backend can answer.
 		_set_status("Быстрый системный ответ • локальное ядро не использовалось" if ai.is_available()
@@ -2052,6 +2060,9 @@ func _recover_core_background() -> void:
 		_set_status("Движок запущен • ответ не проверен")
 	else:
 		_set_status("Текстовый режим доступен • локальное ядро продолжит восстановление при следующем запросе")
+
+func _bounded_local_math_reply(text: String) -> String:
+	return preload("res://scripts/local_exact_math.gd").reply(text)
 
 func _fast_local_reply(text: String, attachment_copy: Array) -> String:
 	if not attachment_copy.is_empty():
