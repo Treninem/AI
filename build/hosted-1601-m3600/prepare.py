@@ -5,7 +5,7 @@ PRIOR_EXE_SHA='b36ffb566ca84abdd8e47cdf019657debb8b94a0d00668c77d98a91dacdaa3a2'
 PRIOR_EXE_SIZE=107855664
 PRIOR_ZIP_SHA='8627d7f72c2bfbe7503e27c939440d126724925c9ce4ffb474055f9282b14c56'
 PRIOR_ZIP_SIZE=47668385
-SOURCE_TREE='229c416193ec160dce72908862f362202f6852e6'
+SOURCE_TREE='ab029bd8e91f62b4aecb5c392ed9291cc885b08d'
 def need(ok,msg):
     if not ok: raise ValueError(msg)
 def measure(path):
@@ -35,13 +35,17 @@ def make_overlay(exe,out):
     need(0<size<=64<<20,'one-chunk limit')
     verify_zip(out,size,sha,expected)
     return size,sha
-def prepare(source,prior_dir,prior_zip,out):
-    old=meta.read_prior(prior_dir)
+def verify_candidate(source):
     target=source/'AuroraFox.exe'; p=json.loads((source/'provenance.json').read_text(encoding='utf-8-sig'))
     size,sha=measure(target)
     need(p['source_commit']==meta.SOURCE and p['source_tree']==SOURCE_TREE and p['maintenance_revision']=='1.6.0.1','candidate provenance')
     need(p['weights_bundled'] is False and p['signed'] is False and p['product_started'] is False,'candidate scope')
     need(p['executable_bytes']==size and p['executable_sha256']==sha,'candidate same-job digest')
+    return target,size,sha
+
+def prepare(source,prior_dir,prior_zip,out):
+    old=meta.read_prior(prior_dir)
+    target,size,sha=verify_candidate(source)
     verify_zip(prior_zip,PRIOR_ZIP_SIZE,PRIOR_ZIP_SHA,(PRIOR_EXE_SIZE,PRIOR_EXE_SHA))
     out.mkdir(exist_ok=False)
     overlay=out/meta.ZIP

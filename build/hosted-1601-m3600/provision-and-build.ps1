@@ -32,8 +32,12 @@ $expectedNewProductDelta=@('scripts/agent_core.gd','scripts/main.gd','scripts/lo
 Need ($LASTEXITCODE -eq 0 -and $newProductDelta.Count -eq $expectedNewProductDelta.Count -and @(Compare-Object -ReferenceObject ($expectedNewProductDelta | Sort-Object -CaseSensitive) -DifferenceObject ($newProductDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected final exact-math product delta.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '0ee76bb83716b96eede6fc4eeead60d05724e806') 'Wrong original 1600 tree.'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq '7b89b4a3fbc8a3281afa5b92ebf50adba91fe0d2') 'Wrong reviewed M3830 parent.'
-Need ((& git -C $Repo rev-parse 'HEAD^^{tree}').Trim() -ceq '0b597a61fe3073e69106c6fbd0e2a6e7b846ab59') 'Wrong reviewed M3830 tree.'
+$m3890='e33b735a03df5e02e076003e43a87c9d63d681d0'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $m3890 -and (& git -C $Repo rev-parse "${m3890}^{tree}").Trim() -ceq '47204b1fa2c1a5d012790165140c9ffa4e09c109') 'Wrong reviewed M3890 parent/tree.'
+Need ((& git -C $Repo rev-parse "$m3890^").Trim() -ceq '7b89b4a3fbc8a3281afa5b92ebf50adba91fe0d2' -and (& git -C $Repo rev-parse "$m3890^^{tree}").Trim() -ceq '0b597a61fe3073e69106c6fbd0e2a6e7b846ab59') 'Wrong reviewed M3830 ancestry/tree.'
+$retryDelta=@(& git -C $Repo diff --no-renames --name-only $m3890 HEAD)
+$expectedRetryDelta=@('.github/workflows/trenvoq-1601-final-m3890.yml','build/hosted-1601-m3600/manifest_preflight.py','build/hosted-1601-m3600/prepare.py','build/hosted-1601-m3600/provision-and-build.ps1','build/hosted-1601-m3600/test_prepare.py')
+Need ($LASTEXITCODE -eq 0 -and $retryDelta.Count -eq $expectedRetryDelta.Count -and @(Compare-Object -ReferenceObject ($expectedRetryDelta | Sort-Object -CaseSensitive) -DifferenceObject ($retryDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected M3900 packaging-only delta.'
 $allowedDelta=@(
     '.github/workflows/trenvoq-1601-final-m3890.yml',
     'build/hosted-1601-full-m3750/acquire.py',
@@ -54,7 +58,7 @@ $allowedDelta=@(
     'tests/m3880_properties.json',
     'docs/PROJECT_MASTER_LOG.md',
     'docs/AURORAFOX_ENGINEERING_MEMORY.md')
-$actualDelta=@(& git -C $Repo diff --no-renames --name-only HEAD^ HEAD)
+$actualDelta=@(& git -C $Repo diff --no-renames --name-only "$m3890^" $m3890)
 Need ($LASTEXITCODE -eq 0 -and $actualDelta.Count -eq $allowedDelta.Count -and @(Compare-Object -ReferenceObject ($allowedDelta | Sort-Object -CaseSensitive) -DifferenceObject ($actualDelta | Sort-Object -CaseSensitive) -CaseSensitive).Count -eq 0) 'Unexpected signed qualification-only delta.'
 $allowed=@(
     '.github/workflows/trenvoq-1601-angle-product-m3720.yml',

@@ -1,5 +1,6 @@
 # Public repo, closed signing qualification on one free disposable Windows job.
 # No signed artifacts, no publish, no write token, no project key in build.
+# M3900: verify exact new product provenance before expensive build.
 name: TRENVOQ 1.6.0.1 final signed installed qualification
 on:
   push:
