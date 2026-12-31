@@ -49,6 +49,8 @@ function Write-CompilerFailure([string]$Stdout,[string]$Stderr) {
     $rows=@(($Stdout+[Environment]::NewLine+$Stderr) -split '\r?\n')
     $primary='(?i)(?:\b(?:fatal\s+)?error\s+(?:C|LNK|D|RC|MSB)[0-9]+\b|(?:^|\s)(?:fatal\s+)?error\s*:|\b(?:AccessDenied|ModuleNotFoundError)\b)'
     $indexes=@(for ($i=0;$i -lt $rows.Count;$i++) {if($rows[$i] -match $primary){$i}})
+    $assertions=@(for ($i=0;$i -lt $rows.Count;$i++) {if($rows[$i] -match '^FAIL '){$i}})
+    if($assertions.Count -gt 0){$indexes=$assertions}
     if ($indexes.Count -gt 0) {
         $first=[int]$indexes[0]
         $begin=[Math]::Max(0,$first-2)
@@ -265,6 +267,18 @@ foreach($fixture in $uiFixtures){
     $name='1602-ui-{0:d2}-{1}' -f $fixtureNumber,$fixture.test
     $script='tests/'+$fixture.test+'.gd'
     Need (Test-Path -LiteralPath (Join-Path $app $script) -PathType Leaf) ('Missing exact fixture: '+$script)
+    if($fixture.test -ceq 'settings_voice_slider_smoke') {
+        Need ((Sha (Join-Path $app $script)) -ceq 'e277c302011d664ac19fd8ebe86d16ae5525484ad8bc0005233107729ac06fd5') 'Unexpected original settings_voice_slider_smoke fixture.'
+        $script=Join-Path $PSScriptRoot 'settings_voice_slider_platform_reconciled.gd'
+        Need ((Sha $script) -ceq '58a5aae6f2d1a2d66098fd0d9df7f68ff129c6c1f06bb361426996e47074cd81') 'Unexpected reconciled settings_voice_slider_smoke fixture.'
+        Write-Host 'TQ1602_REAL_PLATFORM_FIXTURE settings_voice_slider_smoke'
+    }
+    if($fixture.test -ceq 'composer_tools_smoke') {
+        Need ((Sha (Join-Path $app $script)) -ceq '5374b2c460bc84230ff45cddaaedf13da78378d8fb34fa288766991cea7f9c38') 'Unexpected original composer_tools_smoke fixture.'
+        $script=Join-Path $PSScriptRoot 'composer_tools_platform_reconciled.gd'
+        Need ((Sha $script) -ceq '808f14a49b5ba92d4559f1e4fa768715460c3247998d7b1e2084303c302ae7ac') 'Unexpected reconciled composer_tools_smoke fixture.'
+        Write-Host 'TQ1602_REAL_PLATFORM_FIXTURE composer_tools_smoke'
+    }
     $before=@{}
     try {
         foreach($key in $fixture.env.Keys){
@@ -273,6 +287,8 @@ foreach($fixture in $uiFixtures){
         }
         $gate=Invoke-Bounded $editor @('--headless','--path',$app,'--script',$script) $app (Join-Path $logs ($name+'.log')) 120 (Join-Path $root ($name+'-profile'))
         Need ($gate.stdout.Contains($fixture.marker)) ('Synthetic fixture marker missing: '+$name)
+        if($fixture.test -ceq 'settings_voice_slider_smoke') {Need ($gate.stdout -match 'VOICE_SLIDER_RESULT[^\r\n]*41/41') 'Voice slider assertion count incomplete.'}
+        if($fixture.test -ceq 'composer_tools_smoke') {Need ($gate.stdout -match 'COMPOSER_TOOLS_SMOKE_OK checks=\d+ tool_calls=0') 'Composer tool guard summary absent.'}
         Write-Host ('WINDOWS_HEADLESS_SYNTHETIC_PASS '+$name)
     } finally {
         foreach($key in $before.Keys){[Environment]::SetEnvironmentVariable($key,$before[$key],'Process')}
