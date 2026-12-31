@@ -287,12 +287,15 @@ func _exercise_computer_contract(main: Control) -> bool:
 	if bool(overlay.get("enabled")) or toggle.button_pressed:
 		_fail("Computer control must be default OFF", 78)
 		return false
+	var permission_popup := overlay.get("popup") as Window
+	permission_popup.show()
 	toggle.toggled.emit(true)
 	await process_frame
 	if not bool(overlay.get("enabled")):
 		_fail("Computer enable toggle is not wired to overlay permission state", 79)
 		return false
 	toggle.toggled.emit(false)
+	permission_popup.hide()
 	await process_frame
 	if bool(overlay.get("enabled")):
 		_fail("Computer disable toggle did not revoke overlay permission state", 85)
@@ -350,18 +353,21 @@ func _exercise_chat(main: Control) -> bool:
 		return false
 	var previous_title_cap := OwnerResourcePolicy.value("chat_title_chars")
 	OwnerResourcePolicy._cached.chat_title_chars = 160
+	store.rename_chat(store.active_chat_id, "Д".repeat(100))
 	await main.call("_open_rename_chat", store.active_chat_id, "Д".repeat(100))
-	var rename_field = main.get("rename_input")
+	var rename_field = main.get("_chat_edit_panel").find_child("RenameChatInput",true,false)
 	if rename_field.max_length != 160 or rename_field.text.length() != 100:
 		_fail("Live rename field ignored raised owner title budget", 101)
 		return false
 	OwnerResourcePolicy._cached.chat_title_chars = 0
+	store.rename_chat(store.active_chat_id, "Д".repeat(180))
 	await main.call("_open_rename_chat", store.active_chat_id, "Д".repeat(180))
+	rename_field = main.get("_chat_edit_panel").find_child("RenameChatInput",true,false)
 	if rename_field.max_length != 0 or rename_field.text.length() != 180:
 		_fail("Live rename field did not honor unlimited owner title budget", 102)
 		return false
 	OwnerResourcePolicy._cached.chat_title_chars = previous_title_cap
-	main.get("rename_dialog").hide()
+	main.call("_cancel_chat_edit")
 	store.add_message("user", "Проверка ровной пользовательской карточки")
 	store.add_message("assistant", "Проверка ответа TRENVOQ AI без временной картинки рядом с сообщением.")
 	store.rename_chat(store.active_chat_id, "Очень длинное название чата для проверки безопасного поведения заголовка TRENVOQ AI без наложений")

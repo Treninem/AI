@@ -14,13 +14,11 @@ func _refresh_after_startup() -> void:
 	if main == null:
 		return
 	var ai_value = main.get("ai")
-	var status_value = main.get("status")
-	if not ai_value is AIClient or not status_value is Label:
+	if not ai_value is AIClient or not main.has_method("_set_core_inventory_status"):
 		return
 	var ai: AIClient = ai_value
-	var status: Label = status_value
 	var info: Dictionary = ai.runtime_info()
-	status.text = _status_text(info).replace("AuroraFox Core • ", "Локальное ядро • ")
+	main.call("_set_core_inventory_status", _status_text(info))
 	_updated_once = true
 
 func refresh_now() -> void:
@@ -37,7 +35,10 @@ func _status_text(info: Dictionary) -> String:
 		var engine_installed := bool(desktop.get("engine_installed", false))
 		var running := bool(desktop.get("running", false))
 		if model_installed and engine_installed:
-			return ("Локальный ИИ установлен • %s • ответ не проверен" % ["служба запущена" if running else "служба не запущена"]) + suffix
+			var service := "служба запущена" if running else "служба не запущена"
+			if bool(desktop.get("starting", false)):
+				service = "служба запускается"
+			return ("Локальный ИИ установлен • %s • ответ не проверен" % service) + suffix
 		if model_installed:
 			return "Модель установлена • движок не установлен" + suffix
 		if engine_installed:

@@ -4,6 +4,7 @@ extends Node
 signal core_candidate_started(goal: String, target: String)
 signal core_candidate_verified(result: Dictionary)
 signal core_candidate_rejected(result: Dictionary)
+signal mutation_control_changed(status: Dictionary)
 
 const CANDIDATE_ROOT := "user://core_candidates"
 const STATE_PATH := "user://core_candidates/state.json"
@@ -33,6 +34,100 @@ var tools: ToolRegistry
 var coordinator: AuroraAutonomousCoordinator
 var benchmark := CoreCandidateBenchmark.new()
 var _running := false
+var _mutation_mode := "running"
+var _mutation_stage := ""
+var _mutation_goal := ""
+var _mutation_requested := 0
+var _mutation_completed := 0
+var _mutation_verified := 0
+var _mutation_origin := ""
+var _mutation_waiting := false
+var _mutation_epoch := 0
+var _mutation_update_interrupted := false
+
+func mutation_admission_open() -> bool:
+	return _mutation_mode == "running" and not _running and not _signed_update_busy()
+
+func mutation_status() -> Dictionary:
+	return {"active": _running, "mode": _mutation_mode, "goal": _mutation_goal, "requested": _mutation_requested, "completed": _mutation_completed, "verified": _mutation_verified, "origin": _mutation_origin, "stage": _mutation_stage, "waiting_at_boundary": _mutation_waiting, "epoch": _mutation_epoch}
+
+func _emit_mutation_control() -> void:
+	mutation_control_changed.emit(mutation_status())
+
+# Counts are observed completed candidates, not an estimate of elapsed time.
+func _publish_mutation_progress(requested: int, completed: int, verified: int) -> void:
+	if not _running: return
+	_mutation_requested = requested
+	_mutation_completed = completed
+	_mutation_verified = verified
+	_emit_mutation_control()
+
+func pause_mutations() -> void:
+	if _mutation_mode != "running": return
+	_mutation_mode = "paused"
+	_emit_mutation_control()
+
+func stop_mutations() -> void:
+	if _mutation_mode == "stopped": return
+	_mutation_mode = "stopped"
+	_mutation_epoch += 1
+	_emit_mutation_control()
+
+func resume_mutations() -> void:
+	if _mutation_mode == "stopped" and _running: return
+	if _mutation_mode == "running": return
+	_mutation_mode = "running"
+	_emit_mutation_control()
+
+func begin_external_mutation(goal: String, guard: Callable) -> bool:
+	if not mutation_admission_open(): return false
+	_running = true
+	_mutation_update_interrupted = false
+	_automatic_run = false
+	_caller_guard = guard
+	_guard_required = true
+	_mutation_goal = goal
+	_mutation_origin = "evolution"
+	_mutation_requested = 0
+	_mutation_completed = 0
+	_mutation_verified = 0
+	_mutation_stage = "external_start"
+	_emit_mutation_control()
+	return true
+
+func end_external_mutation() -> void:
+	_running = false
+	_caller_guard = Callable()
+	_guard_required = false
+	_mutation_waiting = false
+	_mutation_stage = "external_complete"
+	_emit_mutation_control()
+
+func _mutation_boundary(stage: String) -> bool:
+	if _running and _mutation_stage != stage:
+		_mutation_stage = stage
+		_emit_mutation_control()
+	while true:
+		if not _candidate_allowed(stage) or _mutation_mode == "stopped":
+			if _mutation_waiting:
+				_mutation_waiting = false
+				_emit_mutation_control()
+			return false
+		if _mutation_mode == "paused":
+			if not is_inside_tree(): return false
+			if not _mutation_waiting:
+				_mutation_waiting = true
+				_emit_mutation_control()
+			await get_tree().process_frame
+			continue
+		if _mutation_waiting:
+			_mutation_waiting = false
+			_emit_mutation_control()
+			# Signal handlers may synchronously pause, stop or start an update.
+			continue
+		return true
+	return false
+
 var _automatic_run := false
 var _caller_guard: Callable = Callable()
 var _guard_required := false
@@ -94,7 +189,7 @@ func _tool_status(_args: Dictionary) -> Dictionary:
 	return status()
 
 func _on_autonomous_cycle_completed(report: Dictionary) -> void:
-	if not autonomous_core_candidates or _running or OS.get_name() != "Windows":
+	if not autonomous_core_candidates or not mutation_admission_open() or OS.get_name() != "Windows":
 		return
 	if not bool(report.get("ok", false)):
 		return
@@ -108,26 +203,34 @@ func _on_autonomous_cycle_completed(report: Dictionary) -> void:
 	call_deferred("_run_automatic_candidate", goal)
 
 func _run_automatic_candidate(goal: String) -> void:
-	if _running: return
-	_automatic_run = true
-	await run_candidate(goal)
-	_automatic_run = false
+	if not mutation_admission_open(): return
+	await run_candidate(goal, "", Callable(), true)
 
-func run_candidate(goal: String, requested_target := "", execution_guard: Callable = Callable()) -> Dictionary:
-	if _running:
-		return {"ok": false, "error": "core candidate pipeline is already running"}
+func run_candidate(goal: String, requested_target := "", execution_guard: Callable = Callable(), automatic := false) -> Dictionary:
+	if not mutation_admission_open():
+		return {"ok": false, "error": "core candidate pipeline is busy or paused/stopped"}
 	if not _candidate_platform_supported():
 		return {"ok": false, "error": "core source verification currently runs on Windows", "platform": OS.get_name()}
 	_bind_existing()
 	if ai == null or tools == null:
 		return {"ok": false, "error": "AuroraFox core candidate dependencies are not ready"}
 	_running = true
+	_mutation_update_interrupted = false
+	_automatic_run = automatic
 	_caller_guard = execution_guard
 	_guard_required = not execution_guard.is_null()
-	if not _candidate_allowed("before_availability"): return _finish_rejected(_stopped("before_availability"))
-	if not await ai.is_available():
+	_mutation_goal = goal.strip_edges()
+	_mutation_origin = "core"
+	_mutation_requested = 0
+	_mutation_completed = 0
+	_mutation_verified = 0
+	_mutation_stage = "before_availability"
+	_emit_mutation_control()
+	if not await _mutation_boundary("before_availability"): return _finish_rejected(_stopped("before_availability"))
+	var available := await ai.is_available()
+	if not await _mutation_boundary("after_availability"): return _finish_rejected(_stopped("after_availability"))
+	if not available:
 		return _finish_rejected({"ok": false, "error": "local AuroraFox Core inference is not ready"})
-	if not _candidate_allowed("after_availability"): return _finish_rejected(_stopped("after_availability"))
 	if _signed_update_busy():
 		return _finish_rejected({"ok": false, "error": "signed product update has priority", "deferred": true})
 	var clean_goal := goal.strip_edges()
@@ -142,6 +245,8 @@ func run_candidate(goal: String, requested_target := "", execution_guard: Callab
 	var original := str(source_result.get("content", ""))
 	var baseline_sha := _sha256_text(original)
 	var desired_count := clampi(tournament_candidate_count, MIN_TOURNAMENT_CANDIDATES, MAX_TOURNAMENT_CANDIDATES)
+	_mutation_goal = clean_goal
+	_publish_mutation_progress(desired_count, 0, 0)
 	core_candidate_started.emit(clean_goal, target)
 
 	# Every mutation is generated from the exact same incumbent source. Nothing is
@@ -152,11 +257,12 @@ func run_candidate(goal: String, requested_target := "", execution_guard: Callab
 	var seen_sha := {baseline_sha: true}
 	var max_attempts := desired_count * OwnerResourcePolicy.value("candidate_proposal_attempt_multiplier")
 	var attempt := 0
+	var eligible_count := 0
 	while participants.size() < desired_count and (max_attempts == 0 or attempt < max_attempts):
-		if not _candidate_allowed("before_proposal"): return _finish_rejected(_stopped("before_proposal"))
+		if not await _mutation_boundary("before_proposal"): return _finish_rejected(_stopped("before_proposal"))
 		var proposal_result := await _propose(clean_goal, target, original, attempt, desired_count)
 		attempt += 1
-		if not _candidate_allowed("after_proposal"): return _finish_rejected(_stopped("after_proposal"))
+		if not await _mutation_boundary("after_proposal"): return _finish_rejected(_stopped("after_proposal"))
 		if not bool(proposal_result.get("ok", false)):
 			continue
 		var proposal: Dictionary = proposal_result.get("proposal", {})
@@ -179,23 +285,26 @@ func run_candidate(goal: String, requested_target := "", execution_guard: Callab
 			"stage": "verification"
 		}
 		var verification := await _verify_in_workspace(clean_goal, target, candidate_content)
-		if not _candidate_allowed("after_verification"): return _finish_rejected(_stopped("after_verification"))
+		if not await _mutation_boundary("after_verification"): return _finish_rejected(_stopped("after_verification"))
 		verification["source_contract"] = validation.get("source_contract", {})
 		if not bool(verification.get("ok", false)):
 			participant["stage"] = str(verification.get("stage", "verification"))
 			participant["error"] = str(verification.get("error", "candidate failed hard gates"))
 			participant["verification"] = _compact(verification)
 			participants.append(participant)
+			_publish_mutation_progress(desired_count, participants.size(), eligible_count)
 			continue
 		participant["hard_gates_passed"] = true
 		participant["stage"] = "comparative_review"
 		var review := await _comparative_review(clean_goal, target, original, candidate_content, verification, proposal)
-		if not _candidate_allowed("after_review"): return _finish_rejected(_stopped("after_review"))
+		if not await _mutation_boundary("after_review"): return _finish_rejected(_stopped("after_review"))
 		participant["review"] = _compact(review)
 		participant["scored"] = true
 		participant["eligible"] = bool(review.get("ok", false)) and bool(review.get("improved", false))
 		participant["stage"] = "eligible" if bool(participant["eligible"]) else "review_rejected"
 		participants.append(participant)
+		if bool(participant["eligible"]): eligible_count += 1
+		_publish_mutation_progress(desired_count, participants.size(), eligible_count)
 		reviewed_candidates.append(participant.duplicate(true))
 		candidate_payloads[candidate_sha] = {
 			"proposal": proposal,
@@ -247,7 +356,7 @@ func run_candidate(goal: String, requested_target := "", execution_guard: Callab
 	# independently re-imports the unchanged incumbent, re-runs baseline gates,
 	# writes the winner and re-runs the same target-specific tests/benchmarks.
 	var independent_verification := await _verify_in_workspace(clean_goal, target, winner_content)
-	if not _candidate_allowed("after_independent_verification"): return _finish_rejected(_stopped("after_independent_verification"))
+	if not await _mutation_boundary("after_independent_verification"): return _finish_rejected(_stopped("after_independent_verification"))
 	independent_verification["source_contract"] = payload.get("validation", {}).get("source_contract", {})
 	if not bool(independent_verification.get("ok", false)):
 		return _finish_rejected({
@@ -276,7 +385,10 @@ func run_candidate(goal: String, requested_target := "", execution_guard: Callab
 		"second_clean_pass": true
 	}
 	var proposal: Dictionary = payload.get("proposal", {})
-	if not _candidate_allowed("before_store"): return _finish_rejected(_stopped("before_store"))
+	# Final admission before the synchronous candidate commit: no pause/stop
+	# boundary after writing a ready-to-submit manifest in packaged builds.
+	if not await _mutation_boundary("before_verified_result"): return _finish_rejected(_stopped("before_verified_result"))
+	if not await _mutation_boundary("before_store"): return _finish_rejected(_stopped("before_store"))
 	var stored := _store_candidate(clean_goal, target, original, proposal, verification)
 	if not bool(stored.get("ok", false)):
 		return _finish_rejected(stored)
@@ -311,7 +423,7 @@ func run_candidate(goal: String, requested_target := "", execution_guard: Callab
 			"relative_path": target,
 			"sandbox_path": independent_verification.get("sandbox_path", "")
 		})
-		if not _candidate_allowed("after_apply"):
+		if not await _mutation_boundary("after_apply"):
 			var stopped := _stopped("after_apply")
 			stopped["effects_may_have_occurred"] = true
 			stopped["apply"] = _compact(applied)
@@ -323,7 +435,10 @@ func run_candidate(goal: String, requested_target := "", execution_guard: Callab
 			if tools.tools.has("index_project"):
 				result["reindex"] = _compact(await _candidate_tool("index_project", {"path":"res://", "max_files":OwnerResourcePolicy.value("coordinator_index_files"), "force":false}))
 
-	if not _candidate_allowed("before_verified_result"): return _finish_rejected(_stopped("before_verified_result"))
+		if not await _mutation_boundary("after_editor_apply"):
+			var stopped := _stopped("after_editor_apply")
+			stopped["effects_may_have_occurred"] = true
+			return _finish_rejected(stopped)
 	_last_candidate_unix = Time.get_unix_time_from_system()
 	_history.append(_history_entry(result))
 	_trim_history()
@@ -332,6 +447,9 @@ func run_candidate(goal: String, requested_target := "", execution_guard: Callab
 	_caller_guard = Callable()
 	_guard_required = false
 	_automatic_run = false
+	_mutation_waiting = false
+	_mutation_stage = "complete"
+	_emit_mutation_control()
 	core_candidate_verified.emit(result)
 	return result
 
@@ -339,29 +457,39 @@ func _candidate_platform_supported() -> bool:
 	return OS.get_name() == "Windows"
 
 func _candidate_allowed(stage: String) -> bool:
+	if _mutation_mode == "stopped" or _mutation_update_interrupted: return false
+	if _signed_update_busy():
+		if _running: _mutation_update_interrupted = true
+		return false
 	if not ComputerClient.master_enabled_from(self): return false
 	if _automatic_run and not autonomous_core_candidates: return false
-	if _signed_update_busy(): return false
 	if _guard_required and not _caller_guard.is_valid(): return false
 	if _caller_guard.is_valid():
 		var decision = _caller_guard.call("candidate_control", {"tool": "aurora_core_candidate", "stage": stage})
-		if decision is bool: return decision
-		return decision.get("allowed", false) is bool and decision.get("allowed", false) if decision is Dictionary else false
+		var allowed: bool = decision if decision is bool else (decision.get("allowed", false) is bool and decision.get("allowed", false) if decision is Dictionary else false)
+		if not allowed: return false
+		# Guards are synchronous callbacks, and may change update/control state.
+		if _signed_update_busy():
+			if _running: _mutation_update_interrupted = true
+			return false
+		if _mutation_mode == "stopped" or _mutation_update_interrupted: return false
 	return true
 
 func _stopped(stage: String) -> Dictionary:
+	if _mutation_update_interrupted and _mutation_mode != "stopped":
+		return {"ok": false, "error": "signed product update has priority", "stage": stage, "deferred": true, "promotion": "none", "verified": false}
 	return {"ok": false, "error": "candidate_execution_stopped", "stage": stage, "promotion": "none", "verified": false}
 
 func _candidate_chat(messages: Array, temperature: float) -> Dictionary:
-	if not _candidate_allowed("before_model"): return _stopped("before_model")
-	var response := await ai.chat(messages, temperature)
-	if not _candidate_allowed("after_model"): return _stopped("after_model")
+	if not await _mutation_boundary("before_model"): return _stopped("before_model")
+	var response := await ai.chat_cancellable(messages, temperature, func(): return not _candidate_allowed("before_model"))
+	if not await _mutation_boundary("after_model"): return _stopped("after_model")
 	return response
 
 func _candidate_tool(name: String, args: Dictionary = {}) -> Variant:
-	if not _candidate_allowed("before_tool"): return _stopped("before_tool")
+	if not await _mutation_boundary("before_tool"): return _stopped("before_tool")
 	var response = await tools.call_tool(name, args)
-	if not _candidate_allowed("after_tool"):
+	if not await _mutation_boundary("after_tool"):
 		var stopped := _stopped("after_tool")
 		stopped["tool"] = name
 		stopped["effects_may_have_occurred"] = true
@@ -488,6 +616,9 @@ func _verify_in_workspace(goal: String, target: String, content: String) -> Dict
 func _run_benchmark_commands(commands: Array) -> Array:
 	var results: Array = []
 	for command in commands:
+		if not await _mutation_boundary("before_benchmark"):
+			results.append(_stopped("before_benchmark"))
+			break
 		if not command is Array:
 			results.append({"ok": false, "error": "invalid benchmark command", "command": command})
 			continue
@@ -667,12 +798,8 @@ func _read_res_source(target: String) -> Dictionary:
 	return {"ok": true, "content": content}
 
 func _signed_update_busy() -> bool:
-	var update_node := get_node_or_null("/root/AuroraUpdate")
-	if update_node == null:
-		return false
-	if bool(update_node.get("checking")) or bool(update_node.get("downloading")):
-		return true
-	return not str(update_node.get("downloaded_path")).is_empty()
+	var updater := get_node_or_null("/root/AuroraUpdate") as AuroraUpdateManager if is_inside_tree() else null
+	return updater != null and updater.mutation_update_has_priority()
 
 func status() -> Dictionary:
 	return {
@@ -700,6 +827,9 @@ func _finish_rejected(result: Dictionary) -> Dictionary:
 	_history.append(_history_entry(row))
 	_trim_history()
 	_save_state()
+	_mutation_waiting = false
+	_mutation_stage = "rejected"
+	_emit_mutation_control()
 	core_candidate_rejected.emit(row)
 	return row
 

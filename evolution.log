@@ -13,3 +13,4 @@
 [2026-12-19T00:24:33Z] V1.5.0.4 - TRENVOQ Windows transition candidate: direct full installer and tested component-update groundwork, not a published release
 [2026-12-24T08:04:14Z] V1.6.0.0 - Windows 1.6 UI candidate: initial self-reflow of top panel with bounded native fallback, unified caption geometry, settings redesign and transparent profile/folder icons. Model and production release unchanged; unsigned hosted build, not for release.
 [2026-12-28T10:54:00Z] V1.6.0.1 - Unsigned isolated Windows candidate 1.6.0.1: corrective maintenance; not an installation, signed update or public release.
+[2026-12-31T07:10:00Z] V1.6.0.2 - Isolated Windows qualification candidate 1.6.0.2: owner UI and update/mutation fixes. No public release or production update.

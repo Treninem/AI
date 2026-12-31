@@ -7,6 +7,7 @@ signal improvement_rejected(result: Dictionary)
 signal mutation_population_started(goal: String, requested: int)
 signal mutation_candidate_completed(candidate: Dictionary)
 signal mutation_tournament_completed(result: Dictionary)
+signal mutation_control_changed(status: Dictionary)
 
 const GENERATED_ROOT := "res://generated/"
 const RUNTIME_GENERATED_ROOT := "user://generated/"
@@ -38,12 +39,99 @@ const HOT_BLOCKED_MARKERS := [
 
 var tools: ToolRegistry
 var ai: AIClient
+var _mutation_active := false
+var _mutation_mode := "running"
+var _mutation_epoch := 0
+var _mutation_session := Crypto.new().generate_random_bytes(16).hex_encode()
+var _mutation_goal := ""
+var _mutation_requested := 0
+var _mutation_completed := 0
+var _mutation_verified := 0
+var _mutation_stage := ""
+var _mutation_waiting := false
+var _mutation_update_interrupted := false
+
+func mutation_status() -> Dictionary:
+	return {"active": _mutation_active, "mode": _mutation_mode, "goal": _mutation_goal, "requested": _mutation_requested, "completed": _mutation_completed, "verified": _mutation_verified, "stage": _mutation_stage, "waiting_at_boundary": _mutation_waiting}
+
+func _emit_improvement_stage(stage: String, details: Dictionary) -> void:
+	if _mutation_active:
+		_mutation_stage = stage
+		mutation_control_changed.emit(mutation_status())
+	improvement_stage.emit(stage, details)
+
+func mutation_admission_open() -> bool:
+	return _mutation_mode == "running" and not _mutation_active and not _signed_update_busy()
+
+func pause_mutations() -> void:
+	if _mutation_mode == "running":
+		_mutation_mode = "paused"
+		mutation_control_changed.emit(mutation_status())
+
+func resume_mutations() -> void:
+	# A stopped job must unwind before another job can start.
+	if _mutation_mode == "stopped" and _mutation_active:
+		return
+	_mutation_mode = "running"
+	mutation_control_changed.emit(mutation_status())
+
+func stop_mutations() -> void:
+	if _mutation_mode != "stopped":
+		_mutation_epoch += 1
+		_mutation_mode = "stopped"
+		mutation_control_changed.emit(mutation_status())
+
+func _signed_update_busy() -> bool:
+	var updater := get_node_or_null("/root/AuroraUpdate") as AuroraUpdateManager if is_inside_tree() else null
+	return updater != null and updater.mutation_update_has_priority()
+
+func _mutation_cancelled(epoch: int) -> bool:
+	if epoch < 0: return false
+	if epoch != _mutation_epoch or _mutation_mode == "stopped": return true
+	# Once interrupted, never allow a cancelled in-flight result to revive
+	# just because installation failed or the downloaded offer changed.
+	if _mutation_active and _signed_update_busy():
+		_mutation_update_interrupted = true
+	return _mutation_update_interrupted
+
+func _mutation_boundary(epoch: int, stage: String) -> bool:
+	if epoch < 0:
+		return true
+	_mutation_stage = stage
+	while true:
+		if _mutation_cancelled(epoch):
+			if _mutation_waiting:
+				_mutation_waiting = false
+				mutation_control_changed.emit(mutation_status())
+			return false
+		if _mutation_mode == "paused":
+			if not is_inside_tree(): return false
+			if not _mutation_waiting:
+				_mutation_waiting = true
+				mutation_control_changed.emit(mutation_status())
+			await get_tree().process_frame
+			continue
+		_mutation_waiting = false
+		mutation_control_changed.emit(mutation_status())
+		# A synchronous listener can pause, stop or begin an update.
+		if _mutation_mode != "paused":
+			return not _mutation_cancelled(epoch)
+	return false
+
+func mutation_result_allowed(result: Dictionary) -> bool:
+	return _mutation_mode == "running" and not _mutation_update_interrupted and not _signed_update_busy() and not _mutation_session.is_empty() and str(result.get("mutation_session", "")) == _mutation_session and int(result.get("mutation_epoch", -1)) == _mutation_epoch
+
+func _stopped_result() -> Dictionary:
+	if _mutation_update_interrupted and _mutation_mode != "stopped":
+		return {"ok": false, "stage": "mutation_update_pending", "error": "Мутация завершена без применения: приоритет у обновления."}
+	return {"ok": false, "stage": "mutation_stopped", "error": "Мутация остановлена. Результат не будет применён."}
+
 
 func setup(tool_registry: ToolRegistry, ai_client: AIClient) -> void:
 	tools = tool_registry
 	ai = ai_client
 
-func propose_improvement(goal: String, mutation_index := 0, strategy := "balanced", previous_signatures: Array = []) -> Dictionary:
+func propose_improvement(goal: String, mutation_index := 0, strategy := "balanced", previous_signatures: Array = [], epoch := -1) -> Dictionary:
 	if ai == null:
 		return {"ok": false, "error": "AI client is not configured"}
 	var mutation_tag := "m%02d" % maxi(0, mutation_index + 1)
@@ -84,7 +172,13 @@ func propose_improvement(goal: String, mutation_index := 0, strategy := "balance
 - не удаляй файлы;
 - не утверждай, что код проверен: AuroraFox сама выполнит независимые тесты каждой мутации.
 """ % [goal.strip_edges(), mutation_tag, strategy, mutation_tag, diversity]
-	var result := await ai.chat([{"role":"user","content":prompt}], 0.45)
+	var result: Dictionary
+	if epoch >= 0:
+		result = await ai.chat_cancellable([{"role":"user","content":prompt}], 0.45, _mutation_cancelled.bind(epoch))
+	else:
+		result = await ai.chat([{"role":"user","content":prompt}], 0.45)
+	if not await _mutation_boundary(epoch, "proposal_result"):
+		return _stopped_result()
 	if not result.get("ok", false):
 		return result
 	var text := str(result.get("content", "")).replace("```json", "").replace("```", "").strip_edges()
@@ -101,14 +195,59 @@ func propose_improvement(goal: String, mutation_index := 0, strategy := "balance
 	return {"ok": true, "proposal": proposal}
 
 func run_mutation_tournament(goal: String, requested_count := 5) -> Dictionary:
+	if _signed_update_busy():
+		return {"ok": false, "stage": "mutation_update_pending", "error": "Сначала завершите установку обновления."}
+	if not mutation_admission_open():
+		return {"ok": false, "stage": "mutation_unavailable", "error": "Мутации приостановлены, остановлены или уже выполняются."}
+	_mutation_epoch += 1
+	_mutation_update_interrupted = false
+	_mutation_active = true
+	_mutation_goal = goal
+	_mutation_requested = clampi(requested_count, MIN_MUTATIONS, MAX_MUTATIONS)
+	_mutation_completed = 0
+	_mutation_verified = 0
+	_mutation_stage = "starting"
+	var epoch := _mutation_epoch
+	mutation_control_changed.emit(mutation_status())
+	var result := await _run_mutation_body(goal, requested_count, epoch)
+	if _mutation_cancelled(epoch):
+		result = _stopped_result()
+	elif bool(result.get("ok", false)):
+		if not await _mutation_boundary(epoch, "result_ready"):
+			result = _stopped_result()
+		else:
+			result["mutation_epoch"] = epoch
+			result["mutation_session"] = _mutation_session
+	_mutation_active = false
+	_mutation_waiting = false
+	_mutation_stage = "complete" if bool(result.get("ok", false)) else str(result.get("stage", "failed"))
+	mutation_control_changed.emit(mutation_status())
+	if bool(result.get("ok", false)) and _signed_update_busy():
+		_mutation_update_interrupted = true
+	if _mutation_cancelled(epoch):
+		result = _stopped_result()
+		if epoch == _mutation_epoch and not _mutation_active and _mutation_stage != str(result.get("stage", "")):
+			_mutation_stage = str(result.get("stage", ""))
+			mutation_control_changed.emit(mutation_status())
+	if not bool(result.get("ok", false)):
+		improvement_rejected.emit(result)
+	mutation_tournament_completed.emit(result)
+	return result
+
+func _mutation_platform_supported() -> bool:
+	return OS.get_name() in ["Windows", "Android"]
+
+func _run_mutation_body(goal: String, requested_count: int, epoch: int) -> Dictionary:
+	if not await _mutation_boundary(epoch, "starting"):
+		return _stopped_result()
 	if ai == null or tools == null:
 		return {"ok": false, "error": "SelfImprover is not fully configured", "stage": "setup"}
-	if OS.get_name() not in ["Windows", "Android"]:
+	if not _mutation_platform_supported():
 		return {"ok": false, "error": "Automatic mutation tournament verification is supported on Windows and Android", "stage": "platform"}
 
 	var requested := clampi(requested_count, MIN_MUTATIONS, MAX_MUTATIONS)
 	mutation_population_started.emit(goal, requested)
-	improvement_stage.emit("mutation_population", {
+	_emit_improvement_stage("mutation_population", {
 		"goal": goal,
 		"requested": requested,
 		"min": MIN_MUTATIONS,
@@ -127,8 +266,12 @@ func run_mutation_tournament(goal: String, requested_count := 5) -> Dictionary:
 	# Create the requested population and, when needed, keep generating distinct
 	# candidates until at least three independently verified finalists exist.
 	while (population.size() < requested or verified.size() < MIN_MUTATIONS) and population.size() < MAX_MUTATIONS and attempt < MAX_GENERATION_ATTEMPTS:
+		if not await _mutation_boundary(epoch, "proposal"):
+			return _stopped_result()
 		var strategy := str(MUTATION_STRATEGIES[attempt % MUTATION_STRATEGIES.size()])
-		var proposal_result: Dictionary = await propose_improvement(goal, attempt, strategy, signatures)
+		var proposal_result: Dictionary = await propose_improvement(goal, attempt, strategy, signatures, epoch)
+		if not await _mutation_boundary(epoch, "proposal_received"):
+			return _stopped_result()
 		attempt += 1
 		if not proposal_result.get("ok", false):
 			generation_errors.append(_compact(proposal_result))
@@ -143,10 +286,15 @@ func run_mutation_tournament(goal: String, requested_count := 5) -> Dictionary:
 		seen_hashes[sha] = true
 		seen_paths[path] = true
 		signatures.append("%s | %s | %s" % [path, OwnerResourcePolicy.clip(str(proposal.get("reason", "")), "hot_signature_reason_chars"), sha.substr(0, 12)])
-		var candidate := await _verify_tournament_candidate(goal, proposal, population.size())
+		var candidate := await _verify_tournament_candidate(goal, proposal, population.size(), epoch)
+		if not await _mutation_boundary(epoch, "candidate_checked"):
+			return _stopped_result()
 		population.append(candidate)
 		if candidate.get("verified", false):
 			verified.append(candidate)
+		_mutation_completed = population.size()
+		_mutation_verified = verified.size()
+		mutation_control_changed.emit(mutation_status())
 		mutation_candidate_completed.emit(_compact(candidate))
 
 	if population.size() < MIN_MUTATIONS:
@@ -174,8 +322,12 @@ func run_mutation_tournament(goal: String, requested_count := 5) -> Dictionary:
 			"candidates": _compact_candidates(population)
 		})
 
-	improvement_stage.emit("competition", {"goal": goal, "population": population.size(), "verified": verified.size()})
-	var judge := await _judge_verified_candidates(goal, verified)
+	_emit_improvement_stage("competition", {"goal": goal, "population": population.size(), "verified": verified.size()})
+	if not await _mutation_boundary(epoch, "competition"):
+		return _stopped_result()
+	var judge := await _judge_verified_candidates(goal, verified, epoch)
+	if not await _mutation_boundary(epoch, "judge_result"):
+		return _stopped_result()
 	_apply_judge_scores(verified, judge)
 	verified.sort_custom(func(a, b):
 		var score_a := float(a.get("score", 0.0))
@@ -187,7 +339,7 @@ func run_mutation_tournament(goal: String, requested_count := 5) -> Dictionary:
 
 	var winner: Dictionary = verified[0]
 	var winner_proposal: Dictionary = winner.get("proposal", {})
-	improvement_stage.emit("winner_final_test", {
+	_emit_improvement_stage("winner_final_test", {
 		"goal": goal,
 		"path": winner_proposal.get("path", ""),
 		"score": winner.get("score", 0.0),
@@ -196,7 +348,11 @@ func run_mutation_tournament(goal: String, requested_count := 5) -> Dictionary:
 	})
 
 	# The winning code is tested a second time immediately before staging.
-	var staged := await apply_generated_module(winner_proposal)
+	if not await _mutation_boundary(epoch, "winner_final_test"):
+		return _stopped_result()
+	var staged := await apply_generated_module(winner_proposal, epoch)
+	if not await _mutation_boundary(epoch, "winner_staged"):
+		return _stopped_result()
 	if not staged.get("ok", false):
 		return _finish_rejected_tournament({
 			"ok": false,
@@ -229,23 +385,20 @@ func run_mutation_tournament(goal: String, requested_count := 5) -> Dictionary:
 		"platform": OS.get_name(),
 		"final_verification": _compact(staged.get("verification", {}))
 	}
-	mutation_tournament_completed.emit(result)
 	return result
 
 func _finish_rejected_tournament(result: Dictionary) -> Dictionary:
-	improvement_rejected.emit(result)
-	mutation_tournament_completed.emit(result)
 	return result
 
-func _verify_tournament_candidate(goal: String, proposal: Dictionary, index: int) -> Dictionary:
-	improvement_stage.emit("candidate_test", {
+func _verify_tournament_candidate(goal: String, proposal: Dictionary, index: int, epoch: int) -> Dictionary:
+	_emit_improvement_stage("candidate_test", {
 		"goal": goal,
 		"candidate": index + 1,
 		"path": proposal.get("path", ""),
 		"strategy": proposal.get("strategy", ""),
 		"platform": OS.get_name()
 	})
-	var verification := await evaluate_generated_module(proposal)
+	var verification := await evaluate_generated_module(proposal, epoch)
 	var verified_ok := bool(verification.get("ok", false) and verification.get("verified", false))
 	var candidate := {
 		"index": index,
@@ -301,7 +454,7 @@ func _goal_overlap(goal: String, text: String) -> int:
 			count += 1
 	return count
 
-func _judge_verified_candidates(goal: String, candidates: Array) -> Dictionary:
+func _judge_verified_candidates(goal: String, candidates: Array, epoch: int) -> Dictionary:
 	if ai == null:
 		return {"ok": false, "error": "AI judge unavailable"}
 	var public_candidates: Array = []
@@ -335,7 +488,7 @@ func _judge_verified_candidates(goal: String, candidates: Array) -> Dictionary:
 Кандидаты:
 %s
 """ % [goal, JSON.stringify(public_candidates)]
-	var response := await ai.chat([{"role":"user","content":prompt}], 0.0)
+	var response := await ai.chat_cancellable([{"role":"user","content":prompt}], 0.0, _mutation_cancelled.bind(epoch))
 	if not response.get("ok", false):
 		return response
 	var text := str(response.get("content", "")).replace("```json", "").replace("```", "").strip_edges()
@@ -400,7 +553,9 @@ func _candidate_public(candidate: Dictionary) -> Dictionary:
 		"verification": _compact(candidate.get("verification", {}))
 	}
 
-func evaluate_generated_module(proposal: Dictionary) -> Dictionary:
+func evaluate_generated_module(proposal: Dictionary, epoch := -1) -> Dictionary:
+	if not await _mutation_boundary(epoch, "runtime_contract_test"):
+		return _stopped_result()
 	var validation := _validate_proposal(proposal)
 	if not validation.get("ok", false):
 		improvement_rejected.emit(validation)
@@ -413,7 +568,7 @@ func evaluate_generated_module(proposal: Dictionary) -> Dictionary:
 
 	var path := str(validation.get("path", ""))
 	var content := str(proposal.get("content", ""))
-	improvement_stage.emit("runtime_contract_test", {"path": path, "platform": platform})
+	_emit_improvement_stage("runtime_contract_test", {"path": path, "platform": platform})
 	var runtime_test := _runtime_contract_test(content)
 	if not runtime_test.get("ok", false):
 		return _reject("runtime_contract_test", runtime_test)
@@ -435,36 +590,46 @@ func evaluate_generated_module(proposal: Dictionary) -> Dictionary:
 	# Windows performs the runtime contract check above and then a second,
 	# independent full-project test in a copied workspace using pinned Godot 4.7.1.
 	var relative := path.trim_prefix("res://")
-	improvement_stage.emit("workspace", {"path": path})
+	_emit_improvement_stage("workspace", {"path": path})
 	var created = await tools.call_tool("workspace_create", {
 		"task": "AuroraFox self-improvement verification: " + str(proposal.get("reason", "generated extension")),
 		"runtime": "local"
 	})
+	if not await _mutation_boundary(epoch, "workspace_create_result"):
+		return _stopped_result()
 	if not _ok(created): return _reject("workspace_create", created)
 
-	improvement_stage.emit("import", {"workspace": created.get("workspace", {})})
+	_emit_improvement_stage("import", {"workspace": created.get("workspace", {})})
 	var imported = await tools.call_tool("workspace_import_project", {
 		"project_path": "res://",
 		"target": "project",
 		"max_files": OwnerResourcePolicy.value("hot_project_files"),
 		"max_bytes": OwnerResourcePolicy.value("hot_project_bytes")
 	})
+	if not await _mutation_boundary(epoch, "workspace_import_project_result"):
+		return _stopped_result()
 	if not _ok(imported): return _reject("workspace_import_project", imported)
 
-	improvement_stage.emit("candidate", {"path": relative})
+	_emit_improvement_stage("candidate", {"path": relative})
 	var written = await tools.call_tool("workspace_write", {
 		"path": "project/" + relative,
 		"content": content
 	})
+	if not await _mutation_boundary(epoch, "workspace_write_result"):
+		return _stopped_result()
 	if not _ok(written): return _reject("workspace_write", written)
 
 	var reread = await tools.call_tool("workspace_read", {"path": "project/" + relative, "area": "work"})
+	if not await _mutation_boundary(epoch, "workspace_read_result"):
+		return _stopped_result()
 	if not _ok(reread): return _reject("workspace_read", reread)
 	if str(reread.get("content", "")) != content:
 		return _reject("candidate_integrity", {"ok": false, "error": "Sandbox candidate differs from proposed content"})
 
-	improvement_stage.emit("godot_test", {"cwd": "project", "version": "4.7.1"})
+	_emit_improvement_stage("godot_test", {"cwd": "project", "version": "4.7.1"})
 	var tested = await tools.call_tool("workspace_test", {"language": "gdscript", "cwd": "project"})
+	if not await _mutation_boundary(epoch, "workspace_test_result"):
+		return _stopped_result()
 	if not _ok(tested): return _reject("workspace_test", tested)
 
 	var result := {
@@ -541,18 +706,24 @@ func _runtime_contract_test(content: String) -> Dictionary:
 		"self_test": _compact(self_test)
 	}
 
-func apply_generated_module(proposal: Dictionary) -> Dictionary:
-	var verification := await evaluate_generated_module(proposal)
+func apply_generated_module(proposal: Dictionary, epoch := -1) -> Dictionary:
+	var verification := await evaluate_generated_module(proposal, epoch)
 	if not verification.get("ok", false):
 		return verification
+	if not await _mutation_boundary(epoch, "before_staging"):
+		return _stopped_result()
 	var logical_path := str(verification.get("path", ""))
 	var stage_path := _stage_path(logical_path)
 	if stage_path.is_empty():
 		return _reject("stage_path", {"ok": false, "error": "Cannot resolve writable stage path"})
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(stage_path.get_base_dir()))
 	var write_result = await tools.call_tool("write_file", {"path": stage_path, "content": str(proposal.get("content", ""))})
+	if not await _mutation_boundary(epoch, "stage_written"):
+		return _stopped_result()
 	if not _ok(write_result): return _reject("stage_generated", write_result)
 	var check = await tools.call_tool("read_file", {"path": stage_path})
+	if not await _mutation_boundary(epoch, "stage_checked"):
+		return _stopped_result()
 	if not _ok(check): return _reject("stage_verify", check)
 	var expected := str(proposal.get("content", ""))
 	if str(check.get("content", "")) != expected:

@@ -40,7 +40,7 @@ func _fit_popup() -> void:
 	)
 
 func show_computer_panel() -> void:
-	if not _desktop_panel_available() or popup == null:
+	if not _desktop_panel_available() or popup == null or is_instance_valid(_inline_host):
 		return
 	_refresh_control_state()
 	_fit_popup()

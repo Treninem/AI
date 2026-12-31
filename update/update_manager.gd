@@ -50,12 +50,17 @@ const ComponentPrevious = preload("res://update/windows_component_previous.gd")
 const COMPONENT_CACHE_PREFIX := "win-component-v1-"
 const COMPONENT_DIR := UPDATES_DIR + "/components"
 
+const MIN_CHECK_INTERVAL_MINUTES := 1
+const MAX_CHECK_INTERVAL_MINUTES := 168 * 60
+const DEFAULT_CHECK_INTERVAL_MINUTES := 60
+
 const DEFAULT_SETTINGS := {
 	"auto_check": true,
 	"auto_download": true,
 	"auto_apply": true,
 	"channel": "stable",
-	"check_interval_hours": 1,
+	"check_interval_hours": 1, # rollback compatibility; minutes are authoritative
+	"check_interval_minutes": DEFAULT_CHECK_INTERVAL_MINUTES,
 	"last_check_unix": 0.0,
 	"last_windows_auto_attempt": ""
 }
@@ -66,6 +71,7 @@ var latest_info: Dictionary = {}
 var downloaded_path := ""
 var _downloaded_identity := ""
 var _sidebar_update_busy := false
+var _apply_call_active := false
 var _sidebar_progress := {"stage": "checking", "received": 0, "total": 0}
 var _sidebar_legacy_request: HTTPRequest
 var _sidebar_legacy_total := 0
@@ -101,20 +107,38 @@ func _process(delta: float) -> void:
 	_timer += delta
 	if _timer < 60.0: return
 	_timer = 0.0
-	var last := float(settings.get("last_check_unix", 0.0))
-	var hours := maxf(1.0, float(settings.get("check_interval_hours", 1)))
-	if Time.get_unix_time_from_system() >= _next_retry_unix and Time.get_unix_time_from_system() - last >= hours * 3600.0:
+	if _automatic_check_due(Time.get_unix_time_from_system()):
 		check_for_updates(false)
+
+func _check_interval_seconds() -> float:
+	return float(_normalized_interval_minutes(settings)) * 60.0
+
+func _automatic_check_due(now: float) -> bool:
+	return bool(settings.get("auto_check", true)) and not checking and not downloading and not _sidebar_update_busy and now >= _next_retry_unix and now - float(settings.get("last_check_unix", 0.0)) >= _check_interval_seconds()
+
+func _normalized_interval_minutes(value: Dictionary) -> int:
+	var minutes: Variant = value.get("check_interval_minutes")
+	if minutes is int or minutes is float:
+		if is_finite(float(minutes)):
+			return int(clampf(float(minutes), MIN_CHECK_INTERVAL_MINUTES, MAX_CHECK_INTERVAL_MINUTES))
+	var hours: Variant = value.get("check_interval_hours", 1)
+	if hours is int or hours is float:
+		if is_finite(float(hours)):
+			return int(clampf(float(hours), 1.0, 168.0) * 60.0)
+	return DEFAULT_CHECK_INTERVAL_MINUTES
 
 func _initial_check() -> void:
 	await get_tree().create_timer(2.0).timeout
-	if bool(settings.get("auto_check", true)):
+	if _automatic_check_due(Time.get_unix_time_from_system()):
 		await check_for_updates(false)
 
 func check_for_updates(manual := true) -> Dictionary:
 	if checking or downloading or _sidebar_update_busy:
 		return _fail("Проверка или загрузка обновления уже выполняется", manual)
-	return await _check_latest_and_clear_stale(manual)
+	var result := await _check_latest_and_clear_stale(manual)
+	if not bool(result.get("ok", false)):
+		_next_retry_unix = maxf(_next_retry_unix, Time.get_unix_time_from_system() + 300.0)
+	return result
 
 func _check_latest_and_clear_stale(manual: bool) -> Dictionary:
 	if _managed_claimed():
@@ -156,7 +180,7 @@ func _perform_latest_check(manual: bool) -> Dictionary:
 		if untrusted_parsed is Dictionary:
 			untrusted_remote = str(untrusted_parsed.get("version", "0.0.0"))
 		if _compare_versions(untrusted_remote, current_version) > 0:
-			var repair_message := "Обнаружена более новая версия AuroraFox %s, но эта установка не содержит доверенный ключ обновлений. Автоматическая установка заблокирована безопасностью. Выполните одноразовый Repair/Bridge переход и затем обновления будут работать штатно." % untrusted_remote
+			var repair_message := "Обнаружена более новая версия TRENVOQ AI %s, но эта установка не содержит доверенный ключ обновлений. Автоматическая установка заблокирована безопасностью. Выполните одноразовый Repair/Bridge переход и затем обновления будут работать штатно." % untrusted_remote
 			_log("repair required current=%s remote=%s release=%s" % [current_version, untrusted_remote, RELEASE_PAGE_URL])
 			update_attempt_failed.emit(repair_message, not manual)
 			if manual: update_error.emit(repair_message)
@@ -169,7 +193,7 @@ func _perform_latest_check(manual: bool) -> Dictionary:
 				"error": repair_message,
 				"background": not manual
 			}
-		return _fail("В этой сборке отсутствует публичный ключ обновлений AuroraFox", manual)
+		return _fail("В этой сборке отсутствует публичный ключ обновлений TRENVOQ AI", manual)
 
 	var signature_result := await _fetch_manifest_signature()
 	if not signature_result.get("ok", false):
@@ -492,6 +516,16 @@ func has_sidebar_update_offer() -> bool:
 
 func is_sidebar_update_busy() -> bool:
 	return _sidebar_update_busy
+
+
+# Only an actual transfer/handoff or an armed, still-applicable auto-install
+# takes priority over autonomous mutations. A normal feed poll or an old
+# downloaded path is not a restart request.
+func mutation_update_has_priority() -> bool:
+	if downloading or _sidebar_update_busy or _apply_call_active:
+		return true
+	return (_windows_auto_apply_pending and bool(settings.get("auto_apply", true))
+		and _has_matching_download() and str(settings.get("last_windows_auto_attempt", "")) != _downloaded_identity)
 
 
 # Presentation only: progress never participates in download authorization or integrity.
@@ -969,6 +1003,21 @@ func _safe_component(value: String) -> String:
 	return out if not out.is_empty() else "update"
 
 func apply_downloaded_update(manual := true) -> Dictionary:
+	# The older updater overlay can call apply directly, without the sidebar
+	# click lock. Hold a synchronous admission fence through update_applying
+	# callbacks and dispatch; a failed/unsupported apply releases it.
+	if _apply_call_active:
+		return {"ok": false, "error": "Установка обновления уже выполняется."}
+	_apply_call_active = true
+	var result := _apply_downloaded_update_impl(manual)
+	_apply_call_active = false
+	if OS.get_name() == "Windows" and bool(result.get("applying", false)) and not _sidebar_update_busy:
+		# Legacy success has already requested process exit.
+		_sidebar_update_busy = true
+		sidebar_update_busy_changed.emit(true)
+	return result
+
+func _apply_downloaded_update_impl(manual: bool) -> Dictionary:
 	# The click's initial idle check can go stale while downloading.
 	if OS.get_name() == "Windows" and not OS.has_feature("editor") and not _owner_restart_allowed_now():
 		return _fail("Пакет сохранён. Завершите текущие действия и черновики, затем повторите установку.", manual)
@@ -1061,8 +1110,22 @@ func set_auto_apply(value: bool) -> void:
 	if _set_user_update_option("auto_apply", value) and _uses_windows_update_button():
 		_arm_windows_auto_apply()
 
+func set_check_interval_minutes(value: int) -> void:
+	var previous_minutes = settings.get("check_interval_minutes")
+	var previous_hours = settings.get("check_interval_hours")
+	settings["check_interval_minutes"] = clampi(value, MIN_CHECK_INTERVAL_MINUTES, MAX_CHECK_INTERVAL_MINUTES)
+	# An older version can safely read a conservative hourly interval on rollback.
+	settings["check_interval_hours"] = ceili(float(settings["check_interval_minutes"]) / 60.0)
+	if _save_settings():
+		return
+	settings["check_interval_minutes"] = previous_minutes
+	settings["check_interval_hours"] = previous_hours
+	_settings_storage_warning = "Не удалось сохранить настройку обновления. Изменение отменено."
+	settings_changed.emit(get_settings())
+	_fail(_settings_storage_warning, true)
+
 func set_check_interval_hours(value: int) -> void:
-	_set_user_update_option("check_interval_hours", clampi(value, 1, 168))
+	set_check_interval_minutes(clampi(value, 1, 168) * 60)
 
 func get_settings() -> Dictionary:
 	var current := settings.duplicate(true)
@@ -1085,7 +1148,7 @@ func _package_timeout_seconds(size_bytes: int) -> float:
 
 func _fetch_manifest_signature() -> Dictionary:
 	if not FileAccess.file_exists(PUBLIC_KEY_PATH):
-		return {"ok": false, "error": "В этой сборке отсутствует публичный ключ обновлений AuroraFox"}
+		return {"ok": false, "error": "В этой сборке отсутствует публичный ключ обновлений TRENVOQ AI"}
 	var response := await _fetch_release_asset("update.sig", MANIFEST_SIG_URL)
 	if not bool(response.get("ok", false)):
 		return {"ok": false, "error": "Подпись update.sig недоступна: %s" % str(response.get("error", "нет ответа"))}
@@ -1436,6 +1499,8 @@ func _load_settings() -> void:
 		return
 	for key in DEFAULT_SETTINGS.keys():
 		if parsed.has(key): settings[key] = parsed[key]
+	settings["check_interval_minutes"] = _normalized_interval_minutes(parsed)
+	settings["check_interval_hours"] = ceili(float(settings["check_interval_minutes"]) / 60.0)
 
 func _save_settings() -> bool:
 	var temp := SETTINGS_PATH + ".tmp"

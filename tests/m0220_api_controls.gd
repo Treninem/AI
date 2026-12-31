@@ -56,6 +56,8 @@ func run() -> void:
 	overlay._build_popup()
 	gw.status_changed.connect(overlay._on_status_changed)
 	overlay._refresh()
+	overlay.popup.show()
+	await settle()
 	var refresh := overlay.popup.find_child("ApiStatusRefresh", true, false) as Button
 	check(refresh != null and not refresh.disabled and refresh.tooltip_text == "Проверить состояние API", "explicit refresh control accessible")
 	var i := gw.urls.size()

@@ -14,10 +14,40 @@ var path_picker: FileDialog
 var status_label: Label
 var _reviewed := CheckBox.new()
 var _approved_snapshot := ""
+var _page_margin: MarginContainer
+var _close_button: Button
+var _inline_host: Control
+
+func mount_inline(host: Control, settings_window: Window) -> bool:
+	if window == null: _build()
+	if window.visible or is_instance_valid(_inline_host): return false
+	_inline_host = host
+	_clear()
+	_page_margin.reparent(host, false)
+	_page_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_close_button.hide()
+	path_picker.reparent(settings_window, false)
+	return true
+
+func unmount_inline() -> void:
+	if not is_instance_valid(_inline_host): return
+	_inline_host = null
+	_clear()
+	path_picker.hide()
+	path_picker.reparent(window, false)
+	_page_margin.reparent(window, false)
+	_page_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_close_button.show()
+
+func _surface_visible() -> bool:
+	if is_instance_valid(_inline_host): return _inline_host.is_visible_in_tree()
+	return window != null and window.visible
 
 func show_draft(reference_output: String = "") -> void:
 	if window == null:
 		_build()
+	if is_instance_valid(_inline_host): return
 	if not reference_output.is_empty() and not window.visible:
 		reference_edit.text = reference_output.left(MAX_REFERENCE_CHARS)
 	PersistentDialog.open(window, get_window(), Vector2i(640, 560), Vector2i(540, 500))
@@ -31,6 +61,7 @@ func _build() -> void:
 	window = PersistentDialog.create(self, "Черновик заметки из помощника", Vector2i(640, 560), style)
 	window.name = "HelperReviewDraftWindow"
 	var margin := MarginContainer.new()
+	_page_margin = margin
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["top", "bottom", "left", "right"]:
 		margin.add_theme_constant_override("margin_" + side, 12)
@@ -45,6 +76,7 @@ func _build() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	var close := Button.new()
+	_close_button = close
 	close.text = "×"
 	close.tooltip_text = "Закрыть черновик"
 	close.accessibility_name = close.tooltip_text
@@ -115,7 +147,7 @@ func _refresh_gate() -> void:
 	export_button.disabled = not _reviewed.button_pressed or note_edit.text.strip_edges().is_empty() or note_edit.text.length() > MAX_NOTE_CHARS
 
 func _pick_destination() -> void:
-	if export_button.disabled or not _reviewed.button_pressed:
+	if not _surface_visible() or export_button.disabled or not _reviewed.button_pressed or path_picker.visible:
 		return
 	_approved_snapshot = note_edit.text.strip_edges()
 	path_picker.popup_centered_ratio(0.82)
@@ -123,7 +155,7 @@ func _pick_destination() -> void:
 func _save_selected(path: String) -> void:
 	var note := _approved_snapshot
 	_approved_snapshot = ""
-	if note.is_empty() or note.length() > MAX_NOTE_CHARS or not _reviewed.button_pressed or note != note_edit.text.strip_edges():
+	if not _surface_visible() or note.is_empty() or note.length() > MAX_NOTE_CHARS or not _reviewed.button_pressed or note != note_edit.text.strip_edges():
 		return
 	if path.get_extension().to_lower() != "txt" or FileAccess.file_exists(path):
 		status_label.text = "Укажите новый файл .txt. Существующий файл не изменён."

@@ -88,6 +88,85 @@ class FakeCorePipeline:
 	func status() -> Dictionary:
 		return {"running": _running}
 
+class Owner extends Node:
+	func get_settings() -> Dictionary: return {"master_enabled": true}
+
+class RealContractPipeline extends CoreImprovementPipeline:
+	var fixture := FakeCorePipeline.new()
+	var stall := false
+	var calls := 0
+	signal release_proposal
+	func _ready() -> void: pass
+	func _bind_existing() -> void: pass
+	func _signed_update_busy() -> bool: return false
+	func _select_target(goal: String, requested: String) -> String: return fixture._select_target(goal, requested)
+	func _read_res_source(target: String) -> Dictionary: return fixture._read_res_source(target)
+	func _propose(goal: String, target: String, original: String, mutation_index: int, mutation_count: int) -> Dictionary:
+		assert(mutation_index >= 0 and mutation_count == 5)
+		calls += 1
+		if stall: await release_proposal
+		return fixture._propose(goal, target, original)
+	func _validate_candidate(target: String, original: String, proposal: Dictionary) -> Dictionary: return fixture._validate_candidate(target, original, proposal)
+	func _verify_in_workspace(goal: String, target: String, content: String) -> Dictionary: return fixture._verify_in_workspace(goal, target, content)
+	func _comparative_review(goal: String, target: String, original: String, candidate: String, verification: Dictionary, proposal: Dictionary) -> Dictionary: return fixture._comparative_review(goal, target, original, candidate, verification, proposal)
+	func _store_candidate(goal: String, target: String, original: String, proposal: Dictionary, verification: Dictionary) -> Dictionary: return fixture._store_candidate(goal, target, original, proposal, verification)
+
+class AsyncProbe extends RefCounted:
+	var done := false
+	var result := {}
+	func run(adapter: AuroraEvolutionCoreTournamentAdapter) -> void:
+		result = await adapter.run("real contract probe", "scripts/agent_core.gd", 5)
+		done = true
+
+func _real_control() -> bool:
+	var owner := Owner.new()
+	var pipeline := RealContractPipeline.new()
+	pipeline.ai = AIClient.new()
+	pipeline.tools = ToolRegistry.new()
+	owner.add_child(pipeline)
+	root.add_child(owner)
+	var adapter := ContractTestAdapter.new()
+	adapter.bind(pipeline)
+	var first := await adapter.run("real contract", "scripts/agent_core.gd", 5)
+	if not first.get("ok", false) or pipeline.calls != 5 or pipeline._running: return false
+	var progress := pipeline.mutation_status()
+	if progress.requested != 5 or progress.completed != 5 or progress.verified != 5: return false
+	pipeline.stop_mutations()
+	pipeline.resume_mutations()
+	var old := await adapter.prepare_winner(first.tournament_id)
+	if old.get("ok", true) or pipeline.fixture.store_calls != 0: return false
+	pipeline.stall = true
+	var probe := AsyncProbe.new()
+	probe.run(adapter)
+	if not pipeline._running or pipeline.calls != 6: return false
+	progress = pipeline.mutation_status()
+	if progress.requested != 5 or progress.completed != 0 or progress.verified != 0: return false
+	pipeline.pause_mutations()
+	pipeline.release_proposal.emit()
+	await process_frame
+	if probe.done or not pipeline.mutation_status().waiting_at_boundary or pipeline.calls != 6: return false
+	pipeline.stop_mutations()
+	pipeline.resume_mutations()
+	if pipeline.mutation_status().mode != "stopped" or not pipeline._running: return false
+	await process_frame
+	await process_frame
+	if not probe.done or probe.result.get("ok", true) or pipeline._running or pipeline.fixture.store_calls != 0: return false
+	pipeline.resume_mutations()
+	pipeline.stall = false
+	var fresh := await adapter.run("fresh", "scripts/agent_core.gd", 5)
+	if not fresh.get("ok", false): return false
+	var handoff := await adapter.prepare_winner(fresh.tournament_id)
+	if not handoff.get("ok", false) or pipeline.fixture.store_calls != 1: return false
+	progress = pipeline.mutation_status()
+	if progress.requested != 0 or progress.completed != 0 or progress.verified != 0: return false
+	pipeline.ai.core_runtime.android_runtime.free()
+	pipeline.ai.core_runtime.desktop_runtime.free()
+	pipeline.ai.core_runtime.free()
+	pipeline.ai.free()
+	pipeline.tools.free()
+	owner.free()
+	return true
+
 func _init() -> void:
 	call_deferred("_run")
 
@@ -158,6 +237,9 @@ func _run() -> void:
 		_fail("Signed update activity did not block Core tournament", 17)
 		return
 
+	if not await _real_control():
+		_fail("Real Core control contract: pause/stop/handoff regression", 18)
+		return
 	print("AURORA_CORE_TOURNAMENT_SMOKE_OK population=5 handoff=1 second_verify=true signed_update=true lock=true native_windows=%s" % str(native_windows).to_lower())
 	quit(0)
 

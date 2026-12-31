@@ -1,6 +1,7 @@
 class_name AuroraDesktopVisualTheme
 extends Node
 
+const PersistentDialog = preload("res://scripts/trenvoq_persistent_dialog.gd")
 const DESKTOP_THEME: Theme = preload("res://ui/themes/AuroraFoxTheme.tres")
 const BUTTON_STYLE_STATES := [&"normal", &"hover", &"pressed", &"focus", &"disabled"]
 const BUTTON_COLOR_STATES := [&"font_color", &"font_hover_color"]
@@ -187,7 +188,11 @@ func _apply_popup_styles(node: Node) -> void:
 		if child is PopupPanel:
 			(child as PopupPanel).add_theme_stylebox_override(&"panel", DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"))
 		elif child is Panel and child.is_in_group("desktop_popup_background"):
-			(child as Panel).add_theme_stylebox_override(&"panel", DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"))
+			var preset := DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel")
+			var window := child.get_parent() as Window
+			if window != null and not window is PopupPanel and window.borderless and preset is StyleBoxFlat:
+				preset = PersistentDialog.window_background_style(preset as StyleBoxFlat)
+			(child as Panel).add_theme_stylebox_override(&"panel", preset)
 		_apply_popup_styles(child)
 
 func _apply_responsive_layout() -> void:

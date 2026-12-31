@@ -16,7 +16,13 @@ var _busy := false
 var _layer: CanvasLayer
 var _open_button: Button
 var _popup: Window
-var _confirmation: ConfirmationDialog
+var _confirmation_host: VBoxContainer
+var _confirmation_card: VBoxContainer
+var _confirmation_accept: Button
+var _confirmation_cancel: Button
+var _confirmation_epoch := 0
+var _scroll: ScrollContainer
+var _controls: VBoxContainer
 var _level_selector: OptionButton
 var _goal_input: LineEdit
 var _mode_selector: OptionButton
@@ -65,6 +71,8 @@ func status() -> Dictionary:
 	}
 
 func request_session_level(level: int) -> Dictionary:
+	if not _popup.visible or not _pending_action.is_empty():
+		return _error("user_confirmation", "Сначала откройте панель или завершите текущее подтверждение")
 	if _busy:
 		return _error("busy", "Сейчас выполняется другое действие")
 	if level < AuroraEvolutionPolicy.LEVEL_ANALYSIS or level > AuroraEvolutionPolicy.LEVEL_VERIFIED_ACTIVATION:
@@ -79,6 +87,8 @@ func request_session_level(level: int) -> Dictionary:
 	)
 
 func request_experiment(goal: String, mode: String, requested_target: String, requested_count: int) -> Dictionary:
+	if not _popup.visible or not _pending_action.is_empty():
+		return _error("user_confirmation", "Сначала откройте панель или завершите текущее подтверждение")
 	if _busy:
 		return _error("busy", "Сейчас выполняется другое действие")
 	var clean_goal := goal.strip_edges()
@@ -106,20 +116,16 @@ func request_experiment(goal: String, mode: String, requested_target: String, re
 func cancel_pending_action() -> Dictionary:
 	var cancelled := _pending_action
 	_clear_pending()
-	if _confirmation != null:
-		_confirmation.hide()
 	return {"ok": true, "cancelled": cancelled, "executed": false}
 
 func confirm_pending_action() -> Dictionary:
 	if _busy:
 		return _error("busy", "Сейчас выполняется другое действие")
-	if _pending_action.is_empty():
+	if _pending_action.is_empty() or not _popup.visible:
 		return _error("user_confirmation", "Нет действия, ожидающего подтверждения")
 	var action := _pending_action
 	var payload := _pending_payload.duplicate(true)
 	_clear_pending()
-	if _confirmation != null:
-		_confirmation.hide()
 	_set_busy(true)
 	var result: Dictionary
 	if action == "session_level":
@@ -140,6 +146,8 @@ func confirm_pending_action() -> Dictionary:
 	return result
 
 func end_session_from_user() -> Dictionary:
+	if not _popup.visible:
+		return _error("user_confirmation", "Откройте панель развития ИИ")
 	if _busy:
 		return _error("busy", "Сейчас выполняется другое действие")
 	if runtime == null:
@@ -179,18 +187,76 @@ func _stage_confirmation(action: String, payload: Dictionary, message: String) -
 		return _error("runtime", "Модуль развития ИИ недоступен")
 	_pending_action = action
 	_pending_payload = payload.duplicate(true)
-	_confirmation.dialog_text = message
-	var viewport_size := Vector2(_popup.size) if is_instance_valid(_popup) and _popup.visible else get_viewport().get_visible_rect().size
-	_confirmation.get_label().custom_minimum_size.x = minf(420, maxf(160, viewport_size.x - 64))
-	_confirmation.popup_centered(Vector2i(
-		mini(620, maxi(220, int(viewport_size.x) - 32)),
-		mini(360, maxi(180, int(viewport_size.y) - 32))
-	))
+	_confirmation_epoch += 1
+	var ticket := _confirmation_epoch
+	_controls.hide()
+	var card := VBoxContainer.new()
+	card.name = "EvolutionInlineConfirmation"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_constant_override("separation", 10)
+	_confirmation_host.add_child(card)
+	_confirmation_card = card
+	var heading := Label.new()
+	heading.text = "Подтверждение развития ИИ"
+	heading.add_theme_font_size_override("font_size", 18)
+	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card.add_child(heading)
+	var description := Label.new()
+	description.text = message
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card.add_child(description)
+	var buttons := HFlowContainer.new()
+	buttons.add_theme_constant_override("h_separation", 8)
+	card.add_child(buttons)
+	var accept := Button.new()
+	accept.name = "EvolutionConfirm"
+	accept.text = "Запустить эксперимент" if action == "experiment" else "Разрешить"
+	accept.pressed.connect(func():
+		if ticket == _confirmation_epoch and _popup.visible and card.is_visible_in_tree() and not accept.disabled:
+			await confirm_pending_action()
+	)
+	buttons.add_child(accept)
+	_confirmation_accept = accept
+	var cancel := Button.new()
+	cancel.name = "EvolutionCancel"
+	cancel.text = "Отмена"
+	cancel.pressed.connect(func():
+		if ticket == _confirmation_epoch and _popup.visible and card.is_visible_in_tree():
+			cancel_pending_action()
+	)
+	buttons.add_child(cancel)
+	_confirmation_cancel = cancel
+	_focus_confirmation.call_deferred(ticket)
 	return {"ok": false, "pending_confirmation": true, "action": action, "executed": false}
+
+func _focus_confirmation(ticket: int) -> void:
+	if ticket == _confirmation_epoch and _popup.visible and is_instance_valid(_confirmation_card):
+		_scroll.ensure_control_visible(_confirmation_card)
+		# Focus Cancel rather than silently accepting with Enter.
+		_confirmation_cancel.grab_focus()
 
 func _clear_pending() -> void:
 	_pending_action = ""
 	_pending_payload.clear()
+	_confirmation_epoch += 1
+	var card := _confirmation_card
+	_confirmation_card = null
+	_confirmation_accept = null
+	_confirmation_cancel = null
+	# Closing a Window emits visibility_changed during tree propagation.
+	# Invalidate immediately and defer structural cleanup.
+	if is_instance_valid(card):
+		card.hide()
+		card.queue_free()
+	_restore_controls.call_deferred(_confirmation_epoch)
+
+func _restore_controls(ticket: int) -> void:
+	if ticket == _confirmation_epoch and _pending_action.is_empty() and is_instance_valid(_controls):
+		_controls.show()
+
+func _on_popup_visibility_changed() -> void:
+	if not _popup.visible:
+		_clear_pending()
 
 func _runtime_status() -> Dictionary:
 	if runtime == null or not runtime.has_method("status"):
@@ -265,6 +331,7 @@ func _build_ui() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	margin.add_child(scroll)
+	_scroll = scroll
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 6)
@@ -285,13 +352,20 @@ func _build_ui() -> void:
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_status_label)
 
+	_confirmation_host = VBoxContainer.new()
+	box.add_child(_confirmation_host)
+	_controls = VBoxContainer.new()
+	_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_controls.add_theme_constant_override("separation", 6)
+	box.add_child(_controls)
+
 	_level_selector = OptionButton.new()
 	_level_selector.tooltip_text = "Уровень разрешения на текущую сессию"
 	for level in range(5):
 		_level_selector.add_item("Уровень %d — %s" % [level, _level_name(level)], level)
-	box.add_child(_level_selector)
+	_controls.add_child(_level_selector)
 	var level_actions := HFlowContainer.new()
-	box.add_child(level_actions)
+	_controls.add_child(level_actions)
 	_apply_button = Button.new()
 	_apply_button.text = "Подтвердить уровень"
 	_apply_button.pressed.connect(func(): request_session_level(_level_selector.get_selected_id()))
@@ -301,17 +375,17 @@ func _build_ui() -> void:
 	_end_button.pressed.connect(end_session_from_user)
 	level_actions.add_child(_end_button)
 
-	box.add_child(HSeparator.new())
+	_controls.add_child(HSeparator.new())
 	_goal_input = LineEdit.new()
 	_goal_input.placeholder_text = "Цель улучшения"
-	box.add_child(_goal_input)
+	_controls.add_child(_goal_input)
 	_mode_selector = OptionButton.new()
 	_mode_selector.add_item("Изолированное расширение", 0)
 	_mode_selector.add_item("Изменение ядра — проверка Windows", 1)
-	box.add_child(_mode_selector)
+	_controls.add_child(_mode_selector)
 	_target_input = LineEdit.new()
 	_target_input.placeholder_text = "Цель ядра (необязательно)"
-	box.add_child(_target_input)
+	_controls.add_child(_target_input)
 	_population_input = SpinBox.new()
 	_population_input.min_value = MIN_MUTATIONS
 	_population_input.max_value = MAX_MUTATIONS
@@ -324,7 +398,7 @@ func _build_ui() -> void:
 	population_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	population_row.add_child(population_label)
 	population_row.add_child(_population_input)
-	box.add_child(population_row)
+	_controls.add_child(population_row)
 	_run_button = Button.new()
 	_run_button.text = "Подтвердить и запустить эксперимент"
 	_run_button.pressed.connect(func():
@@ -337,7 +411,7 @@ func _build_ui() -> void:
 	)
 	_run_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_run_button.clip_text = false
-	box.add_child(_run_button)
+	_controls.add_child(_run_button)
 
 	_result_view = RichTextLabel.new()
 	_result_view.custom_minimum_size.y = 160
@@ -347,9 +421,9 @@ func _build_ui() -> void:
 	details.toggle_mode = true
 	details.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	details.toggled.connect(func(expanded): _result_view.visible = expanded)
-	box.add_child(details)
+	_controls.add_child(details)
 	_result_view.hide()
-	box.add_child(_result_view)
+	_controls.add_child(_result_view)
 	var close := Button.new()
 	close.name = "EvolutionClose"
 	close.text = "←"
@@ -359,19 +433,6 @@ func _build_ui() -> void:
 	close.pressed.connect(func(): _popup.hide())
 	box.add_child(close)
 
-	_confirmation = ConfirmationDialog.new()
-	_confirmation.title = "Подтверждение развития ИИ"
-	_confirmation.dialog_autowrap = true
-	_confirmation.ok_button_text = "Подтвердить"
-	_confirmation.cancel_button_text = "Отмена"
-	_confirmation.confirmed.connect(_on_confirmation_confirmed)
-	_confirmation.canceled.connect(cancel_pending_action)
-	if mobile:
-		_layer.add_child(_confirmation)
-	else:
-		_confirmation.transient = true
-		_confirmation.exclusive = true
-		_popup.add_child(_confirmation)
-
-func _on_confirmation_confirmed() -> void:
-	await confirm_pending_action()
+	# Keep the Back action visible even while the normal controls are hidden.
+	box.move_child(close, 0)
+	_popup.visibility_changed.connect(_on_popup_visibility_changed)

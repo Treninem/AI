@@ -95,7 +95,8 @@ func _build_ui() -> void:
 	background.add_to_group("desktop_popup_background")
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	background.add_theme_stylebox_override("panel", _panel_style())
+	var dialog_style := preload("res://scripts/trenvoq_persistent_dialog.gd")
+	background.add_theme_stylebox_override("panel", dialog_style.window_background_style(_panel_style()))
 	popup.add_child(background)
 
 	var margin := MarginContainer.new()

@@ -88,6 +88,7 @@ func run() -> void:
 	await process_frame
 	check(overlay.status_label.text == "Предыдущая установка ещё выполняется", "in-flight health cannot overwrite retained installer")
 	overlay._setup_pid = 0
+	overlay.popup.show()
 	overlay.enabled_toggle.button_pressed = true
 	check(ComputerClient.computer_control_enabled(), "explicit permission enabled")
 	overlay.enabled_toggle.button_pressed = false

@@ -112,22 +112,22 @@ func _build_ui() -> void:
 	interval_row.add_theme_constant_override("separation", 8)
 	body.add_child(interval_row)
 	var interval_label := Label.new()
-	interval_label.text = "Проверять каждые, часов:"
+	interval_label.text = "Интервал проверки, минут:"
 	interval_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	interval_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	interval_row.add_child(interval_label)
 	interval = SpinBox.new()
 	interval.min_value = 1
-	interval.max_value = 168
+	interval.max_value = 10080
 	interval.step = 1
 	interval.custom_minimum_size.x = 110
-	interval.value_changed.connect(func(v): AuroraUpdate.set_check_interval_hours(int(v)))
+	interval.value_changed.connect(func(v): AuroraUpdate.set_check_interval_minutes(int(v)))
 	interval_row.add_child(interval)
 
 	var hint := Label.new()
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if OS.get_name() == "Android":
-		hint.text = "Android показывает системное подтверждение установки APK. AuroraFox проверяет пакет, но не обходит подтверждение ОС."
+		hint.text = "Android показывает системное подтверждение установки APK. TRENVOQ AI проверяет пакет, но не обходит подтверждение ОС."
 	else:
 		hint.text = "Windows устанавливает обновление отдельной программой после закрытия TRENVOQ AI и сохраняет возможность возврата при неудачном старте."
 	body.add_child(hint)
@@ -189,7 +189,7 @@ func _sync_settings(value: Dictionary) -> void:
 		return
 	auto_check_box.set_pressed_no_signal(bool(value.get("auto_check", true)))
 	auto_download_box.set_pressed_no_signal(bool(value.get("auto_download", true)))
-	interval.set_value_no_signal(float(value.get("check_interval_hours", 6)))
+	interval.set_value_no_signal(float(value.get("check_interval_minutes", 60)))
 	var warning := str(value.get("_storage_warning", ""))
 	if not warning.is_empty():
 		status_label.text = warning
@@ -257,6 +257,6 @@ func _apply_or_download() -> void:
 	var result := AuroraUpdate.apply_downloaded_update()
 	if OS.get_name() == "Android" and bool(result.get("requires_permission", false)):
 		status_label.text = "Нужно разрешение Android"
-		details_label.text = str(result.get("message", "Разрешите установку из AuroraFox, затем нажмите «Установить сейчас» ещё раз."))
+		details_label.text = str(result.get("message", "Разрешите установку из TRENVOQ AI, затем нажмите «Установить сейчас» ещё раз."))
 		apply_button.disabled = false
 		apply_button.text = "Установить сейчас"

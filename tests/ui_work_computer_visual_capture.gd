@@ -153,9 +153,11 @@ func _capture_computer(main: Control, size: Vector2i, suffix: String) -> bool:
 	if not await _real_click(open_computer, "Инструменты → Настроить компьютерный режим"):
 		return false
 	_clicks.append("Инструменты → Настроить компьютерный режим")
-	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as Window
-	if not await _wait_visible(computer_popup, "ComputerAgentPopup"):
-		return false
+	var standalone := main.find_child("ComputerAgentPopup", true, false) as Window
+	var computer_popup: Window = settings.popup
+	await process_frame
+	if standalone == null or standalone.visible or computer_popup.find_child("SettingsInlineSurface", true, false) == null:
+		return _fail("Computer mode did not open inside Settings", 12)
 	var toggle := computer_popup.find_child("ComputerAgentToggle", true, false) as CheckButton
 	var auto_toggle := computer_popup.find_child("ComputerAgentAuto", true, false) as CheckButton
 	if toggle == null or auto_toggle == null:
@@ -166,8 +168,8 @@ func _capture_computer(main: Control, size: Vector2i, suffix: String) -> bool:
 		return _fail("Computer auto-chain control must be disabled while permission is OFF", 17)
 	if not await _capture("desktop_%s_computer_%dx%d" % [suffix, size.x, size.y], "computer", size, computer_popup):
 		return false
-	var done := _button_by_text(computer_popup, "Готово")
-	if not await _press(done, "Компьютерный режим → Готово"):
+	var done := _button_by_text(computer_popup, "← Назад к настройкам")
+	if not await _press(done, "Компьютерный режим → Назад"):
 		return false
 	return true
 

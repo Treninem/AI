@@ -42,10 +42,14 @@ func _run() -> void:
 	var menu := view.get_popup()
 	if not await _wait_visible(menu, "View menu"):
 		return
+	var matched := false
 	for i in range(menu.item_count):
-		if menu.get_item_text(i) == "Evolution Engine":
+		if menu.get_item_text(i) == "Управление развитием":
 			menu.set_focused_item(i)
+			matched = true
 			break
+	if not _check(matched, "Управление развитием missing"):
+		return
 	await _key(KEY_ENTER)
 	var runtime := main.get_node("EvolutionRuntime")
 	var surface := runtime.get_node("UserControlSurface") as AuroraEvolutionUserControlSurface
@@ -66,13 +70,13 @@ func _run() -> void:
 		return
 	if not _check(surface.status().get("pending_confirmation", false) and runtime.status().get("session_permission_level", -1) == 0, "Level changed before confirmation"):
 		return
-	if not await _real_click(surface._confirmation.get_cancel_button(), "Cancel Level 1"):
+	if not await _ensure_target_in_scroll(surface._confirmation_cancel, "Cancel Level 1") or not await _real_click(surface._confirmation_cancel, "Cancel Level 1"):
 		return
 	if not _check(not surface.status().get("pending_confirmation", true) and runtime.status().get("session_permission_level", -1) == 0, "Cancel granted a permission"):
 		return
 	if not await _ensure_target_in_scroll(surface._apply_button, "Restage Level 1") or not await _real_click(surface._apply_button, "Restage Level 1"):
 		return
-	if not await _real_click(surface._confirmation.get_ok_button(), "Confirm Level 1"):
+	if not await _ensure_target_in_scroll(surface._confirmation_accept, "Confirm Level 1") or not await _real_click(surface._confirmation_accept, "Confirm Level 1"):
 		return
 	if not _check(runtime.status().get("session_permission_level", -1) == 1 and surface._run_button.disabled, "Confirmed Level 1 unlocked experiments or did not take"):
 		return

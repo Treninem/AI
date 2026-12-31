@@ -21,7 +21,10 @@ var setup_pid := 0 # compatibility read-back; operation owns actual PID
 var poll_timer := 0.0
 var shown := false
 var xtts_file_dialog: FileDialog
-var xtts_agreement: ConfirmationDialog
+var _xtts_consent: VBoxContainer
+var _xtts_epoch := 0
+var _xtts_picker_pending := false
+var _action_row: HFlowContainer
 var pending_xtts_wav := ""
 var _repair_required := false
 var _expected_backend := ""
@@ -70,6 +73,12 @@ func show_setup() -> void:
 	PersistentDialog.open(popup, get_window(), Vector2i(610, 300), Vector2i(440, 240))
 	_sync()
 
+func _restore_inline_after_popup() -> void:
+	if not is_instance_valid(popup) or popup.visible or not is_instance_valid(content) or not is_instance_valid(inline_host): return
+	if content.get_parent() == popup:
+		content.reparent(inline_host, false)
+		later_button.hide()
+
 func _build_ui() -> void:
 	if popup != null: return
 	var layer := CanvasLayer.new()
@@ -78,13 +87,14 @@ func _build_ui() -> void:
 	var theme := preload("res://ui/themes/AuroraFoxTheme.tres")
 	popup = PersistentDialog.create(layer, "Голосовой модуль", Vector2i(610, 300), theme.get_stylebox(&"panel", &"PopupPanel") as StyleBoxFlat)
 	popup.visibility_changed.connect(func():
-		if not popup.visible and is_instance_valid(inline_host) and content.get_parent() == popup:
-			content.reparent(inline_host, false)
-			later_button.hide()
+		if not popup.visible: _restore_inline_after_popup.call_deferred()
 	)
 	content = VBoxContainer.new()
 	content.add_theme_constant_override("separation", 8)
 	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	content.visibility_changed.connect(func():
+		if not content.is_visible_in_tree(): _cancel_xtts_selection(true)
+	)
 	popup.add_child(content)
 	stage_label = Label.new()
 	stage_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -98,6 +108,7 @@ func _build_ui() -> void:
 	content.add_child(detail_label)
 	var row := HFlowContainer.new()
 	row.name = "VoiceSetupActions"
+	_action_row = row
 	row.add_theme_constant_override("h_separation", 8)
 	content.add_child(row)
 	later_button = _action(row, "VoiceSetupLater", "Закрыть", func(): popup.hide())
@@ -107,22 +118,7 @@ func _build_ui() -> void:
 	listen_button = _action(row, "VoiceSetupListen", "Прослушать фразу", _listen_test)
 	mic_test_button = _action(row, "VoiceSetupMicTest", "Проверить микрофон", _mic_test)
 	cancel_button = _action(row, "VoiceSetupCancel", "Отмена", _cancel_install)
-	xtts_file_dialog = FileDialog.new()
-	xtts_file_dialog.title = "Выбрать WAV-образец для XTTS-v2"
-	xtts_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	xtts_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	xtts_file_dialog.use_native_dialog = true
-	xtts_file_dialog.filters = PackedStringArray(["*.wav ; WAV"])
-	xtts_file_dialog.file_selected.connect(_on_xtts_wav_selected)
-	layer.add_child(xtts_file_dialog)
-	xtts_agreement = ConfirmationDialog.new()
-	xtts_agreement.title = "XTTS-v2: лицензия и права на голос"
-	xtts_agreement.dialog_text = "Принимаю Coqui Public Model License (CPML/TOS) и подтверждаю право использовать выбранную запись."
-	xtts_agreement.ok_button_text = "Принимаю и установить"
-	xtts_agreement.cancel_button_text = "Отмена"
-	xtts_agreement.confirmed.connect(_confirm_xtts_install)
-	xtts_agreement.canceled.connect(func(): pending_xtts_wav = "")
-	layer.add_child(xtts_agreement)
+
 	_sync()
 
 func _action(parent: Control, name_value: String, text: String, callback: Callable) -> Button:
@@ -134,18 +130,98 @@ func _action(parent: Control, name_value: String, text: String, callback: Callab
 	parent.add_child(button)
 	return button
 
+# Every file request and consent card owns a ticket. An abandoned picker or
+# confirmation cannot authorize a later selection, even after reopening Settings.
 func _open_xtts_file() -> void:
-	if not operation.busy(): xtts_file_dialog.popup_centered_ratio(0.8)
+	if not content.is_visible_in_tree() or operation.busy() or advanced_button.disabled: return
+	_cancel_xtts_selection()
+	var ticket := _xtts_epoch
+	_xtts_picker_pending = true
+	var picker := FileDialog.new()
+	xtts_file_dialog = picker
+	picker.title = "Выбрать WAV-образец для XTTS-v2"
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.use_native_dialog = true
+	picker.transient = true
+	picker.exclusive = true
+	picker.filters = PackedStringArray(["*.wav ; WAV"])
+	picker.file_selected.connect(_on_xtts_wav_selected.bind(ticket))
+	picker.canceled.connect(func():
+		if ticket == _xtts_epoch: _cancel_xtts_selection()
+	)
+	content.get_window().add_child(picker)
+	_show_xtts_picker(picker)
 
-func _on_xtts_wav_selected(path: String) -> void:
-	if operation.busy() or path.is_empty(): return
+func _show_xtts_picker(picker: FileDialog) -> void:
+	picker.popup_centered_ratio(0.8)
+
+func _dispose_xtts_picker(defer_ui := false) -> void:
+	if not is_instance_valid(xtts_file_dialog): return
+	var picker := xtts_file_dialog
+	xtts_file_dialog = null
+	if defer_ui: picker.call_deferred("hide")
+	else: picker.hide()
+	picker.queue_free()
+
+func _on_xtts_wav_selected(path: String, ticket: int) -> void:
+	if ticket != _xtts_epoch or not _xtts_picker_pending: return
+	_xtts_picker_pending = false
+	_dispose_xtts_picker()
+	if not content.is_visible_in_tree() or operation.busy() or path.get_extension().to_lower() != "wav" or not FileAccess.file_exists(path):
+		_cancel_xtts_selection()
+		return
 	pending_xtts_wav = path
-	xtts_agreement.popup_centered(Vector2i(560, 230))
+	_action_row.hide()
+	var card := VBoxContainer.new()
+	card.name = "VoiceSetupXttsConsent"
+	card.add_theme_constant_override("separation", 8)
+	_xtts_consent = card
+	content.add_child(card)
+	var heading := Label.new()
+	heading.text = "XTTS-v2: лицензия и права на голос"
+	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card.add_child(heading)
+	var description := Label.new()
+	description.text = "Выбранный WAV: %s\nПринимаю Coqui Public Model License (CPML/TOS) и подтверждаю право использовать выбранную запись." % path.get_file()
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card.add_child(description)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 8)
+	card.add_child(row)
+	var cancel := _action(row, "VoiceSetupXttsCancel", "Отмена", func():
+		if ticket == _xtts_epoch: _cancel_xtts_selection()
+	)
+	_action(row, "VoiceSetupXttsAccept", "Принимаю и установить", _confirm_xtts_install.bind(ticket))
+	cancel.grab_focus()
 
-func _confirm_xtts_install() -> void:
-	var chosen := pending_xtts_wav
+func _cancel_xtts_selection(defer_ui := false) -> void:
+	_xtts_epoch += 1
+	_xtts_picker_pending = false
 	pending_xtts_wav = ""
-	if not chosen.is_empty(): _start_install(chosen, true)
+	_dispose_xtts_picker(defer_ui)
+	if is_instance_valid(_xtts_consent):
+		var card := _xtts_consent
+		_xtts_consent = null
+		# Visibility notifications can be emitted during engine traversal.
+		# Revoke the ticket now; do not mutate a traversed tree synchronously.
+		if defer_ui: card.set_deferred("visible", false)
+		else:
+			card.hide()
+			card.get_parent().remove_child(card)
+		card.queue_free()
+	if is_instance_valid(_action_row):
+		if defer_ui: _restore_xtts_actions.call_deferred()
+		else: _action_row.show()
+
+func _restore_xtts_actions() -> void:
+	if is_instance_valid(_action_row) and not is_instance_valid(_xtts_consent): _action_row.show()
+
+func _confirm_xtts_install(ticket: int) -> void:
+	if ticket != _xtts_epoch or not is_instance_valid(_xtts_consent) or not _xtts_consent.is_visible_in_tree(): return
+	var chosen := pending_xtts_wav
+	_cancel_xtts_selection()
+	if not operation.busy() and not chosen.is_empty() and FileAccess.file_exists(chosen): _start_install(chosen, true)
 
 func _setup_process_running(pid: int) -> bool:
 	return OS.is_process_running(pid)

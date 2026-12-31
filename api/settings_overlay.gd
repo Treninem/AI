@@ -822,6 +822,11 @@ var _api_copy_button: Button
 var _api_reveal_button: Button
 var _api_revoke_confirm: ConfirmationDialog
 var _api_pending_key_id := ""
+var _api_revoke_epoch := 0
+var _page_margin: MarginContainer
+var _page_close: Button
+var _inline_host: Control
+var _inline_confirm: Callable
 
 func _build_popup() -> void:
 	var layer := CanvasLayer.new()
@@ -843,6 +848,7 @@ func _build_popup() -> void:
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
 		margin.add_theme_constant_override(side, 22)
 	popup.add_child(margin)
+	_page_margin = margin
 
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 10)
@@ -867,7 +873,7 @@ func _build_popup() -> void:
 	content_scroll.add_child(body)
 
 	var description := Label.new()
-	description.text = "Локальное подключение приложений к TRENVOQ AI. Их оценки и диалоги могут использоваться для личного опыта."
+	description.text = "Подключение других приложений к локальному TRENVOQ AI. Их оценки и диалоги могут использоваться для личного опыта. Внешние поставщики моделей настраиваются отдельно."
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	description.add_theme_color_override("font_color", Color("cbd4e8"))
 	body.add_child(description)
@@ -878,7 +884,11 @@ func _build_popup() -> void:
 	enabled_toggle.disabled = OS.get_name() != "Windows"
 	if enabled_toggle.disabled:
 		enabled_toggle.tooltip_text = "Автозапуск локального API доступен только на Windows."
-	enabled_toggle.toggled.connect(_on_enabled_toggled)
+	enabled_toggle.toggled.connect(func(value: bool):
+		if _surface_visible() and not enabled_toggle.disabled:
+			_on_enabled_toggled(value)
+		else:
+			enabled_toggle.set_pressed_no_signal(manager.enabled))
 	body.add_child(enabled_toggle)
 
 	var endpoint_row := HBoxContainer.new()
@@ -899,7 +909,11 @@ func _build_popup() -> void:
 	port_box.step = 1
 	port_box.value = manager.port
 	port_box.custom_minimum_size.x = 120
-	port_box.value_changed.connect(_on_port_changed)
+	port_box.value_changed.connect(func(value: float):
+		if _surface_visible() and port_box.editable:
+			_on_port_changed(value)
+		else:
+			port_box.set_value_no_signal(manager.port))
 	endpoint_row.add_child(port_box)
 
 	var status_row := HBoxContainer.new()
@@ -925,7 +939,7 @@ func _build_popup() -> void:
 	refresh_status_button.tooltip_text = "Проверить состояние API"
 	refresh_status_button.accessibility_name = refresh_status_button.tooltip_text
 	refresh_status_button.pressed.connect(func():
-		if manager != null:
+		if manager != null and _surface_visible():
 			manager.refresh_status.call_deferred()
 	)
 	status_row.add_child(refresh_status_button)
@@ -974,7 +988,7 @@ func _build_popup() -> void:
 	_api_reveal_button = _button("Показать")
 	_api_reveal_button.disabled = true
 	_api_reveal_button.pressed.connect(func():
-		if not token_output.text.is_empty():
+		if _surface_visible() and not _api_reveal_button.disabled and not token_output.text.is_empty():
 			token_output.secret = not token_output.secret
 			_api_reveal_button.text = "Показать" if token_output.secret else "Скрыть")
 	token_row.add_child(_api_reveal_button)
@@ -992,7 +1006,8 @@ func _build_popup() -> void:
 	keys_box.add_theme_constant_override("separation", 6)
 	body.add_child(keys_box)
 
-	var close := _button("×")
+	var close := _button("Закрыть")
+	_page_close = close
 	close.tooltip_text = "Закрыть API и интеграции"
 	close.accessibility_name = close.tooltip_text
 	close.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -1004,11 +1019,11 @@ func _build_popup() -> void:
 	_api_revoke_confirm.ok_button_text = "Отозвать"
 	_api_revoke_confirm.cancel_button_text = "Отмена"
 	_api_revoke_confirm.confirmed.connect(_confirm_api_revoke)
-	_api_revoke_confirm.canceled.connect(_cancel_api_revoke)
-	_api_revoke_confirm.close_requested.connect(_cancel_api_revoke)
+	_api_revoke_confirm.canceled.connect(_cancel_standalone_api_revoke)
+	_api_revoke_confirm.close_requested.connect(_cancel_standalone_api_revoke)
 	popup.add_child(_api_revoke_confirm)
 	popup.visibility_changed.connect(func():
-		if not popup.visible:
+		if not popup.visible and not is_instance_valid(_inline_host):
 			_clear_api_token()
 			_cancel_api_revoke()
 			_api_revoke_confirm.hide())
@@ -1054,8 +1069,39 @@ func _find_main_vbox(node: Node) -> VBoxContainer:
 			return found
 	return null
 
+func mount_settings_page(host: Control, _settings_window: Window, confirm: Callable) -> bool:
+	if popup == null or popup.visible or is_instance_valid(_inline_host) or not is_instance_valid(_page_margin) or not is_instance_valid(host) or not confirm.is_valid():
+		return false
+	_inline_host = host
+	_inline_confirm = confirm
+	_page_margin.reparent(host, false)
+	_page_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_page_close.hide()
+	_refresh()
+	if manager.enabled:
+		manager.refresh_status.call_deferred()
+	return true
+
+func unmount_settings_page() -> void:
+	if not is_instance_valid(_inline_host):
+		return
+	_clear_api_token()
+	_cancel_api_revoke()
+	_api_revoke_confirm.hide()
+	_inline_host = null
+	_inline_confirm = Callable()
+	_page_margin.reparent(popup, false)
+	_page_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_page_close.show()
+
+func _surface_visible() -> bool:
+	if is_instance_valid(_inline_host):
+		return _inline_host.is_visible_in_tree()
+	return popup != null and popup.visible
+
 func show_api_settings() -> void:
-	if popup == null:
+	if popup == null or is_instance_valid(_inline_host):
 		return
 	_refresh()
 	if manager != null and manager.enabled:
@@ -1091,7 +1137,7 @@ func _on_status_changed(is_online: bool, details: Dictionary) -> void:
 		if OS.get_name() != "Windows" and state != "checking":
 			status_label.text += " Встроенный запуск доступен только на Windows."
 		status_label.text += " " + autostart + "."
-		status_label.add_theme_color_override("font_color", WARNING)
+		status_label.add_theme_color_override("font_color", MUTED if state == "unchecked" and not manager.enabled else WARNING)
 
 func _on_enabled_toggled(value: bool) -> void:
 	if manager != null:
@@ -1105,7 +1151,7 @@ func _on_port_changed(value: float) -> void:
 	url_label.text = manager.base_url()
 
 func _copy_token() -> void:
-	if token_output != null and not token_output.text.is_empty():
+	if _surface_visible() and token_output != null and not _api_copy_button.disabled and not token_output.text.is_empty():
 		DisplayServer.clipboard_set(token_output.text)
 
 func _clear_api_token() -> void:
@@ -1119,12 +1165,13 @@ func _clear_api_token() -> void:
 		_api_reveal_button.text = "Показать"
 
 func _close_popup() -> void:
+	if is_instance_valid(_inline_host): return
 	_clear_api_token()
 	if popup != null:
 		popup.hide()
 
 func _create_key() -> void:
-	if manager == null or key_name == null or _api_create_button == null or _api_create_button.disabled or not popup.visible:
+	if manager == null or key_name == null or _api_create_button == null or _api_create_button.disabled or not _surface_visible():
 		return
 	_clear_api_token()
 	var name := key_name.text.strip_edges()
@@ -1136,7 +1183,7 @@ func _create_key() -> void:
 	_refresh_keys()
 
 func _on_key_created(api_key: String, _info: Dictionary) -> void:
-	if token_output == null or not popup.visible:
+	if token_output == null or not _surface_visible():
 		return
 	token_output.text = api_key
 	token_output.secret = true
@@ -1148,18 +1195,35 @@ func _on_key_created(api_key: String, _info: Dictionary) -> void:
 
 func _cancel_api_revoke() -> void:
 	_api_pending_key_id = ""
+	_api_revoke_epoch += 1
+
+func _cancel_standalone_api_revoke() -> void:
+	if not is_instance_valid(_inline_host):
+		_cancel_api_revoke()
 
 func _revoke_key(key_id: String, key_title := "") -> void:
-	if manager == null or key_id.is_empty() or not popup.visible or not _api_pending_key_id.is_empty():
+	if manager == null or key_id.is_empty() or not _surface_visible() or not _api_pending_key_id.is_empty():
 		return
+	_clear_api_token()
 	_api_pending_key_id = key_id
-	_api_revoke_confirm.dialog_text = "Отозвать этот ключ? Приложения с ним утратят доступ.\n" + key_title
-	_api_revoke_confirm.popup_centered(Vector2i(380, 160))
+	_api_revoke_epoch += 1
+	var ticket := _api_revoke_epoch
+	var message := "Отозвать этот ключ? Приложения с ним утратят доступ.\n" + key_title
+	if is_instance_valid(_inline_host):
+		_inline_confirm.call("Отзыв ключа", message, func(): _confirm_api_revoke(ticket), func():
+			if ticket == _api_revoke_epoch: _cancel_api_revoke(), "Отозвать")
+	else:
+		_api_revoke_confirm.dialog_text = message
+		_api_revoke_confirm.popup_centered(Vector2i(380, 160))
 
-func _confirm_api_revoke() -> void:
+func _confirm_api_revoke(ticket := -1) -> void:
+	if is_instance_valid(_inline_host):
+		if ticket != _api_revoke_epoch: return
+	elif ticket != -1:
+		return
 	var key_id := _api_pending_key_id
 	_cancel_api_revoke()
-	if manager == null or key_id.is_empty() or not popup.visible:
+	if manager == null or key_id.is_empty() or not _surface_visible():
 		return
 	var result := manager.revoke_key(key_id)
 	_refresh_keys()
@@ -1180,7 +1244,7 @@ func _refresh_keys() -> void:
 		_api_create_button.disabled = not bool(result.get("ok", false))
 	if not result.get("ok", false):
 		var label := Label.new()
-		label.text = "Не удалось подтвердить список ключей. Проверьте состояние API."
+		label.text = "Не удалось прочитать локальный список ключей. Создание ключа недоступно до успешной проверки."
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.add_theme_color_override("font_color", MUTED)
 		keys_box.add_child(label)

@@ -1,5 +1,19 @@
 extends RefCounted
 
+## A borderless Window has a rectangular backing surface. Its skin must
+## fill that rectangle, not borrow transparent corners or an outer shadow
+## from a floating menu. Always duplicate: the source is shared by menus.
+static func window_background_style(style: StyleBoxFlat) -> StyleBoxFlat:
+	var window_style := style.duplicate() as StyleBoxFlat
+	window_style.set_corner_radius_all(0)
+	window_style.shadow_size = 0
+	window_style.shadow_offset = Vector2.ZERO
+	var color := window_style.bg_color
+	color.a = 1.0
+	window_style.bg_color = color
+	window_style.draw_center = true
+	return window_style
+
 ## Settings surfaces are windows rather than menus: focus going back to
 ## the chat or to a file chooser must not dismiss them.
 static func create(parent: Node, title: String, preferred: Vector2i, style: StyleBoxFlat) -> Window:
@@ -19,9 +33,7 @@ static func create(parent: Node, title: String, preferred: Vector2i, style: Styl
 	# A borderless Window is rectangular even when a rounded panel is drawn
 	# inside it. Fill its corners with the same opaque surface, without
 	# mutating the caller's shared theme or any other control.
-	var window_style := style.duplicate() as StyleBoxFlat
-	window_style.set_corner_radius_all(0)
-	background.add_theme_stylebox_override(&"panel", window_style)
+	background.add_theme_stylebox_override(&"panel", window_background_style(style))
 	dialog.add_child(background)
 	return dialog
 

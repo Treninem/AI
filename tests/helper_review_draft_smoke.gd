@@ -23,7 +23,7 @@ func _run() -> void:
 	for child in knowledge.get_children():
 		if child.get_script() == Draft:
 			draft = child
-	if not _require(draft != null and draft.get("window").visible, "Helper draft window did not open"):
+	if not _require(draft != null and not draft.get("window").visible and draft.get("_page_margin").is_visible_in_tree() and settings.popup.visible, "Helper draft did not open inside Settings"):
 		return
 	var reference := draft.get("reference_edit") as TextEdit
 	var note := draft.get("note_edit") as TextEdit
@@ -57,8 +57,9 @@ func _run() -> void:
 	note.text = "Newly edited unapproved note"
 	if not _require(save.disabled and not review.button_pressed, "Approval survived editing"):
 		return
-	var window := draft.get("window") as Window
-	window.hide()
+	var back := settings.popup.find_child("SettingsDoneButton", true, false) as Button
+	if not await _real_click(back, "Back to Knowledge"):
+		return
 	if not _require(reference.text.is_empty() and note.text.is_empty(), "Closing a draft retained private text"):
 		return
 	print("TRENVOQ_HELPER_REVIEW_DRAFT_OK local_export=true reference_omitted=true confirmation=true knowledge_unchanged=true")

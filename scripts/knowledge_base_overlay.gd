@@ -20,12 +20,20 @@ var cancel_import_button: Button
 var _maintenance_confirmation: ConfirmationDialog
 var _maintenance_action := ""
 var _maintenance_source := ""
+var _page_margin: MarginContainer
+var _page_close: Button
+var _inline_host: Control
+var _inline_confirm: Callable
+var _review_draft: Node
+var _review_host: VBoxContainer
+var _settings_window: Window
 const MAX_FOLDER_FILES := 750
 
 func _ready() -> void:
 	_build_ui()
 
 func show_knowledge_base() -> void:
+	if is_instance_valid(_inline_host): return
 	_refresh()
 	_fit_popup()
 	if popup is PopupPanel:
@@ -33,6 +41,78 @@ func show_knowledge_base() -> void:
 	else:
 		var desktop_dialog := preload("res://scripts/trenvoq_persistent_dialog.gd")
 		desktop_dialog.open(popup, get_window(), popup.size, Vector2i(640, 520))
+
+# Move the existing content, not a clone, so import state and callbacks are
+# shared across entry points. Native file dialogs remain separate by necessity.
+func mount_settings_page(host: Control, settings_window: Window, confirm: Callable) -> bool:
+	if popup == null or popup.visible or is_instance_valid(_inline_host) or not is_instance_valid(_page_margin) or not confirm.is_valid():
+		return false
+	_inline_host = host
+	_settings_window = settings_window
+	_inline_confirm = confirm
+	_page_margin.reparent(host, false)
+	_page_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_page_close.hide()
+	for picker in [file_picker, folder_picker]:
+		picker.hide()
+		picker.reparent(settings_window, false)
+	_refresh()
+	return true
+
+func unmount_settings_page() -> void:
+	if not is_instance_valid(_inline_host): return
+	back_inline_page()
+	_settings_window = null
+	_inline_host = null
+	_inline_confirm = Callable()
+	_cancel_maintenance()
+	for picker in [file_picker, folder_picker]:
+		picker.hide()
+		picker.reparent(popup, false)
+	_page_margin.reparent(popup, false)
+	_page_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_page_close.show()
+
+func inline_picker_visible() -> bool:
+	return (file_picker != null and file_picker.visible) or (folder_picker != null and folder_picker.visible) or (is_instance_valid(_review_host) and _review_draft.path_picker.visible)
+
+func _open_review_draft() -> void:
+	if not _surface_visible() or import_busy or not is_instance_valid(_review_draft): return
+	if not is_instance_valid(_inline_host):
+		_review_draft.show_draft()
+		return
+	if is_instance_valid(_review_host): return
+	var host := VBoxContainer.new()
+	host.name = "SettingsInlineReviewDraft"
+	host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_inline_host.add_child(host)
+	if not _review_draft.mount_inline(host, _settings_window):
+		host.queue_free()
+		return
+	_review_host = host
+	_page_margin.hide()
+	var back := _settings_window.find_child("SettingsDoneButton", true, false) as Button
+	if back != null: back.text = "← Назад к базе знаний"
+
+func back_inline_page() -> bool:
+	if not is_instance_valid(_review_host): return false
+	var host := _review_host
+	_review_host = null
+	_review_draft.unmount_inline()
+	host.hide()
+	host.get_parent().remove_child(host)
+	host.queue_free()
+	_page_margin.show()
+	if is_instance_valid(_settings_window):
+		var back := _settings_window.find_child("SettingsDoneButton", true, false) as Button
+		if back != null: back.text = "← Назад к настройкам"
+	return true
+
+func _surface_visible() -> bool:
+	if is_instance_valid(_inline_host):
+		return _inline_host.is_visible_in_tree() and _page_margin.is_visible_in_tree()
+	return popup != null and popup.visible
 
 func _fit_popup() -> void:
 	var viewport := get_viewport().get_visible_rect().size
@@ -105,12 +185,12 @@ func _build_ui() -> void:
 		background.add_to_group("desktop_popup_background")
 		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var window_style := _panel_style()
-		window_style.set_corner_radius_all(0)
-		background.add_theme_stylebox_override("panel", window_style)
+		var dialog_style := preload("res://scripts/trenvoq_persistent_dialog.gd")
+		background.add_theme_stylebox_override("panel", dialog_style.window_background_style(_panel_style()))
 		popup.add_child(background)
 
 	var margin := MarginContainer.new()
+	_page_margin = margin
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
 		margin.add_theme_constant_override(side, 12)
@@ -133,6 +213,7 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", 20)
 	header.add_child(title)
 	var close := Button.new()
+	_page_close = close
 	close.name = "KnowledgeCloseButton"
 	close.tooltip_text = "Закрыть базу знаний"
 	close.accessibility_name = close.tooltip_text
@@ -180,13 +261,13 @@ func _build_ui() -> void:
 	_apply_main_button(add_files_button)
 	actions.add_child(add_files_button)
 	if OS.get_name() != "Android" and not bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false)):
-		var review_draft := HelperReviewDraft.new()
-		add_child(review_draft)
+		_review_draft = HelperReviewDraft.new()
+		add_child(_review_draft)
 		var review_button := Button.new()
 		review_button.name = "OpenHelperReviewDraft"
 		review_button.text = "Сохранить проверенную заметку (.txt)"
 		review_button.tooltip_text = "Сохранить проверенную заметку отдельно. Без импорта и отправки."
-		review_button.pressed.connect(review_draft.show_draft)
+		review_button.pressed.connect(_open_review_draft)
 		_apply_main_button(review_button)
 		actions.add_child(review_button)
 	add_folder_button = Button.new()
@@ -236,9 +317,12 @@ func _build_ui() -> void:
 	_maintenance_confirmation.title = "Подтверждение"
 	_maintenance_confirmation.ok_button_text = "Подтвердить"
 	_maintenance_confirmation.cancel_button_text = "Отмена"
-	_maintenance_confirmation.confirmed.connect(_confirm_maintenance)
-	_maintenance_confirmation.canceled.connect(_cancel_maintenance)
-	_maintenance_confirmation.close_requested.connect(_cancel_maintenance)
+	_maintenance_confirmation.confirmed.connect(func():
+		if not is_instance_valid(_inline_host): _confirm_maintenance())
+	_maintenance_confirmation.canceled.connect(func():
+		if not is_instance_valid(_inline_host): _cancel_maintenance())
+	_maintenance_confirmation.close_requested.connect(func():
+		if not is_instance_valid(_inline_host): _cancel_maintenance())
 	popup.add_child(_maintenance_confirmation)
 	popup.visibility_changed.connect(func():
 		if not popup.visible:
@@ -303,7 +387,7 @@ func _request_import_cancel() -> void:
 		progress_label.text = "Остановка запрошена • текущий файл будет завершён безопасно."
 
 func _can_begin_visible_action() -> bool:
-	return not import_busy and popup != null and popup.visible and _maintenance_action.is_empty()
+	return not import_busy and _surface_visible() and _maintenance_action.is_empty()
 
 func _on_files_selected(paths: PackedStringArray) -> void:
 	if not _can_begin_visible_action(): return
@@ -481,7 +565,13 @@ func _add_source_card(source: Dictionary) -> void:
 
 	var name := Label.new()
 	name.text = source_path.get_file() if source_path != "manual" else "Ручные знания"
-	name.tooltip_text = source_path
+	if source_path.begins_with("autonomous_research:"):
+		var heading := str(source.get("display_title", "")).strip_edges()
+		var components := source_path.split(":")
+		var provider := components[1] if components.size() > 1 else ""
+		name.text = heading if not heading.is_empty() else "Материал исследования" + (" (%s)" % provider.left(40) if not provider.is_empty() else "")
+	name.tooltip_text = name.text + "\n" + source_path
+	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name.add_theme_font_size_override("font_size", 16)
 	card.add_child(name)
@@ -493,15 +583,21 @@ func _add_source_card(source: Dictionary) -> void:
 	if aliases is Array and not aliases.is_empty():
 		registry_details += " • копий:%d" % aliases.size()
 	var details := Label.new()
-	details.text = "%d фрагментов" % int(source.get("chunks", 0))
+	var count := int(source.get("chunks", 0))
+	var noun := "фрагментов"
+	if count % 100 < 11 or count % 100 > 14:
+		if count % 10 == 1: noun = "фрагмент"
+		elif count % 10 >= 2 and count % 10 <= 4: noun = "фрагмента"
+	details.text = "%d %s" % [count, noun]
 	details.tooltip_text = "%s\n%s%s" % [source_path, _format_kinds(source.get("kinds", {})), registry_details]
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_theme_font_size_override("font_size", 11)
 	details.add_theme_color_override("font_color", Color("a9b4c8"))
 	card.add_child(details)
 
-	var source_actions := HBoxContainer.new()
-	source_actions.add_theme_constant_override("separation", 8)
+	var source_actions := HFlowContainer.new()
+	source_actions.add_theme_constant_override("h_separation", 8)
+	source_actions.add_theme_constant_override("v_separation", 4)
 	card.add_child(source_actions)
 	if source_path != "manual":
 		var reindex := Button.new()
@@ -513,6 +609,8 @@ func _add_source_card(source: Dictionary) -> void:
 		reindex.disabled = import_busy or not FileAccess.file_exists(source_path)
 		reindex.pressed.connect(_reindex.bind(source_path))
 		_apply_main_button(reindex)
+		reindex.custom_minimum_size.x = 0
+		reindex.clip_text = false
 		source_actions.add_child(reindex)
 	var remove := Button.new()
 	remove.icon = preload("res://assets/ui/icon_delete.svg")
@@ -534,18 +632,24 @@ func _cancel_maintenance() -> void:
 	_maintenance_source = ""
 
 func _delete_source(source: String) -> void:
-	if import_busy or not popup.visible or not _maintenance_action.is_empty():
+	if import_busy or not _surface_visible() or not _maintenance_action.is_empty():
 		return
 	_maintenance_action = "delete"
 	_maintenance_source = source
-	_maintenance_confirmation.dialog_text = "Удалить только запись из базы знаний? Исходный файл не удаляется.\n" + source
+	_present_maintenance("Удалить только запись из базы знаний? Исходный файл не удаляется.\n" + source)
+
+func _present_maintenance(message: String) -> void:
+	if is_instance_valid(_inline_host):
+		_inline_confirm.call("Подтверждение", message, _confirm_maintenance, _cancel_maintenance)
+		return
+	_maintenance_confirmation.dialog_text = message
 	_maintenance_confirmation.popup_centered(Vector2i(380, 160))
 
 func _confirm_maintenance() -> void:
 	var action := _maintenance_action
 	var source := _maintenance_source
 	_cancel_maintenance()
-	if import_busy or not popup.visible:
+	if import_busy or not _surface_visible():
 		return
 	if action == "delete":
 		_perform_delete(source)
@@ -577,11 +681,10 @@ func _reindex(source: String) -> void:
 	_refresh()
 
 func _compact() -> void:
-	if import_busy or not popup.visible or not _maintenance_action.is_empty():
+	if import_busy or not _surface_visible() or not _maintenance_action.is_empty():
 		return
 	_maintenance_action = "compact"
-	_maintenance_confirmation.dialog_text = "Удалить повторяющиеся записи внутри базы знаний? Исходные файлы не меняются."
-	_maintenance_confirmation.popup_centered(Vector2i(380, 160))
+	_present_maintenance("Удалить повторяющиеся записи внутри базы знаний? Исходные файлы не меняются.")
 
 func _perform_compact() -> void:
 	var ai := _main_ai()

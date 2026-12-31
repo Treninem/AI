@@ -101,8 +101,8 @@ func _finish_stopped_composer(was_working: bool) -> void:
 	_set_status("Запрос остановлен.")
 var file_processing_busy := false
 var core_recovery_busy := false
-var rename_dialog: AcceptDialog
-var rename_input: LineEdit
+var _chat_edit_panel: PanelContainer
+var _chat_edit_epoch := 0
 var rename_target_id := ""
 var security_review_dialog: ConfirmationDialog
 var security_scope_view: TextEdit
@@ -224,10 +224,9 @@ func _ready() -> void:
 		_render_active_chat()
 	await get_tree().process_frame
 	var available := await ai.is_available()
-	_set_status(
+	_set_core_inventory_status(
 		"Локальное ядро установлено • ответ не проверен" if available
-		else "Встроенный AI недоступен • текстовый интерфейс работает",
-		available
+		else "Встроенный AI недоступен • текстовый интерфейс работает"
 	)
 
 	# Main's actual services, composer and initial history have been built.
@@ -721,28 +720,6 @@ func _build_ui() -> void:
 	file_dialog.files_selected.connect(_on_files_selected)
 	add_child(file_dialog)
 
-	rename_dialog = AcceptDialog.new()
-	rename_dialog.name = "RenameChatDialog"
-	rename_dialog.title = "Переименовать чат"
-	rename_dialog.dialog_text = "Введите новое название чата:"
-	rename_dialog.min_size = Vector2i(360, 190)
-	rename_dialog.size = Vector2i(480, 190)
-	rename_dialog.confirmed.connect(_confirm_rename_chat)
-	rename_dialog.canceled.connect(func(): rename_target_id = "")
-	add_child(rename_dialog)
-	rename_input = LineEdit.new()
-	rename_input.name = "RenameChatInput"
-	rename_input.custom_minimum_size.y = 44
-	rename_input.max_length = OwnerResourcePolicy.value("chat_title_chars")
-	rename_input.placeholder_text = "Название чата"
-	_apply_input_style(rename_input)
-	rename_input.text_submitted.connect(func(_text): rename_dialog.get_ok_button().emit_signal("pressed"))
-	rename_dialog.add_child(rename_input)
-	rename_input.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	rename_input.offset_left = 24
-	rename_input.offset_top = 82
-	rename_input.offset_right = -24
-	rename_input.offset_bottom = 126
 
 	feedback_dialog = ConfirmationDialog.new()
 	feedback_dialog.name = "FeedbackReviewDialog"
@@ -916,12 +893,23 @@ func _current_version() -> String:
 
 var _status_scope_chat := ""
 var _setting_local_status := false
-var _last_global_status := {"text": "Чат готов", "good": false, "error": false}
+var _last_global_status := {"text": "Чат готов", "good": false, "error": false, "inventory": true}
+var _status_is_core_inventory := true
+
+# Installation/engine inventory cannot verify an answer. Delayed inventory
+# refreshes may update only that category, never an operation or storage error.
+func _set_core_inventory_status(text: String) -> void:
+	if not _status_is_core_inventory or request_busy or not chats.storage_error.is_empty():
+		return
+	_set_status(text)
+	_status_is_core_inventory = true
+	_last_global_status["inventory"] = true
 
 func _set_status(text: String, good := false, error := false) -> void:
+	_status_is_core_inventory = false
 	if not _setting_local_status:
 		_status_scope_chat = ""
-		_last_global_status = {"text": text, "good": good, "error": error}
+		_last_global_status = {"text": text, "good": good, "error": error, "inventory": false}
 	if status == null:
 		return
 	if not chats.storage_error.is_empty():
@@ -939,7 +927,11 @@ func _set_chat_status(text: String, good := false, error := false) -> void:
 
 func _restore_global_status_for_chat() -> void:
 	if not _status_scope_chat.is_empty() and _status_scope_chat != chats.active_chat_id:
+		var inventory := bool(_last_global_status.get("inventory", false))
 		_set_status(str(_last_global_status.text), bool(_last_global_status.good), bool(_last_global_status.error))
+		if inventory and chats.storage_error.is_empty():
+			_status_is_core_inventory = true
+			_last_global_status["inventory"] = true
 
 func _on_viewport_resized() -> void:
 	call_deferred("_fit_message_widths")
@@ -1063,6 +1055,8 @@ func _effective_chat_query(query: String) -> String:
 	return field.text if query.is_empty() and field != null else query
 
 func _refresh_chat_list(query: String = "") -> void:
+	_cancel_chat_edit()
+	_chat_edit_epoch += 1
 	query = _effective_chat_query(query)
 	if chat_list == null:
 		return
@@ -1099,7 +1093,10 @@ func _refresh_chat_list(query: String = "") -> void:
 		rename.tooltip_text = "Переименовать чат"
 		rename.custom_minimum_size = Vector2(36, 40)
 		_apply_button(rename, false, false, true)
-		rename.pressed.connect(func(): _open_rename_chat(id, title_text))
+		rename.pressed.connect(func():
+			if _chat_row_current(row):
+				_open_rename_chat(id, title_text)
+		)
 		row.add_child(rename)
 
 		var del := Button.new()
@@ -1116,39 +1113,157 @@ func _refresh_chat_list(query: String = "") -> void:
 		row.add_child(del)
 		chat_list.add_child(row)
 
-func _open_rename_chat(id: String, current_title: String) -> void:
-	if request_busy or file_processing_busy or chats.get_chat(id).is_empty():
-		return
-	rename_target_id = id
-	rename_input.max_length = OwnerResourcePolicy.value("chat_title_chars")
-	rename_input.text = current_title
-	var viewport := get_viewport_rect().size
-	rename_dialog.size = Vector2i(clampi(int(viewport.x - 40.0), 360, 480), 190)
-	rename_dialog.popup_centered()
-	await get_tree().process_frame
-	rename_input.grab_focus()
-	rename_input.select_all()
+func _chat_row_current(row: Control) -> bool:
+	var node: Node = row
+	while node != null and node != chat_list:
+		if node.is_queued_for_deletion():
+			return false
+		node = node.get_parent()
+	return node == chat_list and row.is_visible_in_tree()
 
-func _confirm_rename_chat() -> void:
-	var target := rename_target_id
+func _open_rename_chat(id: String, current_title: String) -> void:
+	_open_chat_edit(id, "title", current_title)
+
+# The history editor remains in the existing sidebar and never creates a Window.
+# Each stage owns its own controls and captures a unique epoch, not mutable input
+# from a later stage. Rebuilding the list or hiding the sidebar revokes the stage.
+func _open_chat_edit(id: String, key: String, initial: String) -> void:
+	if request_busy or file_processing_busy or key not in ["title", "folder"]:
+		return
+	var current := chats.get_chat(id)
+	var fallback := "Новый чат" if key == "title" else ""
+	if current.is_empty() or str(current.get(key, fallback)) != initial:
+		return
+	var history := find_child("ChatHistoryScroll", true, false) as ScrollContainer
+	if history == null or not history.is_visible_in_tree():
+		return
+	_cancel_chat_edit()
+	_chat_edit_epoch += 1
+	var epoch := _chat_edit_epoch
+	rename_target_id = id
+	var panel := PanelContainer.new()
+	panel.name = "ChatInlineEditor"
+	_chat_edit_panel = panel
+	var style := _style(Color(0.055, 0.035, 0.10, 0.97), Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.65), 10, 1)
+	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+		style.set_content_margin(side, 6)
+	panel.add_theme_stylebox_override("panel", style)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 4)
+	panel.add_child(stack)
+	var heading := Label.new()
+	heading.text = "Название чата" if key == "title" else "Папка чата"
+	heading.add_theme_font_size_override("font_size", 13)
+	heading.add_theme_color_override("font_color", WHITE)
+	stack.add_child(heading)
+	var target := Label.new()
+	target.text = str(current.get("title", "Новый чат"))
+	target.tooltip_text = target.text
+	target.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	target.add_theme_font_size_override("font_size", 11)
+	target.add_theme_color_override("font_color", MUTED)
+	stack.add_child(target)
+	var field := LineEdit.new()
+	field.name = "RenameChatInput" if key == "title" else "ChatFolderName"
+	field.accessibility_name = heading.text
+	field.placeholder_text = "Название чата" if key == "title" else "Пусто = Недавние"
+	field.max_length = OwnerResourcePolicy.value("chat_title_chars") if key == "title" else 48
+	field.custom_minimum_size.y = 34
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.add_theme_font_size_override("font_size", 13)
+	_apply_input_style(field)
+	field.text = initial
+	stack.add_child(field)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 4)
+	stack.add_child(actions)
+	var cancel := Button.new()
+	cancel.name = "ChatEditCancel"
+	cancel.text = "Отмена"
+	cancel.custom_minimum_size.y = 30
+	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_button(cancel, false, false, true)
+	actions.add_child(cancel)
+	var save := Button.new()
+	save.name = "ChatEditSave"
+	save.text = "Сохранить"
+	save.custom_minimum_size.y = 30
+	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_button(save, true, false, true)
+	actions.add_child(save)
+	for button in [cancel, save]:
+		button.add_theme_font_size_override("font_size", 12)
+		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var box := button.get_theme_stylebox(state).duplicate() as StyleBox
+			box.set_content_margin(SIDE_LEFT, 5)
+			box.set_content_margin(SIDE_RIGHT, 5)
+			box.set_content_margin(SIDE_TOP, 4)
+			box.set_content_margin(SIDE_BOTTOM, 4)
+			button.add_theme_stylebox_override(state, box)
+	cancel.pressed.connect(func():
+		if epoch == _chat_edit_epoch: _cancel_chat_edit()
+	)
+	save.pressed.connect(func(): _commit_chat_edit(epoch, id, key, initial, field))
+	field.text_submitted.connect(func(_value): _commit_chat_edit(epoch, id, key, initial, field))
+	for control in [field, cancel, save]:
+		control.gui_input.connect(func(event: InputEvent):
+			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and epoch == _chat_edit_epoch:
+				control.accept_event()
+				_cancel_chat_edit()
+		)
+	var host := history.get_parent()
+	host.add_child(panel)
+	host.move_child(panel, history.get_index())
+	panel.visibility_changed.connect(func():
+		if epoch == _chat_edit_epoch and not panel.is_visible_in_tree(): _cancel_chat_edit()
+	)
+	field.grab_focus()
+	field.select_all()
+
+func _cancel_chat_edit() -> void:
+	if not is_instance_valid(_chat_edit_panel):
+		return
+	var panel := _chat_edit_panel
+	_chat_edit_panel = null
 	rename_target_id = ""
-	if target.is_empty() or chats.get_chat(target).is_empty():
+	_chat_edit_epoch += 1
+	panel.hide()
+	panel.name = "RetiredChatEditor"
+	panel.queue_free()
+
+func _restore_history_scroll(value: int, epoch: int) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var history := find_child("ChatHistoryScroll", true, false) as ScrollContainer
+	if is_instance_valid(history) and epoch == _chat_edit_epoch:
+		history.scroll_vertical = value
+
+func _commit_chat_edit(epoch: int, id: String, key: String, initial: String, field: LineEdit) -> void:
+	if epoch != _chat_edit_epoch or not is_instance_valid(_chat_edit_panel) or not _chat_edit_panel.is_visible_in_tree() or not is_instance_valid(field):
 		return
+	var value := field.text.strip_edges()
+	var history := find_child("ChatHistoryScroll", true, false) as ScrollContainer
+	var scroll_value := history.scroll_vertical if history != null else 0
+	_cancel_chat_edit()
 	if request_busy or file_processing_busy:
-		_set_chat_status("Дождитесь завершения текущего действия и повторите переименование.")
+		_set_chat_status("Дождитесь завершения текущего действия и повторите изменение.")
 		return
-	var title_text := rename_input.text.strip_edges()
-	if title_text.is_empty():
+	var current := chats.get_chat(id)
+	var fallback := "Новый чат" if key == "title" else ""
+	if current.is_empty() or str(current.get(key, fallback)) != initial:
+		_set_chat_status("Чат изменился. Откройте редактирование снова.", false, true)
+		return
+	if key == "title" and value.is_empty():
 		_set_chat_status("Введите название чата.")
 		return
-	if not chats.rename_chat(target, title_text):
-		_set_chat_status("Не удалось сохранить название чата.", false, true)
+	var saved := chats.rename_chat(id, value) if key == "title" else chats.set_chat_folder(id, value)
+	if not saved:
+		_set_chat_status("Не удалось сохранить изменение чата.", false, true)
 		return
 	_refresh_chat_list()
-	# Use the actual committed title: the resource limit may have changed
-	# while the dialog was open. Preserve message cards and scroll anchor.
-	if target == chats.active_chat_id and active_title != null:
-		active_title.text = str(chats.get_chat(target).get("title", "Новый чат"))
+	_restore_history_scroll.call_deferred(scroll_value, _chat_edit_epoch)
+	if key == "title" and id == chats.active_chat_id and active_title != null:
+		active_title.text = str(chats.get_chat(id).get("title", "Новый чат"))
 
 func _render_active_chat() -> void:
 	if message_list == null:
@@ -2075,6 +2190,7 @@ func _fast_local_reply(text: String, attachment_copy: Array) -> String:
 	return ""
 
 func _show_tools_info() -> void:
+	_cancel_chat_edit()
 	var settings_panel := get_node_or_null("SettingsOverlay")
 	if settings_panel != null and settings_panel.has_method("show_settings"):
 		settings_panel.call("show_settings")

@@ -66,9 +66,8 @@ func _run() -> void:
 	check(_visible_rows(main)==1,"Search fixture did not narrow correctly")
 	_row(main,first).get_node("ChatRowMenu").get_popup().id_pressed.emit(1)
 	await _frames()
-	main.rename_input.text="target renamed"
-	main.rename_dialog.confirmed.emit()
-	main.rename_dialog.hide()
+	main.get("_chat_edit_panel").find_child("RenameChatInput",true,false).text="target renamed"
+	main.get("_chat_edit_panel").find_child("ChatEditSave",true,false).pressed.emit()
 	await _frames()
 	check(_visible_rows(main)==1 and search.text=="target","Rename lost active history filter")
 	search.text=""
@@ -79,9 +78,8 @@ func _run() -> void:
 	var before: int=main.message_scroll.scroll_vertical
 	_row(main,second).get_node("ChatRowMenu").get_popup().id_pressed.emit(1)
 	await _frames()
-	main.rename_input.text="another"
-	main.rename_dialog.confirmed.emit()
-	main.rename_dialog.hide()
+	main.get("_chat_edit_panel").find_child("RenameChatInput",true,false).text="another"
+	main.get("_chat_edit_panel").find_child("ChatEditSave",true,false).pressed.emit()
 	await _frames()
 	check(before==250 and main.message_scroll.scroll_vertical==before,"Renaming another chat moved current scroll")
 	root.size=Vector2i(560,460)
@@ -92,16 +90,17 @@ func _run() -> void:
 		check(false,"Shortcut menu unavailable")
 	else:
 		await _frames()
-		var dlg:=main.get_node_or_null("TrenvoqShortcutsDialog") as AcceptDialog
-		check(dlg.size.x<=root.size.x and dlg.size.y<=root.size.y,"Shortcut help exceeds narrow window: %s" % dlg.size)
-		var area := dlg.get_node_or_null("ShortcutHelpScroll") as ScrollContainer
+		var settings := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
+		var dlg := settings.popup
+		check(dlg.visible and dlg.size.x<=root.size.x and dlg.size.y<=root.size.y,"Shortcut help exceeds narrow window: %s" % dlg.size)
+		var area := dlg.find_child("ShortcutHelpScroll",true,false) as ScrollContainer
 		var label := dlg.find_child("ShortcutHelpText",true,false) as Label
-		check(area!=null and label!=null and area.size.x>=300 and label.size.x<=area.size.x+1 and (label.size.y<=area.size.y+1 or area.get_v_scroll_bar().visible),"Shortcut text inaccessible in compact pane")
+		check(area!=null and label!=null and area.get_window()==dlg and area.size.x>=300 and label.size.x<=area.size.x+1 and (label.size.y<=area.size.y+1 or area.get_v_scroll_bar().visible),"Shortcut text inaccessible in compact pane")
 		var capture := OS.get_environment("TRENVOQ_1514_THIRD_PASS_CAPTURE")
 		if not capture.is_empty() and DisplayServer.get_name() != "headless":
 			await create_timer(0.20).timeout
 			await RenderingServer.frame_post_draw
 			check(root.get_texture().get_image().save_png(capture)==OK,"Unable to capture narrow shortcuts")
-		dlg.hide()
+		settings._close_settings()
 	if not failed: print("TRENVOQ_THIRD_PASS_REGRESSION_OK")
 	quit(1 if failed else 0)

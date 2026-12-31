@@ -7,6 +7,7 @@ class ControlRoot extends Node:
 	func get_settings() -> Dictionary: return controls
 
 class ControlPipeline extends CoreImprovementPipeline:
+	func _ready() -> void: pass
 	func _candidate_platform_supported() -> bool: return true
 	func _bind_existing() -> void: pass
 	func _save_state() -> void: pass
@@ -22,7 +23,7 @@ class DelayedAI extends AIClient:
 		availability_calls += 1
 		await released
 		return true
-	func chat(_messages: Array, _temperature: float = 0.2) -> Dictionary:
+	func chat_cancellable(_messages: Array, _temperature: float, _stop_check: Callable) -> Dictionary:
 		chat_calls += 1
 		if chat_calls >= stop_after: stop_owner.controls.master_enabled = false
 		return {"ok": true, "content": "{}"}
@@ -124,6 +125,57 @@ func _control_boundaries() -> bool:
 	if not unlimited_probe.done or model.chat_calls != 3 or unlimited_probe.result.get("error") != "candidate_execution_stopped" or candidate._running:
 		_fail("Unlimited proposal attempts did not preserve per-step stop", 32)
 		return false
+	# Real direct control on the production lock, with only model/dependency seams.
+	root.add_child(owner)
+	owner.controls.master_enabled = true
+	model.chat_calls = 0
+	model.stop_after = 1
+	var paused := RunProbe.new()
+	paused.start(candidate)
+	candidate.pause_mutations()
+	model.released.emit()
+	await process_frame
+	if paused.done or not candidate.mutation_status().waiting_at_boundary or model.chat_calls != 0:
+		_fail("Pause did not block next model operation", 33)
+		return false
+	candidate.resume_mutations()
+	await process_frame
+	await process_frame
+	if not paused.done or candidate._running or model.chat_calls != 1:
+		_fail("Resume failed to complete direct Core job", 34)
+		return false
+	owner.controls.master_enabled = true
+	model.chat_calls = 0
+	var stopped := RunProbe.new()
+	stopped.start(candidate)
+	candidate.stop_mutations()
+	candidate.resume_mutations()
+	if candidate.mutation_status().mode != "stopped" or not candidate._running:
+		_fail("Stop released busy before dependency unwound", 35)
+		return false
+	model.released.emit()
+	if not stopped.done or stopped.result.get("error") != "candidate_execution_stopped" or model.chat_calls != 0:
+		_fail("Stopped result proceeded to model", 36)
+		return false
+	if candidate.mutation_admission_open():
+		_fail("Stopped mode allowed automatic admission", 37)
+		return false
+	candidate.resume_mutations()
+	if not candidate.mutation_admission_open():
+		_fail("Explicit resume did not restore admission", 38)
+		return false
+	var paused_stop := RunProbe.new()
+	paused_stop.start(candidate)
+	candidate.pause_mutations()
+	model.released.emit()
+	await process_frame
+	candidate.stop_mutations()
+	await process_frame
+	await process_frame
+	if not paused_stop.done or candidate._running or model.chat_calls != 0:
+		_fail("Stop while paused failed to unwind", 39)
+		return false
+	candidate.resume_mutations()
 	OwnerResourcePolicy._cached = original_limits
 	model.core_runtime.android_runtime.free()
 	model.core_runtime.desktop_runtime.free()

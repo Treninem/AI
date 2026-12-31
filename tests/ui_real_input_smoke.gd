@@ -238,9 +238,11 @@ func _exercise_computer(main: Control, size: Vector2i) -> bool:
 		return false
 	if not await _real_click(open_computer, "Инструменты → Настроить компьютерный режим"):
 		return false
-	var computer_popup := main.find_child("ComputerAgentPopup", true, false) as Window
-	if not await _wait_visible(computer_popup, "ComputerAgentPopup"):
-		return false
+	var standalone := main.find_child("ComputerAgentPopup", true, false) as Window
+	var computer_popup: Window = settings.popup
+	await process_frame
+	if standalone == null or standalone.visible or computer_popup.find_child("SettingsInlineSurface", true, false) == null:
+		return _fail("Computer mode did not open inside Settings", 12)
 	if not _assert_window_inside(computer_popup, size, "Computer popup"):
 		return false
 	var enabled := computer_popup.find_child("ComputerAgentToggle", true, false) as CheckButton
@@ -265,8 +267,8 @@ func _exercise_computer(main: Control, size: Vector2i) -> bool:
 		return _fail("Computer permission toggle did not propagate process-wide OFF", 21)
 	if not automatic.disabled:
 		return _fail("Computer auto-chain must disable again with permission OFF", 22)
-	var done := _button_by_text(computer_popup, "Готово")
-	if not await _real_click(done, "Компьютерный режим → Готово"):
+	var done := _button_by_text(computer_popup, "← Назад к настройкам")
+	if not await _real_click(done, "Компьютерный режим → Назад"):
 		return false
 	return true
 

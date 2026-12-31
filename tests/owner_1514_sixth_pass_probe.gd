@@ -52,10 +52,10 @@ func _run() -> void:
 	check(not main.feedback_review_busy and main.feedback_dialog.visible and not main.can_auto_apply_update(),"Pending review did not block restart")
 	main.feedback_dialog.hide()
 	main.pending_feedback_context={}
-	main.rename_dialog.show()
+	main.call("_open_rename_chat",store.active_chat_id,str(store.get_active_chat().get("title","Новый чат")))
 	await _frames()
 	check(not main.can_auto_apply_update(),"Open rename dialog did not block restart")
-	main.rename_dialog.hide()
+	main.call("_cancel_chat_edit")
 	await _frames()
 	var updater := OfferFixture.new()
 	root.add_child(updater)

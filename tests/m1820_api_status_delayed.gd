@@ -9,13 +9,17 @@ class Fixture extends AuroraApiGatewayManager:
 	func start_gateway() -> Dictionary:
 		starts+=1
 		return {"ok":false}
-	func _query_health(endpoint:String) -> Dictionary:
+	func _request_health(endpoint:String) -> Array:
 		calls.append(endpoint)
 		inflight+=1
 		max_inflight=maxi(max_inflight,inflight)
 		var result:Dictionary=await response
 		inflight-=1
-		return result
+		if result.get("refused",false):
+			return [OK,[HTTPRequest.RESULT_CANT_CONNECT,0,PackedStringArray(),PackedByteArray()]]
+		var body := {"service":"AuroraFox API","local_core":{"ok":result.get("agent_online",false)}}
+		body.merge(result,true)
+		return [OK,[HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),JSON.stringify(body).to_utf8_buffer()]]
 var fails:=0
 var count:=0
 func _init() -> void: run.call_deferred()
@@ -62,12 +66,17 @@ func run() -> void:
 	await settle()
 	gw.response.emit({"ok":true,"agent_online":false})
 	await settle()
-	check(gw.online and gw.starts==0 and ov.status_label.text.contains("ожидает локальный ИИ"),"disabled autostart can observe independently running service")
+	check(gw.online and gw.starts==0 and ov.status_label.text.contains("связь с приложением не подтверждена"),"disabled autostart can observe independently running service")
 	gw.set_enabled(true)
 	await settle()
 	gw.response.emit({"ok":"true","agent_online":true})
 	await settle()
-	check(not gw.online and gw.starts==1,"malformed status refused and current failure can initiate start")
+	check(not gw.online and gw.starts==0,"malformed response is not proof of absent service")
+	gw._poll()
+	await settle()
+	gw.response.emit({"refused":true})
+	await settle()
+	check(not gw.online and gw.starts==1,"confirmed connection refusal with autostart permits retry")
 	check(gw.max_inflight==1,"one probe maximum")
 	ov.status_label.free();ov.free();gw.free()
 	print("RESULT %d/%d"%[count-fails,count])

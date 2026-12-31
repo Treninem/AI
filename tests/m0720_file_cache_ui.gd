@@ -41,29 +41,30 @@ func run() -> void:
 	await frames()
 	var button := panel.popup.find_child("SettingsFileCacheClear",true,false) as Button
 	var label := panel.popup.find_child("SettingsFileCacheResult",true,false) as Label
-	var confirm: ConfirmationDialog
-	for child in panel.popup.get_children():
-		if child is ConfirmationDialog and child.title=="Очистить кэш разбора файлов?": confirm=child
-	check(button!=null and label!=null and confirm!=null and not button.disabled,"visible actions and confirm")
-	if button==null or label==null or confirm==null:
+	check(button!=null and label!=null and not button.disabled,"visible actions and confirm")
+	if button==null or label==null:
 		quit(91)
 		return
 	button.pressed.emit()
 	await frames()
-	check(confirm.visible and client.calls==0,"opening confirmation no deletion")
-	confirm.canceled.emit()
-	confirm.hide()
+	var cancel := panel.popup.find_child("SettingsConfirmationCancel",true,false) as Button
+	var confirm := panel.popup.find_child("SettingsConfirmationAccept",true,false) as Button
+	check(cancel!=null and confirm!=null and confirm.is_visible_in_tree() and client.calls==0,"opening confirmation no deletion")
+	if cancel==null or confirm==null:
+		quit(91)
+		return
+	cancel.pressed.emit()
+	confirm.pressed.emit()
 	await frames()
-	check(client.calls==0,"cancel no deletion")
+	check(client.calls==0,"cancel no deletion and late signal blocked")
 	var health_before := panel.file_status.text
 	button.pressed.emit()
 	client.held=true
-	confirm.confirmed.emit()
-	confirm.hide()
+	confirm = panel.popup.find_child("SettingsConfirmationAccept",true,false) as Button
+	confirm.pressed.emit()
+	confirm.pressed.emit()
 	await frames()
 	check(client.calls==1 and client.is_processing_busy() and button.disabled and label.text.contains("Очистка"),"pending one request disabled")
-	confirm.confirmed.emit()
-	await frames()
 	check(client.calls==1,"duplicate confirmation blocked")
 	var second := await client.clear_cache()
 	check(second.get("ok")==false and client.calls==1,"second client clear refused")
@@ -93,8 +94,8 @@ func run() -> void:
 		client.reply=item[0]
 		var before := client.calls
 		button.pressed.emit()
-		confirm.confirmed.emit()
-		confirm.hide()
+		confirm = panel.popup.find_child("SettingsConfirmationAccept",true,false) as Button
+		confirm.pressed.emit()
 		await frames()
 		check(client.calls==before+1 and label.text.contains(item[1]) and not button.disabled,"receipt "+str(item[0]))
 	main.queue_free()

@@ -80,6 +80,14 @@ var _settings_search_nav: VBoxContainer
 var _settings_search_flash: Panel
 var _settings_search_tween: Tween
 var _settings_search_epoch := 0
+var _settings_content: VBoxContainer
+var _confirmation_host: VBoxContainer
+var _confirmation_epoch := 0
+var _confirmation_cancel: Callable
+var _confirmation_underlay: Control
+var _inline_surface_host: VBoxContainer
+var _inline_surface_node: Node
+var _help_return_to_app := false
 var page_stack: TabContainer
 var nav_buttons: Array[Button] = []
 var nav_keys: Array[String] = []
@@ -114,6 +122,7 @@ var improvement_status: Label
 var _improvement_host: VBoxContainer
 var _improvement_fold: Button
 var _auto_improvement_status: Label
+var _auto_improvement_button: Button
 var project_picker: FileDialog
 var project_select: OptionButton
 
@@ -123,7 +132,7 @@ func _ready() -> void:
 	call_deferred("_label_mobile_account")
 	if not _is_mobile_layout():
 		get_viewport().size_changed.connect(_fit_popup)
-		popup.visibility_changed.connect(_desktop_visibility_changed)
+	popup.visibility_changed.connect(_desktop_visibility_changed)
 
 func _bind_runtime_signals() -> void:
 	var updater := _update_manager()
@@ -212,6 +221,8 @@ func _set_mic_mode(value: String) -> void:
 		voice.call("set_mic_mode", value)
 
 func show_settings(initial_page := "general") -> void:
+	if get_parent().has_method("_cancel_chat_edit"):
+		get_parent().call("_cancel_chat_edit")
 	_label_mobile_account()
 	if not _is_mobile_layout() and is_instance_valid(_settings_search) and not _settings_search.text.is_empty():
 		_settings_search.text = ""
@@ -232,6 +243,7 @@ func show_settings(initial_page := "general") -> void:
 	# Health probes can involve a slow local Core or file runtime. Paint the
 	# window first and refresh its status without blocking the opening action.
 	_sync_update_check_button()
+	_sync_improvement_status()
 	call_deferred("_sync_status")
 	call_deferred("_refresh_project_list")
 
@@ -288,10 +300,26 @@ func _label_mobile_account() -> void:
 func _desktop_visibility_changed() -> void:
 	if popup.visible:
 		return
+	_cancel_inline_confirmation()
+	_cancel_improvement_removal()
+	_close_inline_surface()
 	_settings_search_epoch += 1
 	_clear_settings_search_flash()
 
 func _close_settings() -> void:
+	if _cancel_improvement_removal():
+		return
+	if is_instance_valid(_confirmation_host):
+		_cancel_inline_confirmation()
+		return
+	if is_instance_valid(_inline_surface_host):
+		if is_instance_valid(_inline_surface_node) and _inline_surface_node.has_method("back_inline_page") and _inline_surface_node.call("back_inline_page"):
+			return
+		var return_to_app := _help_return_to_app
+		_close_inline_surface()
+		if return_to_app:
+			popup.hide()
+		return
 	popup.hide()
 
 
@@ -426,10 +454,14 @@ func _build_ui() -> void:
 		done.minimum_size_changed.connect(update_balance)
 		update_balance.call_deferred()
 
+	_settings_content = VBoxContainer.new()
+	_settings_content.name = "SettingsContent"
+	_settings_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(_settings_content)
 	if _is_mobile_layout():
-		_build_mobile_navigation(root)
+		_build_mobile_navigation(_settings_content)
 	else:
-		_build_desktop_navigation(root)
+		_build_desktop_navigation(_settings_content)
 
 	_build_pages()
 	_select_page("general")
@@ -450,6 +482,8 @@ func _on_settings_window_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo or event.keycode != KEY_ESCAPE:
 		return
 	if project_picker != null and project_picker.visible:
+		return
+	if is_instance_valid(_inline_surface_node) and _inline_surface_node.has_method("inline_picker_visible") and _inline_surface_node.call("inline_picker_visible"):
 		return
 	popup.set_input_as_handled()
 	_close_settings()
@@ -798,6 +832,9 @@ func _select_page(key: String) -> void:
 	if key == "updates": key = "general"
 	if page_stack == null or not nav_indices.has(key):
 		return
+	_cancel_inline_confirmation()
+	_cancel_improvement_removal()
+	_close_inline_surface()
 	page_stack.current_tab = int(nav_indices[key])
 	for i in range(nav_buttons.size()):
 		_style_nav_button(nav_buttons[i], nav_keys[i] == key)
@@ -1022,7 +1059,7 @@ func _build_files_page(page: VBoxContainer) -> void:
 	files.add_child(file_buttons)
 	var prepare_files := Button.new()
 	prepare_files.name = "SettingsFileSetupToggle"
-	prepare_files.text = "Подготовить модуль ▾"
+	prepare_files.text = "Установка модуля разбора файлов ▾"
 	prepare_files.visible = _desktop_features()
 	prepare_files.disabled = OS.get_name() != "Windows"
 	if prepare_files.disabled:
@@ -1037,16 +1074,10 @@ func _build_files_page(page: VBoxContainer) -> void:
 	clear_files.disabled = not _file_cache_supported() or _file_cache_inflight
 	if clear_files.disabled:
 		clear_files.tooltip_text = "Кэш расширенного разбора файлов не используется в этой сборке Linux."
-	var clear_confirm := ConfirmationDialog.new()
-	clear_confirm.title = "Очистить кэш разбора файлов?"
-	clear_confirm.dialog_text = "Будут удалены временные результаты разбора. Исходные файлы и база знаний останутся."
-	clear_confirm.ok_button_text = "Очистить кэш"
-	clear_confirm.cancel_button_text = "Отмена"
-	clear_confirm.transient = true
-	clear_confirm.exclusive = true
-	popup.add_child(clear_confirm)
-	clear_confirm.confirmed.connect(_clear_file_cache)
-	clear_files.pressed.connect(func(): clear_confirm.popup_centered(Vector2i(430, 180)))
+	clear_files.pressed.connect(func():
+		if _file_cache_supported() and not _file_cache_inflight:
+			_confirm_action("Очистить кэш разбора файлов?", "Будут удалены временные результаты разбора. Исходные файлы и база знаний останутся.", _clear_file_cache, Callable(), "Очистить кэш")
+	)
 	var maintenance := _add_card(page, "Обслуживание файлов")
 	maintenance.add_child(clear_files)
 	file_cache_result = Label.new()
@@ -1345,6 +1376,7 @@ func _build_autonomy_page(page: VBoxContainer) -> void:
 	autonomy_card.add_child(improvement_status)
 	var auto_run := Button.new()
 	auto_run.name = "SettingsAutonomyRunNow"
+	_auto_improvement_button = auto_run
 	auto_run.text = "Запустить автоматическую проверку"
 	auto_run.pressed.connect(_run_automatic_improvement)
 	autonomy_card.add_child(auto_run)
@@ -1615,12 +1647,12 @@ func _build_updates_page(page: VBoxContainer) -> void:
 	auto_check.disabled = updater == null
 	auto_check.toggled.connect(func(v): _set_update_option("set_auto_check", v))
 	card.add_child(auto_check)
-	update_interval = _owner_number_row(card, "Интервал проверки, часов", float(update_settings.get("check_interval_hours", 6)), 1, 1)
-	update_interval.max_value = 168
+	update_interval = _owner_number_row(card, "Интервал проверки, минут", float(update_settings.get("check_interval_minutes", 60)), 1, 1)
+	update_interval.max_value = 10080
 	update_interval.allow_greater = false
 	update_interval.editable = updater != null
 	update_interval.value_changed.connect(func(v):
-		if updater != null and updater.has_method("set_check_interval_hours"): updater.call("set_check_interval_hours", int(v))
+		if updater != null and updater.has_method("set_check_interval_minutes"): updater.call("set_check_interval_minutes", int(v))
 	)
 	var auto_download := CheckButton.new()
 	update_auto_download = auto_download
@@ -1640,7 +1672,7 @@ func _build_updates_page(page: VBoxContainer) -> void:
 	auto_apply.visible = not manual_component
 	if OS.get_name() == "Windows":
 		var install_hint := Label.new()
-		install_hint.text = "Трен проверяет новые версии автоматически. Скачивание и установка начнутся после нажатия кнопки обновления." if manual_component else "При включённой автоустановке TRENVOQ AI скачает подписанное обновление и перезапустится, когда не занят и нет черновика. Значок также позволяет запустить установку вручную."
+		install_hint.text = "TRENVOQ AI проверяет новые версии автоматически. Скачивание и установка начнутся после нажатия кнопки обновления." if manual_component else "При включённой автоустановке TRENVOQ AI скачает подписанное обновление и перезапустится, когда не занят и нет черновика. Значок также позволяет запустить установку вручную."
 		install_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		card.add_child(install_hint)
 	update_status = Label.new()
@@ -1658,7 +1690,7 @@ func _build_updates_page(page: VBoxContainer) -> void:
 
 func _sync_update_switches(value: Dictionary) -> void:
 	if is_instance_valid(update_interval):
-		update_interval.set_value_no_signal(float(value.get("check_interval_hours", 6)))
+		update_interval.set_value_no_signal(float(value.get("check_interval_minutes", 60)))
 	if is_instance_valid(update_auto_check):
 		update_auto_check.set_pressed_no_signal(bool(value.get("auto_check", false)))
 	if is_instance_valid(update_auto_download):
@@ -1680,21 +1712,56 @@ func _set_update_option(method_name: String, value: bool) -> void:
 	if updater != null and updater.has_method(method_name):
 		updater.call(method_name, value)
 
+# These rows display human units only; the engine callbacks retain the
+# original normalized values, ranges and precise steps.
+func _voice_slider_display(value: float, multiplier: bool) -> String:
+	if multiplier:
+		return "×" + ("%.2f" % value).replace(".", ",")
+	var percent := ("%.1f" % (value * 100.0)).trim_suffix(".0")
+	return percent.replace(".", ",") + " %"
+
+func _voice_slider_track(fill: Color) -> StyleBoxFlat:
+	var track := StyleBoxFlat.new()
+	track.bg_color = fill
+	track.set_corner_radius_all(3)
+	track.content_margin_top = 3
+	track.content_margin_bottom = 3
+	track.content_margin_left = 0
+	track.content_margin_right = 0
+	return track
+
+func _voice_slider_handle(fill: Color, outline: Color) -> Texture2D:
+	# A small native UI glyph in the existing violet palette.
+	var image := Image.new()
+	image.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7" fill="#%s" stroke="#%s" stroke-width="2"/></svg>' % [fill.to_html(false), outline.to_html(false)])
+	return ImageTexture.create_from_image(image)
+
 func _slider_row(label_text: String, initial: float, minimum: float, maximum: float, step: float, changed: Callable, disabled := false) -> VBoxContainer:
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 4)
+	var multiplier := label_text == "Скорость речи"
+	var hint := "Громкость относительно максимальной (0–100 %)."
+	if multiplier:
+		hint = "×1,00 — обычная скорость речи. Меньше — медленнее, больше — быстрее."
+	elif label_text == "Механический оттенок":
+		hint = "Интенсивность механического оттенка голоса (0–10 %)."
+	if disabled:
+		hint += " Настройка недоступна на этой платформе."
 	var top := HBoxContainer.new()
 	root.add_child(top)
 	var label := Label.new()
 	label.text = label_text
 	label.set_meta(&"settings_search_caption", label_text)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	top.add_child(label)
 	var value_label := Label.new()
-	value_label.text = "%.2f" % initial
-	value_label.custom_minimum_size.x = 52
+	value_label.text = _voice_slider_display(initial, multiplier)
+	value_label.tooltip_text = hint
+	value_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	value_label.custom_minimum_size.x = 72
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	value_label.add_theme_color_override("font_color", MUTED)
+	value_label.add_theme_color_override("font_color", MUTED if disabled else WHITE)
 	top.add_child(value_label)
 	var slider := HSlider.new()
 	slider.min_value = minimum
@@ -1703,8 +1770,16 @@ func _slider_row(label_text: String, initial: float, minimum: float, maximum: fl
 	slider.value = initial
 	slider.editable = not disabled
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.custom_minimum_size.y = 24
+	slider.tooltip_text = hint
+	slider.add_theme_stylebox_override("slider", _voice_slider_track(Color("#2a2037")))
+	slider.add_theme_stylebox_override("grabber_area", _voice_slider_track(Color("#604d74") if disabled else Color("#8961b4")))
+	slider.add_theme_stylebox_override("grabber_area_highlight", _voice_slider_track(Color("#604d74") if disabled else ACCENT))
+	slider.add_theme_icon_override("grabber", _voice_slider_handle(ACCENT, Color("#6a479b")))
+	slider.add_theme_icon_override("grabber_highlight", _voice_slider_handle(Color("#d8c6ff"), WHITE))
+	slider.add_theme_icon_override("grabber_disabled", _voice_slider_handle(Color("#695a7c"), Color("#43374f")))
 	slider.value_changed.connect(changed)
-	slider.value_changed.connect(func(v): value_label.text = "%.2f" % v)
+	slider.value_changed.connect(func(v): value_label.text = _voice_slider_display(v, multiplier))
 	root.add_child(slider)
 	return root
 
@@ -1733,10 +1808,125 @@ func _open_surface(node_name: String, method_name: String) -> void:
 	var node := main.get_node_or_null(node_name)
 	if node == null or not node.has_method(method_name):
 		return
+	if not _is_mobile_layout() and node.has_method("mount_settings_page") and _mount_inline_surface(node):
+		return
 	node.call(method_name)
 	var child = node.get("popup")
 	if child is Window and child.visible:
 		_return_from_surface(child)
+
+# Help uses the already-mounted, full-size Settings window rather than a
+# separate AcceptDialog. A direct menu entry returns to the application;
+# an entry while Settings is open returns to the previous settings group.
+func show_help_page(key: String) -> void:
+	if get_parent().has_method("_cancel_chat_edit"):
+		get_parent().call("_cancel_chat_edit")
+	if _is_mobile_layout() or key not in ["shortcuts", "about"]:
+		return
+	var return_to_app := not popup.visible or _help_return_to_app
+	if not popup.visible:
+		# Read-only Help must not probe the Core, refresh projects or change
+		# the user's current settings group just to display keyboard shortcuts.
+		if not get_window().gui_embed_subwindows:
+			return
+		_fit_popup()
+		popup.show()
+		popup.grab_focus()
+	_cancel_inline_confirmation()
+	_cancel_improvement_removal()
+	_close_inline_surface()
+	var host := VBoxContainer.new()
+	host.name = "SettingsInlineSurface"
+	host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_settings_content.get_parent().add_child(host)
+	var scroll := ScrollContainer.new()
+	scroll.name = "ShortcutHelpScroll" if key == "shortcuts" else "AboutHelpScroll"
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var bar := scroll.get_v_scroll_bar()
+	bar.add_theme_stylebox_override("scroll", _scroll_style(Color("#1a112b"), 2))
+	bar.add_theme_stylebox_override("grabber", _scroll_style(Color("#734ba1"), 4))
+	bar.add_theme_stylebox_override("grabber_highlight", _scroll_style(Color("#a471d9"), 4))
+	bar.add_theme_stylebox_override("grabber_pressed", _scroll_style(Color("#c28bfa"), 4))
+	host.add_child(scroll)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 8)
+	scroll.add_child(box)
+	var title := "Сочетания клавиш" if key == "shortcuts" else "О программе"
+	var card := _add_card(box, title)
+	var body := Label.new()
+	body.name = "ShortcutHelpText" if key == "shortcuts" else "AboutHelpText"
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_font_override("font", _settings_readable_notes)
+	body.add_theme_font_size_override("font_size", 16)
+	body.add_theme_color_override("font_color", WHITE)
+	body.add_theme_constant_override("line_spacing", 8)
+	if key == "shortcuts":
+		body.text = "\n".join(PackedStringArray([
+			"Ctrl+N  Новый чат",
+			"Enter  Отправить • Shift+Enter  Новая строка",
+			"Ctrl+Z / Ctrl+Y  Отменить / повторить",
+			"Ctrl+X / C / V / A  Вырезать / скопировать / вставить / выделить всё",
+			"Ctrl+,  Настройки • Ctrl+Shift+S  Боковая панель",
+			"Ctrl+Shift+= / Ctrl+- / Ctrl+0  Масштаб",
+			"F11  Полноэкранный режим • Ctrl+/  Эта справка",
+		]))
+	else:
+		body.text = "%s\nВерсия %s" % [Brand.DISPLAY_NAME, ProjectSettings.get_setting("application/config/version", "")]
+	card.add_child(body)
+	_inline_surface_host = host
+	_help_return_to_app = return_to_app
+	_settings_content.hide()
+	var back := popup.find_child("SettingsDoneButton", true, false) as Button
+	if back != null:
+		back.text = "← Вернуться в приложение" if return_to_app else "← Назад к настройкам"
+		back.grab_focus()
+
+# Preserve the existing settings location and header. The surface owns its
+# controls, consent and asynchronous operations; Settings owns navigation.
+func _mount_inline_surface(node: Node) -> bool:
+	if not popup.visible or not is_instance_valid(_settings_content):
+		return false
+	_cancel_inline_confirmation()
+	_close_inline_surface()
+	var host := VBoxContainer.new()
+	host.name = "SettingsInlineSurface"
+	host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_settings_content.get_parent().add_child(host)
+	if not bool(node.call("mount_settings_page", host, popup, _confirm_action)):
+		host.queue_free()
+		return false
+	if node.name == &"ComputerOverlay":
+		_compact_controls(host)
+	_inline_surface_host = host
+	_inline_surface_node = node
+	_settings_content.hide()
+	var back := popup.find_child("SettingsDoneButton", true, false) as Button
+	if back != null:
+		back.text = "← Назад к настройкам"
+		back.grab_focus()
+	return true
+
+func _close_inline_surface() -> void:
+	if not is_instance_valid(_inline_surface_host):
+		return
+	var host := _inline_surface_host
+	var node := _inline_surface_node
+	_inline_surface_host = null
+	_inline_surface_node = null
+	_help_return_to_app = false
+	if is_instance_valid(node) and node.has_method("unmount_settings_page"):
+		node.call("unmount_settings_page")
+	host.hide()
+	host.get_parent().remove_child(host)
+	host.queue_free()
+	_settings_content.show()
+	var back := popup.find_child("SettingsDoneButton", true, false) as Button
+	if back != null:
+		back.text = "Готово" if _is_mobile_layout() else "← Вернуться в приложение"
 
 func _return_from_surface(child: Window) -> void:
 	var key := "general"
@@ -2048,29 +2238,47 @@ func _sync_improvement_status() -> void:
 	var autonomy := _autonomy_settings()
 	if manager == null:
 		improvement_status.text = "Состояние улучшений недоступно."
+		_sync_automatic_check_status()
 		return
-	var items := manager.list_extensions()
+	# Count the in-memory manifest directly; no copies, sort or runtime probes
+	# during the visible Settings refresh.
+	var total := manager.entries.size()
 	var active := 0
-	for item in items:
-		if bool(item.get("active", false)):
+	for id in manager.entries:
+		if manager.active_instances.has(id):
 			active += 1
 	var mode := "Автономность: проверяется"
 	if autonomy != null:
 		var state := autonomy.status()
 		mode = "Автономность включена" if bool(state.get("master_enabled", false)) else "Автономность выключена"
-	improvement_status.text = "%s • Активные улучшения: %d из %d" % [mode, active, items.size()]
+	improvement_status.text = mode + " • " + ("Нет установленных улучшений" if total == 0 else "Установленные улучшения: %d активно из %d" % [active, total])
+	_sync_automatic_check_status()
 	improvement_status.tooltip_text = "Изолированная проверка кандидатов доступна в Windows." if OS.get_name() != "Windows" else "Изменения ядра проходят изолированную проверку."
 
 func _improvement_surface() -> SelfImprovementOverlay:
 	var main := get_parent()
 	return main.get_node_or_null("SelfImprovementCenter") as SelfImprovementOverlay if main != null else null
 
+func _cancel_improvement_removal() -> bool:
+	var center := _improvement_surface()
+	return center != null and center.cancel_extension_removal()
+
+func show_mutations() -> void:
+	show_settings("autonomy")
+	_open_self_improvement()
+
 func _open_self_improvement() -> void:
 	if not is_instance_valid(_improvement_fold): return
-	_improvement_fold.button_pressed = true
+	# A standalone visit may have reparented the live content while the
+	# disclosure retained its pressed state. Re-open must mount it again.
+	if _improvement_fold.button_pressed:
+		_set_improvement_fold(true)
+	else:
+		_improvement_fold.button_pressed = true
 
 func _set_improvement_fold(expanded: bool) -> void:
 	if not is_instance_valid(_improvement_host): return
+	if not expanded: _cancel_improvement_removal()
 	_improvement_host.visible = expanded
 	_improvement_fold.text = "Скрыть ручное улучшение" if expanded else "Задать цель"
 	if expanded:
@@ -2079,12 +2287,21 @@ func _set_improvement_fold(expanded: bool) -> void:
 			center.show_inline(_improvement_host)
 			if not _is_mobile_layout(): _compact_controls(_improvement_host)
 
+func _sync_automatic_check_status() -> void:
+	if not is_instance_valid(_auto_improvement_status) or not is_instance_valid(_auto_improvement_button): return
+	var center := _improvement_surface()
+	var caption := center.automatic_check_text() if center != null else "Модуль развития пока недоступен."
+	if _auto_improvement_status.text != caption:
+		_auto_improvement_status.text = caption
+	_auto_improvement_button.disabled = center == null or center.automatic_check_busy()
+
 func _run_automatic_improvement() -> void:
 	var center := _improvement_surface()
 	if center == null:
 		_auto_improvement_status.text = "Модуль развития пока недоступен."
 		return
 	await center.run_automatic_now(_auto_improvement_status)
+	_sync_automatic_check_status()
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(popup) or not popup.visible: return
@@ -2092,6 +2309,8 @@ func _process(delta: float) -> void:
 	if _update_button_poll >= 0.2:
 		_update_button_poll = 0.0
 		_sync_update_check_button()
+		if is_instance_valid(improvement_status) and improvement_status.is_visible_in_tree():
+			_sync_improvement_status()
 
 func _update_backend_busy(updater: Node) -> bool:
 	return updater != null and (bool(updater.get("checking")) or bool(updater.get("downloading")) or (updater.has_method("is_sidebar_update_busy") and bool(updater.call("is_sidebar_update_busy"))))
@@ -2207,6 +2426,19 @@ static func _owner_resource_group(key: String) -> String:
 		return "evolution"
 	return "other"
 
+# Display only; preserve the raw integer in the existing editor and receipt.
+static func _resource_byte_hint(number: float) -> String:
+	if not is_finite(number) or number < 1024.0:
+		return ""
+	var units := ["КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"]
+	var quantity := number / 1024.0
+	var index := 0
+	while quantity >= 1024.0 and index < units.size() - 1:
+		quantity /= 1024.0
+		index += 1
+	var formatted := ("%.2f" % quantity).rstrip("0").rstrip(".").replace(".", ",")
+	return " (≈ %s %s)" % [formatted, units[index]]
+
 func _resource_group_fold(parent: VBoxContainer, group: String) -> VBoxContainer:
 	var toggle := Button.new()
 	toggle.name = "SettingsOwnerGroup_" + group
@@ -2259,6 +2491,15 @@ func _build_owner_resource_limits(page: VBoxContainer) -> void:
 			field.set_meta(&"settings_search_caption", str(preload("res://scripts/settings_resource_labels.gd").LABELS[key]))
 			field.get_parent().get_child(0).set_meta(&"settings_search_caption", "")
 			fields[key] = field
+			# Keep the original byte editor exact. The adjacent caption is only
+			# a human-readable estimate, never a converted storage value.
+			var caption := str(field.get_meta(&"settings_search_caption"))
+			if caption.contains("байт"):
+				var label := field.get_parent().get_child(0) as Label
+				var update_hint := func(number: float) -> void:
+					label.text = caption + _resource_byte_hint(number)
+				field.value_changed.connect(update_hint)
+				update_hint.call(field.value)
 	# Retain the exact read receipt and the actual rendered values separately.
 	# SpinBox uses doubles, so re-saving all 210 fields can round untouched ints.
 	var snapshot := {"exact": values.duplicate(), "display": {}, "pending": false}
@@ -2334,21 +2575,14 @@ func _build_owner_resource_limits(page: VBoxContainer) -> void:
 		if lowers:
 			snapshot.pending = true
 			apply.disabled = true
-			var dialog := _confirm_action("Уменьшить пределы?", "Старые записи могут удалиться при следующей операции. Уже удалённое не восстанавливается.", save_values)
-			dialog.canceled.connect(finish, CONNECT_ONE_SHOT)
-			dialog.close_requested.connect(finish, CONNECT_ONE_SHOT)
-			var on_hide := func() -> void:
-				if not popup.visible and is_instance_valid(dialog):
-					finish.call()
-					dialog.hide()
-					dialog.queue_free()
-			popup.visibility_changed.connect(on_hide)
-			dialog.tree_exiting.connect(func():
-				if is_instance_valid(popup) and popup.visibility_changed.is_connected(on_hide): popup.visibility_changed.disconnect(on_hide)
-			, CONNECT_ONE_SHOT)
+			_confirm_action("Уменьшить пределы?", "Старые записи могут удалиться при следующей операции. Уже удалённое не восстанавливается.", save_values, finish)
 		else: save_values.call()
 	)
 	details.add_child(apply)
+	# One save action, directly accessible after expanding the section,
+	# rather than below potentially hundreds of resource controls.
+	details.move_child(apply, 0)
+	details.move_child(state, 1)
 
 
 # Settings action styles are local; no generic late style may overwrite them.
@@ -2365,12 +2599,29 @@ func _compact_controls(root: Node) -> void:
 		if button.toggle_mode and not button is CheckButton:
 			button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-			button.icon = preload("res://assets/ui/trenvoq_kit/icon_chevron_down.svg")
+			var down := preload("res://assets/ui/trenvoq_kit/icon_chevron_down.svg")
+			var up_image := down.get_image().duplicate() as Image
+			up_image.flip_y()
+			var up := ImageTexture.create_from_image(up_image)
+			var explicit_tooltip := button.tooltip_text if button.tooltip_text != button.text else ""
+			var update_disclosure := func(expanded: bool) -> void:
+				button.icon = up if expanded else down
+				button.tooltip_text = (explicit_tooltip if not explicit_tooltip.is_empty() else button.text) + (" (раскрыто)" if expanded else " (свёрнуто)")
+			button.toggled.connect(update_disclosure)
+			update_disclosure.call(button.button_pressed)
 			button.expand_icon = true
 			button.add_theme_constant_override("icon_max_width", 25)
 			button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		for state in ["normal", "hover", "pressed", "disabled"]:
-			var style := _desktop_nav_style(Color.TRANSPARENT)
+		var fills := {"normal": Color.TRANSPARENT, "hover": Color.TRANSPARENT,
+			"pressed": Color.TRANSPARENT, "disabled": Color.TRANSPARENT}
+		if button is CheckButton or button.toggle_mode:
+			# Keep compact rows quiet at rest, but distinguish selected and
+			# hovered states from keyboard focus. Godot uses hover_pressed separately.
+			fills["hover"] = Color("#a76af518")
+			fills["pressed"] = Color("#a76af524")
+			fills["hover_pressed"] = Color("#a76af534")
+		for state in fills:
+			var style := _desktop_nav_style(fills[state])
 			style.content_margin_top = 2
 			style.content_margin_bottom = 2
 			button.add_theme_stylebox_override(state, style)
@@ -2379,20 +2630,68 @@ func _compact_controls(root: Node) -> void:
 		focus.set_border_width_all(1)
 		button.add_theme_stylebox_override("focus", focus)
 
-func _confirm_action(title: String, message: String, action: Callable) -> ConfirmationDialog:
-	var dialog := ConfirmationDialog.new()
-	dialog.title = title
-	dialog.dialog_text = message
-	dialog.ok_button_text = "Подтвердить"
-	dialog.cancel_button_text = "Отмена"
-	dialog.transient = true
-	dialog.exclusive = true
-	popup.add_child(dialog)
-	dialog.confirmed.connect(func(): action.call(); dialog.queue_free(), CONNECT_ONE_SHOT)
-	dialog.canceled.connect(dialog.queue_free, CONNECT_ONE_SHOT)
-	dialog.close_requested.connect(dialog.queue_free, CONNECT_ONE_SHOT)
-	dialog.popup_centered(Vector2i(mini(420, popup.size.x - 20), 160))
-	return dialog
+# This confirmation replaces only the content of Settings, never opens a Window.
+# The hidden page cannot receive pointer/keyboard input; the epoch rejects late callbacks.
+func _confirm_action(title: String, message: String, action: Callable, on_cancel := Callable(), confirm_text := "Подтвердить") -> void:
+	if not is_instance_valid(_settings_content) or not popup.visible:
+		if on_cancel.is_valid(): on_cancel.call()
+		return
+	_cancel_inline_confirmation()
+	_confirmation_epoch += 1
+	var ticket := _confirmation_epoch
+	_confirmation_cancel = on_cancel
+	var host := VBoxContainer.new()
+	host.name = "SettingsInlineConfirmation"
+	host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	host.add_theme_constant_override("separation", 14)
+	_confirmation_host = host
+	_confirmation_underlay = _inline_surface_host if is_instance_valid(_inline_surface_host) else _settings_content
+	_confirmation_underlay.hide()
+	_settings_content.get_parent().add_child(host)
+	var card := _add_card(host, title, message)
+	var actions := HFlowContainer.new()
+	actions.add_theme_constant_override("h_separation", 12)
+	card.add_child(actions)
+	var cancel := Button.new()
+	cancel.name = "SettingsConfirmationCancel"
+	cancel.text = "Отмена"
+	var accept := Button.new()
+	accept.name = "SettingsConfirmationAccept"
+	accept.text = confirm_text
+	for button in [cancel, accept]:
+		button.custom_minimum_size = Vector2(108, 36)
+		button.add_theme_font_size_override("font_size", 15)
+		button.add_theme_stylebox_override("normal", _style(Color("#241437"), ACCENT, 8))
+		button.add_theme_stylebox_override("hover", _style(Color("#392050"), ACCENT, 8))
+		button.add_theme_stylebox_override("pressed", _style(Color("#492a63"), ACCENT, 8))
+		var focus := _style(Color.TRANSPARENT, WHITE, 8)
+		button.add_theme_stylebox_override("focus", focus)
+		actions.add_child(button)
+	cancel.pressed.connect(func():
+		if ticket == _confirmation_epoch: _cancel_inline_confirmation()
+	)
+	accept.pressed.connect(func():
+		if ticket != _confirmation_epoch or not popup.visible or not is_instance_valid(_confirmation_host): return
+		_confirmation_cancel = Callable()
+		_cancel_inline_confirmation()
+		if action.is_valid(): action.call()
+	)
+	cancel.grab_focus()
+
+func _cancel_inline_confirmation() -> void:
+	if not is_instance_valid(_confirmation_host): return
+	_confirmation_epoch += 1
+	var dismissed := _confirmation_host
+	_confirmation_host = null
+	var callback := _confirmation_cancel
+	_confirmation_cancel = Callable()
+	dismissed.hide()
+	dismissed.get_parent().remove_child(dismissed)
+	dismissed.queue_free()
+	var underlay := _confirmation_underlay
+	_confirmation_underlay = null
+	if is_instance_valid(underlay): underlay.show()
+	if callback.is_valid(): callback.call()
 
 func _add_inline_setup(parent: VBoxContainer, fallback: Button, node_name: String, host_name: String) -> void:
 	var host := VBoxContainer.new()
@@ -2422,7 +2721,7 @@ func _toggle_inline_module(node_name: String, force_open := false) -> bool:
 	if host.get_child_count() == 0: return false
 	_compact_controls(host)
 	host.visible = force_open or not host.visible
-	var caption := "Установка голосового модуля" if node_name == "VoiceSetup" else "Подготовить модуль"
+	var caption := "Установка голосового модуля" if node_name == "VoiceSetup" else "Установка модуля разбора файлов"
 	toggle.text = caption + (" ▴" if host.visible else " ▾")
 	return true
 

@@ -17,6 +17,12 @@ const COMPOSER_HINTS := [
 	"Разбери сложный вопрос",
 	"Придумай что-нибудь новое",
 ]
+const WORK_COMPOSER_HINTS := [
+	"Опиши задачу",
+	"Укажи нужный результат",
+	"Что нужно изменить?",
+	"Что нужно проверить?",
+]
 const COMPOSER_HINT_SECONDS := 5.0
 const KIT_DROPDOWN: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_chevron_down.svg")
 const KIT_PLUS: Texture2D = preload("res://assets/ui/trenvoq_kit/icon_plus.png")
@@ -351,6 +357,10 @@ static func _install_sidebar_rail(main: Control, lane: Control, sidebar: Control
 		tools.move_child(update, profile.get_index())
 		_add_sidebar_update_activity(tools)
 
+	var mutation := _make_mutation_indicator(main, "DesktopRailMutationButton", Vector2(32, 34))
+	tools.add_child(mutation)
+	tools.move_child(mutation, profile.get_index())
+
 	_bind_rail_button(new_chat, main.find_child("NewChatButton", true, false) as Button)
 	var account_menu := main.find_child("DesktopAccountMenu", true, false) as MenuButton
 	if account_menu != null:
@@ -564,7 +574,46 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 		update_slot.add_child(update_button)
 		update_button.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 1)
 		_add_sidebar_update_activity(sidebar, footer.get_index() + 1)
+	var mutation := _make_mutation_indicator(main, "DesktopSidebarMutationButton", Vector2(34, 36))
+	footer.add_child(mutation)
+	footer.move_child(mutation, update_slot.get_index())
 
+static func _make_mutation_indicator(main: Control, stable_name: String, footprint: Vector2) -> Button:
+	var button := Button.new()
+	button.name = stable_name
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	apply_frameless_icon(button, preload("res://assets/ui/trenvoq_kit/icon_developer_code.svg"), footprint, true)
+	button.visible = false
+	var sources: Array = []
+	for source in [main.get("improver") as SelfImprover, main.get_node_or_null("CoreImprovementPipeline") as CoreImprovementPipeline]:
+		if is_instance_valid(source): sources.append(source)
+	var refresh := func(_state: Dictionary):
+		if not is_instance_valid(button): return
+		var goals: Array[String] = []
+		for source in sources:
+			if not is_instance_valid(source): continue
+			var state: Dictionary = source.mutation_status()
+			if bool(state.get("active", false)): goals.append(str(state.get("goal", "")))
+		button.visible = not goals.is_empty()
+		button.tooltip_text = "Управление мутациями • " + " / ".join(goals)
+	button.tree_entered.connect(func():
+		for source in sources:
+			if is_instance_valid(source) and not source.mutation_control_changed.is_connected(refresh):
+				source.mutation_control_changed.connect(refresh)
+		refresh.call({})
+	)
+	button.tree_exiting.connect(func():
+		for source in sources:
+			if is_instance_valid(source) and source.mutation_control_changed.is_connected(refresh):
+				source.mutation_control_changed.disconnect(refresh)
+	)
+	button.pressed.connect(func():
+		var settings := main.get_node_or_null("SettingsOverlay")
+		if settings != null and settings.has_method("show_mutations"):
+			settings.call("show_mutations")
+	)
+	refresh.call({})
+	return button
 
 static func _add_sidebar_update_activity(parent: Control, index := -1) -> void:
 	if OS.get_name() != "Windows":
@@ -1122,9 +1171,7 @@ static func _fit_composer(main: Control) -> void:
 		if id == 1:
 			attach.pressed.emit()
 		elif id == 3:
-			var settings := main.get_node_or_null("SettingsOverlay")
-			if settings != null:
-				settings.call("show_settings", "tools")
+			_toggle_composer_tools(main, row)
 	)
 	left_actions.add_child(plus)
 	_install_composer_hints(entry)
@@ -1132,6 +1179,92 @@ static func _fit_composer(main: Control) -> void:
 	if hint != null:
 		entry.tooltip_text = hint.text
 		hint.hide()
+
+
+# The task catalogue belongs to the composer, not the global settings window.
+# Inspect capabilities only: selecting this menu never executes or grants a tool.
+static func _toggle_composer_tools(main: Control, row: HBoxContainer) -> void:
+	var host := row.get_parent() as VBoxContainer
+	if host == null:
+		return
+	var panel := host.get_node_or_null("ComposerToolsCatalog") as PanelContainer
+	if panel != null:
+		var was_visible := panel.visible
+		host.remove_child(panel)
+		panel.queue_free()
+		if was_visible:
+			return
+	panel = PanelContainer.new()
+	panel.name = "ComposerToolsCatalog"
+	var shape := _composer_surface()
+	shape.shadow_size = 0
+	shape.set_corner_radius_all(10)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		shape.set_content_margin(side, 8)
+	panel.add_theme_stylebox_override(&"panel", shape)
+	host.add_child(panel)
+	host.move_child(panel, row.get_index())
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override(&"separation", 4)
+	panel.add_child(body)
+	var header := HBoxContainer.new()
+	body.add_child(header)
+	var title := Label.new()
+	title.text = "Инструменты задачи"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var close := Button.new()
+	close.name = "CloseComposerTools"
+	close.text = "Закрыть"
+	style_compact_label(close)
+	header.add_child(close)
+	close.pressed.connect(panel.hide)
+	var chats := main.get("chats") as ChatStore
+	var chat: Dictionary = chats.get_active_chat() if chats != null else {}
+	var is_work := main.has_method("_inline_work_selected") and bool(main.call("_inline_work_selected", chat))
+	panel.set_meta(&"tool_chat_id", str(chat.get("id", "")))
+	panel.set_meta(&"tool_work_mode", is_work)
+	if is_work:
+		_add_tool_catalog_label(body, "В режиме «Работа» сейчас доступна подготовка текстового результата и сохранение в выбранную папку. Внешние инструменты не подключены.", "ToolScopeNotice")
+		return
+	var registry := main.get("tools") as ToolRegistry
+	var entries: Array = registry.describe_tools() if registry != null else []
+	if entries.is_empty():
+		_add_tool_catalog_label(body, "Инструменты не подключены. Доступен обычный текстовый чат.", "ToolScopeNotice")
+		return
+	_add_tool_catalog_label(body, "Чат: зарегистрированные возможности. Разрешения и готовность проверяются при выполнении.", "ToolScopeNotice")
+	var scroll := ScrollContainer.new()
+	scroll.name = "ComposerToolsScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = 112
+	body.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.name = "ComposerToolsRows"
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	for item: Dictionary in entries:
+		var name := str(item.get("name", ""))
+		var description := str(item.get("description", "")).replace("AuroraFox", "TRENVOQ AI")
+		var availability := "Доступ проверяется при запуске"
+		if name.begins_with("computer_") or name == "screen_snapshot":
+			if OS.get_name() != "Windows":
+				availability = "Недоступно на этой платформе"
+			elif not ComputerClient.master_enabled_from(main) or not ComputerClient.computer_control_enabled():
+				availability = "Управление компьютером выключено"
+		var label := _add_tool_catalog_label(list, "%s — %s" % [description, availability])
+		label.set_meta(&"registered_tool", name)
+
+
+static func _add_tool_catalog_label(parent: Control, value: String, stable_name := "") -> Label:
+	var label := Label.new()
+	if not stable_name.is_empty():
+		label.name = stable_name
+	label.text = value
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override(&"font_size", 12)
+	parent.add_child(label)
+	return label
 
 
 static func _place_composer_menu_above(button: MenuButton) -> void:
@@ -1223,6 +1356,40 @@ static func refresh_composer_action(main: Control, entry: TextEdit = null, send:
 		next.grab_focus()
 
 
+static func sync_composer_hint_mode(entry: TextEdit, is_work: bool) -> void:
+	var timer := entry.get_node_or_null("TrenvoqComposerHintTimer") as Timer
+	if timer == null:
+		return
+	if bool(timer.get_meta(&"work_mode", false)) != is_work:
+		timer.set_meta(&"work_mode", is_work)
+		timer.set_meta(&"hint_index", 0)
+		timer.stop()
+	_refresh_composer_hint(entry, timer)
+
+
+static func _refresh_composer_hint(entry: TextEdit, timer: Timer) -> void:
+	if not entry.text.is_empty() or not entry.is_visible_in_tree() or not entry.editable:
+		entry.placeholder_text = ""
+		timer.stop()
+		return
+	var is_work := bool(timer.get_meta(&"work_mode", false))
+	var hints: Array = WORK_COMPOSER_HINTS if is_work else COMPOSER_HINTS
+	var caption: String = hints[int(timer.get_meta(&"hint_index"))]
+	var font := entry.get_theme_font(&"font")
+	var style := entry.get_theme_stylebox(&"normal")
+	var available := entry.size.x - style.get_margin(SIDE_LEFT) - style.get_margin(SIDE_RIGHT) - 14.0
+	if entry.size.x > 0.0 and font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, entry.get_theme_font_size(&"font_size")).x > available:
+		caption = "Задача…" if is_work else "Сообщение…"
+		if font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, entry.get_theme_font_size(&"font_size")).x > available:
+			caption = ""
+		entry.placeholder_text = caption
+		timer.stop()
+		return
+	entry.placeholder_text = caption
+	if timer.is_stopped():
+		timer.start()
+
+
 static func _install_composer_hints(entry: TextEdit) -> void:
 	entry.add_theme_color_override(&"font_placeholder_color", Color(0.86, 0.80, 0.94, 0.57))
 	var timer := Timer.new()
@@ -1231,23 +1398,11 @@ static func _install_composer_hints(entry: TextEdit) -> void:
 	timer.process_mode = Node.PROCESS_MODE_PAUSABLE
 	entry.add_child(timer)
 	timer.set_meta(&"hint_index", 0)
-	var refresh := func():
-		if not entry.text.is_empty() or not entry.is_visible_in_tree() or not entry.editable:
-			entry.placeholder_text = ""
-			timer.stop()
-			return
-		if entry.size.x > 0.0 and entry.size.x < 200.0:
-			# Keep the hint on one line rather than drawing a second line's
-			# scrollbar in the minimum-size composer.
-			entry.placeholder_text = "Сообщение…"
-			timer.stop()
-			return
-		entry.placeholder_text = COMPOSER_HINTS[int(timer.get_meta(&"hint_index"))]
-		if timer.is_stopped():
-			timer.start()
+	var refresh := _refresh_composer_hint.bind(entry, timer)
 	timer.timeout.connect(func():
 		if entry.text.is_empty() and entry.is_visible_in_tree() and entry.editable:
-			timer.set_meta(&"hint_index", (int(timer.get_meta(&"hint_index")) + 1) % COMPOSER_HINTS.size())
+			var hints: Array = WORK_COMPOSER_HINTS if bool(timer.get_meta(&"work_mode", false)) else COMPOSER_HINTS
+			timer.set_meta(&"hint_index", (int(timer.get_meta(&"hint_index")) + 1) % hints.size())
 		refresh.call()
 	)
 	entry.text_changed.connect(refresh)

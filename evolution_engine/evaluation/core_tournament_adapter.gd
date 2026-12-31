@@ -21,6 +21,7 @@ var _owns_pipeline_lock := false
 var _pipeline_lock_epoch := 0
 var _active_pipeline_lock_token := 0
 var _pipeline_lock_acquired_at := 0
+var _control_epoch := 0
 
 var _authorization_guard := Callable()
 
@@ -54,7 +55,7 @@ func run(goal: String, requested_target := "", requested_count := 5) -> Dictiona
 	var preflight := _preflight(requested_count)
 	if not bool(preflight.get("ok", false)):
 		return preflight
-	var lock := _acquire_pipeline_lock()
+	var lock := _acquire_pipeline_lock(goal)
 	if not bool(lock.get("ok", false)):
 		return lock
 	var lock_token := int(lock.get("lock_token", 0))
@@ -69,7 +70,10 @@ func prepare_winner(tournament_id: String) -> Dictionary:
 	var preflight := _preflight(MIN_MUTATIONS)
 	if not bool(preflight.get("ok", false)):
 		return preflight
-	var lock := _acquire_pipeline_lock()
+	if pipeline is CoreImprovementPipeline and int(_pending_winners[tournament_id].get("control_epoch", -1)) != int(pipeline.mutation_status().epoch):
+		_pending_winners.erase(tournament_id)
+		return {"ok": false, "stage": "handoff", "error": "Core winner invalidated by mutation stop"}
+	var lock := _acquire_pipeline_lock(str(_pending_winners[tournament_id].get("goal", "")))
 	if not bool(lock.get("ok", false)):
 		return lock
 	var lock_token := int(lock.get("lock_token", 0))
@@ -91,6 +95,9 @@ func lock_status() -> Dictionary:
 func emergency_release_owned_lock(reason := "manual safety recovery") -> Dictionary:
 	if not _owns_pipeline_lock:
 		return {"ok": true, "released": false, "reason": reason}
+	if pipeline is CoreImprovementPipeline:
+		pipeline.stop_mutations()
+		return {"ok": false, "released": false, "reason": "Awaiting stopped Core operation to unwind"}
 	var token := _active_pipeline_lock_token
 	var release := _release_pipeline_lock(token)
 	_pipeline_lock_epoch += 1
@@ -98,14 +105,21 @@ func emergency_release_owned_lock(reason := "manual safety recovery") -> Diction
 	release["reason"] = reason.substr(0, 500)
 	return release
 
-func _acquire_pipeline_lock() -> Dictionary:
+func _acquire_pipeline_lock(goal := "") -> Dictionary:
 	if pipeline == null:
 		return {"ok": false, "stage": "core_lock", "error": "CoreImprovementPipeline is unavailable"}
 	if _owns_pipeline_lock:
 		return {"ok": false, "stage": "core_lock", "error": "Evolution already owns the Core pipeline lock"}
 	if bool(pipeline.get("_running")):
 		return {"ok": false, "stage": "busy", "error": "Existing CoreImprovementPipeline is already running"}
-	pipeline.set("_running", true)
+	if pipeline is CoreImprovementPipeline:
+		if not pipeline.mutation_admission_open():
+			return {"ok": false, "stage": "mutation_control", "error": "Core mutations paused or stopped"}
+		_control_epoch = int(pipeline.mutation_status().epoch)
+		if not pipeline.begin_external_mutation(goal, func(_stage, _args): return not _authorization_guard.is_valid() or bool(_authorization_guard.call())):
+			return {"ok": false, "stage": "mutation_control", "error": "Core mutations unavailable"}
+	else:
+		pipeline.set("_running", true)
 	_pipeline_lock_epoch += 1
 	_active_pipeline_lock_token = _pipeline_lock_epoch
 	_owns_pipeline_lock = true
@@ -128,21 +142,30 @@ func _release_pipeline_lock(lock_token: int) -> Dictionary:
 			"requested_lock_token": lock_token,
 			"active_lock_token": _active_pipeline_lock_token
 		}
-	if pipeline != null:
-		pipeline.set("_running", false)
 	var held_seconds := maxi(0, int(Time.get_unix_time_from_system()) - _pipeline_lock_acquired_at) if _pipeline_lock_acquired_at > 0 else 0
 	_owns_pipeline_lock = false
 	_active_pipeline_lock_token = 0
 	_pipeline_lock_acquired_at = 0
+	if pipeline is CoreImprovementPipeline:
+		pipeline.end_external_mutation()
+	elif pipeline != null:
+		pipeline.set("_running", false)
 	return {"ok": true, "released": true, "held_seconds": held_seconds, "lock_token": lock_token}
 
 func _lock_token_current(lock_token: int) -> bool:
 	return (
 		_owns_pipeline_lock
 		and (not _authorization_guard.is_valid() or bool(_authorization_guard.call()))
+		and (not pipeline is CoreImprovementPipeline or int(pipeline.mutation_status().epoch) == _control_epoch)
 		and lock_token > 0
 		and lock_token == _active_pipeline_lock_token
 	)
+
+func _lock_boundary(lock_token: int, stage: String) -> bool:
+	if not _lock_token_current(lock_token): return false
+	if pipeline is CoreImprovementPipeline:
+		if not await pipeline._mutation_boundary(stage): return false
+	return _lock_token_current(lock_token)
 
 func _lock_superseded(stage: String, lock_token: int) -> Dictionary:
 	return {
@@ -194,9 +217,12 @@ func _run_locked(goal: String, requested_target: String, requested_count: int, l
 	var generation_errors: Array = []
 	var attempt := 0
 	var attempt_cap := OwnerResourcePolicy.value("evolution_generation_attempts")
+	if pipeline is CoreImprovementPipeline:
+		pipeline._mutation_goal = clean_goal
+		pipeline._publish_mutation_progress(requested_count, 0, 0)
 
 	while (population.size() < requested_count or finalists.size() < MIN_MUTATIONS) and population.size() < MAX_MUTATIONS and (attempt_cap == 0 or attempt < attempt_cap):
-		if not _lock_token_current(lock_token):
+		if not await _lock_boundary(lock_token, "before_proposal"):
 			return _lock_superseded("before_proposal", lock_token)
 		var strategy := str(STRATEGIES[attempt % STRATEGIES.size()])
 		var mutation_goal := "%s\nMutation %d strategy: %s. Produce a materially distinct candidate from other strategies while preserving all public contracts." % [
@@ -204,8 +230,12 @@ func _run_locked(goal: String, requested_target: String, requested_count: int, l
 			attempt + 1,
 			strategy
 		]
-		var proposal_result = await pipeline._propose(mutation_goal, target, original)
-		if not _lock_token_current(lock_token):
+		var proposal_result
+		if pipeline is CoreImprovementPipeline:
+			proposal_result = await pipeline._propose(mutation_goal, target, original, attempt, requested_count)
+		else:
+			proposal_result = await pipeline._propose(mutation_goal, target, original)
+		if not await _lock_boundary(lock_token, "proposal"):
 			return _lock_superseded("proposal", lock_token)
 		attempt += 1
 		if not proposal_result is Dictionary or not bool(proposal_result.get("ok", false)):
@@ -234,24 +264,27 @@ func _run_locked(goal: String, requested_target: String, requested_count: int, l
 		if not validation is Dictionary or not bool(validation.get("ok", false)):
 			candidate["failure"] = _compact_error("validation", validation)
 			population[population.size() - 1] = candidate
+			if pipeline is CoreImprovementPipeline: pipeline._publish_mutation_progress(requested_count, population.size(), finalists.size())
 			continue
 
 		var verification = await pipeline._verify_in_workspace(clean_goal, target, content)
-		if not _lock_token_current(lock_token):
+		if not await _lock_boundary(lock_token, "candidate_verification"):
 			return _lock_superseded("candidate_verification", lock_token)
 		if not verification is Dictionary or not bool(verification.get("ok", false)):
 			candidate["failure"] = _compact_error("verification", verification)
 			population[population.size() - 1] = candidate
+			if pipeline is CoreImprovementPipeline: pipeline._publish_mutation_progress(requested_count, population.size(), finalists.size())
 			continue
 		verification["source_contract"] = validation.get("source_contract", {})
 
 		var review = await pipeline._comparative_review(clean_goal, target, original, content, verification, proposal)
-		if not _lock_token_current(lock_token):
+		if not await _lock_boundary(lock_token, "candidate_review"):
 			return _lock_superseded("candidate_review", lock_token)
 		if not review is Dictionary or not bool(review.get("ok", false)):
 			candidate["failure"] = _compact_error("comparative_review", review)
 			candidate["verification"] = _compact_verification(verification)
 			population[population.size() - 1] = candidate
+			if pipeline is CoreImprovementPipeline: pipeline._publish_mutation_progress(requested_count, population.size(), finalists.size())
 			continue
 
 		candidate["verified"] = true
@@ -261,6 +294,7 @@ func _run_locked(goal: String, requested_target: String, requested_count: int, l
 		candidate["review"] = _compact_review(review)
 		population[population.size() - 1] = candidate
 		finalists.append(candidate)
+		if pipeline is CoreImprovementPipeline: pipeline._publish_mutation_progress(requested_count, population.size(), finalists.size())
 
 	if population.size() < MIN_MUTATIONS:
 		return {
@@ -300,7 +334,7 @@ func _run_locked(goal: String, requested_target: String, requested_count: int, l
 	var winner_proposal: Dictionary = winner.get("proposal", {})
 	var winner_content := str(winner_proposal.get("content", ""))
 	var final_verification = await pipeline._verify_in_workspace(clean_goal, target, winner_content)
-	if not _lock_token_current(lock_token):
+	if not await _lock_boundary(lock_token, "winner_final_verification"):
 		return _lock_superseded("winner_final_verification", lock_token)
 	if not final_verification is Dictionary or not bool(final_verification.get("ok", false)):
 		return {
@@ -314,7 +348,7 @@ func _run_locked(goal: String, requested_target: String, requested_count: int, l
 	if winner_validation is Dictionary:
 		final_verification["source_contract"] = winner_validation.get("source_contract", {})
 	var final_review = await pipeline._comparative_review(clean_goal, target, original, winner_content, final_verification, winner_proposal)
-	if not _lock_token_current(lock_token):
+	if not await _lock_boundary(lock_token, "winner_final_review"):
 		return _lock_superseded("winner_final_review", lock_token)
 	if not final_review is Dictionary or not bool(final_review.get("ok", false)):
 		return {
@@ -333,10 +367,11 @@ func _run_locked(goal: String, requested_target: String, requested_count: int, l
 		str(winner.get("sha256", "")).substr(0, 10),
 		_tournament_sequence
 	]
-	if not _lock_token_current(lock_token):
+	if not await _lock_boundary(lock_token, "winner_pending_store"):
 		return _lock_superseded("winner_pending_store", lock_token)
 	_pending_winners[tournament_id] = {
 		"created_unix": int(Time.get_unix_time_from_system()),
+		"control_epoch": _control_epoch,
 		"goal": clean_goal,
 		"target": target,
 		"baseline_sha256": baseline_sha,
@@ -387,20 +422,20 @@ func _prepare_winner_locked(tournament_id: String, lock_token: int) -> Dictionar
 		return {"ok": false, "stage": "handoff_validation", "error": "Core winner no longer passes source contract", "details": _compact_error("handoff_validation", validation)}
 
 	var verification = await pipeline._verify_in_workspace(str(pending.get("goal", "")), target, content)
-	if not _lock_token_current(lock_token):
+	if not await _lock_boundary(lock_token, "handoff_verification"):
 		return _lock_superseded("handoff_verification", lock_token)
 	if not verification is Dictionary or not bool(verification.get("ok", false)):
 		return {"ok": false, "stage": "handoff_verification", "error": "Core winner failed clean handoff verification", "details": _compact_error("handoff_verification", verification)}
 	verification["source_contract"] = validation.get("source_contract", {})
 
 	var review = await pipeline._comparative_review(str(pending.get("goal", "")), target, original, content, verification, proposal)
-	if not _lock_token_current(lock_token):
+	if not await _lock_boundary(lock_token, "handoff_review"):
 		return _lock_superseded("handoff_review", lock_token)
 	if not review is Dictionary or not bool(review.get("ok", false)):
 		return {"ok": false, "stage": "handoff_review", "error": "Core winner failed clean handoff comparative review", "details": _compact_error("handoff_review", review)}
 	verification["comparative_review"] = review
 
-	if not _lock_token_current(lock_token):
+	if not await _lock_boundary(lock_token, "handoff_store"):
 		return _lock_superseded("handoff_store", lock_token)
 	var stored = pipeline._store_candidate(str(pending.get("goal", "")), target, original, proposal, verification)
 	if not stored is Dictionary or not bool(stored.get("ok", false)):

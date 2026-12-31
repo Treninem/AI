@@ -12,9 +12,18 @@ var _saved_core_candidates := true
 var _paused_hot := false
 var _paused_core := false
 var _reason := ""
+var _priority_poll := 0.0
 
 func _ready() -> void:
 	call_deferred("_bootstrap")
+
+func _process(delta: float) -> void:
+	# Several updater transitions (auto-arm, cached offer, failed handoff)
+	# do not have a dedicated signal. Reconcile only the actual priority.
+	_priority_poll += delta
+	if _priority_poll >= 0.5:
+		_priority_poll = 0.0
+		_reconcile_current_state()
 
 func _bootstrap() -> void:
 	for _i in range(180):
@@ -51,44 +60,34 @@ func _connect_signals() -> void:
 func _reconcile_current_state() -> void:
 	if updater == null:
 		return
-	if bool(updater.downloading):
-		_pause(true, true, "signed update download in progress")
-		return
-	if not str(updater.downloaded_path).is_empty():
-		var auto_apply := bool(updater.get_settings().get("auto_apply", true))
-		_pause(auto_apply, true, "verified signed update waiting for apply")
-		return
-	_resume_all("no pending signed update")
+	if updater.mutation_update_has_priority():
+		if (coordinator != null and not _paused_hot) or (core_pipeline != null and not _paused_core):
+			_pause(true, true, "signed update transfer or installation pending")
+	elif _paused_hot or _paused_core or _reason.is_empty():
+		_resume_all("no pending signed update")
 
 func _on_update_available(_info: Dictionary) -> void:
-	if updater == null:
-		return
-	var auto_download := bool(updater.get_settings().get("auto_download", true))
-	if auto_download:
-		_pause(true, true, "signed update selected")
-	else:
-		_pause(false, true, "new signed update available")
+	_reconcile_current_state.call_deferred()
 
 func _on_no_update(_version: String) -> void:
-	_resume_all("already current")
+	_reconcile_current_state.call_deferred()
 
 func _on_download_started(_info: Dictionary) -> void:
-	_pause(true, true, "signed update download in progress")
+	_reconcile_current_state()
 
 func _on_update_ready(_info: Dictionary, _path: String) -> void:
-	var auto_apply := true
-	if updater != null:
-		auto_apply = bool(updater.get_settings().get("auto_apply", true))
-	_pause(auto_apply, true, "verified signed update ready")
+	# The updater arms auto-install just after publishing update_ready.
+	_reconcile_current_state.call_deferred()
 
 func _on_update_applying(_info: Dictionary) -> void:
-	_pause(true, true, "signed update applying")
+	_reconcile_current_state()
 
 func _on_update_attempt_failed(_message: String, _background: bool) -> void:
-	# Both visible/manual failures and silent background failures resume autonomous
-	# work on the currently verified local version. UI visibility is a separate
-	# concern handled by update_error; it must not control internal recovery.
-	_resume_all("update unavailable; continue current local version")
+	# Retain the old failure recovery for an unbound diagnostic fixture.
+	if updater == null:
+		_resume_all("update unavailable; continue current local version")
+	else:
+		_reconcile_current_state.call_deferred()
 
 func _pause(pause_hot: bool, pause_core: bool, reason: String) -> void:
 	if coordinator != null and pause_hot:

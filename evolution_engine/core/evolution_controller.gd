@@ -316,6 +316,8 @@ func activate_verified_winner(goal: String, tournament_result: Dictionary) -> Di
 		var unavailable := {"ok": false, "stage": "activation", "error": "existing RuntimeExtensionManager is unavailable"}
 		return _finish_action(experiment_id, "hot_extension_activation", goal, unavailable, "winner_activation_rejected")
 	phase_changed.emit("activation", {"goal": goal, "stage_path": stage_path, "experiment_id": experiment_id})
+	if foundation.improver is SelfImprover and not foundation.improver.mutation_result_allowed(tournament_result):
+		return _finish_action(experiment_id, "hot_extension_activation", goal, {"ok": false, "stage": "mutation_control", "error": "Мутация остановлена или приостановлена."}, "winner_activation_rejected")
 	var activated = foundation.extensions.activate_staged(stage_path, sha256)
 	if not activated is Dictionary:
 		var invalid := {"ok": false, "stage": "activation", "error": "RuntimeExtensionManager returned invalid result"}

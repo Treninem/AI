@@ -93,8 +93,8 @@ func _run() -> void:
 	plus_popup.id_pressed.emit(3)
 	await process_frame
 	var settings := main.get_node("SettingsOverlay") as AuroraSettingsOverlay
-	var tools := settings.popup.find_child("SettingsPage_tools", true, false) as Control
-	if not _require(settings.popup.visible and tools != null and tools.is_visible_in_tree(), "Tools menu did not open the real Tools settings page"):
+	var tools := main.find_child("ComposerToolsCatalog", true, false) as Control
+	if not _require(not settings.popup.visible and tools != null and tools.is_visible_in_tree(), "Tools menu did not open within the composer"):
 		return
 	print("TRENVOQ_DESKTOP_SOFT_MENUS_OK original_actions=true recreated_theme=true file_picker=true tools=true screens=%s" % (not output.is_empty()))
 	quit(0)

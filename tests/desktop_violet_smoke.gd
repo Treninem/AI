@@ -356,8 +356,10 @@ func _run() -> void:
 			"Title popup must be opaque violet and keep labels readable: " + name) and passed
 	if view_menu != null:
 		var popup := view_menu.get_popup()
+		var evolution_found := false
 		for i in popup.item_count:
-			if popup.get_item_text(i) == "Evolution Engine":
+			if popup.get_item_text(i) == "Управление развитием":
+				evolution_found = true
 				popup.id_pressed.emit(popup.get_item_id(i))
 				await process_frame
 				var surface := main.get_node_or_null("EvolutionRuntime/UserControlSurface")
@@ -366,6 +368,7 @@ func _run() -> void:
 					"View menu must open the real Evolution confirmation surface") and passed
 				if dialog != null:
 					dialog.hide()
+		passed = _require(evolution_found, "View menu must expose Управление развитием") and passed
 	var store := main.get("chats") as ChatStore
 	var chat_id := store.create_chat("Проверка папок")
 	main.call("_refresh_chat_list")
@@ -378,13 +381,13 @@ func _run() -> void:
 	if chat_menu != null:
 		chat_menu.get_popup().id_pressed.emit(3)
 		await process_frame
-	var folder_dialog := main.find_child("DesktopChatFolderDialog", true, false) as AcceptDialog
+	var folder_dialog := main.get("_chat_edit_panel") as PanelContainer
 	var field_folder := main.find_child("ChatFolderName", true, false) as LineEdit
 	passed = _require(folder_dialog != null and field_folder != null and folder_dialog.visible,
 		"Chat actions must open a real folder editor") and passed
 	if field_folder != null and folder_dialog != null:
 		field_folder.text = "Интерфейс"
-		folder_dialog.confirmed.emit()
+		folder_dialog.find_child("ChatEditSave",true,false).pressed.emit()
 		await process_frame
 		await process_frame
 		store.load_all()

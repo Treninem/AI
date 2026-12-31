@@ -36,18 +36,40 @@ func _run() -> void:
 			and (not active or preset.bg_color.is_equal_approx(Color("#211031"))),
 			"New Chat lost the borderless compact style: %s" % state) and passed
 	var knowledge_panel := knowledge.get_node_or_null("KnowledgeWindowBackground") as Panel
-	passed = _expect(knowledge_panel != null and knowledge_panel.get_theme_stylebox(&"panel") == DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel"),
-		"Production popup does not use editable preset") and passed
+	var shared := DESKTOP_THEME.get_stylebox(&"panel", &"PopupPanel") as StyleBoxFlat
+	var background := knowledge_panel.get_theme_stylebox(&"panel") as StyleBoxFlat if knowledge_panel != null else null
+	passed = _expect(background != null and background != shared
+		and background.bg_color.is_equal_approx(shared.bg_color)
+		and background.border_color.is_equal_approx(shared.border_color)
+		and background.corner_radius_top_left == 0 and background.corner_radius_bottom_right == 0
+		and background.shadow_size == 0 and shared.corner_radius_top_left > 0,
+		"Production window must derive its square background from the editable preset") and passed
 
 	var checks := settings.find_children("*", "CheckButton", true, false)
-	passed = _expect(not checks.is_empty(), "Settings did not build any switches") and passed
+	passed = _expect(checks.size() == 12, "Expected all twelve production Settings switches") and passed
 	for node in checks:
 		var toggle := node as CheckButton
 		var focus := toggle.get_theme_stylebox(&"focus") as StyleBoxFlat
-		passed = _expect(not toggle.clip_text and focus != null
-			and focus.bg_color.is_equal_approx(Color(0.10, 0.08, 0.18, 1.0))
-			and toggle.get_theme_stylebox(&"normal") != DESKTOP_THEME.get_stylebox(&"normal", &"Button"),
-			"Generic desktop pass replaced the Settings switch treatment: %s" % toggle.text) and passed
+		var expected_fills := {"normal": Color.TRANSPARENT, "hover": Color("#a76af518"),
+			"pressed": Color("#a76af524"), "hover_pressed": Color("#a76af534"), "disabled": Color.TRANSPARENT}
+		passed = _expect(not toggle.clip_text and toggle.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART
+			and toggle.tooltip_text == toggle.text and toggle.custom_minimum_size.y == 25.0,
+			"Settings switch label/compact contract: %s" % toggle.text) and passed
+		# The shipped Settings navigation uses a translucent violet focus and a
+		# one-pixel accent ring, not the pre-compact opaque focus fill.
+		passed = _expect(focus != null and focus.bg_color.is_equal_approx(Color("#a76af518"))
+			and focus.border_color.is_equal_approx(Color("#a98aff")) and focus.get_border_width_min() == 1
+			and focus.shadow_size == 0 and focus.corner_radius_top_left == 7,
+			"Settings switch keyboard focus: %s" % toggle.text) and passed
+		for state in expected_fills:
+			var style := toggle.get_theme_stylebox(state) as StyleBoxFlat
+			passed = _expect(style != null and style.bg_color.is_equal_approx(expected_fills[state])
+				and style.get_border_width_min() == 0 and style.shadow_size == 0
+				and style.corner_radius_top_left == 7 and style.get_content_margin(SIDE_LEFT) == 7
+				and style.get_content_margin(SIDE_RIGHT) == 4 and style.get_content_margin(SIDE_TOP) == 2
+				and style.get_content_margin(SIDE_BOTTOM) == 2
+				and style != DESKTOP_THEME.get_stylebox(state, &"Button"),
+				"Settings switch %s state: %s" % [state, toggle.text]) and passed
 
 	main.queue_free()
 	await process_frame

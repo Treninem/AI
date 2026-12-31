@@ -38,7 +38,7 @@ func _run() -> void:
 	await process_frame
 	check(settings.page_stack.get_current_tab_control().name == "SettingsPage_general", "legacy update alias")
 	check(settings.popup.find_child("SettingsNav_updates", true, false) == null, "duplicate update nav")
-	check(settings.update_interval.min_value == 1 and settings.update_interval.max_value == 168, "update interval bounds")
+	check(settings.update_interval.min_value == 1 and settings.update_interval.max_value == 10080, "update interval bounds")
 	var fields := settings.popup.find_children("SettingsOwnerResource_*", "SpinBox", true, false)
 	check(fields.size() == 210, "resource keys count")
 	var old := OwnerResourcePolicy.limits()
@@ -63,17 +63,30 @@ func _run() -> void:
 	field.value = float(old["sandbox_command_items"])
 	apply.pressed.emit()
 	await process_frame
-	var confirms := settings.popup.find_children("*", "ConfirmationDialog", false, false)
-	check(confirms.size() >= 1, "reduction confirmation missing")
-	var confirm := confirms[-1] as ConfirmationDialog
-	confirm.canceled.emit()
+	var confirm := settings.popup.find_child("SettingsConfirmationCancel", true, false) as Button
+	check(confirm != null, "reduction confirmation missing")
+	if confirm == null: quit(1); return
+	confirm.pressed.emit()
 	await process_frame
 	check(OwnerResourcePolicy.limits()["sandbox_command_items"] == after["sandbox_command_items"], "cancel modified storage")
 	apply.pressed.emit()
+	confirm = settings.popup.find_child("SettingsConfirmationAccept", true, false) as Button
+	settings.popup.hide()
+	confirm.pressed.emit()
+	check(not apply.disabled and OwnerResourcePolicy.limits() == after, "close cancels resource ticket")
+	settings.show_settings("developer")
 	await process_frame
-	confirms = settings.popup.find_children("*", "ConfirmationDialog", false, false)
-	confirm = confirms[-1] as ConfirmationDialog
-	confirm.confirmed.emit()
+	apply.pressed.emit()
+	confirm = settings.popup.find_child("SettingsConfirmationAccept", true, false) as Button
+	field.value = float(old["sandbox_command_items"]) + 2
+	confirm.pressed.emit()
+	check(not apply.disabled and OwnerResourcePolicy.limits() == after, "stale field edit rejects write")
+	field.value = float(old["sandbox_command_items"])
+	apply.pressed.emit()
+	await process_frame
+	confirm = settings.popup.find_child("SettingsConfirmationAccept", true, false) as Button
+	if confirm == null: quit(1); return
+	confirm.pressed.emit()
 	await process_frame
 	check(OwnerResourcePolicy.limits() == old, "restore after confirm")
 	var fake := FakeUpdate.new()
@@ -93,7 +106,7 @@ func _run() -> void:
 	settings._check_updates_with(fake)
 	fake.done.emit({"ok":true,"available":false,"version":"1.6.0.0"})
 	await process_frame
-	check(fake.calls == 2 and not settings._manual_update_check_pending and settings.update_status.text.contains("1.6.0.0"), "success")
+	check(fake.calls == 2 and not settings._manual_update_check_pending and settings.update_status.text.contains(str(ProjectSettings.get_setting("application/config/version", ""))), "success")
 	var ap := settings.popup.find_child("SettingsPage_account", true, false)
 	check(ap != null, "account retained")
 	var email := settings.popup.find_child("PersonalEmail", true, false) as LineEdit

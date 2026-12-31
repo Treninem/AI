@@ -25,8 +25,8 @@ func _run() -> void:
 			assert(result.get("pending_confirmation",false))
 			await process_frame
 			await process_frame
-			print("EVOLUTION_DIALOG ",size," level=",level," parent=",surface._popup.size," confirm=",surface._confirmation.size)
-			assert(surface._confirmation.size.x <= surface._popup.size.x)
+			print("EVOLUTION_DIALOG ",size," level=",level," parent=",surface._popup.size," confirm=",surface._confirmation_card.size)
+			assert(surface._confirmation_card.size.x <= surface._popup.size.x and surface._confirmation_card.get_window() == surface._popup)
 			assert(runtime.status().get("session_permission_level",-1) == 0)
 			surface.cancel_pending_action()
 			assert(not surface.status().get("pending_confirmation",true))

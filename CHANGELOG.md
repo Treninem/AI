@@ -1,5 +1,9 @@
 # AuroraFox Changelog
 
+## V1.6.0.2 - 2026-12-31
+
+- Isolated Windows qualification candidate 1.6.0.2: owner UI and update/mutation fixes. No public release or production update.
+
 ## V1.6.0.1 - 2026-12-28
 
 - Unsigned isolated Windows candidate 1.6.0.1: corrective maintenance; not an installation, signed update or public release.

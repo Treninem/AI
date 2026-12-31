@@ -1,7 +1,6 @@
 extends RefCounted
 ## Desktop menus. The host owns the title-row layout and the native window frame.
 
-const Brand = preload("res://ui/display_brand.gd")
 const DesktopLayout = preload("res://scripts/trenvoq_desktop_layout.gd")
 const TITLE_POPUP_THEME: Theme = preload("res://ui/themes/TrenvoqTitlePopup.tres")
 
@@ -219,39 +218,13 @@ static func _scale_window(main: Control, id: int) -> void:
 
 
 static func _open_shortcuts(main: Control) -> void:
-	var dialog := main.get_node_or_null("TrenvoqShortcutsDialog") as AcceptDialog
-	if dialog == null:
-		dialog = AcceptDialog.new()
-		dialog.name = "TrenvoqShortcutsDialog"
-		dialog.title = "Сочетания клавиш"
-		DesktopLayout.style_desktop_dialog(dialog)
-		dialog.ok_button_text = "Закрыть"
-		var scroll := ScrollContainer.new()
-		scroll.name = "ShortcutHelpScroll"
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-		var label := Label.new()
-		label.name = "ShortcutHelpText"
-		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		label.text = "\n".join(PackedStringArray([
-			"Сочетания клавиш", "",
-			"Ctrl+N  Новый чат",
-			"Enter  Отправить • Shift+Enter  Новая строка",
-			"Ctrl+Z / Ctrl+Y  Отменить / повторить",
-			"Ctrl+X / C / V / A  Вырезать / скопировать / вставить / выделить всё",
-			"Ctrl+,  Настройки • Ctrl+Shift+S  Боковая панель",
-			"Ctrl+Shift+= / Ctrl+- / Ctrl+0  Масштаб",
-			"F11  Полноэкранный режим • Ctrl+/  Эта справка",
-		]))
-		scroll.add_child(label)
-		dialog.add_child(scroll)
-		main.add_child(dialog)
-	var bounds := main.get_viewport_rect().size
-	var size := Vector2i(mini(530, int(bounds.x) - 24), mini(285, int(bounds.y) - 24))
-	var area := dialog.get_node("ShortcutHelpScroll") as ScrollContainer
-	area.custom_minimum_size = Vector2(maxi(120, size.x - 40), maxi(100, size.y - 90))
-	dialog.popup_centered(size)
+	_open_help_page(main, "shortcuts")
+
+
+static func _open_help_page(main: Control, key: String) -> void:
+	var settings := main.get_node_or_null("SettingsOverlay")
+	if is_instance_valid(settings) and settings.has_method("show_help_page"):
+		settings.call("show_help_page", key)
 
 
 static func _menu(row: HBoxContainer, stable_name: StringName, caption: String) -> PopupMenu:
@@ -261,7 +234,10 @@ static func _menu(row: HBoxContainer, stable_name: StringName, caption: String) 
 	button.accessibility_name = caption
 	button.flat = true
 	button.focus_mode = Control.FOCUS_ALL
-	button.switch_on_hover = true
+	# Title menus change on one deliberate click. Hover auto-switch opens the
+	# destination before the click arrives, so the click dismisses that popup.
+	# Keep the normal hover style but prevent this double activation.
+	button.switch_on_hover = false
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	button.custom_minimum_size.y = 36.0
 	row.add_child(button)
@@ -295,15 +271,4 @@ static func _sidebar(row: HBoxContainer, main: Control) -> Control:
 	return sidebar
 
 static func _open_about(main: Control) -> void:
-	var about := main.get_node_or_null("TrenvoqAboutDialog") as AcceptDialog
-	if about == null:
-		about = AcceptDialog.new()
-		about.name = "TrenvoqAboutDialog"
-		about.title = "О программе %s" % Brand.DISPLAY_NAME
-		about.dialog_text = "%s\nВерсия %s" % [
-			Brand.DISPLAY_NAME,
-			ProjectSettings.get_setting("application/config/version", ""),
-		]
-		about.ok_button_text = "Закрыть"
-		main.add_child(about)
-	about.popup_centered(Vector2i(320, 140))
+	_open_help_page(main, "about")

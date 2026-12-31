@@ -66,6 +66,8 @@ func _run() -> void:
 	surface.name = "UserControlSurface"
 	fake.add_child(surface)
 	await process_frame
+	surface.show_center()
+	await process_frame
 
 	var pending := surface.request_session_level(AuroraEvolutionPolicy.LEVEL_SANDBOX_EXPERIMENT)
 	if not bool(pending.get("pending_confirmation", false)) or fake.managed_calls != 0:

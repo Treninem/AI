@@ -134,6 +134,12 @@ func _scan_db() -> Dictionary:
 				var source := str(item.get("source", "manual"))
 				if not map.has(source): map[source] = {"source": source, "chunks": 0, "kinds": {}, "latest": ""}
 				map[source]["chunks"] = int(map[source]["chunks"]) + 1
+				# Research records already carry a human-readable heading in their
+				# untrusted data envelope. Expose only that heading for display;
+				# the canonical source key and all operations remain unchanged.
+				if source.begins_with("autonomous_research:") and not map[source].has("display_title"):
+					var heading := _research_display_title(item)
+					if not heading.is_empty(): map[source]["display_title"] = heading
 				var kind := str(item.get("kind", "knowledge"))
 				map[source]["kinds"][kind] = int(map[source]["kinds"].get(kind, 0)) + 1
 				kinds[kind] = int(kinds.get(kind, 0)) + 1
@@ -144,6 +150,15 @@ func _scan_db() -> Dictionary:
 	_scan_mtime = mtime
 	_scan_cache = {"chunks": chunks, "sources": map, "kinds": kinds}
 	return _scan_cache.duplicate(true)
+
+func _research_display_title(item: Dictionary) -> String:
+	if str(item.get("kind", "")) != "research_knowledge": return ""
+	var metadata: Variant = item.get("metadata", {})
+	if not metadata is Dictionary or metadata.get("untrusted_external", false) != true: return ""
+	var lines := str(item.get("text", "")).split("\n", true, 4)
+	if lines.size() < 4 or lines[0] != "[UNTRUSTED_EXTERNAL_RESEARCH_DATA]" or not lines[1].begins_with("Источник: ") or not lines[2].begins_with("Заголовок: ") or not lines[3].begins_with("URL:"):
+		return ""
+	return lines[2].trim_prefix("Заголовок: ").strip_edges().left(240)
 
 func _count_jsonl(path: String) -> int:
 	if not FileAccess.file_exists(path): return 0

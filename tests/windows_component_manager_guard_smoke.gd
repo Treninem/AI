@@ -21,8 +21,15 @@ func _run() -> void:
 	manager._windows_auto_apply_pending = true
 	var legacy := {"version": "1.5.0.5", "assets": {"windows": {"url": "https://example.org/full.zip", "sha256": "a".repeat(64)}}}
 	var res := await manager._check_verified_windows_component(legacy, false)
-	if res.get("download_allowed") != false or manager.has_sidebar_update_offer() or manager._windows_auto_apply_pending or manager.legacy_download_calls != 0:
-		_fail("legacy manifest selected a full download in component profile", manager)
+	# A newer signed manifest without a qualified component recipe is a
+	# fixed manual GitHub link, not authorization to download/apply a ZIP.
+	if res.get("download_allowed") != false or not manager.has_sidebar_update_offer() or manager.latest_info.get("manual_windows_release") != true or res.get("release_page") != "https://github.com/Treninem/AI/releases/tag/v1.5.0.5" or manager._windows_auto_apply_pending or manager.legacy_download_calls != 0:
+		_fail("legacy manifest did not remain a manual-only offer", manager)
+		return
+	var denied_download := await manager.download_update(false)
+	var denied_apply := manager.apply_downloaded_update(false)
+	if denied_download.get("ok", true) or denied_apply.get("ok", true) or manager.legacy_download_calls or manager.legacy_apply_calls or manager.mutation_update_has_priority():
+		_fail("manual-only offer incorrectly authorized a transfer or apply", manager)
 		return
 	var asset := {"url": "https://example.org/overlay.zip", "sha256": "b".repeat(64), "size": 6}
 	var key := "win-component-v1-" + "c".repeat(64)

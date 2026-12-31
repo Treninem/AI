@@ -14,6 +14,9 @@ var setup_busy := false
 var _setup_pid := 0
 var _health_pending := false
 var _health_revision := 0
+var _page_margin: MarginContainer
+var _page_close: Button
+var _inline_host: Control
 
 func _ready() -> void:
 	add_child(computer)
@@ -71,6 +74,7 @@ func _build_panel() -> void:
 	popup.name = "ComputerAgentPopup"
 
 	var margin := MarginContainer.new()
+	_page_margin = margin
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
 		margin.add_theme_constant_override(side, 22)
@@ -117,7 +121,13 @@ func _build_panel() -> void:
 	enabled_toggle.name = "ComputerAgentToggle"
 	enabled_toggle.text = "Разрешить экран, мышь и клавиатуру"
 	enabled_toggle.button_pressed = enabled
+	enabled_toggle.clip_text = false
+	enabled_toggle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	enabled_toggle.custom_minimum_size.y = 34
 	enabled_toggle.toggled.connect(func(value):
+		if not _surface_visible() or enabled_toggle.disabled:
+			_refresh_control_state()
+			return
 		enabled = value
 		_sync_computer_permission()
 		_refresh_control_state()
@@ -129,7 +139,13 @@ func _build_panel() -> void:
 	auto_toggle.text = "Автопродолжение безопасной цепочки"
 	auto_toggle.tooltip_text = "Продолжать разрешённую безопасную цепочку без подтверждения каждого шага"
 	auto_toggle.button_pressed = auto_execute
+	auto_toggle.clip_text = false
+	auto_toggle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	auto_toggle.custom_minimum_size.y = 34
 	auto_toggle.toggled.connect(func(value):
+		if not _surface_visible() or auto_toggle.disabled or not enabled:
+			_refresh_control_state()
+			return
 		auto_execute = value
 		_refresh_control_state()
 	)
@@ -154,30 +170,61 @@ func _build_panel() -> void:
 	setup_button.tooltip_text = "Установить локальную службу компьютерного режима"
 	setup_button.custom_minimum_size.y = 34
 	setup_button.size_flags_horizontal = Control.SIZE_SHRINK_END
-	setup_button.pressed.connect(_setup_runtime)
+	setup_button.pressed.connect(func():
+		if _surface_visible() and setup_button.is_visible_in_tree() and not setup_button.disabled:
+			_setup_runtime()
+	)
 	setup_button.visible = false
 	_apply_button(setup_button, false)
+	setup_button.clip_text = false
 	box.add_child(setup_button)
 
 	# Keep the primary dismissal action outside the scrolling body. It must stay
 	# pointer-accessible even when compact windows require the content to scroll.
 	var close := Button.new()
 	close.name = "ComputerAgentDone"
-	close.text = "×"
+	close.text = "Закрыть"
+	_page_close = close
 	close.accessibility_name = "Закрыть компьютерный режим"
 	close.tooltip_text = close.accessibility_name
 	close.custom_minimum_size = Vector2(30, 30)
 	close.size_flags_horizontal = Control.SIZE_SHRINK_END
 	close.pressed.connect(func(): popup.hide())
 	_apply_button(close, false)
+	close.clip_text = false
 	root_box.add_child(close)
 	_refresh_control_state()
+
+# Retain a single set of live controls and async status across navigation.
+func mount_settings_page(host: Control, _settings_window: Window, _confirm: Callable) -> bool:
+	if not _desktop_panel_available() or popup == null or popup.visible or is_instance_valid(_inline_host) or not is_instance_valid(_page_margin) or not is_instance_valid(host):
+		return false
+	_inline_host = host
+	_page_margin.reparent(host, false)
+	_page_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_page_close.hide()
+	_refresh_control_state()
+	_refresh_health()
+	return true
+
+func unmount_settings_page() -> void:
+	if not is_instance_valid(_inline_host): return
+	_inline_host = null
+	_page_margin.reparent(popup, false)
+	_page_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_page_close.show()
+
+func _surface_visible() -> bool:
+	if is_instance_valid(_inline_host):
+		return _inline_host.is_visible_in_tree()
+	return popup != null and popup.visible
 
 func _desktop_panel_available() -> bool:
 	return OS.get_name() == "Windows" or bool(ProjectSettings.get_setting("aurorafox/testing/desktop_preview", false))
 
 func show_computer_panel() -> void:
-	if not _desktop_panel_available() or popup == null:
+	if not _desktop_panel_available() or popup == null or is_instance_valid(_inline_host):
 		return
 	_refresh_control_state()
 	_fit_popup()

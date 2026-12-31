@@ -51,6 +51,8 @@ func set_master_authorized(enabled: bool) -> void:
 		return
 	_master_authorized = enabled
 	_master_generation += 1
+	if not enabled and improver != null and bool(improver.mutation_status().get("active", false)):
+		improver.stop_mutations()
 
 func master_ticket() -> int:
 	return _master_generation if _master_authorized else -1
@@ -359,14 +361,14 @@ func run_autonomous_cycle() -> Dictionary:
 			})
 
 	var cooldown_ready := now - _last_improvement_unix >= int(mutation_cooldown_seconds)
-	if autonomous_hot_improvements and _hot_improvement_supported() and cooldown_ready and improver != null and extensions != null and ai != null:
+	if autonomous_hot_improvements and _hot_improvement_supported() and cooldown_ready and improver != null and extensions != null and ai != null and improver.mutation_admission_open():
 		report["mutation_attempted"] = true
 		_record_event("mutation_tournament_started", {"goal": selected_goal, "requested": population_size, "platform": OS.get_name()})
 		var tournament: Dictionary = await improver.run_mutation_tournament(selected_goal, population_size)
 		if not master_ticket_valid(master):
 			return _finish_master_stopped()
 		report["tournament"] = _compact(tournament)
-		if tournament.get("ok", false) and autonomous_hot_improvements:
+		if tournament.get("ok", false) and autonomous_hot_improvements and improver.mutation_result_allowed(tournament):
 			var activated := extensions.activate_staged(str(tournament.get("stage_path", "")), str(tournament.get("sha256", "")))
 			report["activation"] = _compact(activated)
 			if activated.get("ok", false):

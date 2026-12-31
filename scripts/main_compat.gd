@@ -454,7 +454,21 @@ func _sync_inline_folder_button() -> void:
 		return
 	var chat := chats.get_active_chat()
 	var is_work := _inline_work_selected(chat)
+	var catalog := composer.get_node_or_null("ComposerToolsCatalog") as Control
+	if catalog != null and (str(catalog.get_meta(&"tool_chat_id", "")) != str(chat.get("id", "")) or bool(catalog.get_meta(&"tool_work_mode", false)) != is_work):
+		catalog.hide()
 	_sync_empty_chat_modes(chat, is_work)
+	if is_instance_valid(input):
+		DesktopLayout.sync_composer_hint_mode(input, is_work)
+		input.accessibility_name = "Описание задачи" if is_work else "Текст сообщения"
+		input.tooltip_text = "Опишите задачу. Enter — отправить, Shift+Enter — новая строка. Рабочая папка выбирается в меню +." if is_work else "Enter — отправить • Shift+Enter — новая строка • файлы можно перетащить в окно"
+	if is_instance_valid(_desktop_empty_welcome):
+		var title := _desktop_empty_welcome.get_node_or_null("WelcomePrompt") as Label
+		var subtitle := _desktop_empty_welcome.get_node_or_null("WelcomeSubtitle") as Label
+		if title != null:
+			title.text = "Что нужно сделать?" if is_work else "Чем займёмся?"
+		if subtitle != null:
+			subtitle.text = "Выберите рабочую папку в меню + и опишите нужный результат." if is_work else "Чат, код, файлы и локальные инструменты — без лишних панелей."
 	var folder := _inline_folder(chat)
 	var popup := more.get_popup()
 	if not popup.has_meta(&"inline_folder_action"):
@@ -559,19 +573,38 @@ func _style_inline_work_folder_action(button: Button) -> void:
 	button.add_theme_color_override(&"font_pressed_color", Color("#d7b4ff"))
 
 func _pick_inline_work_folder() -> void:
-	if request_busy:
+	if request_busy or file_processing_busy or not _inline_work_selected(chats.get_active_chat()):
+		return
+	if is_instance_valid(_inline_folder_dialog) and _inline_folder_dialog.visible:
 		return
 	if _inline_folder_dialog == null:
 		_inline_folder_dialog = FileDialog.new()
-		_inline_folder_dialog.title = "Рабочая папка"
+		_inline_folder_dialog.mode_overrides_title = false
 		_inline_folder_dialog.access = FileDialog.ACCESS_FILESYSTEM
 		_inline_folder_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+		_inline_folder_dialog.title = "Выбрать рабочую папку"
+		_inline_folder_dialog.ok_button_text = "Выбрать"
+		_inline_folder_dialog.cancel_button_text = "Отмена"
 		_inline_folder_dialog.use_native_dialog = true
 		_inline_folder_dialog.dir_selected.connect(func(path: String):
-			_set_inline_work_folder(_inline_folder_target, path)
+			var target := _inline_folder_target
+			_inline_folder_target = ""
+			if target == chats.active_chat_id and _inline_work_selected(chats.get_active_chat()) and not request_busy:
+				_set_inline_work_folder(target, path)
 		)
+		_inline_folder_dialog.canceled.connect(func(): _inline_folder_target = "")
 		add_child(_inline_folder_dialog)
 	_inline_folder_target = chats.active_chat_id
+	var start := _inline_folder(chats.get_active_chat())
+	if start.is_empty() or not DirAccess.dir_exists_absolute(start):
+		start = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	if start.is_empty() or not DirAccess.dir_exists_absolute(start):
+		var home := OS.get_environment("USERPROFILE") if OS.get_name() == "Windows" else OS.get_environment("HOME")
+		start = home.path_join("Documents")
+		if not DirAccess.dir_exists_absolute(start):
+			start = home
+	if not start.is_empty() and DirAccess.dir_exists_absolute(start):
+		_inline_folder_dialog.current_dir = start
 	_inline_folder_dialog.popup_centered_ratio(0.65)
 
 func _set_inline_work_folder(chat_id: String, path: String) -> void:
@@ -720,6 +753,8 @@ func _refresh_chat_list(query: String = "") -> void:
 		menu.get_popup().add_separator()
 		menu.get_popup().add_item("Удалить", 2)
 		menu.get_popup().id_pressed.connect(func(id: int):
+			if not _chat_row_current(row):
+				return
 			if id == 1:
 				rename.pressed.emit()
 			elif id == 2:
@@ -777,48 +812,8 @@ func _group_desktop_chat_rows(groups: Dictionary, recent: Array[Control], query:
 		for row in recent:
 			chat_list.move_child(row, -1)
 
-func _open_desktop_folder_dialog(chat_id: String, old_folder: String, query: String) -> void:
-	if request_busy or file_processing_busy or chats.get_chat(chat_id).is_empty():
-		return
-	var dialog := AcceptDialog.new()
-	dialog.name = "DesktopChatFolderDialog"
-	dialog.title = "Папка чата"
-	dialog.dialog_text = "Введи название папки. Пустое поле оставит чат в «Недавних»."
-	dialog.ok_button_text = "Сохранить"
-	dialog.dialog_hide_on_ok = false
-	dialog.add_cancel_button("Отмена")
-	var field := LineEdit.new()
-	field.name = "ChatFolderName"
-	field.accessibility_name = "Название папки чата"
-	field.placeholder_text = "Название папки"
-	field.max_length = 48
-	field.text = old_folder
-	field.custom_minimum_size.x = 340
-	dialog.add_child(field)
-	dialog.register_text_enter(field)
-	add_child(dialog)
-	dialog.confirmed.connect(func():
-		if dialog.is_queued_for_deletion():
-			return
-		if request_busy or file_processing_busy:
-			_set_chat_status("Дождитесь завершения текущего действия и повторите изменение папки.")
-			return
-		var current := chats.get_chat(chat_id)
-		if current.is_empty() or str(current.get("folder", "")) != old_folder:
-			_set_chat_status("Папка чата изменилась. Откройте её настройки снова.", false, true)
-			dialog.queue_free()
-			return
-		if chats.set_chat_folder(chat_id, field.text):
-			_closed_desktop_folders.erase(str(current.get("folder", "")))
-			_refresh_chat_list(query)
-			dialog.queue_free()
-		else:
-			_set_chat_status("Не удалось сохранить папку чата.", false, true)
-	)
-	dialog.canceled.connect(dialog.queue_free)
-	dialog.popup_centered()
-	field.grab_focus()
-	field.select_all()
+func _open_desktop_folder_dialog(chat_id: String, old_folder: String, _query: String) -> void:
+	_open_chat_edit(chat_id, "folder", old_folder)
 
 func _bubble_width() -> float:
 	if _uses_violet_desktop():
@@ -1405,7 +1400,9 @@ func can_auto_apply_update() -> bool:
 		return false
 	if not chats.storage_error.is_empty() or not pending_feedback_context.is_empty():
 		return false
-	for window in [rename_dialog, feedback_dialog, security_review_dialog, file_dialog, _inline_folder_dialog]:
+	if is_instance_valid(_chat_edit_panel):
+		return false
+	for window in [feedback_dialog, security_review_dialog, file_dialog, _inline_folder_dialog]:
 		if is_instance_valid(window) and window.visible:
 			return false
 	if not input.text.is_empty() or not pending_attachments.is_empty() or not _desktop_reply_quote.is_empty() or not _chat_drafts.is_empty():
@@ -1420,6 +1417,9 @@ func can_auto_apply_update() -> bool:
 	var pipeline := get_node_or_null("CoreImprovementPipeline") as CoreImprovementPipeline
 	var evolution := get_node_or_null("EvolutionRuntime") as AuroraEvolutionRuntime
 	if (work != null and work.running) or (knowledge != null and knowledge.import_busy):
+		return false
+	var active_improver := get("improver") as SelfImprover
+	if active_improver != null and bool(active_improver.mutation_status().get("active", false)):
 		return false
 	if (improvement != null and improvement.busy) or (computer != null and bool(computer.get("setup_busy"))):
 		return false
