@@ -1,3 +1,4 @@
+# Retry qualification: preserve fixture bytes across Windows autocrlf checkout; verify before build.
 # Retry qualification: preserve product commit; use visible compact-history deletion regression.
 # Public repo, closed signing qualification on one free disposable Windows job.
 # No signed artifacts, no publish, no write token, no project key in build.
@@ -41,6 +42,9 @@ jobs:
           $ErrorActionPreference='Stop'
           $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750'
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior1600'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/owner_1514_second_pass_reconciled.gd'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '5ea8d24ea5741025c4f6f1fbc32536885ff5b67824ea3f0185e0233959e1e690'){throw 'Exact reconciled deletion fixture checkout failed; inspect line endings before build.'}
+          Write-Host 'TRENVOQ_DELETE_FIXTURE_EXACT_CHECKOUT_OK'
           $tokens=$null; $errors=$null
           $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)
           if(@($errors).Count -ne 0){throw 'Native installer harness AST refused.'}

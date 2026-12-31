@@ -17,10 +17,13 @@ Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow check
 $sourceCommit='416f111f83a6c2150111bb09e89393f54720aa12'
 $sourceTree='99be4cf0a78fe8f0708fa820f2f983365ecd10b6'
 $baseCommit='22ea3b90dbffb808548764eadeb3d4f37248c54b'
-$priorQualification='9b7ad0109081a99f1aa4f3ed733412c21a737646'
+$priorQualification='2f6ac27e7c50215e55082c1ae2ec27b7babd562b'
 Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $priorQualification) 'Wrong retry parent.'
-Need ((& git -C $Repo rev-parse "${priorQualification}^").Trim() -ceq $sourceCommit) 'Wrong prior qualification parent.'
-Need ((& git -C $Repo rev-parse "${priorQualification}^{tree}").Trim() -ceq '95630259f58f28515f5c859c9e9fcac78a4696c3') 'Wrong prior qualification tree.'
+$firstQualification='9b7ad0109081a99f1aa4f3ed733412c21a737646'
+Need ((& git -C $Repo rev-parse "${priorQualification}^").Trim() -ceq $firstQualification) 'Wrong previous qualification parent.'
+Need ((& git -C $Repo rev-parse "${firstQualification}^").Trim() -ceq $sourceCommit) 'Wrong first qualification parent.'
+Need ((& git -C $Repo rev-parse "${firstQualification}^{tree}").Trim() -ceq '95630259f58f28515f5c859c9e9fcac78a4696c3') 'Wrong first qualification tree.'
+Need ((& git -C $Repo rev-parse "${priorQualification}^{tree}").Trim() -ceq 'addf5d45faa770c6ebc0276b3aa5e0494a7676b8') 'Wrong prior qualification tree.'
 Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $baseCommit) 'Wrong released base parent.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq 'ab029bd8e91f62b4aecb5c392ed9291cc885b08d') 'Wrong released base tree.'
@@ -65,14 +68,14 @@ $actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $source
 Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
 # Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
 $harnessPins=@{
-    '.github/workflows/trenvoq-1602-native-qualification.yml'='0650ee06673a7a06f1e46d0fe0727eadfeb1b13b'
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='b72b91cec610bde38d93baddfc65828f85cce9f2'
     'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
     'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
     'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
     'build/hosted-1601-full-m3750/pilot.ps1'='da5098bac1b93a0e365be83b6e430740e5d76806'
     'build/hosted-1601-full-m3750/test_acquire.py'='93d4b71df154dc29e8cdfd3916d93f48b382637a'
     'build/hosted-1601-full-m3750/test_firewall_verify.py'='0509dd051f1375eb4dbd43ae10e0bfff83e60195'
-    'build/hosted-1601-m3600/.gitattributes'='7453ed926203d58b028a11b9bbab7f6944f29f1e'
+    'build/hosted-1601-m3600/.gitattributes'='716fb2d3b6091481e1b6cec037f8b4a7f185537b'
     'build/hosted-1601-m3600/baseline/verify_pe_icon.py'='c253ddc8d6bd74c7e16ce2bcf17be56446de3014'
     'build/hosted-1601-m3600/bridge_preflight.py'='7ae1df6c91403520f53cb273a870bcb6450adc9e'
     'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='1c6962941ef8258658fc2125257dabddbefdf7f6'
@@ -100,6 +103,7 @@ $harnessPins=@{
 }
 foreach($path in $harnessPins.Keys){$blob=(& git -C $Repo rev-parse "${head}:$path").Trim(); Need ($LASTEXITCODE -eq 0 -and $blob -ceq $harnessPins[$path]) ('Wrong reviewed qualification blob: '+$path)}
 
+Need ((Sha (Join-Path $PSScriptRoot 'owner_1514_second_pass_reconciled.gd')) -ceq '5ea8d24ea5741025c4f6f1fbc32536885ff5b67824ea3f0185e0233959e1e690') 'Exact reconciled deletion fixture not preserved on checkout.'
 $dirty=@(& git -C $Repo status --porcelain --untracked-files=all)
 Need ($LASTEXITCODE -eq 0 -and $dirty.Count -eq 0) 'Unclean harness checkout.'
 # Check all newly authored PowerShell syntax BEFORE any expensive provision/build.
