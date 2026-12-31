@@ -14,6 +14,7 @@ namespace Trenvoq.Packaging {
         const int RCDATA = 10, DispatcherId = 21585, LANG_EN_US = 0x0409;
         const int RtRcData=RCDATA, DispatcherResource=DispatcherId, ResourceLanguage=LANG_EN_US;
         const int ResourceLimit=48*1024*1024;
+        public static Version ExpectedVersion { get; } = new Version(1,6,0,2);
         static uint Word(ReadOnlySpan<byte> table,int offset) => BinaryPrimitives.ReadUInt32LittleEndian(table.Slice(offset,4));
                 internal static byte[] ReadOwnedDispatcherResource(ReadOnlySpan<byte> table,int tableRva,
                         long expectedLength,string expectedDigest) {
@@ -107,8 +108,7 @@ namespace Trenvoq.Packaging {
                 var native=FileVersionInfo.GetVersionInfo(image);
                 var actual=new Version(native.FileMajorPart,native.FileMinorPart,native.FileBuildPart,native.FilePrivatePart);
                 var product=new Version(native.ProductMajorPart,native.ProductMinorPart,native.ProductBuildPart,native.ProductPrivatePart);
-                var expected=new Version(1,6,0,1);
-                if(actual!=expected || product!=expected)
+                if(actual!=ExpectedVersion || product!=ExpectedVersion)
                     throw new IOException("Ordinary embedded image fixed FileVersion/ProductVersion differs: "+actual+"/"+product);
             }
         }
@@ -138,7 +138,9 @@ namespace Trenvoq.Packaging {
             BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0,2),(ushort)data.Length);
             BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(2,2),52);
             Encoding.Unicode.GetBytes("VS_VERSION_INFO\0").CopyTo(data,6);
-            uint[] fields={0xFEEF04BD,0x00010000,0x00010006,0x00000002,0x00010006,0x00000002,
+            uint versionMS=((uint)ExpectedVersion.Major<<16)|(uint)ExpectedVersion.Minor;
+            uint versionLS=((uint)ExpectedVersion.Build<<16)|(uint)ExpectedVersion.Revision;
+            uint[] fields={0xFEEF04BD,0x00010000,versionMS,versionLS,versionMS,versionLS,
                 0x3f,0,0x00040004,1,0,0,0};
             for(int i=0;i<fields.Length;++i)
                 BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(40+i*4,4),fields[i]);

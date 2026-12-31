@@ -1,3 +1,4 @@
+# Retry: verify packaging expected version and exact fixed resource bytes before engine compilation.
 # Retry: exact Settings geometry must preserve real Windows caption at all supported sizes.
 # Reconcile native-only status assumptions without changing the product; exact reviewed external fixtures.
 # Retry qualification: preserve fixture bytes across Windows autocrlf checkout; verify before build.
@@ -54,6 +55,13 @@ jobs:
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/settings_embedded_back_caption_reconciled.gd'
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '1998798dc6f1ab328e09786b2981c511fa449dfb2feca4b68354a5acbd0eaeea') {throw 'Exact caption fixture checkout mismatch.'}
           Write-Host 'TQ1602_REAL_PLATFORM_FIXTURES_EXACT_CHECKOUT_OK'
+          # Bind the actual packaging reader and producer before expensive compilation.
+          $versionSource=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/ordinary_bridge_resource.cs'
+          Add-Type -Path $versionSource
+          if([Trenvoq.Packaging.OrdinaryBridgeResource]::ExpectedVersion -ne [Version]'1.6.0.2'){throw 'PE verification guard does not expect target version.'}
+          $actualVersionBytes=[Convert]::ToHexString([Trenvoq.Packaging.OrdinaryBridgeResource]::FixedVersion1602()).ToLowerInvariant()
+          if($actualVersionBytes -cne '5c0034000000560053005f00560045005200530049004f004e005f0049004e0046004f0000000000bd04effe00000100060001000200000006000100020000003f000000000000000400040001000000000000000000000000000000'){throw 'PE resource emitter differs from exact independent expected 1.6.0.2 bytes.'}
+          Write-Host 'TQ1602_NATIVE_FIXED_VERSION_PRODUCER_AND_READER_PREFLIGHT_OK'
           $tokens=$null; $errors=$null
           $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)
           if(@($errors).Count -ne 0){throw 'Native installer harness AST refused.'}
