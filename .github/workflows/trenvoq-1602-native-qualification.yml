@@ -1,3 +1,4 @@
+# Retry qualification: preserve product commit; use visible compact-history deletion regression.
 # Public repo, closed signing qualification on one free disposable Windows job.
 # No signed artifacts, no publish, no write token, no project key in build.
 # M3900: verify exact new product provenance before expensive build.

@@ -224,7 +224,16 @@ $gates=[ordered]@{
 }
 foreach($test in $gates.Keys) {
   $name=[IO.Path]::GetFileNameWithoutExtension($test)
-  $gate=Invoke-Bounded $editor @('--headless','--path',$app,'--script',$test) $app (Join-Path $logs ($name+'.log')) 120 (Join-Path $root ($name+'-profile'))
+  $gateScript=$test
+  if($test -ceq 'tests/owner_1514_second_pass_probe.gd') {
+    # Compact history now auto-collapses. Preserve original immutable source;
+    # prove its exact hash and run the reviewed external, strengthened fixture.
+    Need ((Sha (Join-Path $app $test)) -ceq 'a6a0249d566cdff38336a3480a7f3967f8ac852268e22a8e327c3dd8f7fbe6dd') 'Unexpected original deletion regression fixture.'
+    $gateScript=Join-Path $PSScriptRoot 'owner_1514_second_pass_reconciled.gd'
+    Need ((Sha $gateScript) -ceq '5ea8d24ea5741025c4f6f1fbc32536885ff5b67824ea3f0185e0233959e1e690') 'Unexpected reconciled deletion regression fixture.'
+    Write-Host 'TRENVOQ_DELETE_FIXTURE_VISIBLE_HISTORY_RECONCILED'
+  }
+  $gate=Invoke-Bounded $editor @('--headless','--path',$app,'--script',$gateScript) $app (Join-Path $logs ($name+'.log')) 120 (Join-Path $root ($name+'-profile'))
   if (-not $gate.stdout.Contains($gates[$test])) { Write-CompilerFailure $gate.stdout $gate.stderr }
   Need ($gate.stdout.Contains($gates[$test])) ('Startup/component gate failed: '+$name)
   Write-Host $gates[$test]

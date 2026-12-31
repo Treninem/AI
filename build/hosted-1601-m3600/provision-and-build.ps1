@@ -17,7 +17,10 @@ Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow check
 $sourceCommit='416f111f83a6c2150111bb09e89393f54720aa12'
 $sourceTree='99be4cf0a78fe8f0708fa820f2f983365ecd10b6'
 $baseCommit='22ea3b90dbffb808548764eadeb3d4f37248c54b'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $sourceCommit) 'Wrong qualification parent.'
+$priorQualification='9b7ad0109081a99f1aa4f3ed733412c21a737646'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $priorQualification) 'Wrong retry parent.'
+Need ((& git -C $Repo rev-parse "${priorQualification}^").Trim() -ceq $sourceCommit) 'Wrong prior qualification parent.'
+Need ((& git -C $Repo rev-parse "${priorQualification}^{tree}").Trim() -ceq '95630259f58f28515f5c859c9e9fcac78a4696c3') 'Wrong prior qualification tree.'
 Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $baseCommit) 'Wrong released base parent.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq 'ab029bd8e91f62b4aecb5c392ed9291cc885b08d') 'Wrong released base tree.'
@@ -42,6 +45,7 @@ $expectedQualificationPaths=@(
     'build/hosted-1601-m3600/installed-handoff.ps1',
     'build/hosted-1601-m3600/manifest_preflight.py',
     'build/hosted-1601-m3600/native-ui-review.ps1',
+    'build/hosted-1601-m3600/owner_1514_second_pass_reconciled.gd',
     'build/hosted-1601-m3600/ordinary_brand_icon.cs',
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs',
     'build/hosted-1601-m3600/packages.win-x64.sha256',
@@ -61,7 +65,7 @@ $actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $source
 Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
 # Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
 $harnessPins=@{
-    '.github/workflows/trenvoq-1602-native-qualification.yml'='5ba6870b2a7720697a66b8c94ded56ef651437df'
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='0650ee06673a7a06f1e46d0fe0727eadfeb1b13b'
     'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
     'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
     'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
@@ -71,7 +75,7 @@ $harnessPins=@{
     'build/hosted-1601-m3600/.gitattributes'='7453ed926203d58b028a11b9bbab7f6944f29f1e'
     'build/hosted-1601-m3600/baseline/verify_pe_icon.py'='c253ddc8d6bd74c7e16ce2bcf17be56446de3014'
     'build/hosted-1601-m3600/bridge_preflight.py'='7ae1df6c91403520f53cb273a870bcb6450adc9e'
-    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='d496cf0fe36b8c2a3723f25379c3577565ffab54'
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='1c6962941ef8258658fc2125257dabddbefdf7f6'
     'build/hosted-1601-m3600/closed-rollback.ps1'='6c95f10c267eead50446ec70fa7e2c2d76ed95e9'
     'build/hosted-1601-m3600/closed-sign.ps1'='7d0d9a4eeb26e00aa7244e26928244017d2c2ff6'
     'build/hosted-1601-m3600/closed-startup-handoff.ps1'='a8c21d6f9195496b489b4c4fbccdd8d5fa101dc5'
@@ -79,6 +83,7 @@ $harnessPins=@{
     'build/hosted-1601-m3600/installed-handoff.ps1'='b2a831517254d7812826f88c21fd6993843ab761'
     'build/hosted-1601-m3600/manifest_preflight.py'='ee7c3774788ddefd4ffc1a548b081b0a8dc2d5b2'
     'build/hosted-1601-m3600/native-ui-review.ps1'='4d59eecdc71897e15d5ba33b6e248ddab3da0232'
+    'build/hosted-1601-m3600/owner_1514_second_pass_reconciled.gd'='b7127ade88ac2ee6f6cf3a563b3833a755f8c120'
     'build/hosted-1601-m3600/ordinary_brand_icon.cs'='320a76b32118dc41d0dade95dbdeae5fea95d890'
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs'='e1f2a00a9f63d03027c4d842263f36f472566bff'
     'build/hosted-1601-m3600/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
