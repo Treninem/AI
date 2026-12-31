@@ -17,8 +17,11 @@ Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow check
 $sourceCommit='416f111f83a6c2150111bb09e89393f54720aa12'
 $sourceTree='99be4cf0a78fe8f0708fa820f2f983365ecd10b6'
 $baseCommit='22ea3b90dbffb808548764eadeb3d4f37248c54b'
+$lastRetry='fff9564ffa9e96e405b1b510b1b4a560bd26abf3'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $lastRetry) 'Wrong latest retry parent.'
+Need ((& git -C $Repo rev-parse "${lastRetry}^{tree}").Trim() -ceq '2cfa60c9852457a24680dd559c44f972ff4dd04d') 'Wrong latest retry tree.'
 $previousRetry='efa9b77cfb8331a81b90f069e1caffa47b603a53'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $previousRetry) 'Wrong current retry parent.'
+Need ((& git -C $Repo rev-parse "${lastRetry}^").Trim() -ceq $previousRetry) 'Wrong current retry parent.'
 $priorQualification='2f6ac27e7c50215e55082c1ae2ec27b7babd562b'
 Need ((& git -C $Repo rev-parse "${previousRetry}^").Trim() -ceq $priorQualification) 'Wrong previous retry parent.'
 Need ((& git -C $Repo rev-parse "${previousRetry}^{tree}").Trim() -ceq '94b9c2f5d487c94d426122bf7a84feb1d2113319') 'Wrong previous retry tree.'
@@ -54,6 +57,7 @@ $expectedQualificationPaths=@(
     'build/hosted-1601-m3600/owner_1514_second_pass_reconciled.gd',
     'build/hosted-1601-m3600/settings_voice_slider_platform_reconciled.gd',
     'build/hosted-1601-m3600/composer_tools_platform_reconciled.gd',
+    'build/hosted-1601-m3600/settings_embedded_back_caption_reconciled.gd',
     'build/hosted-1601-m3600/ordinary_brand_icon.cs',
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs',
     'build/hosted-1601-m3600/packages.win-x64.sha256',
@@ -73,17 +77,17 @@ $actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $source
 Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
 # Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
 $harnessPins=@{
-    '.github/workflows/trenvoq-1602-native-qualification.yml'='a8a59c281f07bcd8bec4557ad289c8187022390b'
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='ba3c41842ddef7654fa1e929e135fd5fb004edf2'
     'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
     'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
     'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
     'build/hosted-1601-full-m3750/pilot.ps1'='da5098bac1b93a0e365be83b6e430740e5d76806'
     'build/hosted-1601-full-m3750/test_acquire.py'='93d4b71df154dc29e8cdfd3916d93f48b382637a'
     'build/hosted-1601-full-m3750/test_firewall_verify.py'='0509dd051f1375eb4dbd43ae10e0bfff83e60195'
-    'build/hosted-1601-m3600/.gitattributes'='fd137591846648ebb859f2a7742f959e59b3326c'
+    'build/hosted-1601-m3600/.gitattributes'='c381d6ca8691511bdf5b5575eda110b9e06b9483'
     'build/hosted-1601-m3600/baseline/verify_pe_icon.py'='c253ddc8d6bd74c7e16ce2bcf17be56446de3014'
     'build/hosted-1601-m3600/bridge_preflight.py'='7ae1df6c91403520f53cb273a870bcb6450adc9e'
-    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='8a0523248729d9a8a43d654eda8f96f91d6eff1c'
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='f1030766afc47c8dc9cc89069337f2074c32da99'
     'build/hosted-1601-m3600/closed-rollback.ps1'='6c95f10c267eead50446ec70fa7e2c2d76ed95e9'
     'build/hosted-1601-m3600/closed-sign.ps1'='7d0d9a4eeb26e00aa7244e26928244017d2c2ff6'
     'build/hosted-1601-m3600/closed-startup-handoff.ps1'='a8c21d6f9195496b489b4c4fbccdd8d5fa101dc5'
@@ -94,6 +98,7 @@ $harnessPins=@{
     'build/hosted-1601-m3600/owner_1514_second_pass_reconciled.gd'='b7127ade88ac2ee6f6cf3a563b3833a755f8c120'
     'build/hosted-1601-m3600/settings_voice_slider_platform_reconciled.gd'='62c5aad0afa7a5bcef4e0b009c822d1cb39a23d9'
     'build/hosted-1601-m3600/composer_tools_platform_reconciled.gd'='c9f373ac898e736b4ad7afc079e911cddfa7dda4'
+    'build/hosted-1601-m3600/settings_embedded_back_caption_reconciled.gd'='13fb2d8c33d9b4ecd13c5f5b2ddfe3f06fefe610'
     'build/hosted-1601-m3600/ordinary_brand_icon.cs'='320a76b32118dc41d0dade95dbdeae5fea95d890'
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs'='e1f2a00a9f63d03027c4d842263f36f472566bff'
     'build/hosted-1601-m3600/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
@@ -113,6 +118,7 @@ foreach($path in $harnessPins.Keys){$blob=(& git -C $Repo rev-parse "${head}:$pa
 Need ((Sha (Join-Path $PSScriptRoot 'owner_1514_second_pass_reconciled.gd')) -ceq '5ea8d24ea5741025c4f6f1fbc32536885ff5b67824ea3f0185e0233959e1e690') 'Exact reconciled deletion fixture not preserved on checkout.'
 Need ((Sha (Join-Path $PSScriptRoot 'settings_voice_slider_platform_reconciled.gd')) -ceq '58a5aae6f2d1a2d66098fd0d9df7f68ff129c6c1f06bb361426996e47074cd81') 'Exact platform fixture not preserved on checkout: settings_voice_slider_platform_reconciled.gd.'
 Need ((Sha (Join-Path $PSScriptRoot 'composer_tools_platform_reconciled.gd')) -ceq '808f14a49b5ba92d4559f1e4fa768715460c3247998d7b1e2084303c302ae7ac') 'Exact platform fixture not preserved on checkout: composer_tools_platform_reconciled.gd.'
+Need ((Sha (Join-Path $PSScriptRoot 'settings_embedded_back_caption_reconciled.gd')) -ceq '1998798dc6f1ab328e09786b2981c511fa449dfb2feca4b68354a5acbd0eaeea') 'Exact caption fixture not preserved on checkout.'
 $dirty=@(& git -C $Repo status --porcelain --untracked-files=all)
 Need ($LASTEXITCODE -eq 0 -and $dirty.Count -eq 0) 'Unclean harness checkout.'
 # Check all newly authored PowerShell syntax BEFORE any expensive provision/build.

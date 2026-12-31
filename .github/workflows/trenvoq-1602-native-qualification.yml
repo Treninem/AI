@@ -1,3 +1,4 @@
+# Retry: exact Settings geometry must preserve real Windows caption at all supported sizes.
 # Reconcile native-only status assumptions without changing the product; exact reviewed external fixtures.
 # Retry qualification: preserve fixture bytes across Windows autocrlf checkout; verify before build.
 # Retry qualification: preserve product commit; use visible compact-history deletion regression.
@@ -50,6 +51,8 @@ jobs:
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '58a5aae6f2d1a2d66098fd0d9df7f68ff129c6c1f06bb361426996e47074cd81'){throw 'Exact platform fixture checkout failed: settings_voice_slider_platform_reconciled.gd.'}
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/composer_tools_platform_reconciled.gd'
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '808f14a49b5ba92d4559f1e4fa768715460c3247998d7b1e2084303c302ae7ac'){throw 'Exact platform fixture checkout failed: composer_tools_platform_reconciled.gd.'}
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/settings_embedded_back_caption_reconciled.gd'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '1998798dc6f1ab328e09786b2981c511fa449dfb2feca4b68354a5acbd0eaeea') {throw 'Exact caption fixture checkout mismatch.'}
           Write-Host 'TQ1602_REAL_PLATFORM_FIXTURES_EXACT_CHECKOUT_OK'
           $tokens=$null; $errors=$null
           $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)

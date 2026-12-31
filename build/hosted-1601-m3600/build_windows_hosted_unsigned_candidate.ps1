@@ -273,6 +273,12 @@ foreach($fixture in $uiFixtures){
         Need ((Sha $script) -ceq '58a5aae6f2d1a2d66098fd0d9df7f68ff129c6c1f06bb361426996e47074cd81') 'Unexpected reconciled settings_voice_slider_smoke fixture.'
         Write-Host 'TQ1602_REAL_PLATFORM_FIXTURE settings_voice_slider_smoke'
     }
+    if($fixture.test -ceq 'settings_embedded_back_smoke') {
+        Need ((Sha (Join-Path $app $script)) -ceq 'd66ae4ce1f4276bfd08fc4c3025cc9e151424cc54dff92c70727cbd6993ffd5e') 'Unexpected original settings_embedded_back_smoke fixture.'
+        $script=Join-Path $PSScriptRoot 'settings_embedded_back_caption_reconciled.gd'
+        Need ((Sha $script) -ceq '1998798dc6f1ab328e09786b2981c511fa449dfb2feca4b68354a5acbd0eaeea') 'Unexpected reconciled settings_embedded_back_smoke fixture.'
+        Write-Host 'TQ1602_REAL_CAPTION_FIXTURE settings_embedded_back_smoke'
+    }
     if($fixture.test -ceq 'composer_tools_smoke') {
         Need ((Sha (Join-Path $app $script)) -ceq '5374b2c460bc84230ff45cddaaedf13da78378d8fb34fa288766991cea7f9c38') 'Unexpected original composer_tools_smoke fixture.'
         $script=Join-Path $PSScriptRoot 'composer_tools_platform_reconciled.gd'
@@ -288,6 +294,7 @@ foreach($fixture in $uiFixtures){
         $gate=Invoke-Bounded $editor @('--headless','--path',$app,'--script',$script) $app (Join-Path $logs ($name+'.log')) 120 (Join-Path $root ($name+'-profile'))
         Need ($gate.stdout.Contains($fixture.marker)) ('Synthetic fixture marker missing: '+$name)
         if($fixture.test -ceq 'settings_voice_slider_smoke') {Need ($gate.stdout -match 'VOICE_SLIDER_RESULT[^\r\n]*41/41') 'Voice slider assertion count incomplete.'}
+        if($fixture.test -ceq 'settings_embedded_back_smoke') {Need ([regex]::Matches($gate.stdout,'TRENVOQ_SETTINGS_CAPTION_GEOMETRY size=.*caption=true').Count -eq 3) 'Three actual native caption dimensions required.'}
         if($fixture.test -ceq 'composer_tools_smoke') {Need ($gate.stdout -match 'COMPOSER_TOOLS_SMOKE_OK checks=\d+ tool_calls=0') 'Composer tool guard summary absent.'}
         Write-Host ('WINDOWS_HEADLESS_SYNTHETIC_PASS '+$name)
     } finally {
