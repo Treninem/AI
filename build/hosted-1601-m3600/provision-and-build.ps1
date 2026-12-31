@@ -1,0 +1,306 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Repo)
+$ErrorActionPreference='Stop'
+function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
+function Sha([string]$file,[string]$algorithm='SHA256') { (Get-FileHash -LiteralPath $file -Algorithm $algorithm).Hash.ToLowerInvariant() }
+function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA256') {
+    Write-Host "Fetching pinned input: $url"
+    try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dest -TimeoutSec 300 }
+    catch { throw "Pinned download failed at ${url}: $($_.Exception.Message)" }
+    Need ((Sha $dest $algorithm) -ceq $hash) ('Pinned dependency mismatch: '+[IO.Path]::GetFileName($dest))
+}
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
+      $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-native-qualification') 'Unsigned Windows compiler guard.'
+$head=(& git -C $Repo rev-parse HEAD).Trim()
+Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
+$sourceCommit='416f111f83a6c2150111bb09e89393f54720aa12'
+$sourceTree='99be4cf0a78fe8f0708fa820f2f983365ecd10b6'
+$baseCommit='22ea3b90dbffb808548764eadeb3d4f37248c54b'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $sourceCommit) 'Wrong qualification parent.'
+Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $baseCommit) 'Wrong released base parent.'
+Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
+Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq 'ab029bd8e91f62b4aecb5c392ed9291cc885b08d') 'Wrong released base tree.'
+$productDelta=@(& git -C $Repo diff --no-renames --name-only $baseCommit $sourceCommit)
+Need ($LASTEXITCODE -eq 0 -and $productDelta.Count -eq 85) 'Unexpected reviewed product delta.'
+$expectedQualificationPaths=@(
+    '.github/workflows/trenvoq-1602-native-qualification.yml',
+    'build/hosted-1601-full-m3750/acquire.py',
+    'build/hosted-1601-full-m3750/firewall_verify.py',
+    'build/hosted-1601-full-m3750/install.ps1',
+    'build/hosted-1601-full-m3750/pilot.ps1',
+    'build/hosted-1601-full-m3750/test_acquire.py',
+    'build/hosted-1601-full-m3750/test_firewall_verify.py',
+    'build/hosted-1601-m3600/.gitattributes',
+    'build/hosted-1601-m3600/baseline/verify_pe_icon.py',
+    'build/hosted-1601-m3600/bridge_preflight.py',
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
+    'build/hosted-1601-m3600/closed-rollback.ps1',
+    'build/hosted-1601-m3600/closed-sign.ps1',
+    'build/hosted-1601-m3600/closed-startup-handoff.ps1',
+    'build/hosted-1601-m3600/direct-startup.ps1',
+    'build/hosted-1601-m3600/installed-handoff.ps1',
+    'build/hosted-1601-m3600/manifest_preflight.py',
+    'build/hosted-1601-m3600/native-ui-review.ps1',
+    'build/hosted-1601-m3600/ordinary_brand_icon.cs',
+    'build/hosted-1601-m3600/ordinary_bridge_resource.cs',
+    'build/hosted-1601-m3600/packages.win-x64.sha256',
+    'build/hosted-1601-m3600/prepare.py',
+    'build/hosted-1601-m3600/prior/release_public.pub',
+    'build/hosted-1601-m3600/prior/update.json',
+    'build/hosted-1601-m3600/prior/update.sig',
+    'build/hosted-1601-m3600/prior1600/release_public.pub',
+    'build/hosted-1601-m3600/prior1600/update.json',
+    'build/hosted-1601-m3600/prior1600/update.sig',
+    'build/hosted-1601-m3600/provision-and-build.ps1',
+    'build/hosted-1601-m3600/test_prepare.py',
+    'build/hosted-1601-m3600/verify_fixed_version_1601.py',
+    'build/hosted-1601-m3600/verify_pe_icon.py'
+)
+$actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $sourceCommit $head)
+Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
+# Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
+$harnessPins=@{
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='5ba6870b2a7720697a66b8c94ded56ef651437df'
+    'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
+    'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
+    'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
+    'build/hosted-1601-full-m3750/pilot.ps1'='da5098bac1b93a0e365be83b6e430740e5d76806'
+    'build/hosted-1601-full-m3750/test_acquire.py'='93d4b71df154dc29e8cdfd3916d93f48b382637a'
+    'build/hosted-1601-full-m3750/test_firewall_verify.py'='0509dd051f1375eb4dbd43ae10e0bfff83e60195'
+    'build/hosted-1601-m3600/.gitattributes'='7453ed926203d58b028a11b9bbab7f6944f29f1e'
+    'build/hosted-1601-m3600/baseline/verify_pe_icon.py'='c253ddc8d6bd74c7e16ce2bcf17be56446de3014'
+    'build/hosted-1601-m3600/bridge_preflight.py'='7ae1df6c91403520f53cb273a870bcb6450adc9e'
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='d496cf0fe36b8c2a3723f25379c3577565ffab54'
+    'build/hosted-1601-m3600/closed-rollback.ps1'='6c95f10c267eead50446ec70fa7e2c2d76ed95e9'
+    'build/hosted-1601-m3600/closed-sign.ps1'='7d0d9a4eeb26e00aa7244e26928244017d2c2ff6'
+    'build/hosted-1601-m3600/closed-startup-handoff.ps1'='a8c21d6f9195496b489b4c4fbccdd8d5fa101dc5'
+    'build/hosted-1601-m3600/direct-startup.ps1'='32e116acfcd0f8eb131b95e4e63897a0a0a7c9cd'
+    'build/hosted-1601-m3600/installed-handoff.ps1'='b2a831517254d7812826f88c21fd6993843ab761'
+    'build/hosted-1601-m3600/manifest_preflight.py'='ee7c3774788ddefd4ffc1a548b081b0a8dc2d5b2'
+    'build/hosted-1601-m3600/native-ui-review.ps1'='4d59eecdc71897e15d5ba33b6e248ddab3da0232'
+    'build/hosted-1601-m3600/ordinary_brand_icon.cs'='320a76b32118dc41d0dade95dbdeae5fea95d890'
+    'build/hosted-1601-m3600/ordinary_bridge_resource.cs'='e1f2a00a9f63d03027c4d842263f36f472566bff'
+    'build/hosted-1601-m3600/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
+    'build/hosted-1601-m3600/prepare.py'='671bfb829adda526e1abcf694e6748506d812254'
+    'build/hosted-1601-m3600/prior/release_public.pub'='51978f08964455a8a973e2942a4642cf879ad5c4'
+    'build/hosted-1601-m3600/prior/update.json'='c4b2b0677f2e2d0166db4086cb4ecd2f25f89f61'
+    'build/hosted-1601-m3600/prior/update.sig'='9e3c69adaf7a69f8cccbf0eacf8f8e9177fdb3ac'
+    'build/hosted-1601-m3600/prior1600/release_public.pub'='51978f08964455a8a973e2942a4642cf879ad5c4'
+    'build/hosted-1601-m3600/prior1600/update.json'='dd6c1a1d2819142b3603d06f21c8fabf234733ba'
+    'build/hosted-1601-m3600/prior1600/update.sig'='775f02d3951058b4e4b3dfeb7a21af99f0e51c65'
+    'build/hosted-1601-m3600/test_prepare.py'='2c0d17bf29ac86f09d157ee3a48f5008f93828ef'
+    'build/hosted-1601-m3600/verify_fixed_version_1601.py'='8fc19d8b5c86f59fcb61e4d88bc6a47078799224'
+    'build/hosted-1601-m3600/verify_pe_icon.py'='c253ddc8d6bd74c7e16ce2bcf17be56446de3014'
+}
+foreach($path in $harnessPins.Keys){$blob=(& git -C $Repo rev-parse "${head}:$path").Trim(); Need ($LASTEXITCODE -eq 0 -and $blob -ceq $harnessPins[$path]) ('Wrong reviewed qualification blob: '+$path)}
+
+$dirty=@(& git -C $Repo status --porcelain --untracked-files=all)
+Need ($LASTEXITCODE -eq 0 -and $dirty.Count -eq 0) 'Unclean harness checkout.'
+# Check all newly authored PowerShell syntax BEFORE any expensive provision/build.
+$fixtureScript=Join-Path $PSScriptRoot 'direct-startup.ps1'
+foreach($checked in @($PSCommandPath,$fixtureScript,(Join-Path $PSScriptRoot 'build_windows_hosted_unsigned_candidate.ps1'))) {
+    $tokens=$null; $errors=$null
+    [void][Management.Automation.Language.Parser]::ParseFile($checked,[ref]$tokens,[ref]$errors)
+    Need ($errors.Count -eq 0) ('PowerShell syntax failure: '+$checked)
+}
+# All new PS scripts and signer C# compile before expensive provisioning, without secrets.
+foreach($n in @('native-ui-review.ps1','closed-sign.ps1','closed-rollback.ps1','closed-startup-handoff.ps1','installed-handoff.ps1','../hosted-1601-full-m3750/install.ps1')) {
+    $tokens=$null; $errors=$null
+    [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $n),[ref]$tokens,[ref]$errors)
+    Need ($errors.Count -eq 0) ('Closed qualification syntax failure: '+$n)
+}
+$uiSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'native-ui-review.ps1') -Raw
+$uiMatch=[regex]::Match($uiSource,"(?s)Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@")
+Need $uiMatch.Success 'Native UI review helper source missing.'
+Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition $uiMatch.Groups[1].Value
+Write-Host 'TQ1602_NATIVE_REVIEW_COMPILE_OK_NO_INPUT_SENT'
+$signerSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'closed-sign.ps1') -Raw
+$match=[regex]::Match($signerSource,"(?s)Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@")
+Need $match.Success 'Could not identify bounded signing helper source.'
+Add-Type -TypeDefinition $match.Groups[1].Value
+$openssl=(Get-Command openssl.exe -ErrorAction SilentlyContinue)
+if(!$openssl) {
+    $gitBin=Join-Path $env:ProgramFiles 'Git/usr/bin'
+    Need (Test-Path -LiteralPath (Join-Path $gitBin 'openssl.exe') -PathType Leaf) 'Windows standard OpenSSL unavailable.'
+    $env:PATH=$env:PATH+';'+$gitBin
+    Add-Content -LiteralPath $env:GITHUB_PATH -Value $gitBin
+}
+& openssl version
+Need ($LASTEXITCODE -eq 0) 'OpenSSL unavailable.'
+& py -3.12 -m unittest discover -s $PSScriptRoot -p 'test_prepare.py'
+Need ($LASTEXITCODE -eq 0) 'Closed package preflight failed.'
+& py -3.12 (Join-Path $PSScriptRoot 'manifest_preflight.py') (Join-Path $PSScriptRoot 'prior')
+Need ($LASTEXITCODE -eq 0) 'Prior signature/manifest metadata preflight failed.'
+& py -3.12 (Join-Path $PSScriptRoot 'bridge_preflight.py') (Join-Path $PSScriptRoot 'prior1600') (Join-Path $PSScriptRoot 'prior')
+Need ($LASTEXITCODE -eq 0) 'Sequential bridge preflight failed.'
+Write-Host 'TRENVOQ_M3550_HARNESS_PARSE_AND_NO_SECRET_SIGNER_COMPILE_OK'
+
+Write-Host 'M3730_HARNESS_AST_OK_NO_SECRET_IN_BUILD'
+
+# Prove the exact registry creation primitive works before the expensive build.
+$reg=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
+$probeRoot='Software\TRENVOQ-RegistryProbe-'+[Guid]::NewGuid().ToString('N')
+$probeLeaf=$probeRoot+'\MissingParent\Leaf'
+$ownsProbe=$false
+try {
+    Need (!(Test-Path -LiteralPath ('HKCU:\'+$probeRoot))) 'Probe path already exists.'
+    $ownsProbe=$true
+    $probe=$reg.CreateSubKey($probeLeaf)
+    Need ($null -ne $probe) 'Registry ancestor probe failed.'
+    try {
+        $probe.SetValue('InstallLocation','fixture-only',[Microsoft.Win32.RegistryValueKind]::String)
+        Need ([string]$probe.GetValue('InstallLocation') -ceq 'fixture-only') 'Registry probe readback failed.'
+    } finally { $probe.Dispose() }
+    Need ((Get-ItemPropertyValue -LiteralPath ('HKCU:\'+$probeLeaf) -Name InstallLocation -ErrorAction Stop) -ceq 'fixture-only') 'Registry provider probe readback failed.'
+} finally { if($ownsProbe) { $reg.DeleteSubKeyTree($probeRoot,$false) }; $reg.Dispose() }
+Need (!(Test-Path -LiteralPath ('HKCU:\'+$probeRoot))) 'Registry probe cleanup failed.'
+Write-Host 'TRENVOQ_M3460_REGISTRY_MISSING_ANCESTOR_PROBE_OK'
+
+$scratch=Join-Path $env:RUNNER_TEMP ('tq-hosted-inputs-'+[Guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($scratch)
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "TQ_M3620_INPUT_ROOT=$scratch"
+ $angleZip=Join-Path $scratch 'angle.zip'
+ Grab 'https://github.com/godotengine/godot-angle-static/releases/download/chromium/7219/godot-angle-static-x86_64-gcc-release.zip' $angleZip 'ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd'
+ Need ((Get-Item -LiteralPath $angleZip).Length -eq 4739323) 'Unexpected ANGLE asset bytes.'
+ $angleRoot=Join-Path $scratch 'angle'
+ Expand-Archive -LiteralPath $angleZip -DestinationPath $angleRoot
+ $libs=@{
+  'libGLES.windows.x86_64.a'='e840d55299525bb489daa37938f3f4982e9f2e88d2bfda4808a2443d5f412067'
+  'libANGLE.windows.x86_64.a'='1d94ce96252a6c9e76e9cccb4491cb942f70226d991e0c68f0be9c137ef13dac'
+  'libEGL.windows.x86_64.a'='a0453a1c3fb34664ba927eea3e724f5680abb1ed4c1cadd7c2ad792871720a2b'
+ }
+ Need (@(Get-ChildItem -LiteralPath $angleRoot -Recurse -File).Count -eq 3) 'Unexpected ANGLE archive members.'
+ foreach($lib in $libs.Keys){Need ((Sha (Join-Path $angleRoot $lib)) -ceq $libs[$lib]) 'ANGLE member hash mismatch.'}
+ Write-Host 'M3720_ANGLE_STATIC_PIN_OK'
+ # Exact official AccessKit package for the pinned Godot MinGW SDK.
+ $accessZip=Join-Path $scratch 'accesskit.zip'
+ Grab 'https://github.com/godotengine/godot-accesskit-c-static/releases/download/0.21.2/accesskit-c-0.21.2.zip' $accessZip '02a08691b78fc6f8f88f6546e997b9f90b4ecbedf5ca5c621dbab144a4b18964'
+ Need ((Get-Item -LiteralPath $accessZip).Length -eq 95929259) 'Unexpected AccessKit archive bytes.'
+ $accessRoot=Join-Path $scratch 'accesskit/accesskit-c-0.21.2'
+ [void][IO.Directory]::CreateDirectory($accessRoot)
+ $accessPins=@{
+  'lib/windows/x86_64/mingw/static/libaccesskit.a'='18505b6dfcf907390a306d2a773dc9c66294cf8bc8bd09ebe87e431b8fbf0160'
+  'include/accesskit.h'='ad663585317feb694494fe1544d356feb186b74c8169717a067e0a254960270b'
+  'LICENSE-MIT'='23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3'
+  'LICENSE.chromium'='845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308'
+  'LICENSE-APACHE'='62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a'
+ }
+ # Extract only exact reviewed members; never trust archive destination paths.
+ Add-Type -AssemblyName System.IO.Compression.FileSystem
+ $zip=[IO.Compression.ZipFile]::OpenRead($accessZip)
+ try {
+  foreach($member in $accessPins.Keys){
+   $entries=@($zip.Entries | Where-Object FullName -CEQ ('accesskit-c-0.21.2/'+$member))
+   Need ($entries.Count -eq 1) 'Missing or duplicate AccessKit SDK member.'
+   $dest=Join-Path $accessRoot $member
+   [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest))
+   [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],$dest,$false)
+   Need ((Sha $dest) -ceq $accessPins[$member]) 'AccessKit member hash mismatch.'
+  }
+ } finally {$zip.Dispose()}
+ Write-Host 'M3810_ACCESSKIT_STATIC_SDK_PIN_OK'
+$source=Join-Path $scratch 'source'
+& git -c core.autocrlf=false -C $Repo worktree add --detach $source $sourceCommit
+Need ($LASTEXITCODE -eq 0) 'Could not materialize reviewed source.'
+& (Join-Path $source 'tests/version_sync_test.ps1')
+$numeric=(Get-Content -LiteralPath (Join-Path $source 'project/version.json') -Raw|ConvertFrom-Json).numeric
+Need ($numeric -ceq '1.6.0.2') 'Unexpected canonical candidate version.'
+$policyRelative='native/godot_modules/trenvoq_windows_managed_native/ordinary_prior_startup_policy.h'
+$basePolicyPin='919682ced8f9c231bdf6aabb45a4df1a159e0c09'
+$policyPin='46c36943d9289f717d6e728da86ab08f2d0699cb'
+Need ((& git -C $Repo rev-parse "${baseCommit}:$policyRelative").Trim() -ceq $basePolicyPin -and (& git -C $Repo rev-parse "${sourceCommit}:$policyRelative").Trim() -ceq $policyPin) 'Unexpected literal 1.6.0.2 startup-admission blob; refuse build.'
+$policyPath=Join-Path $source $policyRelative
+Need ((Sha $policyPath) -ceq '5c6c3c1714ed705bee4c86da042b4ea1da08046d0b9c89746ae99a90242f0e7c') 'Native startup admission policy changed; refuse build.'
+Write-Host 'TRENVOQ_1602_NATIVE_POLICY_LITERAL_VERSION_REVIEWED_COMPILE_ONLY'
+
+$godot=Join-Path $scratch 'godot-source'
+$godotPin='a13da4feb8d8aefc283c3763d33a2f170a18d541'
+& git init -q $godot
+Need ($LASTEXITCODE -eq 0) 'Godot staging failed.'
+& git -C $godot fetch --depth=1 --no-tags https://github.com/godotengine/godot.git $godotPin
+Need ($LASTEXITCODE -eq 0) 'Pinned Godot fetch failed.'
+& git -C $godot checkout --detach $godotPin
+Need ($LASTEXITCODE -eq 0) 'Pinned Godot checkout failed.'
+$editor=Join-Path $scratch 'godot-editor.zip'
+Grab 'https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_win64.exe.zip' $editor 'c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1'
+$dotnetZip=Join-Path $scratch 'dotnet.zip'
+Grab 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip' $dotnetZip '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282' 'SHA512'
+$dotnetRoot=Join-Path $scratch 'dotnet'
+Expand-Archive -LiteralPath $dotnetZip -DestinationPath $dotnetRoot
+$dotnet=Join-Path $dotnetRoot 'dotnet.exe'
+$env:DOTNET_ROOT=$dotnetRoot
+$env:DOTNET_NOLOGO='1'
+$env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
+$venv=Join-Path $scratch 'py'
+& py -3.12 -m venv $venv
+Need ($LASTEXITCODE -eq 0) 'Runner Python 3.12 not installed.'
+$py=Join-Path $venv 'Scripts/python.exe'
+$wheel=Join-Path $scratch 'scons-4.9.1-py3-none-any.whl'
+Grab 'https://files.pythonhosted.org/packages/45/92/50b739021983b131dcacd57aa8b04d31c5acc2e7e0eb4ed4a362f438c6b7/scons-4.9.1-py3-none-any.whl' $wheel 'd2db1a22eb6039e97cbbb0106f18f435af033d0aad190299c9688378e2810a5e'
+& $py -I -m pip --disable-pip-version-check install --no-deps --no-index $wheel
+Need ($LASTEXITCODE -eq 0) 'Pinned SCons install failed.'
+$feed=Join-Path $scratch 'nupkgs'
+[void][IO.Directory]::CreateDirectory($feed)
+$ledger=Join-Path $PSScriptRoot 'packages.win-x64.sha256'
+$ledgerPin='8f28b4762bc89279475aaeffa932a7031f562c63d17d824e866e418985ec1822'
+Need ((Sha $ledger) -ceq $ledgerPin) 'Dependency ledger digest mismatch.'
+$rows=@(Get-Content -LiteralPath $ledger)
+Need ($rows.Count -eq 10) 'Unexpected Windows NativeAOT dependency count.'
+foreach ($row in $rows) {
+    $m=[regex]::Match($row,'^([a-f0-9]{64})  ([a-z0-9.-]+?)\.([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)\.nupkg$')
+    Need $m.Success 'Malformed pinned package line.'
+    $id=$m.Groups[2].Value; $version=$m.Groups[3].Value
+    $file="$id.$version.nupkg"
+    Grab "https://api.nuget.org/v3-flatcontainer/$id/$version/$file" (Join-Path $feed $file) $m.Groups[1].Value
+}
+$builder=Join-Path $PSScriptRoot 'build_windows_hosted_unsigned_candidate.ps1'
+$result=@(& $builder -Repo $source -ProductCommit $sourceCommit -GodotSource $godot -EditorZip $editor -Python $py -Dotnet $dotnet -DotnetSha256 (Sha $dotnet) -PackageFeed $feed -PackageInventory $ledger -PackageInventorySha256 $ledgerPin -AngleRoot $angleRoot -AccessKitRoot $accessRoot)
+$reports=@($result | Where-Object { $_ -is [Collections.IDictionary] -and $_.Contains('candidate_root') })
+Need ($reports.Count -eq 1) 'No single unsigned candidate directory.'
+$built=$reports[0]['candidate_root']
+$exe=Join-Path $built 'AuroraFox.exe'
+$proof=Join-Path $built 'provenance.json'
+$details=Get-Content -Raw -LiteralPath $proof | ConvertFrom-Json
+Need ($details.source_commit -ceq $sourceCommit -and $details.source_tree -ceq $sourceTree -and $details.maintenance_revision -ceq '1.6.0.2' -and $details.weights_bundled -eq $false -and
+    $details.angle_archive_sha256 -ceq 'ebf94e32334b04fa76b3907727c7a69c35adb713cf0a5d194c83c7ad955217bd' -and $details.angle_link_map_sha256 -cmatch '^[a-f0-9]{64}$' -and $details.accesskit_archive_sha256 -ceq '02a08691b78fc6f8f88f6546e997b9f90b4ecbedf5ca5c621dbab144a4b18964' -and $details.accesskit_link_map_sha256 -ceq $details.angle_link_map_sha256 -and $details.signed -eq $false -and $details.product_started -eq $false -and (Sha $exe) -ceq $details.executable_sha256) 'Incorrect unsigned artifact.'
+Write-Host ('TRENVOQ_1602_UNSIGNED_QUALIFICATION_SHA256='+$details.executable_sha256)
+Write-Host ('TRENVOQ_1602_UNSIGNED_QUALIFICATION_BYTES='+$details.executable_bytes)
+Write-Host ('TRENVOQ_1602_UNSIGNED_QUALIFICATION_SOURCE='+$details.source_commit)
+Write-Host ('TRENVOQ_1602_UNSIGNED_QUALIFICATION_TREE='+$details.source_tree)
+# Direct diagnostics only, no predecessor package, signing or component swap.
+$artifactRoot=[IO.Path]::GetFullPath($built)
+Add-Content -LiteralPath $env:GITHUB_ENV -Value @("TQ_M3620_BUILD_ROOT=$artifactRoot","TQ_M3620_INPUT_ROOT=$scratch")
+& $fixtureScript -Exe $exe -ExpectedSha256 $details.executable_sha256 -Source $source
+Need ((Sha $exe) -ceq $details.executable_sha256) 'Build artifact was modified.'
+Write-Host 'M3730_SAME_JOB_DIRECT_GATES_OK_BEFORE_SIGNATURE'
+
+# Same-job exact predecessor input; no engine or model downloads.
+$oldZip=Join-Path $scratch 'prior-overlay.zip'
+Grab 'https://github.com/Treninem/AI/releases/download/v1.6.0.1/TRENVOQ-AI-Windows-components.zip' $oldZip 'e23887ca3f179a5acd16489496a93a41ecc4429c72935ef18706b3a17f56cb92'
+$offer=Join-Path $scratch 'closed-offer'
+& $py (Join-Path $PSScriptRoot 'prepare.py') $built (Join-Path $PSScriptRoot 'prior') $oldZip $offer
+Need ($LASTEXITCODE -eq 0) 'Exact prepared offer failed.'
+& $py (Join-Path $PSScriptRoot 'bridge_preflight.py') (Join-Path $PSScriptRoot 'prior1600') (Join-Path $PSScriptRoot 'prior') --oldzip $oldZip --offer $offer
+Need ($LASTEXITCODE -eq 0) 'Exact published 1600 to 1601 to 1602 bridge input failed.'
+$manifest=Join-Path $offer 'update.json'
+$manifestSha=Sha $manifest
+Need ($manifestSha -cmatch '^[a-f0-9]{64}$') 'Offer identity missing.'
+$m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+$r=$m.windows_components; $descriptor=$r.descriptor
+$oldFile=@($r.base_files | Where-Object path -CEQ 'AuroraFox.exe')
+$newFile=@($descriptor.files | Where-Object path -CEQ 'AuroraFox.exe')
+Need ($m.version -ceq '1.6.0.2' -and @($m.windows_component_variants).Count -eq 7 -and $descriptor.base_version -ceq '1.6.0.1' -and $descriptor.target_commit -ceq $sourceCommit -and $oldFile.Count -eq 1 -and $newFile.Count -eq 1) 'Exact offer metadata mismatch.'
+Need ($newFile[0].sha256 -ceq (Sha $exe) -and $newFile[0].size -eq (Get-Item -LiteralPath $exe).Length -and $oldFile[0].sha256 -ceq (Sha (Join-Path $offer 'prior.exe'))) 'Offer executable identity mismatch.'
+$overlay=Join-Path $offer 'TRENVOQ-AI-Windows-components.zip'
+Need ((Sha $overlay) -ceq $descriptor.overlay.sha256 -and (Get-Item -LiteralPath $overlay).Length -eq $descriptor.overlay.size -and $r.asset.sha256 -ceq $descriptor.overlay.sha256 -and @($r.asset.parts).Count -eq 1 -and $r.asset.parts[0].sha256 -ceq $descriptor.overlay.sha256) 'Independent offer overlay binding mismatch.'
+foreach($item in @($r)+@($m.windows_component_variants)) {
+    $from=@($item.base_files | Where-Object path -CNE 'AuroraFox.exe')
+    $to=@($item.descriptor.files | Where-Object path -CNE 'AuroraFox.exe')
+    Need ($from.Count -eq 2 -and $to.Count -eq 2 -and (ConvertTo-Json -Compress -InputObject $from) -ceq (ConvertTo-Json -Compress -InputObject $to)) 'Engine/model reuse mismatch.'
+}
+# Only runner-private paths and a digest pass to next step, never secret material.
+Add-Content -LiteralPath $env:GITHUB_ENV -Value @("TQ_CLOSED_OFFER=$offer","TQ_EXACT_SOURCE=$source","TQ_UNSIGNED_MANIFEST_SHA=$manifestSha")
+Write-Host "TRENVOQ_M3550_UNSIGNED_OFFER_INDEPENDENT_BYTE_CHECK_OK manifest_sha256=$manifestSha NO_SIGNATURE_YET NO_RELEASE NO_ARTIFACT_UPLOAD"
+ 

@@ -1,0 +1,6 @@
+packages.win-x64.sha256 text eol=lf
+*.py text eol=lf
+*.cs text eol=lf
+*.ps1 text eol=lf
+prior/* -text
+prior1600/* -text
