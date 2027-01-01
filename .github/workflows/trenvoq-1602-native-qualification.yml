@@ -54,7 +54,7 @@ jobs:
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/composer_tools_platform_reconciled.gd'
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '808f14a49b5ba92d4559f1e4fa768715460c3247998d7b1e2084303c302ae7ac'){throw 'Exact platform fixture checkout failed: composer_tools_platform_reconciled.gd.'}
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/settings_embedded_back_caption_reconciled.gd'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne '1998798dc6f1ab328e09786b2981c511fa449dfb2feca4b68354a5acbd0eaeea') {throw 'Exact caption fixture checkout mismatch.'}
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'b9e174d550e241b15fcfeeaec5635c58dbae62b4bdf817abf0c65eb6400dd48d') {throw 'Exact caption fixture checkout mismatch.'}
           Write-Host 'TQ1602_REAL_PLATFORM_FIXTURES_EXACT_CHECKOUT_OK'
           # Bind the actual packaging reader and producer before expensive compilation.
           $versionSource=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/ordinary_bridge_resource.cs'

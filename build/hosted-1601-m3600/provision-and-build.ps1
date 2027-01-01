@@ -20,8 +20,12 @@ $sourceTree='220eabd926028efbf56371f21c8c05042feba4ca'
 $baseCommit='22ea3b90dbffb808548764eadeb3d4f37248c54b'
 $versionRetryParent='8d3b9034da89aee24b8ba74d3dc8f62dbe6a3917'
 $lastQualification='5194aa816b002751fe2bcb09a88c6af207edca8f'
-Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $lastQualification -and (& git -C $Repo rev-parse HEAD^2).Trim() -ceq $sourceCommit) 'Wrong exact two-parent review merge.'
-Need (@((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 3) 'Review merge must have two parents only.'
+$failedQualification='db46e14f7f6e70504f665f16f5e12e1d550a2143'
+Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $failedQualification -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Retry must be an exact single-parent child of failed qualification.'
+Need ((& git -C $Repo rev-parse "${failedQualification}^{tree}").Trim() -ceq 'a3e90280f984562e1e4d39fad29f76e721b591eb') 'Wrong preserved failed qualification tree.'
+Need ((& git -C $Repo rev-parse "${failedQualification}^1").Trim() -ceq $lastQualification -and (& git -C $Repo rev-parse "${failedQualification}^2").Trim() -ceq $sourceCommit -and @((& git -C $Repo rev-list --parents -n 1 $failedQualification).Trim().Split(' ')).Count -eq 3) 'Wrong exact two-parent review merge.'
+$retryPaths=@(& git -C $Repo diff --no-renames --name-only $failedQualification $head)
+Need ($LASTEXITCODE -eq 0 -and $retryPaths.Count -eq 2 -and '.github/workflows/trenvoq-1602-native-qualification.yml' -cin $retryPaths -and 'build/hosted-1601-m3600/provision-and-build.ps1' -cin $retryPaths) 'Retry changed paths outside the exact harness fix.'
 Need ((& git -C $Repo rev-parse "${lastQualification}^{tree}").Trim() -ceq '252936ebd95ebec2ec7811e8cce0dcbe54c6f486') 'Wrong preserved native evidence tree.'
 Need ((& git -C $Repo rev-parse "${lastQualification}^").Trim() -ceq $versionRetryParent) 'Wrong version retry parent.'
 Need ((& git -C $Repo rev-parse "${versionRetryParent}^{tree}").Trim() -ceq '38f527ab2fe833b885348cea1d2e982453488924') 'Wrong version retry parent tree.'
@@ -96,7 +100,7 @@ $actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $source
 Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
 # Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
 $harnessPins=@{
-    '.github/workflows/trenvoq-1602-native-qualification.yml'='4b63da2be7caaf8a16a05ec97f3b269aba603e09'
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='70b0af56ff16bcf8304184e329197d938f13122e'
     'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
     'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
     'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
