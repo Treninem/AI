@@ -27,6 +27,10 @@ func mount_inline(host: Control, settings_window: Window) -> bool:
 	_page_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_page_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_close_button.hide()
+	var main := get_parent().get_parent()
+	var settings := main.get_node_or_null("SettingsOverlay") if main != null else null
+	if settings != null and settings.has_method("apply_premium_action"):
+		settings.call("apply_premium_action", export_button, "Сохранить только заметку (.txt)")
 	path_picker.reparent(settings_window, false)
 	return true
 

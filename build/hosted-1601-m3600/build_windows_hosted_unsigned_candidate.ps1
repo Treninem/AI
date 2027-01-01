@@ -235,6 +235,16 @@ foreach($test in $gates.Keys) {
     Need ((Sha $gateScript) -ceq '5ea8d24ea5741025c4f6f1fbc32536885ff5b67824ea3f0185e0233959e1e690') 'Unexpected reconciled deletion regression fixture.'
     Write-Host 'TRENVOQ_DELETE_FIXTURE_VISIBLE_HISTORY_RECONCILED'
   }
+  if($test -ceq 'tests/voice_setup_label_smoke.gd') {
+    Need ((Sha (Join-Path $app $test)) -ceq 'c538007c23d3b806185223e5d126289de2802ad5f9f873887fd6968eab70c3cc') 'Unexpected original voice setup regression fixture.'
+    $gateScript=Join-Path $PSScriptRoot 'voice_setup_label_premium.gd'
+    Need ((Sha $gateScript) -ceq '909725d10c04f4004b970086138acbefdd259580b60c1e76605b64ea770ad1a4') 'Unexpected premium voice setup regression fixture.'
+  }
+  if($test -ceq 'tests/file_setup_label_smoke.gd') {
+    Need ((Sha (Join-Path $app $test)) -ceq '75f93de84c54eeae9056189799edf0e30ba07c237002ccca7f33114b841c3b0a') 'Unexpected original file setup regression fixture.'
+    $gateScript=Join-Path $PSScriptRoot 'file_setup_label_premium.gd'
+    Need ((Sha $gateScript) -ceq '474f20b48e99ee2becfc55b88904cbb158096f951a804a2842241660b3c3b5c5') 'Unexpected premium file setup regression fixture.'
+  }
   $gate=Invoke-Bounded $editor @('--headless','--path',$app,'--script',$gateScript) $app (Join-Path $logs ($name+'.log')) 120 (Join-Path $root ($name+'-profile'))
   if (-not $gate.stdout.Contains($gates[$test])) { Write-CompilerFailure $gate.stdout $gate.stderr }
   Need ($gate.stdout.Contains($gates[$test])) ('Startup/component gate failed: '+$name)
@@ -276,7 +286,7 @@ foreach($fixture in $uiFixtures){
     if($fixture.test -ceq 'settings_embedded_back_smoke') {
         Need ((Sha (Join-Path $app $script)) -ceq 'd66ae4ce1f4276bfd08fc4c3025cc9e151424cc54dff92c70727cbd6993ffd5e') 'Unexpected original settings_embedded_back_smoke fixture.'
         $script=Join-Path $PSScriptRoot 'settings_embedded_back_caption_reconciled.gd'
-        Need ((Sha $script) -ceq '1998798dc6f1ab328e09786b2981c511fa449dfb2feca4b68354a5acbd0eaeea') 'Unexpected reconciled settings_embedded_back_smoke fixture.'
+        Need ((Sha $script) -ceq 'b9e174d550e241b15fcfeeaec5635c58dbae62b4bdf817abf0c65eb6400dd48d') 'Unexpected reconciled settings_embedded_back_smoke fixture.'
         Write-Host 'TQ1602_REAL_CAPTION_FIXTURE settings_embedded_back_smoke'
     }
     if($fixture.test -ceq 'composer_tools_smoke') {
@@ -284,6 +294,16 @@ foreach($fixture in $uiFixtures){
         $script=Join-Path $PSScriptRoot 'composer_tools_platform_reconciled.gd'
         Need ((Sha $script) -ceq '808f14a49b5ba92d4559f1e4fa768715460c3247998d7b1e2084303c302ae7ac') 'Unexpected reconciled composer_tools_smoke fixture.'
         Write-Host 'TQ1602_REAL_PLATFORM_FIXTURE composer_tools_smoke'
+    }
+    if($fixture.test -ceq 'settings_api_inline_smoke') {
+        Need ((Sha (Join-Path $app $script)) -ceq '68a4cc4c6fd80220e7f917a1e38513bd53dc299d6900349fbdeedb2ef4b663d6') 'Unexpected original api inline fixture.'
+        $script=Join-Path $PSScriptRoot 'settings_api_inline_premium.gd'
+        Need ((Sha $script) -ceq '96fb9ec9df6f69c7401039df07d3ec6a11dccf876d99eaff6c7b0aab56a532d8') 'Unexpected premium api inline fixture.'
+    }
+    if($fixture.test -ceq 'settings_knowledge_inline_smoke') {
+        Need ((Sha (Join-Path $app $script)) -ceq 'ac4b83fddf0f4d42e1e7afc045e0076839350b795b9bd59acf46e9ba2977da5b') 'Unexpected original knowledge inline fixture.'
+        $script=Join-Path $PSScriptRoot 'settings_knowledge_inline_premium.gd'
+        Need ((Sha $script) -ceq '44ec012e7a0b8012202decd7000e8d62cffce7b7b993374c6f456cb2f09f08bb') 'Unexpected premium knowledge inline fixture.'
     }
     $before=@{}
     try {
@@ -300,6 +320,18 @@ foreach($fixture in $uiFixtures){
     } finally {
         foreach($key in $before.Keys){[Environment]::SetEnvironmentVariable($key,$before[$key],'Process')}
     }
+}
+# Independent nested heading navigation on the exact new candidate, no permission toggles.
+$headingFixture=Join-Path $PSScriptRoot 'settings_nested_heading_premium.gd'
+Need ((Sha $headingFixture) -ceq '0a7d55176890fe88deef8d38edc90ff67a9ff8493abf0384f2016e6e31dd07a4') 'Unexpected heading fixture.'
+foreach($dim in @('560x460','1024x720','1280x900')) {
+  $oldSize=$env:SIZE; $oldFixture=$env:TQ_STATUS_FIXTURE
+  try {
+    $env:SIZE=$dim; $env:TQ_STATUS_FIXTURE='SYNTHETIC_ISOLATED'
+    $gate=Invoke-Bounded $editor @('--headless','--path',$app,'--script',$headingFixture) $app (Join-Path $logs ('heading-'+$dim+'.log')) 120 (Join-Path $root ('heading-'+$dim+'-profile'))
+    Need ($gate.stdout -match 'RESULT 29/29') ('Exact heading checks incomplete: '+$dim)
+    Write-Host ('WINDOWS_HEADLESS_NESTED_HEADING_PASS '+$dim)
+  } finally { $env:SIZE=$oldSize; $env:TQ_STATUS_FIXTURE=$oldFixture }
 }
 $moduleBase=Join-Path $app 'native/godot_modules'
 $module=Join-Path $moduleBase 'trenvoq_windows_managed_native'

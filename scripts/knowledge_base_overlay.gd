@@ -93,7 +93,7 @@ func _open_review_draft() -> void:
 	_review_host = host
 	_page_margin.hide()
 	var back := _settings_window.find_child("SettingsDoneButton", true, false) as Button
-	if back != null: back.text = "← Назад к базе знаний"
+	if back != null: _premium_action(back, "← Назад к базе знаний")
 
 func back_inline_page() -> bool:
 	if not is_instance_valid(_review_host): return false
@@ -106,7 +106,7 @@ func back_inline_page() -> bool:
 	_page_margin.show()
 	if is_instance_valid(_settings_window):
 		var back := _settings_window.find_child("SettingsDoneButton", true, false) as Button
-		if back != null: back.text = "← Назад к настройкам"
+		if back != null: _premium_action(back, "← Назад к настройкам")
 	return true
 
 func _surface_visible() -> bool:
@@ -136,10 +136,16 @@ func _attachments() -> AttachmentManager:
 	var value = main.get("attachments")
 	return value if value is AttachmentManager else null
 
+func _premium_action(button: Button, caption: String) -> void:
+	var settings := get_parent().get_node_or_null("SettingsOverlay")
+	if settings != null and settings.has_method("apply_premium_action"):
+		settings.call("apply_premium_action", button, caption)
+
 func _apply_main_button(button: Button, danger := false) -> void:
 	var main := get_parent()
 	if main != null and main.has_method("_apply_button"):
 		main.call("_apply_button", button, false, danger, false)
+	_premium_action(button, button.text)
 
 func _panel_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -208,6 +214,7 @@ func _build_ui() -> void:
 	var title := Label.new()
 	title.name = "KnowledgeHeading"
 	title.text = Brand.KNOWLEDGE_TITLE
+	title.accessibility_name = title.text
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title.add_theme_font_size_override("font_size", 20)
@@ -609,7 +616,7 @@ func _add_source_card(source: Dictionary) -> void:
 		reindex.disabled = import_busy or not FileAccess.file_exists(source_path)
 		reindex.pressed.connect(_reindex.bind(source_path))
 		_apply_main_button(reindex)
-		reindex.custom_minimum_size.x = 0
+		if not reindex.has_meta(&"settings_action_label"): reindex.custom_minimum_size.x = 0
 		reindex.clip_text = false
 		source_actions.add_child(reindex)
 	var remove := Button.new()
@@ -625,6 +632,7 @@ func _add_source_card(source: Dictionary) -> void:
 	_apply_main_button(remove, true)
 	for state in ["normal", "hover", "pressed"]:
 		remove.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	_premium_action(remove, "Удалить источник из базы знаний")
 	source_actions.add_child(remove)
 
 func _cancel_maintenance() -> void:

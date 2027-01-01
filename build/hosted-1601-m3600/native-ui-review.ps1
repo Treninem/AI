@@ -12,7 +12,7 @@ $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
 $Evidence=[IO.Path]::GetFullPath($Evidence)
 Need ($Evidence.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($Evidence) -ceq 'tq-1602-ui-evidence' -and !(Test-Path -LiteralPath $Evidence)) 'Unsafe or existing evidence directory.'
 Need ([IO.Path]::GetFullPath($Live).StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and (Get-FileHash -LiteralPath $Live -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $ExpectedSha256) 'Wrong live candidate.'
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '416f111f83a6c2150111bb09e89393f54720aa12') 'Wrong reviewed product.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Wrong reviewed product.'
 Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
 if(-not ('Tq1602ReviewNative' -as [type])){Add-Type -TypeDefinition @'
 using System;
@@ -87,6 +87,33 @@ function Visible([string]$Id,[string]$Name,[bool]$Button,[bool]$IncludeOffscreen
  if($Id){$exact=@($matches|Where-Object {$_.Current.AutomationId -ceq $Id}); if($exact.Count -eq 1){return $exact[0]}}
  return $null
 }
+# Report only static expected captions/IDs from the reviewed synthetic app.
+# Never print arbitrary control values, edit text, keys, or credentials.
+function WriteOwnedDiagnostic([string]$Id,[string]$Name,[bool]$Button){
+ $r=Root
+ $knownNames=@('Настройки','Инструменты и подключения','Открыть базу знаний','База знаний TRENVOQ AI','Настроить компьютерный режим','Компьютерный режим','Разрешить экран, мышь и клавиатуру','Автопродолжение безопасной цепочки','Открыть API и интеграции','API и интеграции','Назад к настройкам','Вернуться в приложение','Аккаунт и память • В разработке')
+ $knownIds=@('SettingsTitle','SettingsDoneButton','SettingsOpenKnowledge','KnowledgeHeading','SettingsOpenComputer','ComputerAgentHeading','ComputerAgentToggle','ComputerAgentAuto','ComputerAgentStatus','SettingsOpenApi','ApiSettingsHeading','SettingsNav_tools','SettingsNav_account')
+ if($Name -and $Name -notin $knownNames){$knownNames+= $Name}
+ if($Id -and $Id -notin $knownIds){$knownIds+= $Id}
+ $counts=[ordered]@{owned=0;offscreen=0;matched=0;reported=0;unavailable=0}
+ $nodes=[Collections.Generic.List[object]]::new()
+ foreach($e in $r.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
+  try{
+   $c=$e.Current
+   if($c.ProcessId -ne $Process.Id){continue}
+   $counts.owned++
+   if($c.IsOffscreen){$counts.offscreen++}
+   if($c.Name -notin $knownNames -and $c.AutomationId -notin $knownIds){continue}
+   $counts.matched++
+   if($nodes.Count -ge 60){continue}
+   $b=$c.BoundingRectangle
+   $rect=if($b.IsEmpty){@()}else{@([math]::Round($b.X),[math]::Round($b.Y),[math]::Round($b.Width),[math]::Round($b.Height))}
+   $nodes.Add([ordered]@{name=$(if($c.Name -in $knownNames){$c.Name}else{'other'});id=$(if($c.AutomationId -in $knownIds){$c.AutomationId}else{'other'});type=$c.ControlType.ProgrammaticName;offscreen=$c.IsOffscreen;enabled=$c.IsEnabled;rect=@($rect)})
+   $counts.reported++
+  }catch [Windows.Automation.ElementNotAvailableException]{$counts.unavailable++}
+ }
+ Write-Host ('WINDOWS_OWNED_UI_DIAGNOSTIC '+([ordered]@{expected_id=$Id;expected_name=$Name;button=$Button;counts=$counts;nodes=@($nodes.ToArray())}|ConvertTo-Json -Compress -Depth 6))
+}
 function WaitVisible([string]$Id,[string]$Name,[bool]$Button,[bool]$AllowPageScroll=$false){
  $sw=[Diagnostics.Stopwatch]::StartNew()
  while($sw.Elapsed.TotalSeconds -lt 12){
@@ -104,6 +131,7 @@ function WaitVisible([string]$Id,[string]$Name,[bool]$Button,[bool]$AllowPageScr
   }
   Start-Sleep -Milliseconds 250
  }
+ try {WriteOwnedDiagnostic $Id $Name $Button; Capture 'diagnostic-navigation-failure'} catch {Write-Host 'WINDOWS_OWNED_UI_DIAGNOSTIC_CAPTURE_UNAVAILABLE'}
  throw ('Expected visible owned control absent or ambiguous: '+$Id+'/'+$Name)
 }
 function Activate([string]$Id,[string]$Name,[bool]$AllowPageScroll=$false){
@@ -144,6 +172,30 @@ function MouseActivate([string]$Id,[string]$Name){
  Start-Sleep -Milliseconds 400
  $null=Root
 }
+# Show a real hover tooltip without clicking the Computer settings navigation action.
+function HoverOwnedAction([string]$Id,[string]$Name){
+ $e=WaitVisible $Id $Name $true $true
+ Need ($e.Current.Name -ceq $Name) 'Wrong accessible hover action.'
+ $null=Root
+ $h=$Process.MainWindowHandle
+ [void][Tq1602ReviewNative]::SetForegroundWindow($h)
+ Need ([Tq1602ReviewNative]::GetForegroundWindow() -eq $h) 'Owned app not foreground for hover.'
+ $b=$e.Current.BoundingRectangle
+ Need (!$b.IsEmpty -and $b.Width -gt 0 -and $b.Height -gt 0) 'Hover target has no bounds.'
+ $pt=[Windows.Point]::new($b.X+$b.Width/2,$b.Y+$b.Height/2)
+ $hit=[Windows.Automation.AutomationElement]::FromPoint($pt)
+ $walker=[Windows.Automation.TreeWalker]::RawViewWalker
+ $found=$false
+ for($i=0;$hit -and $i -lt 8;$i++){
+  if($hit.Current.ProcessId -ne $Process.Id){break}
+  if($hit.Equals($e)){$found=$true;break}
+  $hit=$walker.GetParent($hit)
+ }
+ Need $found 'Hover hit did not match intended owned action.'
+ Need ([Tq1602ReviewNative]::SetCursorPos([int]$pt.X,[int]$pt.Y) -and [Tq1602ReviewNative]::GetForegroundWindow() -eq $h) 'Owned hover movement failed.'
+ Start-Sleep -Milliseconds 950
+ $null=Root
+}
 function OpenSettings {
  $null=Root
  $h=$Process.MainWindowHandle
@@ -154,7 +206,7 @@ function OpenSettings {
 }
 $rows=[Collections.Generic.List[object]]::new()
 function WriteManifest([string]$state){
- $manifest=[ordered]@{schema='trenvoq.windows.native-ui-review.v2';source_commit='416f111f83a6c2150111bb09e89393f54720aa12';executable_sha256=$ExpectedSha256;native_ui_automation='InvokePattern and guarded foreground mouse';capture_method='PrintWindow client';captures=@($rows.ToArray());visual_review='pending-human-inspection';capture_state=$state;limitations='No mutation execution, native edge-drag or minimum constraint, physical audio, or full visual verdict is proved by captures.'}
+ $manifest=[ordered]@{schema='trenvoq.windows.native-ui-review.v2';source_commit='5379b3dedbef00429168bcd182606979a4229ee8';executable_sha256=$ExpectedSha256;native_ui_automation='InvokePattern and guarded foreground mouse';capture_method='PrintWindow client';captures=@($rows.ToArray());visual_review='pending-human-inspection';capture_state=$state;limitations='No mutation execution, native edge-drag or minimum constraint, physical audio, or full visual verdict is proved by captures.'}
  $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Evidence 'manifest.json') -Encoding utf8
 }
 function Capture([string]$name){
@@ -198,7 +250,7 @@ $null=WaitVisible '' $oldName $true
 OpenSettings
 $nav=@(
  @{key='general';label='Основное'},@{key='voice';label='Голос'},@{key='files';label='Файлы и проекты'},
- @{key='autonomy';label='Автономность'},@{key='tools';label='Инструменты и подключения'},@{key='developer';label='Для разработчика'}
+ @{key='autonomy';label='Автономность'},@{key='tools';label='Инструменты и подключения'},@{key='account';label='Аккаунт и память • В разработке'},@{key='developer';label='Для разработчика'}
 )
 foreach($p in $nav){
  Activate ('SettingsNav_'+$p.key) $p.label
@@ -208,17 +260,23 @@ foreach($p in $nav){
 # All three nested surfaces are opened via their actual settings buttons, not by
 # changing scene state. The same owned window and Back control must persist.
 Activate 'SettingsNav_tools' 'Инструменты и подключения'
+HoverOwnedAction 'SettingsOpenComputer' 'Настроить компьютерный режим'
+Capture '02-settings-tools-hover-computer'
 $subpages=@(
- @{open='Открыть базу знаний';title='База знаний TRENVOQ AI';key='knowledge'},
- @{open='Настроить компьютерный режим';title='Компьютерный режим';key='computer'},
- @{open='Открыть API и интеграции';title='API и интеграции';key='api'}
+ @{open='Открыть базу знаний';openId='SettingsOpenKnowledge';title='База знаний TRENVOQ AI';titleId='KnowledgeHeading';key='knowledge'},
+ @{open='Настроить компьютерный режим';openId='SettingsOpenComputer';title='Компьютерный режим';titleId='ComputerAgentHeading';key='computer'},
+ @{open='Открыть API и интеграции';openId='SettingsOpenApi';title='API и интеграции';titleId='ApiSettingsHeading';key='api'}
 )
 foreach($sub in $subpages){
- Activate '' $sub.open $true
- $null=WaitVisible '' $sub.title $false
- $null=WaitVisible '' '← Назад к настройкам' $true
+ $open=WaitVisible $sub.openId $sub.open $true $true
+ Need ($open.Current.Name -ceq $sub.open) 'Accessible action caption differs from reviewed icon.'
+ Activate $sub.openId $sub.open $true
+ $heading=WaitVisible $sub.titleId $sub.title $false
+ Need ($heading.Current.Name -ceq $sub.title -and !$heading.Current.BoundingRectangle.IsEmpty) 'Visible page heading differs from reviewed caption or has no bounds.'
+ $back=WaitVisible 'SettingsDoneButton' 'Назад к настройкам' $true
+ Need ($back.Current.Name -ceq 'Назад к настройкам') 'Back accessible caption differs from reviewed icon.'
  Capture ('03-tools-'+$sub.key)
- Activate '' '← Назад к настройкам'
+ Activate 'SettingsDoneButton' 'Назад к настройкам'
  $null=WaitVisible '' 'Инструменты и подключения' $false
 }
 # Idle mutation controls only. Never invoke play/pause/stop, permission switches,
@@ -239,7 +297,7 @@ do {
 }while($sw.Elapsed.TotalSeconds -lt 12)
 Need (@($controls | Where-Object {$_}).Count -eq 3) 'Three idle mutation controls were not visibly admitted.'
 Capture '04-autonomy-idle-mutation-controls'
-Activate 'SettingsDoneButton' '← Вернуться в приложение'
+Activate 'SettingsDoneButton' 'Вернуться в приложение'
 $null=WaitVisible 'DesktopSidebarToggle' $oldName $true
 Capture '05-chat-return'
 # Native restore/compact sizing using the actual HWND, not logical test fixtures.
@@ -257,12 +315,12 @@ Capture '06-chat-compact'
 # Use the same shipped desktop shortcut at compact size.
 OpenSettings
 Capture '07-settings-compact'
-Activate 'SettingsDoneButton' '← Вернуться в приложение'
+Activate 'SettingsDoneButton' 'Вернуться в приложение'
 $toggle=Visible 'DesktopSidebarToggle' 'Развернуть боковую панель' $true
 if(!$toggle){$null=WaitVisible 'DesktopSidebarToggle' 'Свернуть боковую панель' $true}
 [void][Tq1602ReviewNative]::ShowWindow($h,3)
 Start-Sleep -Milliseconds 600
 Capture '08-chat-maximized-again'
-Need ($rows.Count -eq 15) 'Unexpected native screenshot count.'
+Need ($rows.Count -eq 17) 'Unexpected native screenshot count.'
 WriteManifest 'complete'
 Write-Host 'WINDOWS_NATIVE_UI_ROOT_NAVIGATION_AND_CAPTURE_COMPLETE VISUAL_REVIEW_PENDING'

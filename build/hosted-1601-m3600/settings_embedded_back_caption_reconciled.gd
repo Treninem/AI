@@ -82,7 +82,7 @@ func _run() -> void:
 			_expect(idle.bg_color.a == 0.0 and hover.bg_color == idle.bg_color and idle.border_width_left == 0, "Unselected row must have no hover frame")
 			_expect(current.bg_color.a > 0.0 and current.bg_color.a < 1.0 and current.border_width_left == 0, "Selected row must have only a translucent tint")
 		var back := popup.find_child("SettingsDoneButton", true, false) as Button
-		_expect(back != null and back.text.contains("Вернуться в приложение"), "Back control missing")
+		_expect(back != null and back.text.is_empty() and back.accessibility_name == "Вернуться в приложение" and back.tooltip_text.begins_with("Вернуться в приложение") and back.icon != null and back.icon.resource_path.ends_with("/back.png") and back.size.x >= 44 and back.size.y >= 44, "Back control missing")
 		var field := popup.find_child("SettingsSearch", true, false) as LineEdit
 		_expect(field != null and field.get_theme_font("font").get_font_name().begins_with("Sofia Sans Condensed"), "The Settings controls must use Sofia Sans Condensed")
 		_expect(not input.get_theme_font("font").get_font_name().begins_with("Sofia Sans Condensed"), "Settings type leaked into the chat")

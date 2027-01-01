@@ -46,6 +46,17 @@ func _style(fill: Color, border: Color) -> StyleBoxFlat:
 	style.content_margin_bottom = 8
 	return style
 
+func _premium_action(button: Button, caption: String) -> void:
+	var settings := get_parent().get_node_or_null("SettingsOverlay")
+	if settings != null and settings.has_method("apply_premium_action"):
+		settings.call("apply_premium_action", button, caption)
+
+func _set_setup_action(caption: String) -> void:
+	if setup_button.has_meta(&"settings_action_label"):
+		_premium_action(setup_button, caption)
+	else:
+		setup_button.text = caption
+
 func _apply_button(button: Button, active := false) -> void:
 	var border := Color(0.32, 0.37, 0.50, 0.58)
 	if active:
@@ -87,6 +98,15 @@ func _build_panel() -> void:
 	root_box.add_theme_constant_override("separation", 12)
 	margin.add_child(root_box)
 
+	# Keep page identity visible independently of the permission/status scroll.
+	# Stable semantic identity also survives the popup-to-inline reparent.
+	var title := Label.new()
+	title.name = "ComputerAgentHeading"
+	title.text = "Компьютерный режим"
+	title.accessibility_name = title.text
+	title.add_theme_font_size_override("font_size", 24)
+	root_box.add_child(title)
+
 	# PopupPanel derives its native minimum size from direct content. Autowrapped
 	# labels can report a very tall minimum before the embedded subwindow has a
 	# stable width, which previously expanded this 470 px panel above 7,000 px.
@@ -105,11 +125,6 @@ func _build_panel() -> void:
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 12)
 	scroll.add_child(box)
-
-	var title := Label.new()
-	title.text = "Компьютерный режим"
-	title.add_theme_font_size_override("font_size", 24)
-	box.add_child(title)
 
 	var hint := Label.new()
 	hint.text = "Режим выключен, пока вы явно не разрешите доступ к компьютеру."
@@ -176,6 +191,7 @@ func _build_panel() -> void:
 	)
 	setup_button.visible = false
 	_apply_button(setup_button, false)
+	_premium_action(setup_button, setup_button.text)
 	setup_button.clip_text = false
 	box.add_child(setup_button)
 
@@ -339,7 +355,7 @@ func _setup_runtime() -> void:
 	_health_revision += 1
 	setup_busy = true
 	setup_button.disabled = true
-	setup_button.text = "Подготовка…"
+	_set_setup_action("Подготовка…")
 	var args := PackedStringArray([
 		"-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", installer
 	])
@@ -348,7 +364,7 @@ func _setup_runtime() -> void:
 	if pid <= 0:
 		setup_busy = false
 		setup_button.disabled = false
-		setup_button.text = "Повторить подготовку"
+		_set_setup_action("Повторить подготовку")
 		status_label.text = "Не удалось запустить подготовку компьютерного режима."
 		return
 
@@ -361,7 +377,7 @@ func _setup_runtime() -> void:
 		if wait_count == 120 and _installer_running(_setup_pid):
 			setup_busy = false
 			setup_button.disabled = false
-			setup_button.text = "Проверить установку"
+			_set_setup_action("Проверить установку")
 			status_label.text = "Установка ещё не завершена. Повторный запуск заблокирован."
 			return
 	await _finish_setup()
@@ -372,7 +388,7 @@ func _finish_setup() -> void:
 	_health_revision += 1
 	setup_busy = true
 	setup_button.disabled = true
-	setup_button.text = "Проверяем службу…"
+	_set_setup_action("Проверяем службу…")
 	status_label.text = "Подготовка завершилась. Проверяем службу…"
 	_setup_pid = 0
 	if computer.runtime_is_installed():
@@ -381,7 +397,7 @@ func _finish_setup() -> void:
 	var refreshed := await _refresh_health(true)
 	setup_busy = false
 	setup_button.disabled = false
-	setup_button.text = "Повторить подготовку"
+	_set_setup_action("Повторить подготовку")
 	if refreshed and setup_button.visible:
 		status_label.text = "Процесс установки завершился; работоспособность службы не подтверждена."
 

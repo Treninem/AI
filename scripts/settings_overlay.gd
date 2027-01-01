@@ -434,9 +434,8 @@ func _build_ui() -> void:
 		header.move_child(done, 0)
 		done.custom_minimum_size = Vector2(0, 30)
 		done.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		done.add_theme_font_size_override("font_size", 13)
-		done.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
-		done.add_theme_stylebox_override("hover", _desktop_nav_style(Color("#241437")))
+		_style_compact_action(done)
+		# The icon-only Back action retains its current accessible caption.
 
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1401,6 +1400,7 @@ func _build_autonomy_page(page: VBoxContainer) -> void:
 func _build_tools_page(page: VBoxContainer) -> void:
 	var knowledge := _add_card(page, "База знаний")
 	var knowledge_button := Button.new()
+	knowledge_button.name = "SettingsOpenKnowledge"
 	knowledge_button.text = "Открыть базу знаний"
 	knowledge_button.pressed.connect(func(): _open_surface("KnowledgeBase", "show_knowledge_base"))
 	knowledge.add_child(knowledge_button)
@@ -1408,6 +1408,7 @@ func _build_tools_page(page: VBoxContainer) -> void:
 	if _desktop_features():
 		var computer := _add_card(page, "Компьютерный режим", "Отдельное явное разрешение на экран, мышь и клавиатуру. Без включения доступа действия запрещены.")
 		var computer_button := Button.new()
+		computer_button.name = "SettingsOpenComputer"
 		computer_button.text = "Настроить компьютерный режим"
 		computer_button.disabled = OS.get_name() != "Windows" and not bool(ProjectSettings.get_setting("aurorafox/testing/desktop_preview", false))
 		if computer_button.disabled:
@@ -1417,6 +1418,7 @@ func _build_tools_page(page: VBoxContainer) -> void:
 
 		var api := _add_card(page, "API и интеграции", "Локальные ключи и разрешения приложений.")
 		var api_button := Button.new()
+		api_button.name = "SettingsOpenApi"
 		api_button.text = "Открыть API и интеграции"
 		api_button.pressed.connect(func(): _open_surface("ApiSettings", "show_api_settings"))
 		api.add_child(api_button)
@@ -1882,7 +1884,7 @@ func show_help_page(key: String) -> void:
 	_settings_content.hide()
 	var back := popup.find_child("SettingsDoneButton", true, false) as Button
 	if back != null:
-		back.text = "← Вернуться в приложение" if return_to_app else "← Назад к настройкам"
+		_set_settings_action_label(back, "← Вернуться в приложение" if return_to_app else "← Назад к настройкам")
 		back.grab_focus()
 
 # Preserve the existing settings location and header. The surface owns its
@@ -1906,7 +1908,7 @@ func _mount_inline_surface(node: Node) -> bool:
 	_settings_content.hide()
 	var back := popup.find_child("SettingsDoneButton", true, false) as Button
 	if back != null:
-		back.text = "← Назад к настройкам"
+		_set_settings_action_label(back, "← Назад к настройкам")
 		back.grab_focus()
 	return true
 
@@ -1926,7 +1928,7 @@ func _close_inline_surface() -> void:
 	_settings_content.show()
 	var back := popup.find_child("SettingsDoneButton", true, false) as Button
 	if back != null:
-		back.text = "Готово" if _is_mobile_layout() else "← Вернуться в приложение"
+		_set_settings_action_label(back, "Готово" if _is_mobile_layout() else "← Вернуться в приложение")
 
 func _return_from_surface(child: Window) -> void:
 	var key := "general"
@@ -2585,17 +2587,232 @@ func _build_owner_resource_limits(page: VBoxContainer) -> void:
 	details.move_child(state, 1)
 
 
+# Use the shipped kit instead of downloading or inventing unrelated symbols.
+# Keep the original label, explicit permission state, and connected actions.
+func _settings_action_icon(button: Button) -> Texture2D:
+	var title := button.text.to_lower()
+	if title.begins_with("очистить") or title.begins_with("удалить"):
+		return preload("res://assets/ui/icon_delete.svg")
+	if title.begins_with("отменить") or title.begins_with("убрать доступ"):
+		return preload("res://assets/ui/trenvoq_kit/icon_composer_stop.png")
+	if title.begins_with("сохранить"):
+		return preload("res://assets/ui/trenvoq_kit/menu_checked.svg")
+	if title.begins_with("вернуть"):
+		return preload("res://assets/ui/trenvoq_kit/icon_reply.svg")
+	if title.begins_with("запустить"):
+		return preload("res://assets/ui/trenvoq_kit/icon_mutation_play.svg")
+	if title.begins_with("проверить") and not title.contains("обновлен"):
+		return preload("res://assets/ui/icon_search.svg")
+	if title.begins_with("установка") or title.contains("обновлен"):
+		return _desktop_nav_icon("updates")
+	if title.contains("папку"):
+		return preload("res://assets/ui/trenvoq_kit/icon_folder_closed_clean.svg")
+	if title.begins_with("добавить"):
+		return preload("res://assets/ui/trenvoq_kit/icon_plus.png")
+	if title.contains("компьютерный режим"):
+		return _desktop_nav_icon("tools")
+	if title.contains("базу знаний") or title.contains("индекс"):
+		return _desktop_nav_icon("files")
+	if title.contains("api"):
+		return _desktop_nav_icon("developer")
+	return _desktop_nav_icon("general")
+
+var _settings_action_icon_cache: Dictionary = {}
+
+func _settings_action_icon_size(source: Texture2D) -> Texture2D:
+	if source == null or source.get_width() >= 24:
+		return source
+	if _settings_action_icon_cache.has(source):
+		return _settings_action_icon_cache[source] as Texture2D
+	# Two original compact kit glyphs are 16px. Normalize their display
+	# texture only; don't alter the shared SVG resources or other consumers.
+	var original := source.get_image()
+	if original == null or original.is_empty():
+		return source
+	var image := original.duplicate() as Image
+	var height := maxi(1, roundi(float(image.get_height()) * 24.0 / float(image.get_width())))
+	image.resize(24, height, Image.INTERPOLATE_LANCZOS)
+	var normalized := ImageTexture.create_from_image(image)
+	_settings_action_icon_cache[source] = normalized
+	return normalized
+
+# Explicit desktop action map: ordinary labels and navigation remain text.
+const PREMIUM_ACTIONS := {
+	"Войти": "account_login",
+	"Продолжить как гость": "account_guest",
+	"Обновить личную память": "knowledge_refresh",
+	"Перенести гостевые данные": "account_migrate",
+	"Выйти на этом устройстве": "account_logout",
+	"Удалить запись личной памяти": "delete",
+	"Добавить файлы…": "file_import",
+	"Добавить папку…": "folder_add",
+	"Сохранить проверенную заметку (.txt)": "note_save",
+	"Сохранить только заметку (.txt)": "note_save",
+	"Очистить дубликаты": "dedupe",
+	"Обновить список": "refresh",
+	"Остановить после текущего файла": "stop",
+	"Обновить знания": "knowledge_refresh",
+	"Удалить источник из базы знаний": "delete",
+	"Проверить состояние API": "refresh",
+	"Создать ключ": "key_create",
+	"Копировать": "copy",
+	"Показать": "reveal",
+	"Скрыть": "hide",
+	"Отозвать": "key_revoke",
+	"Подготовить компьютерный режим": "install",
+	"Подготовка…": "install",
+	"Повторить подготовку": "install",
+	"Проверить установку": "check",
+	"Проверяем службу…": "check",
+	"Подготовить базовый голос": "install",
+	"Подготовить модуль": "install",
+	"Восстановить": "reset",
+	"XTTS-v2 по WAV": "file_import",
+	"Проверить синтез": "check",
+	"Прослушать фразу": "speaker",
+	"Проверить микрофон": "microphone",
+	"Завершить проверку": "stop",
+	"Проверить обработку": "file_check",
+	"Отменить подготовку": "cancel",
+
+	"Обновить состояние ИИ и голоса": "core_health",
+	"Проверить обновления сейчас": "refresh",
+	"Добавить ярлык": "shortcut",
+	"Проверить состояние": "check",
+	"Проверить начало файла…": "file_check",
+	"Очистить кэш": "clear_cache",
+	"Добавить папку": "folder_add",
+	"Обновить индекс": "reindex",
+	"Убрать доступ": "folder_revoke",
+	"Очистить индекс": "delete",
+	"Запустить автоматическую проверку": "play",
+	"Открыть базу знаний": "knowledge",
+	"Настроить компьютерный режим": "computer",
+	"Открыть API и интеграции": "api",
+	"Проверить локальную модель": "core",
+	"Сохранить ресурсные пределы": "save",
+	"Сохранить пределы": "save",
+	"Сохранить пределы ядра": "save",
+	"Вернуть безопасные значения": "reset",
+	"Отменить текущие запросы ядра": "stop",
+	"← Вернуться в приложение": "back",
+	"← Назад к настройкам": "back",
+	"← Назад к базе знаний": "back",
+	"Установка голосового модуля ▾": "install",
+	"Установка модуля разбора файлов ▾": "install",
+	"Установка голосового модуля ▴": "install",
+	"Установка модуля разбора файлов ▴": "install",
+}
+func apply_premium_action(button: Button, caption: String) -> void:
+	if _is_mobile_layout() or not PREMIUM_ACTIONS.has(caption):
+		return
+	if button.has_meta(&"settings_action_label"):
+		_set_settings_action_label(button, caption)
+		return
+	button.text = caption
+	_style_compact_action(button)
+
+func _set_settings_action_label(button: Button, caption: String) -> void:
+	if _is_mobile_layout() or not PREMIUM_ACTIONS.has(caption):
+		button.text = caption
+		return
+	# A missing packaged icon must never recreate the owner's blank buttons.
+	var path := "res://assets/ui/trenvoq_kit/settings_actions/" + str(PREMIUM_ACTIONS[caption]) + ".png"
+	var glyph := load(path) as Texture2D if ResourceLoader.exists(path) else null
+	if glyph == null:
+		button.text = caption
+		button.icon = null
+		button.accessibility_name = caption.trim_prefix("← ")
+		button.tooltip_text = button.accessibility_name
+		if button.has_meta(&"settings_action_label"): button.remove_meta(&"settings_action_label")
+		if button.has_meta(&"settings_search_caption"): button.remove_meta(&"settings_search_caption")
+		return
+	if not button.has_meta(&"settings_action_help"):
+		button.set_meta(&"settings_action_help", button.tooltip_text if button.tooltip_text != button.text else "")
+	button.set_meta(&"settings_action_label", caption)
+	button.set_meta(&"settings_search_caption", caption)
+	button.accessibility_name = caption.trim_prefix("← ")
+	var help := str(button.get_meta(&"settings_action_help", ""))
+	button.tooltip_text = button.accessibility_name + ("\n" + help if not help.is_empty() else "")
+	button.icon = glyph
+	button.text = ""
+	button.expand_icon = true
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.add_theme_constant_override("icon_max_width", 32)
+	button.custom_minimum_size = Vector2(44, 44)
+	button.add_theme_color_override("icon_normal_color", Color.WHITE)
+	button.add_theme_color_override("icon_hover_color", Color.WHITE)
+	button.add_theme_color_override("icon_pressed_color", Color.WHITE)
+	button.add_theme_color_override("icon_hover_pressed_color", Color.WHITE)
+	button.add_theme_color_override("icon_disabled_color", Color(0.65, 0.62, 0.69, 0.65))
+
+func _style_compact_action(button: Button) -> void:
+	var caption := button.text
+	var title := caption.to_lower()
+	var destructive := title.begins_with("очистить") or title.begins_with("удалить") or title.begins_with("убрать доступ") or title.begins_with("отменить текущие")
+	var save := title.begins_with("сохранить")
+	var fills := {"normal": Color("#281a3a"), "hover": Color("#3d2656"),
+		"pressed": Color("#50306e"), "hover_pressed": Color("#58367a"),
+		"disabled": Color("#1c1725")}
+	var border := Color("#72529b")
+	if destructive:
+		fills["normal"] = Color("#342032")
+		fills["hover"] = Color("#4c293d")
+		fills["pressed"] = Color("#63334a")
+		fills["hover_pressed"] = Color("#713951")
+		border = Color("#a86e83")
+	elif save:
+		fills["normal"] = Color("#392451")
+		border = ACCENT
+	for state in fills:
+		var frame := _style(fills[state], Color("#4b405e") if state == "disabled" else border, 7)
+		frame.content_margin_left = 8
+		frame.content_margin_right = 8
+		frame.content_margin_top = 4
+		frame.content_margin_bottom = 4
+		button.add_theme_stylebox_override(state, frame)
+	var focus := _style(Color.TRANSPARENT, ACCENT, 7)
+	focus.content_margin_left = 8
+	focus.content_margin_right = 8
+	focus.content_margin_top = 4
+	focus.content_margin_bottom = 4
+	button.add_theme_stylebox_override("focus", focus)
+	button.add_theme_font_size_override("font_size", 14)
+	button.add_theme_color_override("font_color", WHITE)
+	button.add_theme_color_override("font_hover_color", WHITE)
+	button.add_theme_color_override("font_pressed_color", WHITE)
+	button.add_theme_color_override("font_hover_pressed_color", WHITE)
+	button.add_theme_color_override("font_disabled_color", Color("#ac9dbd"))
+	button.custom_minimum_size.y = maxf(32.0, button.custom_minimum_size.y)
+	button.clip_text = false
+	button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	if button.name != &"SettingsDoneButton" and not button.text.is_empty():
+		if button.icon == null:
+			button.icon = _settings_action_icon_size(_settings_action_icon(button))
+		# expand_icon excludes the icon from the minimum width in Godot;
+		# the icon then collapses to zero when a Flow row shrinks to its text.
+		# Reserve the glyph's actual size in the normal minimum calculation.
+		button.expand_icon = false
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.add_theme_constant_override("icon_max_width", 24)
+		button.add_theme_constant_override("h_separation", 6)
+	_set_settings_action_label(button, caption)
+
 # Settings action styles are local; no generic late style may overwrite them.
 func _compact_controls(root: Node) -> void:
 	for node in root.find_children("*", "Button", true, false):
 		var button := node as Button
 		if button is OptionButton or button is MenuButton: continue
-		if button.has_meta(&"settings_compact"): continue
+		if button.has_meta(&"settings_compact") or button.has_meta(&"settings_action_label"): continue
 		button.set_meta(&"settings_compact", true)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL if button is CheckButton else Control.SIZE_SHRINK_END
 		button.custom_minimum_size.y = 25
 		button.add_theme_font_size_override("font_size", 13)
 		button.tooltip_text = button.text if button.tooltip_text.is_empty() else button.tooltip_text
+		if not button is CheckButton and not button.toggle_mode and not button.text.is_empty():
+			_style_compact_action(button)
+			continue
 		if button.toggle_mode and not button is CheckButton:
 			button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -2722,7 +2939,7 @@ func _toggle_inline_module(node_name: String, force_open := false) -> bool:
 	_compact_controls(host)
 	host.visible = force_open or not host.visible
 	var caption := "Установка голосового модуля" if node_name == "VoiceSetup" else "Установка модуля разбора файлов"
-	toggle.text = caption + (" ▴" if host.visible else " ▾")
+	_set_settings_action_label(toggle, caption + (" ▴" if host.visible else " ▾"))
 	return true
 
 func show_module_setup(node_name: String) -> bool:

@@ -21,7 +21,14 @@ func _visible_placeholder_fox(node: Node) -> bool:
 			return true
 	return false
 
-func _assert_personal_surfaces(main: Control) -> bool:
+func _assert_settings_action(button: Button, caption: String, icon_name: String, mobile: bool) -> bool:
+	if button == null:
+		return false
+	if mobile:
+		return button.text == caption and not button.has_meta(&"settings_action_label")
+	return button.text.is_empty() and button.icon != null and button.icon.resource_path == "res://assets/ui/trenvoq_kit/settings_actions/" + icon_name + ".png" and (button.tooltip_text == caption or button.tooltip_text.begins_with(caption + "\n")) and button.accessibility_name == caption and button.custom_minimum_size == Vector2(44, 44) and button.get_theme_constant(&"icon_max_width") == 32 and button.focus_mode != Control.FOCUS_NONE
+
+func _assert_personal_surfaces(main: Control, mobile: bool) -> bool:
 	var api := main.get_node_or_null("ApiSettings") as AuroraApiSettingsOverlay
 	if api == null:
 		_fail("Personal account transport is missing", 46)
@@ -48,7 +55,7 @@ func _assert_personal_surfaces(main: Control) -> bool:
 		return false
 	var login := main.find_child("PersonalLoginButton", true, false) as Button
 	var guest := main.find_child("PersonalGuestButton", true, false) as Button
-	if login == null or guest == null or login.text.strip_edges().is_empty() or guest.text.strip_edges().is_empty():
+	if not _assert_settings_action(login, "Войти", "account_login", mobile) or not _assert_settings_action(guest, "Продолжить как гость", "account_guest", mobile):
 		_fail("Account/guest entry actions are ambiguous", 52)
 		return false
 	if login.pressed.get_connections().is_empty() or guest.pressed.get_connections().is_empty():
@@ -74,7 +81,7 @@ func _assert_knowledge_surfaces(main: Control, mobile: bool) -> bool:
 	if not actions is HFlowContainer:
 		_fail("Knowledge actions must wrap instead of overflowing", 56)
 		return false
-	if cancel.text.findn("текущего файла") < 0:
+	if not _assert_settings_action(cancel, "Остановить после текущего файла", "stop", mobile) or not cancel.tooltip_text.contains("Текущий файл завершается безопасно; следующие файлы не запускаются."):
 		_fail("Knowledge cancel action overpromises mid-transaction cancellation", 57)
 		return false
 	for node in popup.find_children("*", "Button", true, false):
@@ -208,7 +215,7 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 		return false
 	settings_overlay.call("_select_page", "general")
 
-	if not _assert_personal_surfaces(main):
+	if not _assert_personal_surfaces(main, mobile):
 		return false
 	if not _assert_knowledge_surfaces(main, mobile):
 		return false
@@ -351,23 +358,46 @@ func _exercise_chat(main: Control) -> bool:
 	if store.active_chat_id.is_empty() or store.active_chat_id == before:
 		_fail("New chat action did not create/activate a chat", 61)
 		return false
+	var mobile_menu := main.find_child("MobileMenuButton", true, false) as Button
+	if mobile_menu != null:
+		var history := main.find_child("ChatHistoryScroll", true, false) as Control
+		if history == null or not mobile_menu.is_visible_in_tree():
+			_fail("Mobile chat history navigation missing", 103)
+			return false
+		mobile_menu.pressed.emit()
+		await process_frame
+		if not history.is_visible_in_tree():
+			_fail("Mobile chat history did not open", 103)
+			return false
 	var previous_title_cap := OwnerResourcePolicy.value("chat_title_chars")
 	OwnerResourcePolicy._cached.chat_title_chars = 160
 	store.rename_chat(store.active_chat_id, "Д".repeat(100))
 	await main.call("_open_rename_chat", store.active_chat_id, "Д".repeat(100))
-	var rename_field = main.get("_chat_edit_panel").find_child("RenameChatInput",true,false)
-	if rename_field.max_length != 160 or rename_field.text.length() != 100:
+	var editor = main.get("_chat_edit_panel")
+	var rename_field = editor.find_child("RenameChatInput",true,false) if is_instance_valid(editor) else null
+	if rename_field == null or rename_field.max_length != 160 or rename_field.text.length() != 100:
 		_fail("Live rename field ignored raised owner title budget", 101)
 		return false
 	OwnerResourcePolicy._cached.chat_title_chars = 0
 	store.rename_chat(store.active_chat_id, "Д".repeat(180))
 	await main.call("_open_rename_chat", store.active_chat_id, "Д".repeat(180))
-	rename_field = main.get("_chat_edit_panel").find_child("RenameChatInput",true,false)
-	if rename_field.max_length != 0 or rename_field.text.length() != 180:
+	editor = main.get("_chat_edit_panel")
+	rename_field = editor.find_child("RenameChatInput",true,false) if is_instance_valid(editor) else null
+	if rename_field == null or rename_field.max_length != 0 or rename_field.text.length() != 180:
 		_fail("Live rename field did not honor unlimited owner title budget", 102)
 		return false
 	OwnerResourcePolicy._cached.chat_title_chars = previous_title_cap
 	main.call("_cancel_chat_edit")
+	if mobile_menu != null:
+		var mobile_back := main.find_child("MobileBackButton", true, false) as Button
+		if mobile_back == null or not mobile_back.is_visible_in_tree():
+			_fail("Mobile back navigation missing", 104)
+			return false
+		mobile_back.pressed.emit()
+		await process_frame
+		if not mobile_menu.is_visible_in_tree():
+			_fail("Mobile chat did not reopen", 104)
+			return false
 	store.add_message("user", "Проверка ровной пользовательской карточки")
 	store.add_message("assistant", "Проверка ответа TRENVOQ AI без временной картинки рядом с сообщением.")
 	store.rename_chat(store.active_chat_id, "Очень длинное название чата для проверки безопасного поведения заголовка TRENVOQ AI без наложений")

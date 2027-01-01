@@ -14,11 +14,16 @@ Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-native-qualification') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
-$sourceCommit='416f111f83a6c2150111bb09e89393f54720aa12'
-$sourceTree='99be4cf0a78fe8f0708fa820f2f983365ecd10b6'
+$sourceCommit='5379b3dedbef00429168bcd182606979a4229ee8'
+$previousProduct='416f111f83a6c2150111bb09e89393f54720aa12'
+$sourceTree='220eabd926028efbf56371f21c8c05042feba4ca'
 $baseCommit='22ea3b90dbffb808548764eadeb3d4f37248c54b'
 $versionRetryParent='8d3b9034da89aee24b8ba74d3dc8f62dbe6a3917'
-Need ((& git -C $Repo rev-parse HEAD^).Trim() -ceq $versionRetryParent) 'Wrong version retry parent.'
+$lastQualification='5194aa816b002751fe2bcb09a88c6af207edca8f'
+Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $lastQualification -and (& git -C $Repo rev-parse HEAD^2).Trim() -ceq $sourceCommit) 'Wrong exact two-parent review merge.'
+Need (@((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 3) 'Review merge must have two parents only.'
+Need ((& git -C $Repo rev-parse "${lastQualification}^{tree}").Trim() -ceq '252936ebd95ebec2ec7811e8cce0dcbe54c6f486') 'Wrong preserved native evidence tree.'
+Need ((& git -C $Repo rev-parse "${lastQualification}^").Trim() -ceq $versionRetryParent) 'Wrong version retry parent.'
 Need ((& git -C $Repo rev-parse "${versionRetryParent}^{tree}").Trim() -ceq '38f527ab2fe833b885348cea1d2e982453488924') 'Wrong version retry parent tree.'
 $lastRetry='fff9564ffa9e96e405b1b510b1b4a560bd26abf3'
 Need ((& git -C $Repo rev-parse "${versionRetryParent}^").Trim() -ceq $lastRetry) 'Wrong latest retry parent.'
@@ -30,14 +35,20 @@ Need ((& git -C $Repo rev-parse "${previousRetry}^").Trim() -ceq $priorQualifica
 Need ((& git -C $Repo rev-parse "${previousRetry}^{tree}").Trim() -ceq '94b9c2f5d487c94d426122bf7a84feb1d2113319') 'Wrong previous retry tree.'
 $firstQualification='9b7ad0109081a99f1aa4f3ed733412c21a737646'
 Need ((& git -C $Repo rev-parse "${priorQualification}^").Trim() -ceq $firstQualification) 'Wrong previous qualification parent.'
-Need ((& git -C $Repo rev-parse "${firstQualification}^").Trim() -ceq $sourceCommit) 'Wrong first qualification parent.'
+Need ((& git -C $Repo rev-parse "${firstQualification}^").Trim() -ceq $previousProduct) 'Wrong first qualification parent.'
 Need ((& git -C $Repo rev-parse "${firstQualification}^{tree}").Trim() -ceq '95630259f58f28515f5c859c9e9fcac78a4696c3') 'Wrong first qualification tree.'
 Need ((& git -C $Repo rev-parse "${priorQualification}^{tree}").Trim() -ceq 'addf5d45faa770c6ebc0276b3aa5e0494a7676b8') 'Wrong prior qualification tree.'
-Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $baseCommit) 'Wrong released base parent.'
+Need ((& git -C $Repo rev-parse "$sourceCommit^").Trim() -ceq $previousProduct) 'Wrong revised product parent.'
+Need ((& git -C $Repo rev-parse "${previousProduct}^{tree}").Trim() -ceq '99be4cf0a78fe8f0708fa820f2f983365ecd10b6') 'Wrong prior product tree.'
+Need ((& git -C $Repo rev-parse "$previousProduct^").Trim() -ceq $baseCommit) 'Wrong released base parent.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree) 'Wrong exact product tree.'
 Need ((& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq 'ab029bd8e91f62b4aecb5c392ed9291cc885b08d') 'Wrong released base tree.'
-$productDelta=@(& git -C $Repo diff --no-renames --name-only $baseCommit $sourceCommit)
-Need ($LASTEXITCODE -eq 0 -and $productDelta.Count -eq 85) 'Unexpected reviewed product delta.'
+$priorDelta=@(& git -C $Repo diff --no-renames --name-only $baseCommit $previousProduct)
+Need ($LASTEXITCODE -eq 0 -and $priorDelta.Count -eq 85) 'Unexpected first product delta.'
+$productDelta=@(& git -C $Repo diff --no-renames --name-only $previousProduct $sourceCommit)
+Need ($LASTEXITCODE -eq 0 -and $productDelta.Count -eq 82) 'Unexpected reviewed product delta.'
+$productFiles=@(& git -C $Repo ls-tree -r --name-only $sourceCommit)
+Need ($LASTEXITCODE -eq 0 -and $productFiles.Count -eq 7937) 'Wrong reviewed product path count.'
 $expectedQualificationPaths=@(
     '.github/workflows/trenvoq-1602-native-qualification.yml',
     'build/hosted-1601-full-m3750/acquire.py',
@@ -74,54 +85,69 @@ $expectedQualificationPaths=@(
     'build/hosted-1601-m3600/provision-and-build.ps1',
     'build/hosted-1601-m3600/test_prepare.py',
     'build/hosted-1601-m3600/verify_fixed_version_1601.py',
-    'build/hosted-1601-m3600/verify_pe_icon.py'
+    'build/hosted-1601-m3600/verify_pe_icon.py',
+    'build/hosted-1601-m3600/voice_setup_label_premium.gd',
+    'build/hosted-1601-m3600/file_setup_label_premium.gd',
+    'build/hosted-1601-m3600/settings_api_inline_premium.gd',
+    'build/hosted-1601-m3600/settings_knowledge_inline_premium.gd',
+    'build/hosted-1601-m3600/settings_nested_heading_premium.gd'
 )
 $actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $sourceCommit $head)
 Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
 # Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
 $harnessPins=@{
-    '.github/workflows/trenvoq-1602-native-qualification.yml'='2aebba76e9895956f3ef2c282388c08480576929'
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='4b63da2be7caaf8a16a05ec97f3b269aba603e09'
     'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
     'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
     'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
-    'build/hosted-1601-full-m3750/pilot.ps1'='da5098bac1b93a0e365be83b6e430740e5d76806'
+    'build/hosted-1601-full-m3750/pilot.ps1'='531dc4c97009020ed6bad6c43c4e7a8a8bdeb853'
     'build/hosted-1601-full-m3750/test_acquire.py'='93d4b71df154dc29e8cdfd3916d93f48b382637a'
     'build/hosted-1601-full-m3750/test_firewall_verify.py'='0509dd051f1375eb4dbd43ae10e0bfff83e60195'
-    'build/hosted-1601-m3600/.gitattributes'='c381d6ca8691511bdf5b5575eda110b9e06b9483'
+    'build/hosted-1601-m3600/.gitattributes'='acbe649314c519529f4685f581c51f3f9558349f'
     'build/hosted-1601-m3600/baseline/verify_pe_icon.py'='c253ddc8d6bd74c7e16ce2bcf17be56446de3014'
     'build/hosted-1601-m3600/bridge_preflight.py'='7ae1df6c91403520f53cb273a870bcb6450adc9e'
-    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='f1030766afc47c8dc9cc89069337f2074c32da99'
-    'build/hosted-1601-m3600/closed-rollback.ps1'='6c95f10c267eead50446ec70fa7e2c2d76ed95e9'
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='964a13dbaa68737d687a2fd5beafddec4069b729'
+    'build/hosted-1601-m3600/closed-rollback.ps1'='41950b690bde069dc7c44d27d0e8cf83f6020bd4'
     'build/hosted-1601-m3600/closed-sign.ps1'='7d0d9a4eeb26e00aa7244e26928244017d2c2ff6'
-    'build/hosted-1601-m3600/closed-startup-handoff.ps1'='a8c21d6f9195496b489b4c4fbccdd8d5fa101dc5'
-    'build/hosted-1601-m3600/direct-startup.ps1'='32e116acfcd0f8eb131b95e4e63897a0a0a7c9cd'
-    'build/hosted-1601-m3600/installed-handoff.ps1'='b2a831517254d7812826f88c21fd6993843ab761'
-    'build/hosted-1601-m3600/manifest_preflight.py'='ee7c3774788ddefd4ffc1a548b081b0a8dc2d5b2'
-    'build/hosted-1601-m3600/native-ui-review.ps1'='4d59eecdc71897e15d5ba33b6e248ddab3da0232'
-    'build/hosted-1601-m3600/owner_1514_second_pass_reconciled.gd'='b7127ade88ac2ee6f6cf3a563b3833a755f8c120'
-    'build/hosted-1601-m3600/settings_voice_slider_platform_reconciled.gd'='62c5aad0afa7a5bcef4e0b009c822d1cb39a23d9'
+    'build/hosted-1601-m3600/closed-startup-handoff.ps1'='abbf13b7bdf261326fb4d403cf707e5bcac3e688'
     'build/hosted-1601-m3600/composer_tools_platform_reconciled.gd'='c9f373ac898e736b4ad7afc079e911cddfa7dda4'
-    'build/hosted-1601-m3600/settings_embedded_back_caption_reconciled.gd'='13fb2d8c33d9b4ecd13c5f5b2ddfe3f06fefe610'
+    'build/hosted-1601-m3600/direct-startup.ps1'='a9b9dc10760d02260ff0783f3f5474fdf6d605b5'
+    'build/hosted-1601-m3600/file_setup_label_premium.gd'='74d501b5429f115f1247db173eb8959612306bf4'
+    'build/hosted-1601-m3600/installed-handoff.ps1'='fbdf05ef962ae50136ce2626431c28c6d67eda49'
+    'build/hosted-1601-m3600/manifest_preflight.py'='b715ea8029c75f9f194d7f05e53b362a1e9638c7'
+    'build/hosted-1601-m3600/native-ui-review.ps1'='69ef67a4f871b627d309a345fd6cbff2e4f0f18d'
     'build/hosted-1601-m3600/ordinary_brand_icon.cs'='320a76b32118dc41d0dade95dbdeae5fea95d890'
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs'='7acc9666aea230b095f1db1d3fa393f7c5fcf840'
+    'build/hosted-1601-m3600/owner_1514_second_pass_reconciled.gd'='b7127ade88ac2ee6f6cf3a563b3833a755f8c120'
     'build/hosted-1601-m3600/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
-    'build/hosted-1601-m3600/prepare.py'='671bfb829adda526e1abcf694e6748506d812254'
+    'build/hosted-1601-m3600/prepare.py'='7a03dcbc5ea90a68995e3d2f778a0b20d8db4bce'
     'build/hosted-1601-m3600/prior/release_public.pub'='51978f08964455a8a973e2942a4642cf879ad5c4'
     'build/hosted-1601-m3600/prior/update.json'='c4b2b0677f2e2d0166db4086cb4ecd2f25f89f61'
     'build/hosted-1601-m3600/prior/update.sig'='9e3c69adaf7a69f8cccbf0eacf8f8e9177fdb3ac'
     'build/hosted-1601-m3600/prior1600/release_public.pub'='51978f08964455a8a973e2942a4642cf879ad5c4'
     'build/hosted-1601-m3600/prior1600/update.json'='dd6c1a1d2819142b3603d06f21c8fabf234733ba'
     'build/hosted-1601-m3600/prior1600/update.sig'='775f02d3951058b4e4b3dfeb7a21af99f0e51c65'
-    'build/hosted-1601-m3600/test_prepare.py'='2c0d17bf29ac86f09d157ee3a48f5008f93828ef'
+    'build/hosted-1601-m3600/settings_api_inline_premium.gd'='fd6ae501776b49551f328e73296cf705e461f14e'
+    'build/hosted-1601-m3600/settings_embedded_back_caption_reconciled.gd'='d9e1fdf045f78906b186610702f934ab32bc9876'
+    'build/hosted-1601-m3600/settings_knowledge_inline_premium.gd'='486bebb2ee84b64e2e8e303d7f0ba59ce1ee3955'
+    'build/hosted-1601-m3600/settings_nested_heading_premium.gd'='7135f2bfd3caa5330860b7f1c6e32afa1a628f17'
+    'build/hosted-1601-m3600/settings_voice_slider_platform_reconciled.gd'='62c5aad0afa7a5bcef4e0b009c822d1cb39a23d9'
+    'build/hosted-1601-m3600/test_prepare.py'='48a57e391c188d05ead506f570bb4acb01237bc8'
     'build/hosted-1601-m3600/verify_fixed_version_1601.py'='8fc19d8b5c86f59fcb61e4d88bc6a47078799224'
     'build/hosted-1601-m3600/verify_pe_icon.py'='c253ddc8d6bd74c7e16ce2bcf17be56446de3014'
+    'build/hosted-1601-m3600/voice_setup_label_premium.gd'='89bee6306b74b59cf48f8426952770621c01c7f1'
 }
 foreach($path in $harnessPins.Keys){$blob=(& git -C $Repo rev-parse "${head}:$path").Trim(); Need ($LASTEXITCODE -eq 0 -and $blob -ceq $harnessPins[$path]) ('Wrong reviewed qualification blob: '+$path)}
 
 Need ((Sha (Join-Path $PSScriptRoot 'owner_1514_second_pass_reconciled.gd')) -ceq '5ea8d24ea5741025c4f6f1fbc32536885ff5b67824ea3f0185e0233959e1e690') 'Exact reconciled deletion fixture not preserved on checkout.'
 Need ((Sha (Join-Path $PSScriptRoot 'settings_voice_slider_platform_reconciled.gd')) -ceq '58a5aae6f2d1a2d66098fd0d9df7f68ff129c6c1f06bb361426996e47074cd81') 'Exact platform fixture not preserved on checkout: settings_voice_slider_platform_reconciled.gd.'
 Need ((Sha (Join-Path $PSScriptRoot 'composer_tools_platform_reconciled.gd')) -ceq '808f14a49b5ba92d4559f1e4fa768715460c3247998d7b1e2084303c302ae7ac') 'Exact platform fixture not preserved on checkout: composer_tools_platform_reconciled.gd.'
-Need ((Sha (Join-Path $PSScriptRoot 'settings_embedded_back_caption_reconciled.gd')) -ceq '1998798dc6f1ab328e09786b2981c511fa449dfb2feca4b68354a5acbd0eaeea') 'Exact caption fixture not preserved on checkout.'
+Need ((Sha (Join-Path $PSScriptRoot 'settings_embedded_back_caption_reconciled.gd')) -ceq 'b9e174d550e241b15fcfeeaec5635c58dbae62b4bdf817abf0c65eb6400dd48d') 'Exact caption fixture not preserved on checkout.'
+Need ((Sha (Join-Path $PSScriptRoot 'voice_setup_label_premium.gd')) -ceq '909725d10c04f4004b970086138acbefdd259580b60c1e76605b64ea770ad1a4') 'Exact premium fixture bytes not preserved on checkout: voice_setup_label_premium.gd.'
+Need ((Sha (Join-Path $PSScriptRoot 'file_setup_label_premium.gd')) -ceq '474f20b48e99ee2becfc55b88904cbb158096f951a804a2842241660b3c3b5c5') 'Exact premium fixture bytes not preserved on checkout: file_setup_label_premium.gd.'
+Need ((Sha (Join-Path $PSScriptRoot 'settings_api_inline_premium.gd')) -ceq '96fb9ec9df6f69c7401039df07d3ec6a11dccf876d99eaff6c7b0aab56a532d8') 'Exact premium fixture bytes not preserved on checkout: settings_api_inline_premium.gd.'
+Need ((Sha (Join-Path $PSScriptRoot 'settings_knowledge_inline_premium.gd')) -ceq '44ec012e7a0b8012202decd7000e8d62cffce7b7b993374c6f456cb2f09f08bb') 'Exact premium fixture bytes not preserved on checkout: settings_knowledge_inline_premium.gd.'
+Need ((Sha (Join-Path $PSScriptRoot 'settings_nested_heading_premium.gd')) -ceq '0a7d55176890fe88deef8d38edc90ff67a9ff8493abf0384f2016e6e31dd07a4') 'Exact premium fixture bytes not preserved on checkout: settings_nested_heading_premium.gd.'
 $dirty=@(& git -C $Repo status --porcelain --untracked-files=all)
 Need ($LASTEXITCODE -eq 0 -and $dirty.Count -eq 0) 'Unclean harness checkout.'
 # Check all newly authored PowerShell syntax BEFORE any expensive provision/build.
