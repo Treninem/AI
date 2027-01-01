@@ -14,6 +14,9 @@ var setup_busy := false
 var _setup_pid := 0
 var _health_pending := false
 var _health_revision := 0
+var _health_status_text := "Проверяю службу…"
+var _health_status_color := Color("b9c7dc")
+var _last_health_rendered := ""
 var _page_margin: MarginContainer
 var _page_close: Button
 var _inline_host: Control
@@ -146,6 +149,8 @@ func _build_panel() -> void:
 		enabled = value
 		_sync_computer_permission()
 		_refresh_control_state()
+		if not setup_busy and _setup_pid <= 0 and status_label != null and status_label.text == _last_health_rendered:
+			_render_health_status()
 	)
 	box.add_child(enabled_toggle)
 
@@ -174,9 +179,8 @@ func _build_panel() -> void:
 
 	status_label = Label.new()
 	status_label.name = "ComputerAgentStatus"
-	status_label.text = "Проверяю службу…"
+	_render_health_status()
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.add_theme_color_override("font_color", Color("8ddfff"))
 	box.add_child(status_label)
 
 	setup_button = Button.new()
@@ -279,14 +283,27 @@ func _refresh_control_state() -> void:
 		auto_toggle.set_pressed_no_signal(auto_execute)
 		auto_toggle.disabled = not enabled
 
+# Permission and the service's independently verified health are different states.
+# Do not present an unavailable service as a failure of a deliberately disabled mode.
+func _render_health_status() -> void:
+	if status_label == null:
+		return
+	var prefix := "" if enabled else "Компьютерный режим выключен. "
+	_last_health_rendered = prefix + _health_status_text
+	status_label.text = _last_health_rendered
+	status_label.add_theme_color_override("font_color", _health_status_color if enabled else Color("b9c7dc"))
+
+func _set_health_status(message: String, color: Color) -> void:
+	_health_status_text = message
+	_health_status_color = color
+	_render_health_status()
+
 func _refresh_health(setup_owned := false) -> bool:
 	if (setup_busy and not setup_owned) or _setup_pid > 0 or _health_pending:
 		return false
 	_health_pending = true
 	var revision := _health_revision
-	if status_label != null:
-		status_label.text = "Проверяю службу…"
-		status_label.add_theme_color_override("font_color", Color("b9c7dc"))
+	_set_health_status("Проверяю службу…", Color("b9c7dc"))
 	if setup_button != null:
 		setup_button.disabled = true
 	var health := await computer.health()
@@ -303,22 +320,16 @@ func _refresh_health(setup_owned := false) -> bool:
 	var platform = health.get("platform")
 	var ok: bool = platform is String and platform == "windows" and replied and support is bool and support and service is String and service == "aurorafox_computer_primitives"
 	var primitives_ready := _computer_primitives_ready()
-	if status_label != null:
-		if unsupported:
-			status_label.text = "Компьютерный режим недоступен на этой платформе."
-			status_label.add_theme_color_override("font_color", Color("b9c7dc"))
-		elif ok and primitives_ready:
-			status_label.text = "Служба отвечает. Управление компьютером ещё не проверено."
-			status_label.add_theme_color_override("font_color", Color("b9c7dc"))
-		elif ok:
-			status_label.text = "Служба отвечает; безопасное управление пока недоступно."
-			status_label.add_theme_color_override("font_color", Color("ffbd75"))
-		elif replied:
-			status_label.text = "Ответ службы не подтверждён. Чат доступен отдельно."
-			status_label.add_theme_color_override("font_color", Color("ffbd75"))
-		else:
-			status_label.text = "Компьютерный режим не отвечает. Чат доступен отдельно."
-			status_label.add_theme_color_override("font_color", Color("ffbd75"))
+	if unsupported:
+		_set_health_status("Компьютерный режим недоступен на этой платформе.", Color("b9c7dc"))
+	elif ok and primitives_ready:
+		_set_health_status("Служба отвечает. Управление компьютером ещё не проверено.", Color("b9c7dc"))
+	elif ok:
+		_set_health_status("Служба отвечает; безопасное управление пока недоступно.", Color("ffbd75"))
+	elif replied:
+		_set_health_status("Ответ службы не подтверждён. Чат доступен отдельно.", Color("ffbd75"))
+	else:
+		_set_health_status("Служба не отвечает. Чат доступен отдельно.", Color("ffbd75"))
 	if setup_button != null:
 		setup_button.disabled = setup_owned
 		setup_button.visible = not ok and not unsupported and _setup_supported() and not computer.installer_path().is_empty()
