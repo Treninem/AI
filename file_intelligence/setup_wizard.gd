@@ -51,6 +51,7 @@ func build_inline(parent: VBoxContainer) -> void:
 		_sync()
 		return
 	inline_host = parent
+	_set_inline_action_caption(cancel_button, "Отменить подготовку")
 	if content.get_parent() != parent: content.reparent(parent, false)
 	later_button.hide()
 	popup.hide()
@@ -110,6 +111,14 @@ func _build_ui() -> void:
 	test_button = _action(row, "FileSetupTest", "Проверить обработку", _test_only)
 	cancel_button = _action(row, "FileSetupCancel", "Отмена", _cancel_install)
 	_sync()
+
+# Dynamic captions must not restore visible text over an icon-only action.
+func _set_inline_action_caption(button: Button, caption: String) -> void:
+	var settings := get_parent().get_node_or_null("SettingsOverlay")
+	if (is_instance_valid(inline_host) or button.has_meta(&"settings_action_label")) and settings != null and settings.has_method("apply_premium_action"):
+		settings.call("apply_premium_action", button, caption)
+		if button.has_meta(&"settings_action_label"): return
+	button.text = caption
 
 func _action(parent: Control, name_value: String, text: String, callback: Callable) -> Button:
 	var button := Button.new()
@@ -183,7 +192,7 @@ func _sync() -> void:
 	progress.visible = busy or operation.progress > 0
 	detail_label.text = "Проверка установленных компонентов. Восстановление может потребовать загрузки; объём зависит от состояния." if operation.phase == "idle" and operation.message.is_empty() else operation.message
 	detail_label.tooltip_text = operation.diagnostic_detail
-	install_button.text = "Восстановить" if _repair_required else "Подготовить модуль"
+	_set_inline_action_caption(install_button, "Восстановить" if _repair_required else "Подготовить модуль")
 	install_button.disabled = busy
 	test_button.disabled = busy
 	cancel_button.visible = busy

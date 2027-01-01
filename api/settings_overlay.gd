@@ -24,6 +24,7 @@ var keys_box: VBoxContainer
 var _personal_session: Dictionary = {}
 var _personal_memory_cache: Array = []
 var _personal_busy := false
+var _personal_delete_pending := false
 var _last_personal_error := ""
 
 var personal_page: VBoxContainer
@@ -303,12 +304,15 @@ func _add_personal_memory_row(item: Dictionary) -> void:
 	text.text = _personal_memory_preview(item.get("payload", null))
 	text.tooltip_text = text.text
 	row.add_child(text)
-	var remove := _button("Удалить")
-	remove.custom_minimum_size.x = 88
+	var remove := _button("Удалить запись личной памяти")
+	remove.name = "PersonalMemoryRemoveButton"
+	remove.disabled = _personal_busy or _personal_delete_pending
+	if not remove.has_meta(&"settings_action_label"):
+		remove.custom_minimum_size.x = 88
 	var entity_id := str(item.get("entity_id", ""))
 	var revision := int(item.get("revision", 0))
 	var payload = item.get("payload", {})
-	remove.pressed.connect(func(): await _delete_memory_from_ui(entity_id, revision, payload, remove))
+	remove.pressed.connect(func(): _request_personal_memory_delete(entity_id, revision, payload, remove))
 	row.add_child(remove)
 
 func _personal_memory_preview(payload: Variant) -> String:
@@ -327,12 +331,16 @@ func _personal_memory_preview(payload: Variant) -> String:
 func _set_personal_controls_busy(value: bool) -> void:
 	for control in [personal_login_button, personal_guest_button, personal_refresh_button, personal_migrate_button, personal_logout_button]:
 		if control is BaseButton:
-			(control as BaseButton).disabled = value
+			(control as BaseButton).disabled = value or _personal_delete_pending
+	if is_instance_valid(personal_memory_box):
+		for row_button in personal_memory_box.find_children("PersonalMemoryRemoveButton*", "Button", true, false):
+			(row_button as Button).disabled = value or _personal_delete_pending
 
 func _on_personal_password_submitted(_text: String) -> void:
 	await _login_from_ui()
 
 func _login_from_ui() -> void:
+	if _personal_delete_pending: return
 	if personal_email == null or personal_password == null:
 		return
 	_set_personal_controls_busy(true)
@@ -344,6 +352,7 @@ func _login_from_ui() -> void:
 	_refresh_personal_ui()
 
 func _guest_from_ui() -> void:
+	if _personal_delete_pending: return
 	_set_personal_controls_busy(true)
 	var result := await enter_guest()
 	if bool(result.get("ok", false)):
@@ -352,12 +361,14 @@ func _guest_from_ui() -> void:
 	_refresh_personal_ui()
 
 func _refresh_memories_from_ui() -> void:
+	if _personal_delete_pending: return
 	_set_personal_controls_busy(true)
 	await fetch_personal_memories()
 	_set_personal_controls_busy(false)
 	_refresh_personal_ui()
 
 func _retry_migration_from_ui() -> void:
+	if _personal_delete_pending: return
 	_set_personal_controls_busy(true)
 	var result := await retry_guest_migration()
 	if bool(result.get("ok", false)):
@@ -366,16 +377,37 @@ func _retry_migration_from_ui() -> void:
 	_refresh_personal_ui()
 
 func _logout_from_ui() -> void:
+	if _personal_delete_pending: return
 	_set_personal_controls_busy(true)
 	await logout_personal()
 	_set_personal_controls_busy(false)
 	_refresh_personal_ui()
 
+# Use the existing in-Settings confirmation, with no new popup. Reject a
+# stale row or changed local session instead of deleting a different account's data.
+func _request_personal_memory_delete(entity_id: String, revision: int, payload: Variant, button: Button) -> void:
+	var settings := get_parent().get_node_or_null("SettingsOverlay") as AuroraSettingsOverlay
+	if settings == null or not is_instance_valid(button) or button.disabled or not button.is_visible_in_tree() or _personal_busy or _personal_delete_pending or not bool(personal_state().get("signed_in", false)):
+		return
+	var expected_session := _personal_session.duplicate(true)
+	var expected_payload = payload.duplicate(true) if payload is Dictionary or payload is Array else payload
+	settings._confirm_action("Удаление записи личной памяти", "Удалить эту запись из синхронизируемой личной памяти? Это действие затронет текущую личную сессию.", func():
+		if not is_instance_valid(button) or button.disabled or _personal_busy or _personal_delete_pending or _personal_session != expected_session:
+			return
+		var current := _personal_memory_cache.any(func(item): return item is Dictionary and str(item.get("entity_id", "")) == entity_id and int(item.get("revision", -1)) == revision and item.get("payload", null) == expected_payload)
+		if not current: return
+		await _delete_memory_from_ui(entity_id, revision, expected_payload, button)
+	, Callable(), "Удалить запись")
+
 func _delete_memory_from_ui(entity_id: String, revision: int, payload: Variant, button: Button) -> void:
+	_personal_delete_pending = true
+	_set_personal_controls_busy(true)
 	button.disabled = true
-	var result := await delete_personal_memory(entity_id, revision, payload)
-	if not bool(result.get("ok", false)):
-		button.disabled = false
+	await delete_personal_memory(entity_id, revision, payload)
+	_personal_delete_pending = false
+	_set_personal_controls_busy(_personal_busy)
+	# The async request can emit a refresh and retire the original row.
+	# Rebuild from current cache rather than touching that former button.
 	_refresh_personal_ui()
 
 func _on_personal_session_changed(_state: Dictionary) -> void:
@@ -804,6 +836,11 @@ func _style(fill: Color, border: Color = BORDER, radius := 14) -> StyleBoxFlat:
 	style.content_margin_bottom = 10
 	return style
 
+func _premium_action(button: Button, caption: String) -> void:
+	var settings := get_parent().get_node_or_null("SettingsOverlay")
+	if settings != null and settings.has_method("apply_premium_action"):
+		settings.call("apply_premium_action", button, caption)
+
 func _button(text: String, accent := false) -> Button:
 	var button := Button.new()
 	button.text = text
@@ -815,6 +852,7 @@ func _button(text: String, accent := false) -> Button:
 	button.add_theme_stylebox_override("hover", _style(Color(0.10, 0.11, 0.17, 1.0), border, 11))
 	button.add_theme_stylebox_override("pressed", _style(Color(0.14, 0.10, 0.22, 1.0), border, 11))
 	button.add_theme_color_override("font_color", WHITE)
+	_premium_action(button, text)
 	return button
 
 var _api_create_button: Button
@@ -855,7 +893,9 @@ func _build_popup() -> void:
 	margin.add_child(root)
 
 	var title := Label.new()
+	title.name = "ApiSettingsHeading"
 	title.text = "API и интеграции"
+	title.accessibility_name = title.text
 	title.add_theme_font_size_override("font_size", 25)
 	title.add_theme_color_override("font_color", WHITE)
 	root.add_child(title)
@@ -942,6 +982,7 @@ func _build_popup() -> void:
 		if manager != null and _surface_visible():
 			manager.refresh_status.call_deferred()
 	)
+	_premium_action(refresh_status_button, "Проверить состояние API")
 	status_row.add_child(refresh_status_button)
 
 	var note := Label.new()
@@ -990,7 +1031,7 @@ func _build_popup() -> void:
 	_api_reveal_button.pressed.connect(func():
 		if _surface_visible() and not _api_reveal_button.disabled and not token_output.text.is_empty():
 			token_output.secret = not token_output.secret
-			_api_reveal_button.text = "Показать" if token_output.secret else "Скрыть")
+			_set_reveal_action("Показать" if token_output.secret else "Скрыть"))
 	token_row.add_child(_api_reveal_button)
 
 	var scope_hint := Label.new()
@@ -1154,6 +1195,13 @@ func _copy_token() -> void:
 	if _surface_visible() and token_output != null and not _api_copy_button.disabled and not token_output.text.is_empty():
 		DisplayServer.clipboard_set(token_output.text)
 
+func _set_reveal_action(caption: String) -> void:
+	if _api_reveal_button == null: return
+	if _api_reveal_button.has_meta(&"settings_action_label"):
+		_premium_action(_api_reveal_button, caption)
+	else:
+		_api_reveal_button.text = caption
+
 func _clear_api_token() -> void:
 	if token_output != null:
 		token_output.clear()
@@ -1162,7 +1210,7 @@ func _clear_api_token() -> void:
 		_api_copy_button.disabled = true
 	if _api_reveal_button != null:
 		_api_reveal_button.disabled = true
-		_api_reveal_button.text = "Показать"
+		_set_reveal_action("Показать")
 
 func _close_popup() -> void:
 	if is_instance_valid(_inline_host): return
@@ -1189,7 +1237,7 @@ func _on_key_created(api_key: String, _info: Dictionary) -> void:
 	token_output.secret = true
 	_api_copy_button.disabled = api_key.is_empty()
 	_api_reveal_button.disabled = api_key.is_empty()
-	_api_reveal_button.text = "Показать"
+	_set_reveal_action("Показать")
 	if status_label != null:
 		status_label.text = "Ключ создан. Покажите или скопируйте его сейчас; после закрытия ключ исчезнет."
 
