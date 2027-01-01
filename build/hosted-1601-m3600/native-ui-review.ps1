@@ -6,7 +6,7 @@ param([Parameter(Mandatory)][Diagnostics.Process]$Process,
       [Parameter(Mandatory)][string]$Evidence)
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why){if(!$ok){throw $why}}
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-native-qualification' -and $env:GITHUB_EVENT_NAME -ceq 'push') 'Owned native review only.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-release-draft' -and $env:GITHUB_EVENT_NAME -ceq 'push') 'Owned native review only.'
 foreach($secret in @('GH_TOKEN','GITHUB_TOKEN','UPDATE_KEY_B64','AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64')){Need (![Environment]::GetEnvironmentVariable($secret,'Process')) 'Credentials prohibited in review.'}
 $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
 $Evidence=[IO.Path]::GetFullPath($Evidence)

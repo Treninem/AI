@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Source
 $ErrorActionPreference='Stop'
 function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
-Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-native-qualification') 'Exact disposable runner required.'
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-release-draft') 'Exact disposable runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach runtime.'
 Need ([System.Threading.Thread]::CurrentThread.GetApartmentState() -eq [System.Threading.ApartmentState]::STA) 'STA clipboard guard requires native STA worker.'
 Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes

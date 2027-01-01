@@ -11,7 +11,7 @@ function Grab([string]$url,[string]$dest,[string]$hash,[string]$algorithm='SHA25
 }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
       $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
-      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-native-qualification') 'Unsigned Windows compiler guard.'
+      $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-release-draft') 'Unsigned Windows compiler guard.'
 $head=(& git -C $Repo rev-parse HEAD).Trim()
 Need ($LASTEXITCODE -eq 0 -and $head -ceq $env:GITHUB_SHA) 'Wrong workflow checkout.'
 $sourceCommit='4c66f4471d90efe9abd04a5051af5b8d4b24a39b'
@@ -30,9 +30,28 @@ $failedBindingPreflight='4d19b225dfc328c6b36d246a0d4dc26234e81820'
 $failedAncestryPreflight='ba1215fbc6badecdbebb3bfd80094c87e413558e'
 $failedPinQualification='2fa984e1adc1ff2b8c2e55a76cb82c786eb9a048'
 $failedAnswerQualification='4fcec5ac697cd7cb8d13e9cd288b5653f9d690b6'
-Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $failedAnswerQualification -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Retry must preserve exact previous answer qualification.'
+$qualifiedAnswer='9f5510768fdf09ce47e556c894420a57a3b954fd'
+Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $qualifiedAnswer -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Draft must preserve exact passed native qualification parent.'
+Need ((& git -C $Repo rev-parse "${qualifiedAnswer}^{tree}").Trim() -ceq 'a8ffe4471e557e354768feaf5b6437e62144dea4' -and (& git -C $Repo rev-parse "${qualifiedAnswer}^1").Trim() -ceq $failedAnswerQualification -and @((& git -C $Repo rev-list --parents -n 1 $qualifiedAnswer).Trim().Split(' ')).Count -eq 2) 'Wrong passed native qualification ancestry.'
+$draftPaths=@(& git -C $Repo diff --no-renames --name-only $qualifiedAnswer HEAD)
+$reviewedDraftPaths=@(
+    '.github/workflows/trenvoq-1602-native-qualification.yml',
+    'build/hosted-1601-full-m3750/acquire.py',
+    'build/hosted-1601-full-m3750/install.ps1',
+    'build/hosted-1601-full-m3750/pilot.ps1',
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1',
+    'build/hosted-1601-m3600/closed-rollback.ps1',
+    'build/hosted-1601-m3600/closed-sign.ps1',
+    'build/hosted-1601-m3600/closed-startup-handoff.ps1',
+    'build/hosted-1601-m3600/direct-startup.ps1',
+    'build/hosted-1601-m3600/installed-handoff.ps1',
+    'build/hosted-1601-m3600/native-ui-review.ps1',
+    'build/hosted-1601-m3600/prepare_release_draft.py',
+    'build/hosted-1601-m3600/provision-and-build.ps1'
+)
+Need ($LASTEXITCODE -eq 0 -and $draftPaths.Count -eq $reviewedDraftPaths.Count -and @($draftPaths|Where-Object {$_ -cnotin $reviewedDraftPaths}).Count -eq 0 -and @($reviewedDraftPaths|Where-Object {$_ -cnotin $draftPaths}).Count -eq 0) 'Wrong release-only path scope.'
 Need ((& git -C $Repo rev-parse "${failedAnswerQualification}^{tree}").Trim() -ceq '4dbe8b19e5993efc430e904f04e43ec4a552dda2' -and (& git -C $Repo rev-parse "${failedAnswerQualification}^1").Trim() -ceq $failedPinQualification -and @((& git -C $Repo rev-list --parents -n 1 $failedAnswerQualification).Trim().Split(' ')).Count -eq 2) 'Wrong preserved answer qualification ancestry.'
-$answerRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedAnswerQualification HEAD)
+$answerRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedAnswerQualification $qualifiedAnswer)
 Need ($LASTEXITCODE -eq 0 -and $answerRetryPaths.Count -eq 3 -and '.github/workflows/trenvoq-1602-native-qualification.yml' -cin $answerRetryPaths -and 'build/hosted-1601-m3600/provision-and-build.ps1' -cin $answerRetryPaths -and 'build/hosted-1601-full-m3750/pilot.ps1' -cin $answerRetryPaths) 'Wrong answer retry path scope.'
 Need ((& git -C $Repo rev-parse "${failedPinQualification}^{tree}").Trim() -ceq 'ff7d9908f5be2812fc7f88f1b858a6a9b2e0761a' -and (& git -C $Repo rev-parse "${failedPinQualification}^1").Trim() -ceq $failedAncestryPreflight -and @((& git -C $Repo rev-list --parents -n 1 $failedPinQualification).Trim().Split(' ')).Count -eq 2) 'Wrong preserved pin qualification ancestry.'
 $pinRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedPinQualification $failedAnswerQualification)
@@ -127,6 +146,7 @@ $expectedQualificationPaths=@(
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs',
     'build/hosted-1601-m3600/packages.win-x64.sha256',
     'build/hosted-1601-m3600/prepare.py',
+    'build/hosted-1601-m3600/prepare_release_draft.py',
     'build/hosted-1601-m3600/prior/release_public.pub',
     'build/hosted-1601-m3600/prior/update.json',
     'build/hosted-1601-m3600/prior/update.sig',
@@ -147,31 +167,32 @@ $actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $source
 Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
 # Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
 $harnessPins=@{
-    '.github/workflows/trenvoq-1602-native-qualification.yml'='5793f5d2201eaf70a7771cb2aa222a70bb220c1b'
-    'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='7a6fcb5617c254766638c19a5725f1f8dccd0258'
+    'build/hosted-1601-full-m3750/acquire.py'='b08bfcdda317611a03daf1be33776046c07fc3ee'
     'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
-    'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
-    'build/hosted-1601-full-m3750/pilot.ps1'='c7aca4eb162bb66a7604f6ce3387d5f336e27c9d'
+    'build/hosted-1601-full-m3750/install.ps1'='d944f24f6a1413f82df33d4343684d2b6db9a1c8'
+    'build/hosted-1601-full-m3750/pilot.ps1'='71e70df819c0808cae10a329bc59f63190408c31'
     'build/hosted-1601-full-m3750/test_acquire.py'='93d4b71df154dc29e8cdfd3916d93f48b382637a'
     'build/hosted-1601-full-m3750/test_firewall_verify.py'='0509dd051f1375eb4dbd43ae10e0bfff83e60195'
     'build/hosted-1601-m3600/.gitattributes'='acbe649314c519529f4685f581c51f3f9558349f'
     'build/hosted-1601-m3600/baseline/verify_pe_icon.py'='c253ddc8d6bd74c7e16ce2bcf17be56446de3014'
     'build/hosted-1601-m3600/bridge_preflight.py'='7ae1df6c91403520f53cb273a870bcb6450adc9e'
-    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='0ec8f1874537ac3a440409e83a4b0555da563ca3'
-    'build/hosted-1601-m3600/closed-rollback.ps1'='132a324fc28d9d3262cac6a89bb4f3f0a015d39c'
-    'build/hosted-1601-m3600/closed-sign.ps1'='7d0d9a4eeb26e00aa7244e26928244017d2c2ff6'
-    'build/hosted-1601-m3600/closed-startup-handoff.ps1'='830f81d129d07c8501d5faa1624635e13e2057bc'
+    'build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1'='57106fae82aca7c6e5dd45fa48b178e4bc05dfc0'
+    'build/hosted-1601-m3600/closed-rollback.ps1'='4a09ee988f81e4d8bfa3f4adf01e8feceab79003'
+    'build/hosted-1601-m3600/closed-sign.ps1'='8833db7dabd2d51fd27605aac5750663de769ba4'
+    'build/hosted-1601-m3600/closed-startup-handoff.ps1'='c48fa84c2fa53634fd911b7c400607cb636c25c3'
     'build/hosted-1601-m3600/composer_tools_platform_reconciled.gd'='c9f373ac898e736b4ad7afc079e911cddfa7dda4'
-    'build/hosted-1601-m3600/direct-startup.ps1'='f46f9a22f96ff41365b5a0fa89666cabfa9f7b78'
+    'build/hosted-1601-m3600/direct-startup.ps1'='392f2fbf620a5e8f012ef5aec85c76dacc104613'
     'build/hosted-1601-m3600/file_setup_label_premium.gd'='74d501b5429f115f1247db173eb8959612306bf4'
-    'build/hosted-1601-m3600/installed-handoff.ps1'='de480590a47ab1cab562494332843b449217ad19'
+    'build/hosted-1601-m3600/installed-handoff.ps1'='ebc9782bdba2baafad163f6a8ba9f7ca009f5c3c'
     'build/hosted-1601-m3600/manifest_preflight.py'='83a818c3df606e4ab7cf52c1e492f0525f50b68c'
-    'build/hosted-1601-m3600/native-ui-review.ps1'='794fe8576df8fd0af3c88520fac9288ef32cd132'
+    'build/hosted-1601-m3600/native-ui-review.ps1'='c4f01fa80f47ef87878b06c66c3c1bd76c62c0b0'
     'build/hosted-1601-m3600/ordinary_brand_icon.cs'='320a76b32118dc41d0dade95dbdeae5fea95d890'
     'build/hosted-1601-m3600/ordinary_bridge_resource.cs'='7acc9666aea230b095f1db1d3fa393f7c5fcf840'
     'build/hosted-1601-m3600/owner_1514_second_pass_reconciled.gd'='b7127ade88ac2ee6f6cf3a563b3833a755f8c120'
     'build/hosted-1601-m3600/packages.win-x64.sha256'='3c3060642b6119efe48f55ee85b7482d6b2ff8fb'
     'build/hosted-1601-m3600/prepare.py'='fbb2542943d2ae7dcc1cd7d69775caffb2eda91f'
+    'build/hosted-1601-m3600/prepare_release_draft.py'='ae6daf962492be0b6bfc113ffb685167944f7a0d'
     'build/hosted-1601-m3600/prior/release_public.pub'='51978f08964455a8a973e2942a4642cf879ad5c4'
     'build/hosted-1601-m3600/prior/update.json'='c4b2b0677f2e2d0166db4086cb4ecd2f25f89f61'
     'build/hosted-1601-m3600/prior/update.sig'='9e3c69adaf7a69f8cccbf0eacf8f8e9177fdb3ac'
