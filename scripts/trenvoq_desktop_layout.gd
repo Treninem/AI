@@ -68,6 +68,7 @@ class SidebarUpdateActivity extends Control:
 			"downloading": accessibility_name = "Загрузка обновления"
 			"retrying": accessibility_name = "Ожидание повторной загрузки"
 			"verifying": accessibility_name = "Проверка обновления"
+			"waiting": accessibility_name = "Ожидание безопасного перезапуска"
 			"applying": accessibility_name = "Установка обновления"
 			_: accessibility_name = "Проверка наличия обновления"
 		_refresh_animation()
@@ -109,7 +110,7 @@ static func install(main: Control) -> HBoxContainer:
 	border.set_border_width_all(1)
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		border.set_content_margin(side, 3)
-	border.set_corner_radius_all(20)
+	border.set_corner_radius_all(0)
 	shell.add_theme_stylebox_override(&"panel", border)
 	main.add_child(shell)
 	shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -125,10 +126,10 @@ static func install(main: Control) -> HBoxContainer:
 	var bar := PanelContainer.new()
 	bar.name = "TrenvoqTitleBar"
 	bar.custom_minimum_size.y = 42
-	# The inner fill must follow the outer frame's radius minus the six-pixel inset.
+	# The OS backing surface is rectangular. Rounded corners expose its dark
+	# triangles outside the outline; keep both outer frame and joined title square.
 	var title_surface := THEME.get_stylebox(&"header", SURFACE).duplicate() as StyleBoxFlat
-	title_surface.corner_radius_top_left = 14
-	title_surface.corner_radius_top_right = 14
+	title_surface.set_corner_radius_all(0)
 	title_surface.anti_aliasing = true
 	bar.add_theme_stylebox_override(&"panel", title_surface)
 	stack.add_child(bar)
@@ -574,7 +575,7 @@ static func _add_account_entry(main: Control, sidebar: VBoxContainer) -> void:
 		update_slot.add_child(update_button)
 		update_button.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 1)
 		_add_sidebar_update_activity(sidebar, footer.get_index() + 1)
-	var mutation := _make_mutation_indicator(main, "DesktopSidebarMutationButton", Vector2(34, 36))
+	var mutation := _make_mutation_indicator(main, "DesktopSidebarMutationButton", Vector2(36, 36))
 	footer.add_child(mutation)
 	footer.move_child(mutation, update_slot.get_index())
 
@@ -582,20 +583,30 @@ static func _make_mutation_indicator(main: Control, stable_name: String, footpri
 	var button := Button.new()
 	button.name = stable_name
 	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	apply_frameless_icon(button, preload("res://assets/ui/trenvoq_kit/icon_developer_code.svg"), footprint, true)
+	# Owner-selected interwoven core (#1), transparent raster in the
+	# existing purple palette. Match the update icon's compact visible glyph.
+	var glyph := SelfImprovementOverlay.player_icon(preload("res://assets/ui/trenvoq_kit/sidebar_mutation_core.png"))
+	apply_frameless_icon(button, glyph, footprint, true)
+	button.expand_icon = false
+	button.add_theme_constant_override(&"icon_max_width", 18)
+	button.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
 	button.visible = false
 	var sources: Array = []
 	for source in [main.get("improver") as SelfImprover, main.get_node_or_null("CoreImprovementPipeline") as CoreImprovementPipeline]:
 		if is_instance_valid(source): sources.append(source)
+	button.accessibility_name = "Управление мутациями"
 	var refresh := func(_state: Dictionary):
 		if not is_instance_valid(button): return
-		var goals: Array[String] = []
+		var active_count := 0
 		for source in sources:
 			if not is_instance_valid(source): continue
 			var state: Dictionary = source.mutation_status()
-			if bool(state.get("active", false)): goals.append(str(state.get("goal", "")))
-		button.visible = not goals.is_empty()
-		button.tooltip_text = "Управление мутациями • " + " / ".join(goals)
+			if bool(state.get("active", false)): active_count += 1
+		button.visible = active_count > 0
+		# A native tooltip can grow to the width of its text. Goal strings may
+		# contain unbounded legacy JSON; the full formatted goal belongs only
+		# in Settings. Keep the sidebar and collapsed rail hints short.
+		button.tooltip_text = "Активных мутаций: %d\nОткрыть управление" % active_count
 	button.tree_entered.connect(func():
 		for source in sources:
 			if is_instance_valid(source) and not source.mutation_control_changed.is_connected(refresh):
@@ -660,6 +671,9 @@ static func _make_update_button(main: Control, updater: Node, stable_name: Strin
 		button.accessibility_name = button.tooltip_text
 	var refresh_progress := func(progress: Dictionary):
 		_sidebar_update_progress(main, progress)
+		if str(progress.get("stage", "")) == "waiting":
+			button.tooltip_text = "Ожидание безопасного перезапуска"
+			button.accessibility_name = button.tooltip_text
 	var refresh_busy := func(busy: bool):
 		refresh.call()
 		if busy:
@@ -672,10 +686,9 @@ static func _make_update_button(main: Control, updater: Node, stable_name: Strin
 	button.pressed.connect(func():
 		if bool(updater.call("is_sidebar_update_busy")):
 			return
-		var info: Dictionary = updater.get("latest_info")
-		if info.get("manual_windows_release") != true and main.has_method("can_auto_apply_update") and not bool(main.call("can_auto_apply_update")):
-			main.call("_set_status", "Завершите текущие действия и черновики перед обновлением.", false, true)
-			return
+		# The updater owns the restart admission and temporary cooperative
+		# background pause. A busy development cycle cannot reject the click
+		# before the updater has acquired that fence.
 		_show_sidebar_update_activity(main, true)
 		var result: Dictionary = await updater.call("install_sidebar_update")
 		if not is_instance_valid(main):

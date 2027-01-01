@@ -731,7 +731,7 @@ func _build_ui() -> void:
 	feedback_dialog.force_native = false
 	feedback_dialog.wrap_controls = false
 	var feedback_theme := Theme.new()
-	feedback_theme.set_stylebox("panel", "AcceptDialog", _style(Color("#171024"), Color("#654698"), 16))
+	feedback_theme.set_stylebox("panel", "AcceptDialog", _style(Color("#171024"), Color("#654698"), 0))
 	feedback_theme.set_constant("margin", "AcceptDialog", 12)
 	feedback_theme.set_constant("buttons_separation", "AcceptDialog", 8)
 	feedback_theme.set_constant("buttons_min_width", "AcceptDialog", 96)

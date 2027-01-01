@@ -127,7 +127,7 @@ func _apply_controls(node: Node) -> void:
 			edit.add_theme_color_override("font_placeholder_color", Color("#b7a8cc"))
 		elif child is Button:
 			var button := child as Button
-			if button.has_meta(&"settings_compact"): continue
+			if button.has_meta(&"settings_compact") or button.has_meta(&"settings_action_label"): continue
 			if not _is_mobile_layout() and (button.name.begins_with("SettingsNav_") or button.name.begins_with("SettingsSearchResult") or button.name == &"SettingsDoneButton"):
 				continue
 			if not _is_mobile_layout():
@@ -157,9 +157,9 @@ func _panel_style() -> StyleBoxFlat:
 	style.bg_color = Color(0.020, 0.024, 0.041, 1.0)
 	style.border_color = Color(0.34, 0.50, 0.78, 0.78)
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(20)
+	style.set_corner_radius_all(0)
 	style.shadow_color = Color(0, 0, 0, 0.76)
-	style.shadow_size = 20
+	style.shadow_size = 0
 	return style
 
 func _input_style(focused: bool) -> StyleBoxFlat:

@@ -26,7 +26,7 @@ func _assert_settings_action(button: Button, caption: String, icon_name: String,
 		return false
 	if mobile:
 		return button.text == caption and not button.has_meta(&"settings_action_label")
-	return button.text.is_empty() and button.icon != null and button.icon.resource_path == "res://assets/ui/trenvoq_kit/settings_actions/" + icon_name + ".png" and (button.tooltip_text == caption or button.tooltip_text.begins_with(caption + "\n")) and button.accessibility_name == caption and button.custom_minimum_size == Vector2(44, 44) and button.get_theme_constant(&"icon_max_width") == 32 and button.focus_mode != Control.FOCUS_NONE
+	return button.text.is_empty() and button.icon != null and button.get_meta(&"settings_action_icon_source", "") == "res://assets/ui/trenvoq_kit/settings_actions/" + icon_name + ".png" and button.icon.get_size() == Vector2(18, 18) and (button.tooltip_text == caption or button.tooltip_text.begins_with(caption + "\n")) and button.accessibility_name == caption and button.custom_minimum_size == Vector2(28, 28) and button.get_theme_constant(&"icon_max_width") == 18 and button.focus_mode != Control.FOCUS_NONE
 
 func _assert_personal_surfaces(main: Control, mobile: bool) -> bool:
 	var api := main.get_node_or_null("ApiSettings") as AuroraApiSettingsOverlay

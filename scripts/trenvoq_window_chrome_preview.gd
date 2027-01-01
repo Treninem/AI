@@ -547,8 +547,7 @@ static func _install_settings_join(bar: PanelContainer, popup: Window) -> void:
 	outline.border_width_left = 1
 	outline.border_width_right = 1
 	outline.border_width_bottom = 1
-	outline.corner_radius_bottom_left = 20
-	outline.corner_radius_bottom_right = 20
+	outline.set_corner_radius_all(0)
 	surface.add_theme_stylebox_override(&"panel", outline)
 	var inset := page.get_parent() as MarginContainer
 	inset.add_theme_constant_override(&"margin_top", 0)

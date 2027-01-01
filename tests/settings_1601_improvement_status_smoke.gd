@@ -21,7 +21,7 @@ func _run() -> void:
 	var host := settings.popup.find_child("SettingsManualImprovementDetails", true, false) as VBoxContainer
 	var fold := settings.popup.find_child("SettingsManualImprovementToggle", true, false) as Button
 	assert(settings.popup.visible and host.visible and center._content.get_parent() == host and not center.popup.visible)
-	assert(not center._standalone_header.visible and center.tournament_button.custom_minimum_size.y == 25)
+	assert(not center._standalone_header.visible and center.tournament_button.custom_minimum_size.y == 30)
 	var auto_button := settings.popup.find_child("SettingsAutonomyRunNow", true, false) as Button
 	var auto_status := settings.popup.find_child("SettingsAutomaticImprovementStatus", true, false) as Label
 	var coordinator := main.get_node("AutonomousCoordinator") as AuroraAutonomousCoordinator

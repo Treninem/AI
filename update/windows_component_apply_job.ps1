@@ -53,6 +53,14 @@ finally { $sha.Dispose() }
 if ($verified -cne $spec.manifest_sha256) { throw 'Activation input no longer matches the app-verified manifest.' }
 $stateOut = Join-Path $PSScriptRoot 'status.json'
 $ready = Join-Path $PSScriptRoot 'ready-to-quit.json'
+function Test-TrenvoqOwnerSignal([string]$Name) {
+    $record=Read-TrenvoqComponentRecord (Join-Path $PSScriptRoot $Name)
+    if ($null -eq $record) { return $false }
+    $signal=ConvertFrom-Json -InputObject $record
+    if ($signal -isnot [pscustomobject] -or @($signal.PSObject.Properties).Count -ne 2 -or
+        $signal.nonce -cne $JobNonce -or $signal.pid -ne $PID) { throw 'Invalid owner signal.' }
+    return $true
+}
 $target = @([ordered]@{path='AuroraFox.exe';size=$spec.new_bytes;sha256=$spec.new_sha256})
 $targetJson = ConvertTo-Json -Compress -InputObject $target
 $parent = [Diagnostics.Process]::GetProcessById($ParentPid)
@@ -63,6 +71,8 @@ try {
     if ($parent.HasExited -or -not [string]::Equals($parent.MainModule.FileName,$app,[StringComparison]::OrdinalIgnoreCase)) {
         throw 'Activation owner is not the expected running application.'
     }
+    Initialize-TrenvoqComponentReplaceIO
+    if (Test-TrenvoqOwnerSignal 'cancel-request.json') { throw 'Owner cancelled before staging.' }
     $stageArgs = @{InstallRoot=$install;Package=$package;PackageSize=$resolved.size;PackageSha256=$resolved.digest
         VerifiedTargetJson=$targetJson;ChangedPathsJson='["AuroraFox.exe"]';VerifiedAppPathsJson='["AuroraFox.exe"]';Mode='ExecutableOnly'}
     $staged = & (Join-Path $PSScriptRoot 'windows_component_stage.ps1') @stageArgs | ConvertFrom-Json
@@ -70,7 +80,8 @@ try {
         $staged.files[0].sha256 -cne $spec.new_sha256) { throw 'The verified executable stage is not ready.' }
     $open = @{InstallRoot=$install;StageRoot=$staged.staged_root;VerifiedSpec=$spec}
     if ($null -ne $resolved.previous) { $open.VerifiedPrevious=$resolved.previous }
-    $lease = Open-TrenvoqComponentReplaceLease @open
+    if (Test-TrenvoqOwnerSignal 'cancel-request.json') { throw 'Owner cancelled after staging.' }
+    $lease = Open-TrenvoqComponentReplaceLease @open -PreviewOnly
     # Refuse a stale base or unresolved older transaction while the app is
     # still running. Begin repeats this preflight under the same lease.
     $expectedOld = "$($spec.old_bytes):$($spec.old_sha256)"
@@ -79,15 +90,32 @@ try {
         (Test-Path -LiteralPath $lease.Restored) -or (Test-Path -LiteralPath $lease.Backup)) {
         throw 'No exact clean component base; the application stays open.'
     }
-    $savedProof = [IO.File]::Open((Join-Path $lease.Root 'signed-input.bin'),'CreateNew','Write','None')
-    try { $savedProof.Write($signedInput,0,$signedInput.Length); $savedProof.Flush($true) }
-    finally { $savedProof.Dispose() }
+    if (Test-Path -LiteralPath (Join-Path $lease.Root 'signed-input.bin')) { throw 'Unexpected signed-input evidence.' }
     foreach ($candidatePath in @($lease.Live,$lease.Stage,$lease.Prepared,$lease.Backup,$lease.Receipt)) {
         if ($candidatePath.Length -gt 240) { throw 'Component path is too long; the application stays open.' }
     }
+    if (Test-TrenvoqOwnerSignal 'cancel-request.json') { throw 'Owner cancelled before handoff.' }
     Write-TrenvoqComponentRecord $ready (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;pid=$PID})
-    if (-not $parent.WaitForExit(30000)) { throw 'Application did not close when ready for component activation.' }
+    $ownerDeadline=[Diagnostics.Stopwatch]::StartNew()
+    $consentAcknowledged=$false
+    while (-not $parent.HasExited -and $ownerDeadline.Elapsed.TotalSeconds -lt 30) {
+        if (Test-TrenvoqOwnerSignal 'cancel-request.json') { throw 'Owner cancelled before exit.' }
+        if (-not $consentAcknowledged -and (Test-TrenvoqOwnerSignal 'owner-quit.json')) {
+            Write-TrenvoqComponentRecord (Join-Path $PSScriptRoot 'owner-ack.json') (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;pid=$PID})
+            $consentAcknowledged=$true
+            $ownerDeadline.Restart()
+        }
+        $null=$parent.WaitForExit(100)
+    }
+    if (-not $parent.HasExited) { throw 'Application did not close when ready for component activation.' }
+    if (-not $consentAcknowledged -or (Test-TrenvoqOwnerSignal 'cancel-request.json') -or -not (Test-TrenvoqOwnerSignal 'owner-quit.json')) {
+        throw 'Application closed without activation consent.'
+    }
     $didExit=$true
+    Complete-TrenvoqComponentReplaceLeaseReservation -Lease $lease -VerifiedPrevious $resolved.previous
+    $savedProof = [IO.File]::Open((Join-Path $lease.Root 'signed-input.bin'),'CreateNew','Write','None')
+    try { $savedProof.Write($signedInput,0,$signedInput.Length); $savedProof.Flush($true) }
+    finally { $savedProof.Dispose() }
     $didBegin=$true
     $activation = Invoke-TrenvoqComponentReplace -Lease $lease -Action Begin
     if ($activation.state -cne 'await_bound_startup') { throw 'No verified replacement process may be launched.' }
@@ -116,6 +144,11 @@ try {
         if (-not $isCommitted -and $didBegin -and $didExit -and (!$child -or $child.HasExited)) {
             $restored = Invoke-TrenvoqComponentReplace -Lease $lease -Action Recover
             if ($restored.state -ceq 'old_ready_to_relaunch') { $null = Start-Process -FilePath $restored.executable -WorkingDirectory $install }
+        }
+        if (-not $isCommitted -and $didExit -and -not $didBegin -and
+            ([TrenvoqComponentReplaceIO]::Seen($lease.Live)) -ceq $expectedOld -and
+            -not (Test-Path -LiteralPath $lease.Prepared) -and -not (Test-Path -LiteralPath $lease.Backup)) {
+            $null=Start-Process -FilePath $lease.Live -WorkingDirectory $install
         }
         if (-not (Test-Path -LiteralPath $stateOut)) {
             Write-TrenvoqComponentRecord $stateOut (ConvertTo-Json -Compress -InputObject @{nonce=$JobNonce;state='failed';message=$reason})

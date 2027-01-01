@@ -10,6 +10,8 @@ const DESKTOP_SIDEBAR: Texture2D = preload("res://assets/ui/trenvoq_desktop_side
 const VIOLET_SURFACE := &"ChatSurface"
 const DESKTOP_STYLE_STATES := [&"normal", &"hover", &"pressed", &"focus", &"disabled"]
 const DESKTOP_COLOR_STATES := [&"font_color", &"font_hover_color"]
+const QUIET_UPDATE_IDLE_MSEC := 30000
+var _last_desktop_activity_msec := Time.get_ticks_msec()
 const PRODUCT_HEADER_ICON: Texture2D = preload("res://assets/ui/trenvoq_app_icon.png")
 
 func _uses_violet_desktop() -> bool:
@@ -1254,6 +1256,8 @@ func _add_desktop_forward_action(row: HBoxContainer, source_chat_id: String, sou
 func _input(event: InputEvent) -> void:
 	if not _uses_violet_desktop():
 		return
+	if event is InputEventKey or event is InputEventMouse or event is InputEventScreenTouch:
+		_last_desktop_activity_msec = Time.get_ticks_msec()
 	if event is InputEventKey and event.pressed:
 		_desktop_keyboard_navigation = true
 		_queue_desktop_message_hover()
@@ -1423,7 +1427,7 @@ func can_auto_apply_update() -> bool:
 		return false
 	if (improvement != null and improvement.busy) or (computer != null and bool(computer.get("setup_busy"))):
 		return false
-	if (autonomy != null and autonomy._cycle_running) or (pipeline != null and pipeline._running):
+	if (autonomy != null and (autonomy._cycle_running or autonomy._sync_active_count > 0 or autonomy.research._busy)) or (pipeline != null and pipeline._running):
 		return false
 	if evolution != null and (evolution.controller._cycle_running or evolution.community_learning._running):
 		return false
@@ -1431,6 +1435,20 @@ func can_auto_apply_update() -> bool:
 	# A configured continuous mic mode alone is not a finite listening window.
 	if voice != null and (voice.speech_queue.running or voice.wake._window_left > 0.0):
 		return false
+	return true
+
+# Automatic restart requires quiet real interaction in addition to the
+# existing strict data/work gate. A manual update click is not delayed by
+# its own mouse input or an open harmless settings page.
+func can_quiet_auto_apply_update() -> bool:
+	if not can_auto_apply_update() or Time.get_ticks_msec() - _last_desktop_activity_msec < QUIET_UPDATE_IDLE_MSEC:
+		return false
+	for node_name in ["SettingsOverlay", "UpdateOverlay"]:
+		var overlay := get_node_or_null(node_name)
+		if overlay != null:
+			var popup = overlay.get("popup")
+			if is_instance_valid(popup) and popup.visible:
+				return false
 	return true
 
 func _desktop_can_forward(source_chat_id: String) -> bool:

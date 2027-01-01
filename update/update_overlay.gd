@@ -106,7 +106,7 @@ func _build_ui() -> void:
 	auto_download_box.text = "Автоматически загружать найденные обновления"
 	auto_download_box.toggled.connect(func(v): AuroraUpdate.set_auto_download(v))
 	body.add_child(auto_download_box)
-	auto_download_box.visible = not AuroraUpdate.uses_manual_component_updates()
+	auto_download_box.visible = not AuroraUpdate.uses_manual_component_updates() or AuroraUpdate.supports_component_auto_updates()
 
 	var interval_row := HBoxContainer.new()
 	interval_row.add_theme_constant_override("separation", 8)
@@ -243,11 +243,8 @@ func _on_update_applying(info: Dictionary) -> void:
 	apply_button.disabled = true
 
 func _apply_or_download() -> void:
-	var main := get_parent()
-	if OS.get_name()=="Windows" and main != null and main.has_method("can_auto_apply_update") and not bool(main.call("can_auto_apply_update")):
-		status_label.text = "Завершите текущие действия и черновики перед обновлением."
-		return
-	if AuroraUpdate.uses_manual_component_updates():
+	if OS.get_name() == "Windows":
+		# Same manual priority/controlled boundary as the desktop button.
 		await AuroraUpdate.install_sidebar_update()
 		return
 	if AuroraUpdate.downloaded_path.is_empty():

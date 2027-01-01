@@ -118,8 +118,37 @@ static func _write_text(path: String, value: String) -> bool:
 	f.close()
 	return ok
 
+static func _signal(job: Dictionary, name: String) -> bool:
+	if name not in ["owner-quit.json", "cancel-request.json"]:
+		return false
+	var nonce := str(job.get("nonce", ""))
+	var pid := int(job.get("pid", -1))
+	var parent := activation_parent_for_local_appdata(OS.get_environment("LOCALAPPDATA"))
+	var root := str(job.get("job_root", ""))
+	if parent.is_empty() or not Plan._hex(nonce, 64) or pid <= 0 or root != parent.path_join(nonce) or not DirAccess.dir_exists_absolute(root) or not _ensure_unlinked_directory_path(root):
+		return false
+	if FileAccess.file_exists(root.path_join(name)) or (name == "owner-quit.json" and FileAccess.file_exists(root.path_join("cancel-request.json"))):
+		return false
+	var path := root.path_join(name)
+	var scratch := path + ".tmp"
+	if FileAccess.file_exists(scratch) or not _write_text(scratch, JSON.stringify({"nonce": nonce, "pid": pid})):
+		return false
+	return DirAccess.rename_absolute(scratch, path) == OK
+
+static func authorize_quit(job: Dictionary) -> bool:
+	return ready(job) and _signal(job, "owner-quit.json")
+
+static func cancel(job: Dictionary) -> bool:
+	return _signal(job, "cancel-request.json")
+
 static func ready(job: Dictionary) -> bool:
-	var path := str(job.get("job_root", "")).path_join("ready-to-quit.json")
+	return _read_signal(job, "ready-to-quit.json")
+
+static func acknowledged(job: Dictionary) -> bool:
+	return _read_signal(job, "owner-ack.json")
+
+static func _read_signal(job: Dictionary, name: String) -> bool:
+	var path := str(job.get("job_root", "")).path_join(name)
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return false

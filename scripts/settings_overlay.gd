@@ -1035,10 +1035,8 @@ func _build_voice_page(page: VBoxContainer) -> void:
 	prepare.name = "SettingsVoiceSetupToggle"
 	prepare.text = "Установка голосового модуля ▾"
 	if explicit_voice:
-		var privacy := Label.new()
-		privacy.text = "Микрофон включается только по вашему действию в чате."
-		privacy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		mic.add_child(privacy)
+		# Keep the privacy behavior discoverable without a permanent filler row.
+		(mic.get_child(0) as Label).tooltip_text = "Микрофон включается только по вашему действию в чате."
 	prepare.visible = _desktop_features()
 	prepare.disabled = OS.get_name() != "Windows"
 	if prepare.disabled:
@@ -1078,7 +1076,15 @@ func _build_files_page(page: VBoxContainer) -> void:
 			_confirm_action("Очистить кэш разбора файлов?", "Будут удалены временные результаты разбора. Исходные файлы и база знаний останутся.", _clear_file_cache, Callable(), "Очистить кэш")
 	)
 	var maintenance := _add_card(page, "Обслуживание файлов")
-	maintenance.add_child(clear_files)
+	var maintenance_row := HBoxContainer.new()
+	maintenance_row.name = "SettingsFileMaintenanceRow"
+	maintenance_row.add_theme_constant_override("separation", 8)
+	var maintenance_title := maintenance.get_child(0) as Label
+	# Move the real card heading into the same row as its action.
+	maintenance.add_child(maintenance_row)
+	maintenance_title.reparent(maintenance_row, false)
+	maintenance_row.add_child(clear_files)
+	maintenance_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	file_cache_result = Label.new()
 	file_cache_result.name = "SettingsFileCacheResult"
 	file_cache_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1376,13 +1382,25 @@ func _build_autonomy_page(page: VBoxContainer) -> void:
 	var auto_run := Button.new()
 	auto_run.name = "SettingsAutonomyRunNow"
 	_auto_improvement_button = auto_run
-	auto_run.text = "Запустить автоматическую проверку"
+	var auto_row: Container = VBoxContainer.new() if _is_mobile_layout() else HBoxContainer.new()
+	auto_row.name = "SettingsAutomaticImprovementRow"
+	auto_row.add_theme_constant_override("separation", 8)
+	autonomy_card.add_child(auto_row)
+	if _is_mobile_layout():
+		auto_run.text = "Запустить автоматическую проверку"
+		auto_run.custom_minimum_size.y = 44
+	else:
+		SelfImprovementOverlay.style_player_control(auto_run, preload("res://assets/ui/trenvoq_kit/icon_mutation_play.svg"), "", "Запустить автоматическую проверку")
+	auto_run.set_meta(&"settings_search_caption", "Запустить автоматическую проверку")
 	auto_run.pressed.connect(_run_automatic_improvement)
-	autonomy_card.add_child(auto_run)
+	auto_row.add_child(auto_run)
 	_auto_improvement_status = Label.new()
 	_auto_improvement_status.name = "SettingsAutomaticImprovementStatus"
 	_auto_improvement_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	autonomy_card.add_child(_auto_improvement_status)
+	_auto_improvement_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_auto_improvement_status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_auto_improvement_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	auto_row.add_child(_auto_improvement_status)
 
 	var status_card := _add_card(page, "Ручное улучшение")
 	_improvement_fold = Button.new()
@@ -1629,6 +1647,8 @@ func _public_web_manager() -> Node:
 func _build_updates_page(page: VBoxContainer) -> void:
 	var updater := _update_manager()
 	var manual_component := updater != null and updater.has_method("uses_manual_component_updates") and bool(updater.call("uses_manual_component_updates"))
+	if manual_component and updater.has_method("supports_component_auto_updates"):
+		manual_component = not bool(updater.call("supports_component_auto_updates"))
 	var update_settings: Dictionary = {}
 	if updater != null and updater.has_method("get_settings"):
 		var raw = updater.call("get_settings")
@@ -2373,7 +2393,11 @@ func _build_core_wait_limits(page: VBoxContainer) -> void:
 		var err := CoreWaitPolicy.save({"stall_timeout_seconds": stall.value, "total_timeout_seconds": total.value, "response_max_bytes": int(bytes.value * 1048576.0)})
 		state.text = "Сохранено. Пределы применяются к новым запросам." if err == OK else "Не удалось сохранить: %s" % error_string(err)
 	)
-	card.add_child(apply)
+	var actions := HFlowContainer.new()
+	actions.name = "SettingsCoreWaitActions"
+	actions.add_theme_constant_override("h_separation", 8)
+	card.add_child(actions)
+	actions.add_child(apply)
 
 	var cancel := Button.new()
 	cancel.name = "SettingsCoreRequestCancel"
@@ -2387,7 +2411,7 @@ func _build_core_wait_limits(page: VBoxContainer) -> void:
 		else:
 			state.text = "Клиент ядра не подключён."
 	)
-	card.add_child(cancel)
+	actions.add_child(cancel)
 
 
 # 1.6 local diagnostic: group the existing resource controls by purpose.
@@ -2726,21 +2750,38 @@ func _set_settings_action_label(button: Button, caption: String) -> void:
 		button.tooltip_text = button.accessibility_name
 		if button.has_meta(&"settings_action_label"): button.remove_meta(&"settings_action_label")
 		if button.has_meta(&"settings_search_caption"): button.remove_meta(&"settings_search_caption")
+		if button.has_meta(&"settings_action_icon_source"): button.remove_meta(&"settings_action_icon_source")
 		return
 	if not button.has_meta(&"settings_action_help"):
 		button.set_meta(&"settings_action_help", button.tooltip_text if button.tooltip_text != button.text else "")
 	button.set_meta(&"settings_action_label", caption)
+	button.set_meta(&"settings_action_icon_source", path)
 	button.set_meta(&"settings_search_caption", caption)
 	button.accessibility_name = caption.trim_prefix("← ")
 	var help := str(button.get_meta(&"settings_action_help", ""))
 	button.tooltip_text = button.accessibility_name + ("\n" + help if not help.is_empty() else "")
-	button.icon = glyph
+	button.icon = SelfImprovementOverlay.player_icon(glyph)
 	button.text = ""
-	button.expand_icon = true
+	button.expand_icon = false
 	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	button.add_theme_constant_override("icon_max_width", 32)
-	button.custom_minimum_size = Vector2(44, 44)
+	button.add_theme_constant_override("icon_max_width", 18)
+	button.custom_minimum_size = Vector2(28, 28)
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	# Single icon actions under card headings stay close to the left-hand content.
+	# Explicit rows/headers retain their established placement.
+	if button.get_parent() is VBoxContainer:
+		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	# Compact the icon-only skin, not text fields/selectors/navigation/confirmations.
+	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+		var original := button.get_theme_stylebox(state)
+		if original is StyleBoxFlat:
+			var frame := original.duplicate() as StyleBoxFlat
+			frame.content_margin_left = 4
+			frame.content_margin_right = 4
+			frame.content_margin_top = 3
+			frame.content_margin_bottom = 3
+			button.add_theme_stylebox_override(state, frame)
 	button.add_theme_color_override("icon_normal_color", Color.WHITE)
 	button.add_theme_color_override("icon_hover_color", Color.WHITE)
 	button.add_theme_color_override("icon_pressed_color", Color.WHITE)

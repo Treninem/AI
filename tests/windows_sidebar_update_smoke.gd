@@ -41,6 +41,9 @@ class FixtureUpdater extends AuroraUpdateManager:
 		file.close()
 		return {"ok": true}
 
+	# This transfer/selection fixture has no Main scene; actual gate is covered by qa_1603.
+	func _wait_manual_restart_boundary() -> bool:
+		return true
 	func apply_downloaded_update(manual := true) -> Dictionary:
 		if not _has_matching_download():
 			return {"ok": false}

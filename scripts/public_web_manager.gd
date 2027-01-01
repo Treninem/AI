@@ -184,9 +184,9 @@ func read_public_url(initial_url: String, instruction := "", on_destination := C
 			current = next_url
 			continue
 		if status in [401, 407]:
-			return _failure(current, "authentication_required", "Для страницы обязательна авторизация; AuroraFox не обходит вход", redirects, status)
+			return _failure(current, "authentication_required", "Для страницы обязательна авторизация; TRENVOQ AI не обходит вход", redirects, status)
 		if status in [402, 451]:
-			return _failure(current, "access_restricted", "Доступ к материалу ограничен; AuroraFox не обходит ограничения", redirects, status)
+			return _failure(current, "access_restricted", "Доступ к материалу ограничен; TRENVOQ AI не обходит ограничения", redirects, status)
 		if status == 403:
 			return _failure(current, "access_denied", "Сайт отказал в публичном доступе; защита сайта не обходится", redirects, status)
 		if status < 200 or status >= 300:

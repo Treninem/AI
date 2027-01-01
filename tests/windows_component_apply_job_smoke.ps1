@@ -11,6 +11,12 @@ $temp = [IO.Path]::GetTempPath().TrimEnd('\')
 $root = Join-Path $temp ('TRENVOQ component handoff ' + [Guid]::NewGuid().ToString('N'))
 [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($root)
 
+function Write-TestOwnerSignal([string]$Path,[string]$Nonce,[int]$HelperPid) {
+    $tmp=$Path+'.tmp'
+    Write-TrenvoqComponentRecord $tmp (ConvertTo-Json -Compress -InputObject @{nonce=$Nonce;pid=$HelperPid})
+    [IO.File]::Move($tmp,$Path)
+}
+
 function Wait-File([string]$Path,[int]$TimeoutMs) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
@@ -68,7 +74,7 @@ try {
     $nextHash=(Get-FileHash -LiteralPath $nextBinary).Hash.ToLowerInvariant()
     $oldHash=(Get-FileHash -LiteralPath $oldBinary).Hash.ToLowerInvariant()
     $newHash=(Get-FileHash -LiteralPath $newBinary).Hash.ToLowerInvariant()
-    foreach ($case in @('accept','recover')) {
+    foreach ($case in @('accept','recover','cancel','closed-without-consent')) {
         $caseRoot=Join-Path $root $case
         [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($caseRoot)
         $install=Join-Path $caseRoot 'installed app'
@@ -116,6 +122,24 @@ try {
                 foreach($log in @($helperOut,$helperErr,(Join-Path $job 'status.json'))) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
                 throw "Expected handshake before any change to the running application (test=$case ready=$isReady ownerExited=$($old.HasExited) helperExited=$($helper.HasExited))."
             }
+            if ($case -in @('cancel','closed-without-consent')) {
+                if ($case -eq 'cancel') {
+                    Write-TestOwnerSignal (Join-Path $job 'cancel-request.json') $nonce $helper.Id
+                } else {
+                    [IO.File]::WriteAllText((Join-Path $install 'fixture-exit-old'),'exit')
+                }
+                if (-not $helper.WaitForExit(15000)) { throw 'Unapproved helper did not exit.' }
+                $txn=Get-ChildItem -LiteralPath $caseRoot -Directory -Force -Filter '.tq-upd-*'
+                if ((Get-FileHash -LiteralPath $app).Hash.ToLowerInvariant() -cne $oldHash -or
+                    @([IO.Directory]::EnumerateDirectories($txn.FullName)).Count -ne 0 -or
+                    (Test-Path -LiteralPath (Join-Path $txn.FullName 'signed-input.bin')) -or
+                    (Test-Path -LiteralPath (Join-Path $txn.FullName 'prepared.json')) -or
+                    ($case -eq 'cancel' -and $old.HasExited)) { throw 'Unapproved owner handoff changed live bytes or reserved transaction.' }
+                Write-Output "TRENVOQ_NATIVE_OWNER_HANDOFF_BOUNDARY_OK case=$case"
+                continue
+            }
+            Write-TestOwnerSignal (Join-Path $job 'owner-quit.json') $nonce $helper.Id
+            if (-not (Wait-File (Join-Path $job 'owner-ack.json') 10000)) { throw 'Missing owner consent acknowledgment.' }
             [IO.File]::WriteAllText((Join-Path $install 'fixture-exit-old'),'exit')
             if (-not $helper.WaitForExit(103000)) { throw 'Helper ended too late.' }
             $statusPath=Join-Path $job 'status.json'
@@ -185,6 +209,8 @@ try {
                         foreach($log in @($nextOut,$nextErr,(Join-Path $nextJob 'status.json'))) { if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log } }
                         throw 'Expected a separate next-generation handshake.'
                     }
+                    Write-TestOwnerSignal (Join-Path $nextJob 'owner-quit.json') $nextNonce $nextHelper.Id
+                    if (-not (Wait-File (Join-Path $nextJob 'owner-ack.json') 10000)) { throw 'Missing next-generation consent acknowledgment.' }
                     $exitMarker=if($isRetry){'fixture-exit-old'}else{'fixture-exit-1.5.1.1'}
                     [IO.File]::WriteAllText((Join-Path $install $exitMarker),'exit')
                     if (-not $nextHelper.WaitForExit(103000)) { throw 'Next-generation helper ended too late.' }

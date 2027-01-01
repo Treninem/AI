@@ -154,7 +154,7 @@ func _apply_safe_button_styles(node: Node) -> void:
 				# Keep Settings' own focus, labels and selected navigation intact.
 				_apply_safe_button_styles(child)
 				continue
-			if button.name == &"ApiStatusRefresh":
+			if button.name == &"ApiStatusRefresh" or button.has_meta(&"trenvoq_player_control") or button.has_meta(&"settings_action_label"):
 				# This icon has its own compact style and an accessibility label.
 				_apply_safe_button_styles(child)
 				continue

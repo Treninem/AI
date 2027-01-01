@@ -190,11 +190,6 @@ func _build_ui() -> void:
 	header.add_child(close)
 	close.custom_minimum_size = Vector2(32, 30)
 
-	var autonomous := Label.new()
-	autonomous.text = "Укажите, что нужно улучшить."
-	autonomous.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(autonomous)
-
 	var safety := Label.new()
 	safety.text = "Изменения применяются только после проверок. Откат сохраняется."
 	safety.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -269,16 +264,95 @@ func _is_mutation_active() -> bool:
 		if bool(source.mutation_status().get("active", false)): return true
 	return false
 
+# Keep the visible glyph, rather than the source PNG/SVG canvas, at one
+# logical size. This also gives Button a real, small intrinsic minimum.
+static func player_icon(texture: Texture2D) -> Texture2D:
+	if texture == null: return null
+	var image := texture.get_image()
+	if image == null or image.is_empty(): return texture
+	var bounds := image.get_used_rect()
+	if bounds.size.x <= 0 or bounds.size.y <= 0: return texture
+	var glyph := image.get_region(bounds)
+	var scale := 18.0 / float(maxi(bounds.size.x, bounds.size.y))
+	glyph.resize(maxi(1, roundi(bounds.size.x * scale)), maxi(1, roundi(bounds.size.y * scale)), Image.INTERPOLATE_LANCZOS)
+	var normalized := Image.create_empty(18, 18, false, Image.FORMAT_RGBA8)
+	glyph.convert(Image.FORMAT_RGBA8)
+	normalized.blit_rect(glyph, Rect2i(Vector2i.ZERO, glyph.get_size()), (Vector2i(18, 18) - glyph.get_size()) / 2)
+	return ImageTexture.create_from_image(normalized)
+
+static func style_player_control(button: Button, texture: Texture2D, caption: String, hint: String) -> void:
+	# Owned style: generic Settings icon conversion and popup flow normalization
+	# must not recompute the minimum from the original 64/256-pixel textures.
+	button.set_meta(&"settings_compact", true)
+	button.set_meta(&"trenvoq_player_control", true)
+	button.accessibility_name = caption if not caption.is_empty() else hint
+	button.text = caption
+	button.tooltip_text = hint
+	button.icon = player_icon(texture)
+	button.expand_icon = false
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT if not caption.is_empty() else HORIZONTAL_ALIGNMENT_CENTER
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT if not caption.is_empty() else HORIZONTAL_ALIGNMENT_CENTER
+	button.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
+	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	button.clip_text = false
+	button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	button.custom_minimum_size = Vector2(84, 30) if not caption.is_empty() else Vector2(28, 28)
+	button.add_theme_constant_override("icon_max_width", 18)
+	button.add_theme_constant_override("h_separation", 4)
+	button.add_theme_font_size_override("font_size", 14)
+	var fills := {"normal": Color("#281a3a"), "hover": Color("#3d2656"), "pressed": Color("#50306e"), "hover_pressed": Color("#58367a"), "disabled": Color("#1c1725"), "focus": Color.TRANSPARENT}
+	for state in fills:
+		var frame := StyleBoxFlat.new()
+		frame.bg_color = fills[state]
+		frame.border_color = Color("#cd9aff") if state == "focus" else (Color("#4b405e") if state == "disabled" else Color("#72529b"))
+		frame.set_border_width_all(1)
+		frame.set_corner_radius_all(7)
+		frame.content_margin_left = 6 if not caption.is_empty() else 4
+		frame.content_margin_right = 6 if not caption.is_empty() else 4
+		frame.content_margin_top = 4
+		frame.content_margin_bottom = 4
+		button.add_theme_stylebox_override(state, frame)
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, Color("#f4edf9"))
+	button.add_theme_color_override("font_disabled_color", Color("#ac9dbd"))
+	button.add_theme_color_override("icon_disabled_color", Color(0.65, 0.62, 0.69, 0.65))
+
+# Present only the known program-generated goal templates. Persist the original
+# goal untouched for the actual mutation, audit/history and compatibility.
+static func display_goal(raw: String) -> String:
+	const FAILURE := "Снизить повторяемость последней подтвержденной ошибки AuroraFox без изменения существующего ядра:"
+	if raw.begins_with(FAILURE):
+		var detail := raw.trim_prefix(FAILURE).strip_edges()
+		# Legacy producer serializes a dictionary and may truncate it at 500
+		# characters; recognize its specific generated schema, not arbitrary JSON.
+		var truncated := detail.length() == 500 and detail.begins_with('{"active":') and detail.contains('"note"')
+		var parsed: Variant = JSON.parse_string(detail) if detail.ends_with("}") and not truncated else null
+		var schema: bool = parsed is Dictionary and parsed.has("note") and parsed.has("task") and parsed.has("time")
+		if schema or truncated:
+			if schema and str(parsed.get("note", "")) == "Direct chat model error: Core request cancelled":
+				return "Снизить повторяемость ошибки при отмене запроса локального ядра TRENVOQ AI."
+			return "Снизить повторяемость последней ошибки TRENVOQ AI без изменения ядра."
+	for prefix in ["Восстановить совместимость компонентов AuroraFox: ", "Восстановить интеграцию обязательных инструментов AuroraFox: "]:
+		if raw.begins_with(prefix):
+			return prefix.replace("AuroraFox", Brand.DISPLAY_NAME) + raw.trim_prefix(prefix)
+	var latency_prefix := "Снизить задержку ответа AuroraFox ниже "
+	var latency_suffix := " сек без ухудшения качества"
+	if raw.begins_with(latency_prefix) and raw.ends_with(latency_suffix) and raw.trim_prefix(latency_prefix).trim_suffix(latency_suffix).is_valid_float():
+		return raw.replace(latency_prefix, "Снизить задержку ответа TRENVOQ AI ниже ")
+	if raw == "Улучшить точность и полезность ответов AuroraFox небольшим совместимым расширением, сохранив текущие API и поведение старых модулей":
+		return raw.replace("AuroraFox", Brand.DISPLAY_NAME)
+	if raw == "Повысить устойчивость, качество рассуждений и полезность AuroraFox без регрессий":
+		return raw.replace("AuroraFox", Brand.DISPLAY_NAME)
+	return raw
+
 func _mutation_button(host: Container, stable_name: String, caption: String, hint: String, texture: Texture2D, action: Callable) -> Button:
 	var button := Button.new()
 	button.name = stable_name
-	button.text = caption
-	button.icon = texture
-	button.tooltip_text = hint
-	button.expand_icon = true
-	button.add_theme_constant_override("icon_max_width", 22)
 	_apply_main_button(button)
-	button.custom_minimum_size = Vector2(90, 34)
+	style_player_control(button, texture, caption, hint)
+	if OS.get_name() == "Android" or bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false)):
+		button.custom_minimum_size = Vector2(90, 44)
 	button.pressed.connect(action)
 	host.add_child(button)
 	return button
@@ -335,7 +409,7 @@ func _refresh_mutation_controls(_state: Dictionary) -> void:
 				status = "На паузе" if waiting else "Пауза после текущего действия"
 			elif mode == "stopped":
 				status = "Остановка: ожидаю завершения текущего действия"
-			var goal := str(state.get("goal", "")).strip_edges()
+			var goal := display_goal(str(state.get("goal", "")).strip_edges())
 			status += "\nЦель: " + (goal if not goal.is_empty() else "не указана")
 			if str(state.get("origin", "")) == "evolution":
 				status += " (эволюция)"
@@ -475,8 +549,9 @@ func _on_mutation_population_started(goal: String, requested: int) -> void:
 	tournament_requested = requested
 	tournament_completed = 0
 	tournament_verified = 0
-	_set_status("Подготавливаю %d вариантов. Цель: %s" % [requested, goal])
-	proposal_view.text = "Проверка началась\nЦель: %s\nКаждый вариант проверяется отдельно, затем лучший проходит повторную проверку.\n" % goal
+	var goal_text := display_goal(goal)
+	_set_status("Подготавливаю %d вариантов. Цель: %s" % [requested, goal_text])
+	proposal_view.text = "Проверка началась\nЦель: %s\nКаждый вариант проверяется отдельно, затем лучший проходит повторную проверку.\n" % goal_text
 	_add_history("population_started", true, {"goal": goal, "requested": requested, "platform": OS.get_name()})
 
 func _on_mutation_candidate_completed(candidate: Dictionary) -> void:
@@ -912,7 +987,7 @@ func _refresh_history_summary() -> void:
 		var details = row.get("details", {})
 		var goal := ""
 		if details is Dictionary and details.get("goal") is String:
-			goal = str(details.get("goal")).replace("\n", " ").replace("\r", " ").strip_edges()
+			goal = display_goal(str(details.get("goal"))).replace("\n", " ").replace("\r", " ").strip_edges()
 			if goal.length() > 96: goal = goal.left(96) + "…"
 		lines.append("%s • %s — %s%s" % [_history_timestamp(row), label, _history_outcome(row), (" • Цель: " + goal) if not goal.is_empty() else ""])
 		if lines.size() >= 6: break

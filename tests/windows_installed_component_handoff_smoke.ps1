@@ -139,6 +139,11 @@ try {
     $timer=[Diagnostics.Stopwatch]::StartNew()
     while ($timer.ElapsedMilliseconds -lt 60000 -and -not $helper.HasExited -and -not (Test-Path -LiteralPath $ready)) { Start-Sleep -Milliseconds 100 }
     if (-not (Test-Path -LiteralPath $ready -PathType Leaf) -or $old.HasExited -or (LowerHash $app) -cne $oldHash) { throw 'Expected proof before stopping the test-owned app.' }
+    [IO.File]::WriteAllText((Join-Path $job 'owner-quit.tmp'),(ConvertTo-Json -Compress -InputObject @{nonce=$nonce;pid=$helper.Id}))
+    [IO.File]::Move((Join-Path $job 'owner-quit.tmp'),(Join-Path $job 'owner-quit.json'))
+    $timer.Restart()
+    while ($timer.ElapsedMilliseconds -lt 10000 -and -not $helper.HasExited -and -not (Test-Path -LiteralPath (Join-Path $job 'owner-ack.json'))) { Start-Sleep -Milliseconds 100 }
+    if (-not (Test-Path -LiteralPath (Join-Path $job 'owner-ack.json'))) { throw 'Missing owner consent acknowledgment.' }
     $old.Kill()
     if (-not $old.WaitForExit(10000) -or -not $helper.WaitForExit(60000)) { throw 'Installed handoff did not settle.' }
     $statusPath=Join-Path $job 'status.json'

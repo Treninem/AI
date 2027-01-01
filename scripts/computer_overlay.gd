@@ -438,7 +438,7 @@ func execute_goal(goal: String, max_steps: int = 30) -> Dictionary:
 		return {"ok": false, "error": "empty_goal"}
 	if not _computer_primitives_ready():
 		if status_label != null:
-			_set_status_caption("Выполнение заблокировано: защищённые Computer-примитивы AuroraFox Core ещё не доступны.")
+			_set_status_caption("Выполнение заблокировано: защищённые Computer-примитивы ядра TRENVOQ AI ещё не доступны.")
 		return {
 			"ok": false,
 			"error": "protected_computer_primitives_unavailable",
@@ -450,7 +450,7 @@ func execute_goal(goal: String, max_steps: int = 30) -> Dictionary:
 		return {"ok": false, "error": "aurorafox_core_unavailable"}
 	_sync_computer_permission()
 	if status_label != null:
-		_set_status_caption("AuroraFox Core планирует и выполняет компьютерную задачу…")
+		_set_status_caption("Ядро TRENVOQ AI планирует и выполняет компьютерную задачу…")
 	var bounded_steps := clampi(max_steps, 1, 100)
 	var confirmation_rule := (
 		"Продолжай безопасную цепочку без отдельного подтверждения каждого шага, но соблюдай все permission/master-stop ограничения."
@@ -462,7 +462,7 @@ func execute_goal(goal: String, max_steps: int = 30) -> Dictionary:
 	var response := await core.run_task(task, [])
 	var ok := not response.begins_with("Ошибка модели:") and not response.begins_with("__AURORA_WORK_CONTROL__:")
 	if status_label != null:
-		_set_status_caption("AuroraFox Core ответил; итог действий не подтверждён." if ok else "AuroraFox Core остановил компьютерную задачу.")
+		_set_status_caption("Ядро TRENVOQ AI ответило; итог действий не подтверждён." if ok else "Ядро TRENVOQ AI остановило компьютерную задачу.")
 	return {
 		"ok": false,
 		"error": "action_outcome_unverified" if ok else "core_task_failed",

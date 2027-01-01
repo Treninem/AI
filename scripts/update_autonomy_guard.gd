@@ -6,6 +6,8 @@ signal autonomy_pause_changed(paused: bool, reason: String)
 var updater: AuroraUpdateManager
 var coordinator: AuroraAutonomousCoordinator
 var core_pipeline: CoreImprovementPipeline
+var autonomy_settings: AutonomySettingsManager
+var community_learning: AuroraCommunityLearningBridge
 
 var _saved_hot_improvements := true
 var _saved_core_candidates := true
@@ -46,10 +48,15 @@ func _bind_existing() -> void:
 	var pipeline_node := main.get_node_or_null("CoreImprovementPipeline")
 	if pipeline_node is CoreImprovementPipeline:
 		core_pipeline = pipeline_node
+	autonomy_settings = main.get_node_or_null("AutonomySettings") as AutonomySettingsManager
+	var evolution := main.get_node_or_null("EvolutionRuntime") as AuroraEvolutionRuntime
+	if evolution != null:
+		community_learning = evolution.community_learning
 
 func _connect_signals() -> void:
 	if updater == null:
 		return
+	if not updater.sidebar_update_busy_changed.is_connected(_on_sidebar_update_busy_changed): updater.sidebar_update_busy_changed.connect(_on_sidebar_update_busy_changed)
 	if not updater.update_available.is_connected(_on_update_available): updater.update_available.connect(_on_update_available)
 	if not updater.no_update.is_connected(_on_no_update): updater.no_update.connect(_on_no_update)
 	if not updater.download_started.is_connected(_on_download_started): updater.download_started.connect(_on_download_started)
@@ -65,6 +72,11 @@ func _reconcile_current_state() -> void:
 			_pause(true, true, "signed update transfer or installation pending")
 	elif _paused_hot or _paused_core or _reason.is_empty():
 		_resume_all("no pending signed update")
+
+func _on_sidebar_update_busy_changed(_busy: bool) -> void:
+	# Synchronous fence: the click must suspend background work before
+	# refreshing or downloading, not after user closes a busy dialog.
+	_reconcile_current_state()
 
 func _on_update_available(_info: Dictionary) -> void:
 	_reconcile_current_state.call_deferred()
@@ -106,14 +118,25 @@ func _pause(pause_hot: bool, pause_core: bool, reason: String) -> void:
 	elif core_pipeline != null and _paused_core and not pause_core:
 		core_pipeline.autonomous_core_candidates = _saved_core_candidates
 		_paused_core = false
+	if autonomy_settings != null:
+		autonomy_settings.set_update_paused(pause_hot or pause_core)
+	if community_learning != null:
+		community_learning.set_update_paused(pause_hot or pause_core)
 	_reason = reason
 	autonomy_pause_changed.emit(_paused_hot or _paused_core, reason)
 
 func _resume_all(reason: String) -> void:
-	if coordinator != null and _paused_hot:
-		coordinator.autonomous_hot_improvements = _saved_hot_improvements
-	if core_pipeline != null and _paused_core:
-		core_pipeline.autonomous_core_candidates = _saved_core_candidates
+	if autonomy_settings != null:
+		# Recompute the *current* owner choices (including adjustments made
+		# during the wait), not a stale snapshot that can re-enable a stop.
+		autonomy_settings.set_update_paused(false)
+	else:
+		if coordinator != null and _paused_hot:
+			coordinator.autonomous_hot_improvements = _saved_hot_improvements
+		if core_pipeline != null and _paused_core:
+			core_pipeline.autonomous_core_candidates = _saved_core_candidates
+	if community_learning != null:
+		community_learning.set_update_paused(false)
 	_paused_hot = false
 	_paused_core = false
 	_reason = reason

@@ -58,6 +58,10 @@ const DEFAULT_SETTINGS := {
 	"auto_check": true,
 	"auto_download": true,
 	"auto_apply": true,
+	# The component path was previously manual-only and hid the legacy
+	# auto switches. Do not silently interpret those defaults as opt-in.
+	"component_auto_download": false,
+	"component_auto_apply": false,
 	"channel": "stable",
 	"check_interval_hours": 1, # rollback compatibility; minutes are authoritative
 	"check_interval_minutes": DEFAULT_CHECK_INTERVAL_MINUTES,
@@ -77,6 +81,7 @@ var _sidebar_legacy_request: HTTPRequest
 var _sidebar_legacy_total := 0
 var _component_signed_envelope := PackedByteArray()
 var _windows_auto_apply_pending := false
+var _component_auto_download_pending := false
 var _windows_auto_apply_poll := 0.0
 var checking := false
 var downloading := false
@@ -98,11 +103,14 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _sidebar_update_busy and is_instance_valid(_sidebar_legacy_request):
 		_set_sidebar_progress("downloading", _sidebar_legacy_request.get_downloaded_bytes(), _sidebar_legacy_total)
-	if _windows_auto_apply_pending:
+	if _windows_auto_apply_pending or _component_auto_download_pending:
 		_windows_auto_apply_poll += delta
 		if _windows_auto_apply_poll >= 1.0:
 			_windows_auto_apply_poll = 0.0
-			_try_windows_auto_apply()
+			if _component_auto_download_pending:
+				_try_windows_component_auto_download()
+			else:
+				_try_windows_auto_apply()
 	if not bool(settings.get("auto_check", true)): return
 	_timer += delta
 	if _timer < 60.0: return
@@ -410,6 +418,9 @@ func _component_profile() -> bool:
 func uses_manual_component_updates() -> bool:
 	return _component_profile()
 
+func supports_component_auto_updates() -> bool:
+	return _component_profile() and not _managed_claimed() and (WINDOWS_COMPONENT_APPLY_ENABLED or OS.has_feature(WINDOWS_COMPONENT_CANDIDATE_FEATURE))
+
 func _signed_payload_digest(payload: PackedByteArray) -> String:
 	var ctx := HashingContext.new()
 	if ctx.start(HashingContext.HASH_SHA256) != OK or ctx.update(payload) != OK:
@@ -434,7 +445,10 @@ func _check_verified_windows_component(info: Dictionary, manual: bool, manifest_
 		"windows_component_manifest": manifest_digest})
 	_component_signed_envelope = ComponentPrevious.encode(manifest_bytes, signature_bytes)
 	update_available.emit(latest_info)
-	# Discovery does not transfer a package; the user may wait for a later version.
+	# A fresh signature/inventory proof can queue an opted-in idle transfer.
+	# Discovery itself never starts a component download or restart.
+	if not _sidebar_update_busy:
+		_arm_windows_component_auto_download()
 	return {"ok": true, "available": true, "info": latest_info}
 
 func _scan_windows_component_inventory(recipe: Dictionary) -> Dictionary:
@@ -502,6 +516,7 @@ func _set_selected_update(info: Dictionary) -> void:
 	_component_signed_envelope = PackedByteArray()
 	if previous != next:
 		_windows_auto_apply_pending = false
+		_component_auto_download_pending = false
 		downloaded_path = ""
 		_downloaded_identity = ""
 		update_offer_changed.emit()
@@ -524,7 +539,9 @@ func is_sidebar_update_busy() -> bool:
 func mutation_update_has_priority() -> bool:
 	if downloading or _sidebar_update_busy or _apply_call_active:
 		return true
-	return (_windows_auto_apply_pending and bool(settings.get("auto_apply", true))
+	# A component auto-offer is only a pending request, not permission to
+	# interrupt an active owner/development action. It takes the fence at idle.
+	return (not _component_profile() and _windows_auto_apply_pending and bool(settings.get("auto_apply", true))
 		and _has_matching_download() and str(settings.get("last_windows_auto_attempt", "")) != _downloaded_identity)
 
 
@@ -582,7 +599,10 @@ func install_sidebar_update() -> Dictionary:
 	if not _has_matching_download():
 		result = await download_update(true, false)
 	if result.get("ok", false):
-		result = apply_downloaded_update(true)
+		if await _wait_manual_restart_boundary():
+			result = apply_downloaded_update(true)
+		else:
+			result = _fail("Безопасный перезапуск пока невозможен. Проверенный пакет сохранён; завершите текущие действия и повторите обновление.", true)
 	# On success the Windows helper owns restart; keep the button disabled.
 	if not bool(result.get("applying", false)):
 		_sidebar_update_busy = false
@@ -660,8 +680,44 @@ func download_update(manual := true, allow_auto_apply := true) -> Dictionary:
 			response["apply"] = apply_downloaded_update(manual)
 	return response
 
+func _component_auto_download_allowed() -> bool:
+	return (supports_component_auto_updates() and bool(settings.get("auto_check", true))
+		and bool(settings.get("component_auto_download", false)) and has_sidebar_update_offer()
+		and not latest_info.get("manual_windows_release", false) and not _component_signed_envelope.is_empty())
+
+func _arm_windows_component_auto_download() -> void:
+	_component_auto_download_pending = _component_auto_download_allowed() and not _has_matching_download()
+	if supports_component_auto_updates() and _has_matching_download():
+		_arm_windows_auto_apply()
+	_windows_auto_apply_poll = 0.0
+
+func _try_windows_component_auto_download() -> void:
+	if not _component_auto_download_pending:
+		return
+	if not _component_auto_download_allowed() or _has_matching_download():
+		_component_auto_download_pending = false
+		return
+	if checking or downloading or _sidebar_update_busy or not _windows_auto_apply_allowed_now():
+		return
+	# Strict idle admission before acquiring the real transfer fence. While
+	# a user action starts during transfer, retain bytes but never restart.
+	_component_auto_download_pending = false
+	_sidebar_update_busy = true
+	_set_sidebar_progress("checking")
+	sidebar_update_busy_changed.emit(true)
+	var result := await download_update(false, false)
+	_sidebar_update_busy = false
+	sidebar_update_busy_changed.emit(false)
+	if bool(result.get("ok", false)):
+		_arm_windows_auto_apply()
+
+func _automatic_apply_enabled() -> bool:
+	if _component_profile():
+		return supports_component_auto_updates() and bool(settings.get("auto_check", true)) and bool(settings.get("component_auto_apply", false)) and not _component_signed_envelope.is_empty()
+	return bool(settings.get("auto_apply", true))
+
 func _arm_windows_auto_apply() -> void:
-	_windows_auto_apply_pending = (_uses_windows_update_button() and not _component_profile() and bool(settings.get("auto_apply", true))
+	_windows_auto_apply_pending = (_uses_windows_update_button() and _automatic_apply_enabled()
 		and _has_matching_download() and str(settings.get("last_windows_auto_attempt", "")) != _downloaded_identity)
 	_windows_auto_apply_poll = 0.0
 
@@ -671,13 +727,43 @@ func _owner_restart_allowed_now() -> bool:
 	var scene := get_tree().current_scene
 	return scene != null and scene.has_method("can_auto_apply_update") and bool(scene.call("can_auto_apply_update"))
 
+func _manual_boundary_timeout_msec() -> int:
+	return 180000
+
+func _wait_manual_restart_boundary() -> bool:
+	# The button owns the transfer/restart fence before reaching this point.
+	# Wait cooperatively for Main's strict gate; never clear another job's
+	# busy flag or restart while drafts, commits or tool work remain active.
+	var identity := _downloaded_identity
+	var deadline := Time.get_ticks_msec() + _manual_boundary_timeout_msec()
+	var notified := false
+	while is_inside_tree() and _sidebar_update_busy and _has_matching_download() and identity == _downloaded_identity:
+		if _owner_restart_allowed_now():
+			return true
+		if Time.get_ticks_msec() >= deadline:
+			return false
+		if not notified:
+			notified = true
+			_set_sidebar_progress("waiting")
+			var scene := get_tree().current_scene
+			if scene != null and scene.has_method("_set_status"):
+				scene.call("_set_status", "Обновление проверено. Ожидаю завершения текущих действий перед перезапуском.", false, false)
+		await get_tree().create_timer(0.10).timeout
+	return false
+
+func _owner_quiet_restart_allowed_now() -> bool:
+	if not is_inside_tree():
+		return false
+	var scene := get_tree().current_scene
+	return scene != null and scene.has_method("can_quiet_auto_apply_update") and bool(scene.call("can_quiet_auto_apply_update"))
+
 func _windows_auto_apply_allowed_now() -> bool:
-	return not OS.has_feature("editor") and _owner_restart_allowed_now()
+	return not OS.has_feature("editor") and _owner_quiet_restart_allowed_now()
 
 func _try_windows_auto_apply() -> void:
 	if not _windows_auto_apply_pending:
 		return
-	if not bool(settings.get("auto_apply", true)) or not _has_matching_download():
+	if not _automatic_apply_enabled() or not _has_matching_download() or str(settings.get("last_windows_auto_attempt", "")) == _downloaded_identity:
 		_windows_auto_apply_pending = false
 		return
 	if checking or downloading or _sidebar_update_busy or not _windows_auto_apply_allowed_now():
@@ -1019,7 +1105,7 @@ func apply_downloaded_update(manual := true) -> Dictionary:
 
 func _apply_downloaded_update_impl(manual: bool) -> Dictionary:
 	# The click's initial idle check can go stale while downloading.
-	if OS.get_name() == "Windows" and not OS.has_feature("editor") and not _owner_restart_allowed_now():
+	if OS.get_name() == "Windows" and not OS.has_feature("editor") and not (_owner_restart_allowed_now() if manual else _owner_quiet_restart_allowed_now()):
 		return _fail("Пакет сохранён. Завершите текущие действия и черновики, затем повторите установку.", manual)
 	if _managed_claimed() or latest_info.has("windows_managed_identity"):
 		return _fail("Установка нового формата требует отдельной проверки.", manual)
@@ -1064,15 +1150,28 @@ func _wait_component_owner_handoff(job: Dictionary, manual: bool) -> void:
 	var deadline := Time.get_ticks_msec() + 180000
 	var pid := int(job.get("pid", -1))
 	var notified_busy := false
-	while is_inside_tree() and pid > 0 and OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
-		if ComponentHandoff.ready(job) and OS.is_process_running(pid):
-			if _owner_restart_allowed_now():
-				_log("windows component owner handed off after signed staging and scoped lease")
-				get_tree().quit()
-				return
+	var cancelling := false
+	var requested := false
+	while is_inside_tree() and pid > 0 and OS.is_process_running(pid):
+		if not cancelling and Time.get_ticks_msec() >= deadline:
+			cancelling = true
+			ComponentHandoff.cancel(job)
+			_log("component helper cooperative cancellation requested; waiting for exit")
+		if not cancelling and ComponentHandoff.ready(job) and OS.is_process_running(pid):
+			if (_owner_restart_allowed_now() if manual else _owner_quiet_restart_allowed_now()):
+				if requested:
+					if ComponentHandoff.acknowledged(job) and OS.is_process_running(pid):
+						_log("windows component owner handed off after signed staging and scoped lease")
+						get_tree().quit()
+						return
+				else:
+					requested = ComponentHandoff.authorize_quit(job)
+					if not requested:
+						cancelling = true
+						ComponentHandoff.cancel(job)
 			# The helper cannot replace files until its owner quits. Keep the
 			# existing bounded wait and do not discard work started meanwhile.
-			if not notified_busy:
+			if not (_owner_restart_allowed_now() if manual else _owner_quiet_restart_allowed_now()) and not notified_busy:
 				notified_busy = true
 				_log("component activation waits for owner to finish local work")
 				var scene := get_tree().current_scene
@@ -1082,7 +1181,7 @@ func _wait_component_owner_handoff(job: Dictionary, manual: bool) -> void:
 	# A helper never begins mutation until this application exits. Don't exit
 	# if readiness was not confirmed, and don't permit repeated active requests.
 	if pid > 0 and OS.is_process_running(pid):
-		OS.kill(pid)
+		ComponentHandoff.cancel(job)
 	_sidebar_update_busy = false
 	sidebar_update_busy_changed.emit(false)
 	_fail("Установка маленького обновления не началась. Текущая версия не заменялась.", manual)
@@ -1101,13 +1200,18 @@ func _set_user_update_option(key: String, value: Variant) -> bool:
 	return false
 
 func set_auto_check(value: bool) -> void:
-	_set_user_update_option("auto_check", value)
+	if _set_user_update_option("auto_check", value) and supports_component_auto_updates():
+		_arm_windows_component_auto_download()
+		_arm_windows_auto_apply()
 
 func set_auto_download(value: bool) -> void:
-	_set_user_update_option("auto_download", value)
+	var key := "component_auto_download" if supports_component_auto_updates() else "auto_download"
+	if _set_user_update_option(key, value) and supports_component_auto_updates():
+		_arm_windows_component_auto_download()
 
 func set_auto_apply(value: bool) -> void:
-	if _set_user_update_option("auto_apply", value) and _uses_windows_update_button():
+	var key := "component_auto_apply" if supports_component_auto_updates() else "auto_apply"
+	if _set_user_update_option(key, value) and _uses_windows_update_button():
 		_arm_windows_auto_apply()
 
 func set_check_interval_minutes(value: int) -> void:
@@ -1129,6 +1233,9 @@ func set_check_interval_hours(value: int) -> void:
 
 func get_settings() -> Dictionary:
 	var current := settings.duplicate(true)
+	if supports_component_auto_updates():
+		current["auto_download"] = bool(settings.get("component_auto_download", false))
+		current["auto_apply"] = bool(settings.get("component_auto_apply", false))
 	if not _settings_storage_warning.is_empty():
 		current["_storage_warning"] = _settings_storage_warning
 	return current
@@ -1472,7 +1579,7 @@ func _read_update_settings(path: String) -> Dictionary:
 	if result != OK or not parser.data is Dictionary:
 		return {}
 	var parsed: Dictionary = parser.data
-	for key in ["auto_check", "auto_download", "auto_apply"]:
+	for key in ["auto_check", "auto_download", "auto_apply", "component_auto_download", "component_auto_apply"]:
 		if parsed.has(key) and not parsed[key] is bool:
 			return {}
 	return parsed
@@ -1494,6 +1601,8 @@ func _load_settings() -> void:
 			settings["auto_check"]=false
 			settings["auto_download"]=false
 			settings["auto_apply"]=false
+			settings["component_auto_download"]=false
+			settings["component_auto_apply"]=false
 			_settings_storage_warning="Настройки обновлений повреждены. Автоматические действия отключены."
 			_log(_settings_storage_warning)
 		return

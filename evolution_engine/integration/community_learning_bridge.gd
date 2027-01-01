@@ -12,6 +12,7 @@ var curator := AuroraCommunityLanguageCurator.new()
 var _timer := Timer.new()
 var _running := false
 var _enabled := false
+var _update_paused := false
 var _bound := false
 var _api_url := ""
 var _api_key := ""
@@ -37,7 +38,7 @@ func _ready() -> void:
 func bind(memory_value) -> void:
 	curator.bind(memory_value)
 	_bound = memory_value != null and memory_value.has_method("remember")
-	if _enabled and _bound:
+	if _enabled and _bound and not _update_paused:
 		_timer.start()
 		call_deferred("sync_now")
 	else:
@@ -48,12 +49,21 @@ func configure(api_url: String, api_key: String, enabled := true, interval_secon
 	_api_key = api_key.strip_edges()
 	_enabled = enabled and not _api_url.is_empty() and not _api_key.is_empty()
 	_timer.wait_time = clampf(interval_seconds, 30.0, 3600.0)
-	if _enabled and _bound:
+	if _enabled and _bound and not _update_paused:
 		_timer.start()
 	else:
 		_timer.stop()
 	_last_status["enabled"] = _enabled
 	return status()
+
+func set_update_paused(value: bool) -> void:
+	if _update_paused == value:
+		return
+	_update_paused = value
+	if value:
+		_timer.stop()
+	elif _enabled and _bound:
+		_timer.start()
 
 func status() -> Dictionary:
 	var out := _last_status.duplicate(true)
@@ -69,6 +79,8 @@ func status() -> Dictionary:
 	return out
 
 func sync_now() -> Dictionary:
+	if _update_paused:
+		return {"ok": false, "stage": "update_pending", "error": "Приоритет у обновления."}
 	if not _enabled:
 		return status()
 	if not _bound:
@@ -224,5 +236,5 @@ func _failure(message: String) -> Dictionary:
 	}
 
 func _on_timer() -> void:
-	if _enabled and _bound and not _running:
+	if _enabled and _bound and not _running and not _update_paused:
 		sync_now()

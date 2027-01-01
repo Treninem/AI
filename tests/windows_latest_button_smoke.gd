@@ -46,6 +46,9 @@ class Fixture extends "res://update/update_manager.gd":
 	func download_update(_manual := true, _allow_auto_apply := true) -> Dictionary:
 		targets.append(str(latest_info["version"]))
 		return {"ok": true}
+	# This transfer/selection fixture has no Main scene; actual gate is covered by qa_1603.
+	func _wait_manual_restart_boundary() -> bool:
+		return true
 	func apply_downloaded_update(_manual := true) -> Dictionary:
 		chosen = str(latest_info["version"])
 		return {"ok": true, "applying": false}

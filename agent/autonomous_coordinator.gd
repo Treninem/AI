@@ -45,20 +45,41 @@ var _events: Array = []
 var _state_recovery_blocked := false
 var _master_authorized := false
 var _master_generation := 0
+var _owner_master_generation := 0
+var _update_paused := false
+var _last_update_pause_generation := -1
+var _sync_active_count := 0
 
 func set_master_authorized(enabled: bool) -> void:
 	if _master_authorized == enabled:
 		return
 	_master_authorized = enabled
 	_master_generation += 1
+	_owner_master_generation += 1
 	if not enabled and improver != null and bool(improver.mutation_status().get("active", false)):
 		improver.stop_mutations()
 
+# Invalidate only the active cooperative ticket; do not call the owner's
+# permanent stop path, change mutation mode, or persist an update pause.
+func set_update_paused(value: bool) -> void:
+	if _update_paused == value:
+		return
+	_update_paused = value
+	_master_generation += 1
+	if value:
+		_last_update_pause_generation = _master_generation
+
+# Previously admitted research is a bounded, observation-only unit. A
+# temporary updater fence must not discard collected sources or skip their
+# synchronous durable curator. Explicit owner revocation still cancels it.
+func admitted_research_allowed(owner_ticket: int, research_ticket: int) -> bool:
+	return _master_authorized and owner_ticket == _owner_master_generation and autonomous_research_enabled and research_ticket == _research_permission_generation
+
 func master_ticket() -> int:
-	return _master_generation if _master_authorized else -1
+	return _master_generation if _master_authorized and not _update_paused else -1
 
 func master_ticket_valid(ticket: int) -> bool:
-	return _master_authorized and ticket == _master_generation
+	return _master_authorized and not _update_paused and ticket == _master_generation
 
 
 func _ready() -> void:
@@ -215,6 +236,9 @@ func _setup_timer() -> void:
 	add_child(_timer)
 
 func synchronize_all(include_project_observations := true) -> Dictionary:
+	if _update_paused:
+		return {"ok": false, "compatible": false, "stage": "update_pending", "error": "Приоритет у обновления."}
+	_sync_active_count += 1
 	_bind_existing()
 	var observations: Dictionary = await _collect_observations(include_project_observations)
 	var services := {
@@ -241,6 +265,7 @@ func synchronize_all(include_project_observations := true) -> Dictionary:
 	report["events"] = _events.slice(maxi(0, _events.size() - OwnerResourcePolicy.count(_events.size(), "coordinator_report_items")), _events.size())
 	_last_report = report.duplicate(true)
 	_save_state()
+	_sync_active_count -= 1
 	synchronization_completed.emit(report)
 	return report
 
@@ -302,6 +327,8 @@ func _collect_windows_project_observations(result: Dictionary, include_project_o
 			result["project_index_refresh"] = await tools.call_tool("index_project", {"path": "res://", "max_files": OwnerResourcePolicy.value("coordinator_index_files"), "force": false})
 
 func run_autonomous_cycle() -> Dictionary:
+	if _update_paused:
+		return {"ok": false, "stage": "update_pending", "error": "Автономное развитие временно приостановлено для обновления."}
 	if _state_recovery_blocked:
 		var recovery_blocked := {
 			"ok": false,
@@ -318,7 +345,7 @@ func run_autonomous_cycle() -> Dictionary:
 	_cycle_running = true
 	var sync_report: Dictionary = await synchronize_all()
 	if not master_ticket_valid(master):
-		return _finish_master_stopped()
+		return _finish_master_stopped(master)
 	if not bool(sync_report.get("compatible", false)):
 		var incompatible := {"ok": false, "stage": "compatibility", "sync": sync_report}
 		_record_event("cycle_blocked", incompatible)
@@ -347,9 +374,8 @@ func run_autonomous_cycle() -> Dictionary:
 	if autonomous_research_enabled and research_ready:
 		report["research_attempted"] = true
 		var research_ticket := _research_permission_generation
-		var research_result: Dictionary = await research.collect(selected_goal, func(): return master_ticket_valid(master) and autonomous_research_enabled and research_ticket == _research_permission_generation)
-		if not master_ticket_valid(master):
-			return _finish_master_stopped()
+		var owner_ticket := _owner_master_generation
+		var research_result: Dictionary = await research.collect(selected_goal, func(): return admitted_research_allowed(owner_ticket, research_ticket))
 		report["research"] = _compact(research_result)
 		if research_result.get("ok", false):
 			_last_research_unix = now
@@ -359,6 +385,8 @@ func run_autonomous_cycle() -> Dictionary:
 				"learned": int(research_result.get("learned", 0)),
 				"sources": research_result.get("sources", {})
 			})
+		if not master_ticket_valid(master):
+			return _finish_master_stopped(master)
 
 	var cooldown_ready := now - _last_improvement_unix >= int(mutation_cooldown_seconds)
 	if autonomous_hot_improvements and _hot_improvement_supported() and cooldown_ready and improver != null and extensions != null and ai != null and improver.mutation_admission_open():
@@ -366,7 +394,7 @@ func run_autonomous_cycle() -> Dictionary:
 		_record_event("mutation_tournament_started", {"goal": selected_goal, "requested": population_size, "platform": OS.get_name()})
 		var tournament: Dictionary = await improver.run_mutation_tournament(selected_goal, population_size)
 		if not master_ticket_valid(master):
-			return _finish_master_stopped()
+			return _finish_master_stopped(master)
 		report["tournament"] = _compact(tournament)
 		if tournament.get("ok", false) and autonomous_hot_improvements and improver.mutation_result_allowed(tournament):
 			var activated := extensions.activate_staged(str(tournament.get("stage_path", "")), str(tournament.get("sha256", "")))
@@ -406,9 +434,11 @@ func run_autonomous_cycle() -> Dictionary:
 	autonomous_cycle_completed.emit(report)
 	return report
 
-func _finish_master_stopped() -> Dictionary:
+func _finish_master_stopped(ticket: int) -> Dictionary:
 	_cycle_running = false
 	var result := {"ok": false, "stage": "master_stop", "error": "Autonomy was stopped by the owner; pending results were not applied"}
+	if ticket >= 0 and ticket < _last_update_pause_generation:
+		result = {"ok": false, "stage": "update_pending", "error": "Автономный цикл завершён на безопасной границе: приоритет у обновления. Результат не применён."}
 	autonomous_cycle_failed.emit(result)
 	return result
 
@@ -431,6 +461,8 @@ func _tool_cycle(_args: Dictionary) -> Dictionary:
 	return await run_autonomous_cycle()
 
 func _tool_research(args: Dictionary) -> Dictionary:
+	if _update_paused:
+		return {"ok": false, "stage": "update_pending", "error": "Приоритет у обновления."}
 	var query := str(args.get("query", "")).strip_edges()
 	if query.is_empty():
 		query = "local AI Godot LLM context optimization"

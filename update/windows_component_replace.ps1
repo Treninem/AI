@@ -232,7 +232,7 @@ function Assert-TrenvoqArchivedManifest([string]$Path,[string]$Expected) {
 
 function Resolve-TrenvoqComponentGeneration(
     [string]$Txn,[string]$Live,[string]$Stage,[hashtable]$Next,
-    [AllowNull()][hashtable]$VerifiedPrevious
+    [AllowNull()][hashtable]$VerifiedPrevious,[switch]$PreviewOnly
 ) {
     # Only called under the shared per-install lease. Existing fixed layout
     # remains generation zero. Later layouts are append-only and bounded.
@@ -328,6 +328,10 @@ function Resolve-TrenvoqComponentGeneration(
     # receipt to its verified predecessor. All previous backups remain intact.
     $nextNumber=$count+1
     $nextRoot=Join-Path $Txn ('generation-{0:d4}' -f $nextNumber)
+    if ($PreviewOnly) {
+        if (Test-Path -LiteralPath $nextRoot) { throw 'Unexpected prospective generation.' }
+        return $nextRoot
+    }
     [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($nextRoot)
     $nextPins=[TrenvoqComponentReplaceIO]::PinDirectories($nextRoot)
     try {
@@ -343,7 +347,7 @@ function Resolve-TrenvoqComponentGeneration(
     return $nextRoot
 }
 
-function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRoot,[hashtable]$VerifiedSpec,[hashtable]$VerifiedPrevious) {
+function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRoot,[hashtable]$VerifiedSpec,[hashtable]$VerifiedPrevious,[switch]$PreviewOnly) {
     Assert-TrenvoqComponentReplaceSpec $VerifiedSpec
     Initialize-TrenvoqComponentReplaceIO
     $parent=[IO.Path]::GetDirectoryName($InstallRoot)
@@ -369,10 +373,14 @@ function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRo
         $handle=[TrenvoqComponentReplaceIO]::Lease((Join-Path $tx 'lease'))
         $live=Join-Path $InstallRoot 'AuroraFox.exe'
         $stageExe=Join-Path $StageRoot 'AuroraFox.exe'
-        $generation=Resolve-TrenvoqComponentGeneration $tx $live $stageExe $VerifiedSpec $VerifiedPrevious
-        $generationPins=[TrenvoqComponentReplaceIO]::PinDirectories($generation)
+        $generation=Resolve-TrenvoqComponentGeneration $tx $live $stageExe $VerifiedSpec $VerifiedPrevious -PreviewOnly:$PreviewOnly
+        $pins=$parentPins.ToArray()+$installPins.ToArray()+$stagePins.ToArray()+$txPins.ToArray()
+        if (-not $PreviewOnly) {
+            $generationPins=[TrenvoqComponentReplaceIO]::PinDirectories($generation)
+            $pins+=$generationPins.ToArray()
+        }
         return @{
-            Handle=$handle; Pins=$parentPins.ToArray()+$installPins.ToArray()+$stagePins.ToArray()+$txPins.ToArray()+$generationPins.ToArray();
+            Handle=$handle; Pins=$pins; TxnRoot=$tx; PreviewOnly=[bool]$PreviewOnly;
             Spec=$VerifiedSpec.Clone(); Root=$generation; Live=$live; Stage=$stageExe;
             Backup=(Join-Path $generation 'previous.exe'); Quarantine=(Join-Path $generation 'failed.exe');
             Prepared=(Join-Path $generation 'prepared.json'); Committed=(Join-Path $generation 'committed.json'); Restored=(Join-Path $generation 'restored.json');
@@ -383,6 +391,17 @@ function Open-TrenvoqComponentReplaceLease([string]$InstallRoot,[string]$StageRo
         foreach($group in @($generationPins,$txPins,$stagePins,$installPins,$parentPins)) { if ($group) { foreach($h in $group) { $h.Dispose() } } }
         throw
     }
+}
+
+function Complete-TrenvoqComponentReplaceLeaseReservation([hashtable]$Lease,[hashtable]$VerifiedPrevious) {
+    if (-not $Lease.Handle -or $Lease.Handle.IsClosed -or $Lease.Handle.IsInvalid -or -not $Lease.PreviewOnly) {
+        throw 'Exclusive preview lease required.'
+    }
+    $generation=Resolve-TrenvoqComponentGeneration $Lease.TxnRoot $Lease.Live $Lease.Stage $Lease.Spec $VerifiedPrevious
+    if ($generation -cne $Lease.Root) { throw 'Generation changed during owner handoff.' }
+    $pins=[TrenvoqComponentReplaceIO]::PinDirectories($generation)
+    $Lease.Pins+=$pins.ToArray()
+    $Lease.PreviewOnly=$false
 }
 
 function Close-TrenvoqComponentReplaceLease([hashtable]$Lease) {
@@ -429,6 +448,7 @@ function Invoke-TrenvoqComponentReplace {
         [Diagnostics.Process]$Candidate
     )
     if (-not $Lease.Handle -or $Lease.Handle.IsClosed -or $Lease.Handle.IsInvalid) { throw 'Exclusive updater lease required.' }
+    if ($Lease.PreviewOnly) { throw 'Owner-approved reservation required.' }
     $spec=$Lease.Spec
     Assert-TrenvoqComponentReplaceSpec $spec
     $old="$($spec.old_bytes):$($spec.old_sha256)"

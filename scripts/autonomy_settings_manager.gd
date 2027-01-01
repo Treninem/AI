@@ -20,6 +20,8 @@ var core_pipeline: CoreImprovementPipeline
 var learning_curator: AuroraLearningCurator
 var _binding := false
 var startup_preferences_applied := false
+# Runtime-only update fence: never overwrite the owner's persistent choices.
+var _update_paused := false
 
 func _ready() -> void:
 	_load()
@@ -86,6 +88,12 @@ func pause_all() -> void:
 func resume_all() -> void:
 	set_master_enabled(true)
 
+func set_update_paused(value: bool) -> void:
+	if _update_paused == value:
+		return
+	_update_paused = value
+	_apply()
+
 func status() -> Dictionary:
 	_bind_existing()
 	var result := get_settings()
@@ -106,10 +114,12 @@ func status() -> Dictionary:
 func _apply() -> void:
 	_bind_existing()
 	var master := bool(settings.get("master_enabled", false))
+	var effective_master := master and not _update_paused
 	if coordinator != null:
 		coordinator.set_master_authorized(master)
-		coordinator.autonomous_enabled = master and bool(settings.get("autonomous_cycles", false))
-		coordinator.autonomous_hot_improvements = master and bool(settings.get("hot_improvements", false))
+		coordinator.set_update_paused(_update_paused)
+		coordinator.autonomous_enabled = effective_master and bool(settings.get("autonomous_cycles", false))
+		coordinator.autonomous_hot_improvements = effective_master and bool(settings.get("hot_improvements", false))
 		# Research collection remains part of autonomous cycles only when both the
 		# master and learning preference permit it.
 		coordinator.autonomous_research_enabled = master and bool(settings.get("autonomous_learning", false))
@@ -121,8 +131,8 @@ func _apply() -> void:
 			else:
 				timer.stop()
 	if core_pipeline != null:
-		core_pipeline.autonomous_core_candidates = master and bool(settings.get("core_candidates", false))
-		core_pipeline.auto_apply_dev_checkout = master and bool(settings.get("auto_apply_dev_checkout", false))
+		core_pipeline.autonomous_core_candidates = effective_master and bool(settings.get("core_candidates", false))
+		core_pipeline.auto_apply_dev_checkout = effective_master and bool(settings.get("auto_apply_dev_checkout", false))
 	if learning_curator != null:
 		learning_curator.enabled = master and bool(settings.get("autonomous_learning", false))
 
