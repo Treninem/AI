@@ -2760,13 +2760,18 @@ func _set_settings_action_label(button: Button, caption: String) -> void:
 	button.accessibility_name = caption.trim_prefix("← ")
 	var help := str(button.get_meta(&"settings_action_help", ""))
 	button.tooltip_text = button.accessibility_name + ("\n" + help if not help.is_empty() else "")
-	button.icon = SelfImprovementOverlay.player_icon(glyph)
+	# Internal navigation retains its established target; reduce analogous
+	# desktop icon-only action buttons, not the back or window controls.
+	var navigation := button.name == &"SettingsDoneButton"
+	var glyph_size := 18 if navigation else 16
+	var button_size := 28 if navigation else 24
+	button.icon = SelfImprovementOverlay.player_icon(glyph, glyph_size)
 	button.text = ""
 	button.expand_icon = false
 	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	button.add_theme_constant_override("icon_max_width", 18)
-	button.custom_minimum_size = Vector2(28, 28)
+	button.add_theme_constant_override("icon_max_width", glyph_size)
+	button.custom_minimum_size = Vector2(button_size, button_size)
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	# Single icon actions under card headings stay close to the left-hand content.
 	# Explicit rows/headers retain their established placement.
@@ -2777,8 +2782,8 @@ func _set_settings_action_label(button: Button, caption: String) -> void:
 		var original := button.get_theme_stylebox(state)
 		if original is StyleBoxFlat:
 			var frame := original.duplicate() as StyleBoxFlat
-			frame.content_margin_left = 4
-			frame.content_margin_right = 4
+			frame.content_margin_left = 4 if navigation else 3
+			frame.content_margin_right = 4 if navigation else 3
 			frame.content_margin_top = 3
 			frame.content_margin_bottom = 3
 			button.add_theme_stylebox_override(state, frame)
@@ -2807,7 +2812,10 @@ func _style_compact_action(button: Button) -> void:
 		fills["normal"] = Color("#392451")
 		border = ACCENT
 	for state in fills:
-		var frame := _style(fills[state], Color("#4b405e") if state == "disabled" else border, 7)
+		var state_border := Color("#4b405e") if state == "disabled" else border
+		if not _is_mobile_layout():
+			state_border = SelfImprovementOverlay.compact_action_border(state_border, state)
+		var frame := _style(fills[state], state_border, 7)
 		frame.content_margin_left = 8
 		frame.content_margin_right = 8
 		frame.content_margin_top = 4

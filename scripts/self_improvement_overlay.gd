@@ -266,19 +266,30 @@ func _is_mutation_active() -> bool:
 
 # Keep the visible glyph, rather than the source PNG/SVG canvas, at one
 # logical size. This also gives Button a real, small intrinsic minimum.
-static func player_icon(texture: Texture2D) -> Texture2D:
+static func player_icon(texture: Texture2D, glyph_size := 18) -> Texture2D:
 	if texture == null: return null
 	var image := texture.get_image()
 	if image == null or image.is_empty(): return texture
 	var bounds := image.get_used_rect()
 	if bounds.size.x <= 0 or bounds.size.y <= 0: return texture
 	var glyph := image.get_region(bounds)
-	var scale := 18.0 / float(maxi(bounds.size.x, bounds.size.y))
+	var scale := float(glyph_size) / float(maxi(bounds.size.x, bounds.size.y))
 	glyph.resize(maxi(1, roundi(bounds.size.x * scale)), maxi(1, roundi(bounds.size.y * scale)), Image.INTERPOLATE_LANCZOS)
-	var normalized := Image.create_empty(18, 18, false, Image.FORMAT_RGBA8)
+	var normalized := Image.create_empty(glyph_size, glyph_size, false, Image.FORMAT_RGBA8)
 	glyph.convert(Image.FORMAT_RGBA8)
-	normalized.blit_rect(glyph, Rect2i(Vector2i.ZERO, glyph.get_size()), (Vector2i(18, 18) - glyph.get_size()) / 2)
+	normalized.blit_rect(glyph, Rect2i(Vector2i.ZERO, glyph.get_size()), (Vector2i(glyph_size, glyph_size) - glyph.get_size()) / 2)
 	return ImageTexture.create_from_image(normalized)
+
+# Compact desktop Settings actions share one subdued 1px contour.
+# Keep hover/press/focus clearly distinguishable, including danger colors.
+static func compact_action_border(color: Color, state: String) -> Color:
+	var opacity := 0.46
+	match state:
+		"hover": opacity = 0.76
+		"pressed", "hover_pressed": opacity = 0.86
+		"disabled": opacity = 0.42
+		"focus": opacity = 1.0
+	return Color(color.r, color.g, color.b, color.a * opacity)
 
 static func style_player_control(button: Button, texture: Texture2D, caption: String, hint: String) -> void:
 	# Owned style: generic Settings icon conversion and popup flow normalization
@@ -288,7 +299,9 @@ static func style_player_control(button: Button, texture: Texture2D, caption: St
 	button.accessibility_name = caption if not caption.is_empty() else hint
 	button.text = caption
 	button.tooltip_text = hint
-	button.icon = player_icon(texture)
+	var desktop := OS.get_name() != "Android" and not bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false))
+	var glyph_size := 16 if desktop and caption.is_empty() else 18
+	button.icon = player_icon(texture, glyph_size)
 	button.expand_icon = false
 	button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT if not caption.is_empty() else HORIZONTAL_ALIGNMENT_CENTER
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT if not caption.is_empty() else HORIZONTAL_ALIGNMENT_CENTER
@@ -297,21 +310,34 @@ static func style_player_control(button: Button, texture: Texture2D, caption: St
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	button.clip_text = false
 	button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	button.custom_minimum_size = Vector2(84, 30) if not caption.is_empty() else Vector2(28, 28)
-	button.add_theme_constant_override("icon_max_width", 18)
-	button.add_theme_constant_override("h_separation", 4)
+	button.custom_minimum_size = Vector2(64, 30) if desktop and not caption.is_empty() else (Vector2(24, 24) if desktop else (Vector2(84, 30) if not caption.is_empty() else Vector2(28, 28)))
+	button.add_theme_constant_override("icon_max_width", glyph_size)
+	var gap := 3 if desktop else 4
+	button.add_theme_constant_override("h_separation", gap)
 	button.add_theme_font_size_override("font_size", 14)
+	var margin_left := 6.0 if not caption.is_empty() else (3.0 if desktop else 4.0)
+	var margin_right := margin_left
+	if desktop and not caption.is_empty():
+		# The same condensed face used by Settings also fits when the row is
+		# opened on its own. Center the real glyph+label group, not just text.
+		var face: Font = preload("res://assets/fonts/settings/SofiaSansCondensed-700.ttf")
+		button.add_theme_font_override("font", face)
+		var label_width := ceilf(face.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14).x)
+		var remaining := 64.0 - float(glyph_size + gap) - label_width
+		margin_left = maxf(2.0, floorf(remaining / 2.0))
+		margin_right = maxf(2.0, remaining - margin_left)
 	var fills := {"normal": Color("#281a3a"), "hover": Color("#3d2656"), "pressed": Color("#50306e"), "hover_pressed": Color("#58367a"), "disabled": Color("#1c1725"), "focus": Color.TRANSPARENT}
 	for state in fills:
 		var frame := StyleBoxFlat.new()
 		frame.bg_color = fills[state]
-		frame.border_color = Color("#cd9aff") if state == "focus" else (Color("#4b405e") if state == "disabled" else Color("#72529b"))
+		var border := Color("#cd9aff") if state == "focus" else (Color("#4b405e") if state == "disabled" else Color("#72529b"))
+		frame.border_color = compact_action_border(border, state) if desktop else border
 		frame.set_border_width_all(1)
 		frame.set_corner_radius_all(7)
-		frame.content_margin_left = 6 if not caption.is_empty() else 4
-		frame.content_margin_right = 6 if not caption.is_empty() else 4
-		frame.content_margin_top = 4
-		frame.content_margin_bottom = 4
+		frame.content_margin_left = margin_left
+		frame.content_margin_right = margin_right
+		frame.content_margin_top = 3 if desktop and caption.is_empty() else 4
+		frame.content_margin_bottom = 3 if desktop and caption.is_empty() else 4
 		button.add_theme_stylebox_override(state, frame)
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 		button.add_theme_color_override(state, Color("#f4edf9"))
