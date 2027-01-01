@@ -15,7 +15,7 @@ $runner=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
 $original=(Resolve-Path -LiteralPath $Exe).Path
 Need ($original.StartsWith($runner,[StringComparison]::OrdinalIgnoreCase) -and (Sha $original) -ceq $ExpectedSha256 -and
     (Get-AuthenticodeSignature -LiteralPath $original).Status -eq 'NotSigned') 'Exact unsigned artifact required.'
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Wrong exact product.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Wrong exact product.'
 $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE-4FA3-A150-78C80829B6BF}_is1'
 $knownLocal=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
 $knownRoaming=[Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)

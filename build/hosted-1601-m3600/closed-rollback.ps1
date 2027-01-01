@@ -14,7 +14,7 @@ Need ($LASTEXITCODE -eq 0 -and (Sha $manifest) -ceq $env:TQ_UNSIGNED_MANIFEST_SH
 $m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
 $r=$m.windows_components
 $d=$r.descriptor
-Need ($m.version -ceq '1.6.0.2' -and $d.base_version -ceq '1.6.0.1' -and $d.target_version -ceq '1.6.0.2' -and $d.target_commit -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Signed exact transition.'
+Need ($m.version -ceq '1.6.0.2' -and $d.base_version -ceq '1.6.0.1' -and $d.target_version -ceq '1.6.0.2' -and $d.target_commit -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Signed exact transition.'
 $old=@($r.base_files | Where-Object path -CEQ 'AuroraFox.exe')
 $new=@($d.files | Where-Object path -CEQ 'AuroraFox.exe')
 Need ($old.Count -eq 1 -and $new.Count -eq 1) 'Executable-only scope.'

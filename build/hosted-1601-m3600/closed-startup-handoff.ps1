@@ -5,13 +5,13 @@ function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-native-qualification') 'Exact disposable runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach runtime.'
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Wrong exact candidate source.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Wrong exact candidate source.'
 $manifest=Join-Path $Offer 'update.json'; $sig=Join-Path $Offer 'update.sig'; $public=Join-Path $Source 'update/release_public.pub'
 & openssl dgst -sha256 -verify $public -signature $sig $manifest
 Need ($LASTEXITCODE -eq 0 -and (Sha $manifest) -ceq $env:TQ_UNSIGNED_MANIFEST_SHA) 'Manifest signature/identity mismatch.'
 $m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
 $r=$m.windows_components; $d=$r.descriptor
-Need ($m.version -ceq '1.6.0.2' -and $d.base_version -ceq '1.6.0.1' -and $d.target_version -ceq '1.6.0.2' -and $d.target_commit -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Unexpected exact transition.'
+Need ($m.version -ceq '1.6.0.2' -and $d.base_version -ceq '1.6.0.1' -and $d.target_version -ceq '1.6.0.2' -and $d.target_commit -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Unexpected exact transition.'
 $old=@($r.base_files | Where-Object path -CEQ 'AuroraFox.exe'); $new=@($d.files | Where-Object path -CEQ 'AuroraFox.exe')
 Need ($old.Count -eq 1 -and $new.Count -eq 1) 'Executable-only scope.'
 $prior=Join-Path $Offer 'prior.exe'; $zip=Join-Path $Offer 'TRENVOQ-AI-Windows-components.zip'

@@ -5,10 +5,10 @@ function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
 function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
 Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1602-native-qualification') 'Exact disposable runner required.'
 Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach runtime.'
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Wrong exact candidate source.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Wrong exact candidate source.'
 $baseVersion=if($Stage -ceq 'bridge'){'1.6.0.0'}else{'1.6.0.1'}
 $targetVersion=if($Stage -ceq 'bridge'){'1.6.0.1'}else{'1.6.0.2'}
-$targetCommit=if($Stage -ceq 'bridge'){'22ea3b90dbffb808548764eadeb3d4f37248c54b'}else{'5379b3dedbef00429168bcd182606979a4229ee8'}
+$targetCommit=if($Stage -ceq 'bridge'){'22ea3b90dbffb808548764eadeb3d4f37248c54b'}else{'8de1870ce35346014d478cf8fd864b8f60a09f49'}
 $bridgeOffer=Join-Path $Offer 'published1601-bridge'
 $manifestRoot=if($Stage -ceq 'bridge'){$bridgeOffer}else{$Offer}
 $manifest=Join-Path $manifestRoot 'update.json'; $sig=Join-Path $manifestRoot 'update.sig'; $public=Join-Path $Source 'update/release_public.pub'
@@ -29,7 +29,7 @@ Need ($LASTEXITCODE -eq 0 -and (Sha $manifest) -ceq $expectedManifest) 'Manifest
 $m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
 $r=$m.windows_components; $d=$r.descriptor
 Need ($m.version -ceq $targetVersion -and $d.base_version -ceq $baseVersion -and $d.target_version -ceq $targetVersion -and $d.target_commit -ceq $targetCommit) 'Unexpected exact transition.'
-if($Stage -ceq 'candidate'){Need ($d.target_commit -ceq '5379b3dedbef00429168bcd182606979a4229ee8' -and $d.base_version -ceq '1.6.0.1' -and $d.target_version -ceq '1.6.0.2') 'Candidate descriptor identity mismatch.'}
+if($Stage -ceq 'candidate'){Need ($d.target_commit -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49' -and $d.base_version -ceq '1.6.0.1' -and $d.target_version -ceq '1.6.0.2') 'Candidate descriptor identity mismatch.'}
 
 $old=@($r.base_files | Where-Object path -CEQ 'AuroraFox.exe'); $new=@($d.files | Where-Object path -CEQ 'AuroraFox.exe')
 Need ($old.Count -eq 1 -and $new.Count -eq 1) 'Executable-only scope.'

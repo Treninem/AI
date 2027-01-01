@@ -12,7 +12,7 @@ $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
 $Evidence=[IO.Path]::GetFullPath($Evidence)
 Need ($Evidence.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($Evidence) -ceq 'tq-1602-ui-evidence' -and !(Test-Path -LiteralPath $Evidence)) 'Unsafe or existing evidence directory.'
 Need ([IO.Path]::GetFullPath($Live).StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and (Get-FileHash -LiteralPath $Live -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $ExpectedSha256) 'Wrong live candidate.'
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Wrong reviewed product.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Wrong reviewed product.'
 Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
 if(-not ('Tq1602ReviewNative' -as [type])){Add-Type -TypeDefinition @'
 using System;
@@ -91,7 +91,7 @@ function Visible([string]$Id,[string]$Name,[bool]$Button,[bool]$IncludeOffscreen
 # Never print arbitrary control values, edit text, keys, or credentials.
 function WriteOwnedDiagnostic([string]$Id,[string]$Name,[bool]$Button){
  $r=Root
- $knownNames=@('Настройки','Инструменты и подключения','Открыть базу знаний','База знаний TRENVOQ AI','Настроить компьютерный режим','Компьютерный режим','Разрешить экран, мышь и клавиатуру','Автопродолжение безопасной цепочки','Открыть API и интеграции','API и интеграции','Назад к настройкам','Вернуться в приложение','Аккаунт и память • В разработке')
+ $knownNames=@('Настройки','Инструменты и подключения','Открыть базу знаний','База знаний TRENVOQ AI','Настроить компьютерный режим','Компьютерный режим','Разрешить экран, мышь и клавиатуру','Автопродолжение безопасной цепочки','Открыть API и интеграции','API и интеграции','Запускать локальный API вместе с TRENVOQ AI','Назад к настройкам','Вернуться в приложение','Аккаунт и память • В разработке')
  $knownIds=@('SettingsTitle','SettingsDoneButton','SettingsOpenKnowledge','KnowledgeHeading','SettingsOpenComputer','ComputerAgentHeading','ComputerAgentToggle','ComputerAgentAuto','ComputerAgentStatus','SettingsOpenApi','ApiSettingsHeading','SettingsNav_tools','SettingsNav_account')
  if($Name -and $Name -notin $knownNames){$knownNames+= $Name}
  if($Id -and $Id -notin $knownIds){$knownIds+= $Id}
@@ -133,6 +133,48 @@ function WaitVisible([string]$Id,[string]$Name,[bool]$Button,[bool]$AllowPageScr
  }
  try {WriteOwnedDiagnostic $Id $Name $Button; Capture 'diagnostic-navigation-failure'} catch {Write-Host 'WINDOWS_OWNED_UI_DIAGNOSTIC_CAPTURE_UNAVAILABLE'}
  throw ('Expected visible owned control absent or ambiguous: '+$Id+'/'+$Name)
+}
+# AccessKit can retain hidden settings-card labels with IsOffscreen=false.
+# The displayed inline heading owns the full-width content area, unlike the
+# cards behind it. Demand a unique owned Text in that region and a separate
+# full-width, page-specific control below the heading. Never click the latter.
+function InlinePageHeading([string]$Id,[string]$Name,[string]$Anchor,[bool]$RequireDisabledStatus=$false){
+ $sw=[Diagnostics.Stopwatch]::StartNew()
+ while($sw.Elapsed.TotalSeconds -lt 12){
+  $r=Root
+  $h=$Process.MainWindowHandle
+  $client=New-Object 'Tq1602ReviewNative+RECT'
+  $origin=New-Object 'Tq1602ReviewNative+POINT'
+  Need ([Tq1602ReviewNative]::GetClientRect($h,[ref]$client) -and [Tq1602ReviewNative]::ClientToScreen($h,[ref]$origin)) 'Inline client coordinates unavailable.'
+  $w=$client.Right-$client.Left; $height=$client.Bottom-$client.Top
+  Need ($w -ge 560 -and $height -ge 460) 'Inline client unexpectedly small.'
+  $headings=[Collections.Generic.List[Windows.Automation.AutomationElement]]::new()
+  $anchors=[Collections.Generic.List[Windows.Automation.AutomationElement]]::new()
+  $status=[Collections.Generic.List[Windows.Automation.AutomationElement]]::new()
+  foreach($e in $r.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
+   try{
+    $c=$e.Current; $b=$c.BoundingRectangle
+    if($c.ProcessId -ne $Process.Id -or $c.IsOffscreen -or $b.IsEmpty -or $b.Height -le 0){continue}
+    $left=$b.X-$origin.X; $top=$b.Y-$origin.Y
+    # The settings shell occupies the full client. Inline content starts at
+    # the left margin, not after the underlying 212-pixel navigation column.
+    if($left -lt 0 -or $left -gt $w*0.15 -or $b.Width -lt $w*0.80 -or $b.Right -gt $origin.X+$w+2 -or $top -lt 0 -or $b.Bottom -gt $origin.Y+$height+2){continue}
+    if($c.Name -ceq $Name -and $c.ControlType -eq [Windows.Automation.ControlType]::Text -and $top -ge $height*0.10 -and $top -le $height*0.30){$headings.Add($e)}
+    if($c.Name -ceq $Anchor -and ($c.ControlType -eq [Windows.Automation.ControlType]::Button -or $c.ControlType -eq [Windows.Automation.ControlType]::CheckBox)){$anchors.Add($e)}
+    if($RequireDisabledStatus -and $c.ControlType -eq [Windows.Automation.ControlType]::Text -and $c.Name.StartsWith('Компьютерный режим выключен.',[StringComparison]::Ordinal)){$status.Add($e)}
+   }catch [Windows.Automation.ElementNotAvailableException]{continue}
+  }
+  $back=Visible 'SettingsDoneButton' 'Назад к настройкам' $true
+  if($headings.Count -eq 1 -and $anchors.Count -eq 1 -and $back -and $back.Current.Name -ceq 'Назад к настройкам'){
+   $heading=$headings[0];$anchor=$anchors[0]
+   if($anchor.Current.BoundingRectangle.Y -ge $heading.Current.BoundingRectangle.Bottom -and (!$RequireDisabledStatus -or ($status.Count -eq 1 -and $status[0].Current.BoundingRectangle.Y -gt $anchor.Current.BoundingRectangle.Y))){
+    return $heading
+   }
+  }
+  Start-Sleep -Milliseconds 250
+ }
+ try {WriteOwnedDiagnostic $Id $Name $false; Capture 'diagnostic-navigation-failure'} catch {Write-Host 'WINDOWS_OWNED_UI_DIAGNOSTIC_CAPTURE_UNAVAILABLE'}
+ throw ('Expected unique inline page heading, anchor and back/status absent or ambiguous: '+$Id+'/'+$Name)
 }
 function Activate([string]$Id,[string]$Name,[bool]$AllowPageScroll=$false){
  $e=WaitVisible $Id $Name $true $AllowPageScroll
@@ -206,7 +248,7 @@ function OpenSettings {
 }
 $rows=[Collections.Generic.List[object]]::new()
 function WriteManifest([string]$state){
- $manifest=[ordered]@{schema='trenvoq.windows.native-ui-review.v2';source_commit='5379b3dedbef00429168bcd182606979a4229ee8';executable_sha256=$ExpectedSha256;native_ui_automation='InvokePattern and guarded foreground mouse';capture_method='PrintWindow client';captures=@($rows.ToArray());visual_review='pending-human-inspection';capture_state=$state;limitations='No mutation execution, native edge-drag or minimum constraint, physical audio, or full visual verdict is proved by captures.'}
+ $manifest=[ordered]@{schema='trenvoq.windows.native-ui-review.v2';source_commit='8de1870ce35346014d478cf8fd864b8f60a09f49';executable_sha256=$ExpectedSha256;native_ui_automation='InvokePattern and guarded foreground mouse';capture_method='PrintWindow client';captures=@($rows.ToArray());visual_review='pending-human-inspection';capture_state=$state;limitations='No mutation execution, native edge-drag or minimum constraint, physical audio, or full visual verdict is proved by captures.'}
  $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Evidence 'manifest.json') -Encoding utf8
 }
 function Capture([string]$name){
@@ -271,7 +313,9 @@ foreach($sub in $subpages){
  $open=WaitVisible $sub.openId $sub.open $true $true
  Need ($open.Current.Name -ceq $sub.open) 'Accessible action caption differs from reviewed icon.'
  Activate $sub.openId $sub.open $true
- $heading=WaitVisible $sub.titleId $sub.title $false
+ $heading=if($sub.key -ceq 'computer'){InlinePageHeading $sub.titleId $sub.title 'Разрешить экран, мышь и клавиатуру' $true}
+ elseif($sub.key -ceq 'api'){InlinePageHeading $sub.titleId $sub.title 'Запускать локальный API вместе с TRENVOQ AI'}
+ else{WaitVisible $sub.titleId $sub.title $false}
  Need ($heading.Current.Name -ceq $sub.title -and !$heading.Current.BoundingRectangle.IsEmpty) 'Visible page heading differs from reviewed caption or has no bounds.'
  $back=WaitVisible 'SettingsDoneButton' 'Назад к настройкам' $true
  Need ($back.Current.Name -ceq 'Назад к настройкам') 'Back accessible caption differs from reviewed icon.'

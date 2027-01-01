@@ -3,8 +3,8 @@ import prepare
 class Tests(unittest.TestCase):
     def test_current_provenance_matches_native_build_and_handoffs(self):
         # Independent exact reviewed product pins; never derive fixture from the checker.
-        commit='5379b3dedbef00429168bcd182606979a4229ee8'
-        tree='220eabd926028efbf56371f21c8c05042feba4ca'
+        commit='8de1870ce35346014d478cf8fd864b8f60a09f49'
+        tree='44091ed5add8b1cb5eb7f44ee98b59389712e7de'
         here=pathlib.Path(__file__).resolve().parent
         native=(here/'provision-and-build.ps1').read_text(encoding='utf-8-sig')
         self.assertEqual(re.findall(r"^\$sourceCommit='([a-f0-9]{40})'$",native,re.M),[commit])

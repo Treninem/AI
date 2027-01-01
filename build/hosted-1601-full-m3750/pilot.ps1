@@ -20,12 +20,12 @@ $manifest=Join-Path $Offer 'update.json'
 Need ($LASTEXITCODE -eq 0 -and (Sha $manifest) -ceq $env:TQ_UNSIGNED_MANIFEST_SHA) 'Manifest signature/identity mismatch.'
 $m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
 $d=$m.windows_components.descriptor
-Need ($m.version -ceq '1.6.0.2' -and $d.target_version -ceq '1.6.0.2' -and $d.target_commit -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Unexpected exact candidate.'
+Need ($m.version -ceq '1.6.0.2' -and $d.target_version -ceq '1.6.0.2' -and $d.target_commit -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Unexpected exact candidate.'
 Need (@($d.files).Count -eq 3) 'Unexpected signed inventory.'
 foreach($path in @('AuroraFox.exe','core_runtime/engine/aurorafox-core.gguf','core_runtime/engine/llama-server.exe')){
   Need (@($d.files | Where-Object path -CEQ $path).Count -eq 1) 'Missing or duplicate signed inventory path.'
 }
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '5379b3dedbef00429168bcd182606979a4229ee8') 'Wrong exact candidate source.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Wrong exact candidate source.'
 foreach($name in @('AURORAFOX_INSTALLED_SMOKE_MODE','AURORAFOX_KNOWLEDGE_SMOKE_RESULT')){
   Need ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name,'Process'))) 'Smoke fixture environment present.'
 }
