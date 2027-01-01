@@ -335,6 +335,24 @@ func remove_source(source: String) -> Dictionary:
 	_forget_source(source)
 	return {"ok": true, "source": source, "removed": db.get("removed", 0), "structured_removed": structured.get("removed", 0), "streaming": true, "filter_skipped": false}
 
+# Complete standalone version questions: exact decoded identifier only.
+func explicit_version_identifier(query: String) -> String:
+	if query.length() > 200:
+		return ""
+	var matcher := RegEx.new()
+	var pattern := "^(?:что (?:нового|изменилось|исправлено|добавлено|известно)|какие (?:изменения|исправления|нововведения)|what (?:changed|is new))\\s+(?:в|о|in|about)\\s+(?:версии|релизе|version|release)\\s+([0-9]{1,6}(?:\\.[0-9]{1,6}){2,3}(?:/[0-9]{1,6}(?:\\.[0-9]{1,6}){2,3})?)\\s*[?!]?$"
+	if matcher.compile(pattern) != OK:
+		return ""
+	var result := matcher.search(query.strip_edges().to_lower())
+	return result.get_string(1) if result != null else ""
+
+func _exact_version_pattern(identifier: String) -> RegEx:
+	var matcher := RegEx.new()
+	var exact := identifier.replace(".", "\\.")
+	if matcher.compile("(?<![\\p{L}\\p{N}_./-])" + exact + "(?![\\p{L}\\p{N}_/-]|\\.[\\p{L}\\p{N}_./-])") != OK:
+		return null
+	return matcher
+
 func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Array:
 	if limit == -1:
 		limit = OwnerResourcePolicy.value("knowledge_search_items")
@@ -342,6 +360,8 @@ func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Arra
 	var normalized_query := query.to_lower().strip_edges()
 	if normalized_query.is_empty() or limit == 0 or limit < -1 or not FileAccess.file_exists(DB_PATH):
 		return []
+	var version := explicit_version_identifier(query)
+	var version_pattern: RegEx = _exact_version_pattern(version) if not version.is_empty() else null
 	var terms := normalized_query.split(" ", false)
 	var phrase := preferred_text_phrase.to_lower().strip_edges()
 	var phrase_limit := mini(limit, 3) if limit > 0 else 3
@@ -358,7 +378,9 @@ func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Arra
 		# for a one-result lookup caused AF-183 minute-scale latency. JSONL raw
 		# prefilter only SKIPS provably unrelated rows; candidate items retain the
 		# exact old scoring/ranking, source/provenance and limit semantics.
-		if _raw_search_row_misses(line, normalized_query, terms) and (phrase.is_empty() or _raw_search_row_misses(line, phrase, PackedStringArray())):
+		if version_pattern != null and _raw_search_row_misses(line, version, PackedStringArray()):
+			continue
+		if version_pattern == null and _raw_search_row_misses(line, normalized_query, terms) and (phrase.is_empty() or _raw_search_row_misses(line, phrase, PackedStringArray())):
 			continue
 		var item = JSON.parse_string(line)
 		if not item is Dictionary:
@@ -367,6 +389,10 @@ func search(query: String, limit: int = -1, preferred_text_phrase := "") -> Arra
 		var source := str(item.get("source", "")).to_lower()
 		var kind := str(item.get("kind", "")).to_lower()
 		var score := 0
+		if version_pattern != null:
+			if version_pattern.search(text) == null:
+				continue
+			score = 5
 		if text.contains(normalized_query):
 			score += 5
 		for term in terms:

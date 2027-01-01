@@ -38,6 +38,7 @@ func _run()->void:
 	var overlay=main.get_node("VoiceOverlay")
 	var live:=main.find_child("DesktopLiveVoiceButton",true,false) as Button
 	var mic:=main.find_child("VoiceMicButton",true,false) as Button
+	var stop:=main.find_child("DesktopComposerStop",true,false) as Button
 	var status:=main.find_child("MainStatus",true,false) as Label
 	ck("actual_buttons",live!=null and mic!=null and not live.pressed.get_connections().is_empty() and not mic.pressed.get_connections().is_empty())
 	live.pressed.emit()
@@ -57,8 +58,8 @@ func _run()->void:
 	fake.ack_last(true)
 	await frames()
 	ck("ready_after_ack",overlay.is_live_voice_active() and not overlay.live_response_token().is_empty() and status.text.contains("Голосовой чат включён"))
-	ck("stop_control_visible",live.visible and live.tooltip_text=="Завершить голосовой чат")
-	live.pressed.emit()
+	ck("stop_control_visible",stop.visible and not live.visible and stop.tooltip_text=="Завершить голосовой чат")
+	stop.pressed.emit()
 	await frames()
 	ck("stop_command_and_retire",fake.commands.size()==2 and fake.commands[1].mode=="off" and not overlay.is_live_voice_active() and overlay.live_response_token().is_empty())
 	fake.ack_last(true)
@@ -79,14 +80,14 @@ func _run()->void:
 	await frames()
 	fake.ack_last(true)
 	await frames()
-	live.pressed.emit()
+	stop.pressed.emit()
 	await frames()
 	fake.ack_last(false)
 	await frames()
 	ck("uncertain_stop_notice",status.text.contains("Остановку микрофона ещё не удалось подтвердить") and not overlay.is_live_voice_active() and not fake.capture_available_for_new_session())
-	ck("uncertain_stop_control",live.tooltip_text.contains("останов") and live.tooltip_text.contains("Повтор"))
+	ck("uncertain_stop_control",stop.visible and not live.visible and stop.tooltip_text.contains("останов") and stop.tooltip_text.contains("Повтор"))
 	var before:=fake.commands.size()
-	live.pressed.emit()
+	stop.pressed.emit()
 	await frames()
 	var retry_sent: bool=fake.commands.size()==before+1 and fake.commands.back().mode=="off"
 	ck("click_retries_off_not_start",retry_sent)

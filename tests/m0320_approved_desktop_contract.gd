@@ -33,19 +33,19 @@ func _run()->void:
 	var field := main.find_child("MessageInput",true,false) as TextEdit
 	check(voice!=null and send!=null and mic!=null and voice!=mic,"distinct three controls")
 	check(voice.visible and not send.visible and mic.visible,"empty draft")
-	check(voice.get_parent()!=send.get_parent(),"no shared voice/send slot")
+	check(voice.get_parent()==send.get_parent(),"shared voice/send slot")
 	check(voice.tooltip_text=="Начать голосовой чат" and voice.accessibility_name=="Голосовой чат","voice name")
 	field.text="проверка"
 	await process_frame
-	check(voice.visible and send.visible and mic.visible,"typed draft controls")
-	check(not voice.get_global_rect().intersects(send.get_global_rect()),"no overlap voice/send")
+	check(not voice.visible and send.visible and mic.visible,"typed draft controls")
+	check(voice.get_global_rect()==send.get_global_rect(),"same voice/send rectangle")
 	field.clear()
 	await process_frame
 	check(voice.visible and not send.visible,"clear returns idle")
 	main.pending_attachments.append({"name":"Проверка.txt","path":"","kind":"text"})
 	main.call("_refresh_attachment_bar")
 	await process_frame
-	check(voice.visible and send.visible,"file-only draft still sendable")
+	check(not voice.visible and send.visible,"file-only draft still sendable")
 	check(not mic.get_global_rect().intersects(voice.get_global_rect()),"dictation separate")
 	main.pending_attachments.clear()
 	main.call("_refresh_attachment_bar")

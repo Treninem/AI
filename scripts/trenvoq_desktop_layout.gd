@@ -1116,7 +1116,7 @@ static func _fit_composer(main: Control) -> void:
 	send_glyph.atlas = KIT_SEND
 	send_glyph.region = Rect2(13, 13, 38, 38)
 	send.icon = send_glyph
-	send.add_theme_constant_override(&"icon_max_width", 28)
+	send.add_theme_constant_override(&"icon_max_width", 20) # Match adjacent visible glyph footprint, not the action hitbox.
 	send.size_flags_vertical = Control.SIZE_SHRINK_END
 	row.add_theme_constant_override(&"separation", 7)
 	var field_frame := PanelContainer.new()
@@ -1317,8 +1317,9 @@ static func _install_composer_action(main: Control, actions: HBoxContainer, entr
 	voice.accessibility_name = "Голосовой чат"
 	voice.tooltip_text = "Начать голосовой чат"
 	apply_frameless_icon(voice, KIT_LIVE_VOICE, Vector2(32, 30))
-	# Keep ending a live conversation accessible when Send/Stop changes.
-	actions.add_child(voice)
+	# Exactly one visible action occupies the fixed slot beside the microphone.
+	slot.add_child(voice)
+	voice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var overlay := main.get_node_or_null("VoiceOverlay")
 	if overlay != null:
 		voice.pressed.connect(func(): overlay.call("toggle_live_voice"))
@@ -1331,12 +1332,23 @@ static func _install_composer_action(main: Control, actions: HBoxContainer, entr
 	slot.add_child(stop)
 	stop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stop.hide()
-	stop.pressed.connect(func(): main.call("cancel_composer_request"))
+	stop.pressed.connect(func():
+		var state := _composer_live_stop_state(main)
+		if not state.is_empty():
+			if state != "pending" and overlay != null: overlay.call("toggle_live_voice")
+		else:
+			main.call("cancel_composer_request")
+	)
 	var refresh := func(): refresh_composer_action(main, entry, send, voice)
 	main.connect(&"composer_request_state", refresh)
 	entry.text_changed.connect(refresh)
 	entry.text_set.connect(refresh)
 	refresh.call()
+
+
+static func _composer_live_stop_state(main: Control) -> String:
+	var overlay := main.get_node_or_null("VoiceOverlay")
+	return str(overlay.call("desktop_live_stop_state")) if overlay != null and overlay.has_method("desktop_live_stop_state") else ""
 
 
 static func refresh_composer_action(main: Control, entry: TextEdit = null, send: Button = null, voice: Button = null) -> void:
@@ -1349,22 +1361,31 @@ static func refresh_composer_action(main: Control, entry: TextEdit = null, send:
 	var files: Array = main.get("pending_attachments")
 	var has_outgoing := not entry.text.is_empty() or not files.is_empty()
 	var stop := send.get_parent().get_node_or_null("DesktopComposerStop") as Button
-	var pending := bool(main.call("composer_stop_pending"))
-	var show_stop := stop != null and (pending or bool(main.call("can_cancel_composer_request")))
-	var next: Button = stop if show_stop else (send if has_outgoing else voice)
-	var held_focus := (send.has_focus() or (stop != null and stop.has_focus())) and not next.has_focus()
-	if stop != null:
-		stop.disabled = pending
-		stop.tooltip_text = "Останавливаю…" if pending else "Остановить ответ"
-		stop.visible = next == stop
 	if has_outgoing:
 		var overlay := main.get_node_or_null("VoiceOverlay")
 		if overlay != null and overlay.has_method("is_live_voice_active") and bool(overlay.call("is_live_voice_active")):
 			overlay.call("stop_live_voice")
+	# Voice termination owns the same Stop slot until capture shutdown is confirmed.
+	# It does not implicitly cancel an answer; after acknowledgement a still-active
+	# answer exposes its own Stop. Autonomous/background work is not a composer request.
+	var live_state := _composer_live_stop_state(main)
+	var pending := bool(main.call("composer_stop_pending"))
+	var can_cancel := bool(main.call("can_cancel_composer_request"))
+	var busy := bool(main.get("request_busy"))
+	var show_stop := stop != null and (not live_state.is_empty() or busy or pending or can_cancel)
+	var next: Button = stop if show_stop else (send if has_outgoing else voice)
+	var held_focus := (send.has_focus() or voice.has_focus() or (stop != null and stop.has_focus())) and not next.has_focus()
+	if stop != null:
+		if not live_state.is_empty():
+			stop.disabled = live_state == "pending"
+			stop.tooltip_text = "Останавливаю микрофон…" if live_state == "pending" else ("Повторить остановку микрофона" if live_state == "retry" else "Завершить голосовой чат")
+		else:
+			stop.disabled = pending or not can_cancel
+			stop.tooltip_text = "Останавливаю…" if pending else ("Остановить ответ" if can_cancel else "Запрос выполняется; остановка недоступна")
+		stop.accessibility_name = stop.tooltip_text
+		stop.visible = next == stop
 	send.visible = next == send
-	var send_slot := send.get_parent() as Control
-	if send_slot != null: send_slot.visible = show_stop or has_outgoing
-	voice.visible = true
+	voice.visible = next == voice
 	if held_focus and not next.disabled:
 		next.grab_focus()
 

@@ -113,6 +113,13 @@ func is_live_voice_active() -> bool:
 	return _live_voice
 
 
+func desktop_live_stop_state() -> String:
+	if _live_stop_pending: return "pending"
+	if _live_stop_retry: return "retry"
+	if _live_voice: return "active"
+	return ""
+
+
 func stop_live_voice_on_chat_change(active_chat_id: String) -> void:
 	if _ptt_chat_id != active_chat_id and is_dictation_busy():
 		_cancel_dictation()
@@ -161,6 +168,10 @@ func _update_live_voice_button() -> void:
 		button.tooltip_text = "Завершить голосовой чат" if _live_voice else "Начать голосовой чат"
 	button.accessibility_name = button.tooltip_text
 	button.modulate = Color("#c483ff") if _live_voice or _live_stop_retry else Color.WHITE
+	# Update the owning desktop action immediately after every acknowledged
+	# capture transition, without changing the existing capture protocol.
+	if main.has_signal(&"composer_request_state"):
+		main.emit_signal(&"composer_request_state")
 
 
 func _bind_voice_runtime() -> void:

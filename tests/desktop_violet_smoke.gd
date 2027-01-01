@@ -126,11 +126,11 @@ func _run() -> void:
 		field.insert_text_at_caret("А")
 		await process_frame
 		await process_frame
-		passed = _require(wave.visible and send.visible
+		passed = _require(not wave.visible and send.visible
 			and field_frame.get_global_rect().grow(1).encloses(send.get_global_rect())
-			and not wave.get_global_rect().intersects(send.get_global_rect())
+			and wave.get_global_rect()==send.get_global_rect()
 			and not mic.get_global_rect().intersects(send.get_global_rect()),
-			"Text draft must show Send without covering either independent voice control") and passed
+			"Text draft must show only Send beside the independent microphone") and passed
 		wave.pressed.emit()
 		passed = _require(overlay.fake.starts == 0 and not overlay.is_live_voice_active(),
 			"Text draft must not authorize capture") and passed
@@ -143,9 +143,9 @@ func _run() -> void:
 		main.call("_refresh_attachment_bar")
 		await process_frame
 		await process_frame
-		passed = _require(send.visible and wave.visible
-			and not wave.get_global_rect().intersects(send.get_global_rect()),
-			"File-only drafts must remain sendable with an independent live control") and passed
+		passed = _require(send.visible and not wave.visible
+			and wave.get_global_rect()==send.get_global_rect(),
+			"File-only drafts must remain sendable in the shared action slot") and passed
 		wave.pressed.emit()
 		passed = _require(overlay.fake.starts == 0 and overlay.live_response_token().is_empty(),
 			"File-only draft must not authorize capture") and passed
@@ -174,13 +174,13 @@ func _run() -> void:
 		await process_frame
 		await process_frame
 		passed = _require(not overlay.is_live_voice_active() and overlay.live_response_token().is_empty()
-			and send.visible and wave.visible and wave.disabled and overlay.fake.stops == 1,
-			"Typing must revoke readiness and keep stop visible pending backend confirmation") and passed
+			and not send.visible and not wave.visible and main.find_child("DesktopComposerStop",true,false).visible and main.find_child("DesktopComposerStop",true,false).disabled and overlay.fake.stops == 1,
+			"Typing must revoke readiness and keep the shared Stop visible pending backend confirmation") and passed
 		overlay.fake.stop_ack.emit(true)
 		await process_frame
-		passed = _require(send.visible and wave.visible and not wave.disabled
-			and not wave.get_global_rect().intersects(send.get_global_rect()),
-			"Confirmed stop must leave independent controls accessible") and passed
+		passed = _require(send.visible and not wave.visible and not wave.disabled
+			and wave.get_global_rect()==send.get_global_rect(),
+			"Confirmed stop must restore only Send in the shared action slot") and passed
 		field.clear()
 		await process_frame
 	if field != null:
