@@ -423,7 +423,10 @@ try {
     $s=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -ceq $cid -and @($c.messages).Count -ge 2} 180
     if(!$s){Write-Host "M4280_TIMEOUT id=$($row.id) elapsed_ms=$($elapsed.ElapsedMilliseconds)";break}
     $c=Get-Active $s; $a=@($c.messages)[1]; $u=@($c.messages)[0]
-    if(@($c.messages).Count -ne 2 -or $u.role -cne 'user' -or $u.content -cne $row.prompt -or $a.role -cne 'assistant' -or !$a.id -or $a.id -ceq $u.id -or $a.metadata.app_version -notmatch '^V?1\.6\.0\.1$'){throw 'Unexpected application-authored answer evidence'}
+    if(@($c.messages).Count -ne 2 -or $u.role -cne 'user' -or $u.content -cne $row.prompt -or $a.role -cne 'assistant' -or !$a.id -or $a.id -ceq $u.id -or $a.metadata.app_version -notin @([string]$m.version,('V'+[string]$m.version))){
+      Write-Host ("TQ1602_ANSWER_EVIDENCE_REFUSED count=$(@($c.messages).Count) user_role=$($u.role -ceq 'user') prompt_exact=$($u.content -ceq $row.prompt) assistant_role=$($a.role -ceq 'assistant') assistant_id_present=$([bool]$a.id) distinct_id=$($a.id -cne $u.id) signed_version_exact=$($a.metadata.app_version -in @([string]$m.version,('V'+[string]$m.version)))")
+      throw 'Unexpected application-authored answer evidence'
+    }
     Need ($a.metadata.core_failed -is [bool] -and !$a.metadata.core_failed -and ![string]::IsNullOrWhiteSpace([string]$a.content) -and @($a.metadata.composer_activity).Count -eq 0) 'Expected successful response without tool activity.'
     if($row.kind -ceq 'math'){
       Need ($a.metadata.response_origin -ceq 'deterministic_local_math' -and $a.metadata.runtime -ceq 'local_exact_math' -and [string]::IsNullOrEmpty([string]$a.metadata.active_model) -and $a.content -ceq $row.exact) 'Exact local math response or origin mismatch.'

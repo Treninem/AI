@@ -29,9 +29,13 @@ $failedAccessibleQualification='5f30881b5cfa4b06f6772d7512c7019f9bbd8638'
 $failedBindingPreflight='4d19b225dfc328c6b36d246a0d4dc26234e81820'
 $failedAncestryPreflight='ba1215fbc6badecdbebb3bfd80094c87e413558e'
 $failedPinQualification='2fa984e1adc1ff2b8c2e55a76cb82c786eb9a048'
-Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $failedPinQualification -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Retry must preserve exact previous pin qualification.'
+$failedAnswerQualification='4fcec5ac697cd7cb8d13e9cd288b5653f9d690b6'
+Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $failedAnswerQualification -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Retry must preserve exact previous answer qualification.'
+Need ((& git -C $Repo rev-parse "${failedAnswerQualification}^{tree}").Trim() -ceq '4dbe8b19e5993efc430e904f04e43ec4a552dda2' -and (& git -C $Repo rev-parse "${failedAnswerQualification}^1").Trim() -ceq $failedPinQualification -and @((& git -C $Repo rev-list --parents -n 1 $failedAnswerQualification).Trim().Split(' ')).Count -eq 2) 'Wrong preserved answer qualification ancestry.'
+$answerRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedAnswerQualification HEAD)
+Need ($LASTEXITCODE -eq 0 -and $answerRetryPaths.Count -eq 3 -and '.github/workflows/trenvoq-1602-native-qualification.yml' -cin $answerRetryPaths -and 'build/hosted-1601-m3600/provision-and-build.ps1' -cin $answerRetryPaths -and 'build/hosted-1601-full-m3750/pilot.ps1' -cin $answerRetryPaths) 'Wrong answer retry path scope.'
 Need ((& git -C $Repo rev-parse "${failedPinQualification}^{tree}").Trim() -ceq 'ff7d9908f5be2812fc7f88f1b858a6a9b2e0761a' -and (& git -C $Repo rev-parse "${failedPinQualification}^1").Trim() -ceq $failedAncestryPreflight -and @((& git -C $Repo rev-list --parents -n 1 $failedPinQualification).Trim().Split(' ')).Count -eq 2) 'Wrong preserved pin qualification ancestry.'
-$pinRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedPinQualification HEAD)
+$pinRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedPinQualification $failedAnswerQualification)
 Need ($LASTEXITCODE -eq 0 -and $pinRetryPaths.Count -eq 2 -and '.github/workflows/trenvoq-1602-native-qualification.yml' -cin $pinRetryPaths -and 'build/hosted-1601-m3600/provision-and-build.ps1' -cin $pinRetryPaths) 'Wrong pin retry path scope.'
 Need ((& git -C $Repo rev-parse "${failedAncestryPreflight}^{tree}").Trim() -ceq '813ae3bdbb33d7d5c826d57e4396b03c8a6ad61f' -and (& git -C $Repo rev-parse "${failedAncestryPreflight}^1").Trim() -ceq $failedBindingPreflight) 'Wrong preserved preflight source.'
 Need ((& git -C $Repo rev-parse "${failedBindingPreflight}^{tree}").Trim() -ceq '1ab2f0dc330f57847be3f725987cd814de132232' -and (& git -C $Repo rev-parse "${failedBindingPreflight}^1").Trim() -ceq $failedAccessibleQualification) 'Wrong preserved binding retry.'
@@ -143,11 +147,11 @@ $actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $source
 Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
 # Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
 $harnessPins=@{
-    '.github/workflows/trenvoq-1602-native-qualification.yml'='fa0899e883b313029842cadef7ba3aace674983c'
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='5793f5d2201eaf70a7771cb2aa222a70bb220c1b'
     'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
     'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
     'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
-    'build/hosted-1601-full-m3750/pilot.ps1'='eac0f692046ff9aa6c7c9c70e0296fe70c0d3d5a'
+    'build/hosted-1601-full-m3750/pilot.ps1'='c7aca4eb162bb66a7604f6ce3387d5f336e27c9d'
     'build/hosted-1601-full-m3750/test_acquire.py'='93d4b71df154dc29e8cdfd3916d93f48b382637a'
     'build/hosted-1601-full-m3750/test_firewall_verify.py'='0509dd051f1375eb4dbd43ae10e0bfff83e60195'
     'build/hosted-1601-m3600/.gitattributes'='acbe649314c519529f4685f581c51f3f9558349f'

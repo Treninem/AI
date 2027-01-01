@@ -1,3 +1,4 @@
+# Retry: bind native answer evidence to signed current version and test exact condition before build.
 # Retry: synchronize exact workflow blob pin after ancestry-only harness correction.
 # Retry: verify exact intervening qualification-only parents instead of assuming HEAD is a product merge.
 # Preflight correction: synthetic captured bounds are plain PowerShell objects, not unavailable Windows.Rect.
@@ -117,8 +118,31 @@ jobs:
           $ErrorActionPreference='Stop'
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750/pilot.ps1'
           $tokens=$null; $err=$null
-          $null=[Management.Automation.Language.Parser]::ParseFile($p,[ref]$tokens,[ref]$err)
+          $pilotAst=[Management.Automation.Language.Parser]::ParseFile($p,[ref]$tokens,[ref]$err)
           if(@($err).Count){throw 'Native pilot AST failed.'}
+          # Evaluate the exact answer-evidence condition from the native pilot AST
+          # with synthetic rows before any install, input, or expensive compile.
+          $answerGuards=@($pilotAst.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses.Count -eq 1 -and $n.Clauses[0].Item2.Extent.Text.Contains("throw 'Unexpected application-authored answer evidence'")},$true))
+          if($answerGuards.Count -ne 1){throw 'Native answer evidence predicate missing or ambiguous.'}
+          $guardCondition=$answerGuards[0].Clauses[0].Item1.Extent.Text
+          if(!$guardCondition.Contains('$a.metadata.app_version -notin @([string]$m.version,(''V''+[string]$m.version))')){throw 'Native answer evidence does not bind signed version.'}
+          $answerGuard=[scriptblock]::Create($guardCondition)
+          $m=[pscustomobject]@{version='1.6.0.2'}
+          $row=[pscustomobject]@{prompt='synthetic question'}
+          $u=[pscustomobject]@{role='user';content=$row.prompt;id='fixture-user'}
+          $a=[pscustomobject]@{role='assistant';id='fixture-answer';metadata=[pscustomobject]@{app_version='V1.6.0.2'}}
+          $c=[pscustomobject]@{messages=@($u,$a)}
+          foreach($valid in @('1.6.0.2','V1.6.0.2')){$a.metadata.app_version=$valid;if(& $answerGuard){throw 'Current signed answer version rejected.'}}
+          foreach($invalid in @('','1.6.0.1','V1.6.0.1','V1.6.0.20','V1.6.0.2 extra',"V1.6.0.2`n")){$a.metadata.app_version=$invalid;if(!(& $answerGuard)){throw 'Wrong or malformed answer version admitted.'}}
+          $a.metadata.app_version='V1.6.0.2'
+          $c.messages=@($u,$a,$a);if(!(& $answerGuard)){throw 'Extra message admitted.'};$c.messages=@($u,$a)
+          $u.role='assistant';if(!(& $answerGuard)){throw 'Wrong user role admitted.'};$u.role='user'
+          $u.content='different question';if(!(& $answerGuard)){throw 'Wrong prompt admitted.'};$u.content=$row.prompt
+          $a.role='user';if(!(& $answerGuard)){throw 'Wrong assistant role admitted.'};$a.role='assistant'
+          $a.id='';if(!(& $answerGuard)){throw 'Missing answer identity admitted.'}
+          $a.id=$u.id;if(!(& $answerGuard)){throw 'Repeated answer identity admitted.'};$a.id='fixture-answer'
+          if(& $answerGuard){throw 'Exact current answer fixture refused after negative cases.'}
+          Write-Host 'TQ1602_NATIVE_ANSWER_VERSION_AND_EVIDENCE_PREFLIGHT_OK NO_INPUT_SENT'
           $source=Get-Content -Raw -LiteralPath $p -Encoding utf8
           $typeMatch=[regex]::Match($source,"(?s)Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@")
           if(!$typeMatch.Success){throw 'Native guarded input type not found.'}
