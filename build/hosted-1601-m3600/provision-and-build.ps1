@@ -28,7 +28,11 @@ $failedStatusQualification='dac80e35871eeb8e70a69cf9f23fc83ab3c0289f'
 $failedAccessibleQualification='5f30881b5cfa4b06f6772d7512c7019f9bbd8638'
 $failedBindingPreflight='4d19b225dfc328c6b36d246a0d4dc26234e81820'
 $failedAncestryPreflight='ba1215fbc6badecdbebb3bfd80094c87e413558e'
-Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $failedAncestryPreflight -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Retry must preserve exact previous preflight parent.'
+$failedPinQualification='2fa984e1adc1ff2b8c2e55a76cb82c786eb9a048'
+Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $failedPinQualification -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Retry must preserve exact previous pin qualification.'
+Need ((& git -C $Repo rev-parse "${failedPinQualification}^{tree}").Trim() -ceq 'ff7d9908f5be2812fc7f88f1b858a6a9b2e0761a' -and (& git -C $Repo rev-parse "${failedPinQualification}^1").Trim() -ceq $failedAncestryPreflight -and @((& git -C $Repo rev-list --parents -n 1 $failedPinQualification).Trim().Split(' ')).Count -eq 2) 'Wrong preserved pin qualification ancestry.'
+$pinRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedPinQualification HEAD)
+Need ($LASTEXITCODE -eq 0 -and $pinRetryPaths.Count -eq 2 -and '.github/workflows/trenvoq-1602-native-qualification.yml' -cin $pinRetryPaths -and 'build/hosted-1601-m3600/provision-and-build.ps1' -cin $pinRetryPaths) 'Wrong pin retry path scope.'
 Need ((& git -C $Repo rev-parse "${failedAncestryPreflight}^{tree}").Trim() -ceq '813ae3bdbb33d7d5c826d57e4396b03c8a6ad61f' -and (& git -C $Repo rev-parse "${failedAncestryPreflight}^1").Trim() -ceq $failedBindingPreflight) 'Wrong preserved preflight source.'
 Need ((& git -C $Repo rev-parse "${failedBindingPreflight}^{tree}").Trim() -ceq '1ab2f0dc330f57847be3f725987cd814de132232' -and (& git -C $Repo rev-parse "${failedBindingPreflight}^1").Trim() -ceq $failedAccessibleQualification) 'Wrong preserved binding retry.'
 Need ((& git -C $Repo rev-parse "${failedAccessibleQualification}^{tree}").Trim() -ceq '0039a8f977e75626aba31b9e50656457dac8f2da' -and (& git -C $Repo rev-parse "${failedAccessibleQualification}^1").Trim() -ceq $failedStatusQualification -and (& git -C $Repo rev-parse "${failedAccessibleQualification}^2").Trim() -ceq $sourceCommit -and @((& git -C $Repo rev-list --parents -n 1 $failedAccessibleQualification).Trim().Split(' ')).Count -eq 3) 'Retry must preserve exact previous status qualification and revised product parents.'
@@ -36,7 +40,7 @@ $bindingRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedAccessi
 Need ($LASTEXITCODE -eq 0 -and $bindingRetryPaths.Count -eq 3 -and '.github/workflows/trenvoq-1602-native-qualification.yml' -cin $bindingRetryPaths -and 'build/hosted-1601-m3600/provision-and-build.ps1' -cin $bindingRetryPaths -and 'build/hosted-1601-m3600/native-ui-review.ps1' -cin $bindingRetryPaths) 'Wrong binding retry path scope.'
 $preflightRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedBindingPreflight $failedAncestryPreflight)
 Need ($LASTEXITCODE -eq 0 -and $preflightRetryPaths.Count -eq 1 -and '.github/workflows/trenvoq-1602-native-qualification.yml' -cin $preflightRetryPaths) 'Wrong synthetic preflight path scope.'
-$ancestryRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedAncestryPreflight HEAD)
+$ancestryRetryPaths=@(& git -C $Repo diff --no-renames --name-only $failedAncestryPreflight $failedPinQualification)
 Need ($LASTEXITCODE -eq 0 -and $ancestryRetryPaths.Count -eq 2 -and '.github/workflows/trenvoq-1602-native-qualification.yml' -cin $ancestryRetryPaths -and 'build/hosted-1601-m3600/provision-and-build.ps1' -cin $ancestryRetryPaths) 'Wrong ancestry retry path scope.'
 Need ((& git -C $Repo rev-parse "${failedStatusQualification}^{tree}").Trim() -ceq 'c31146cc11398bf88ee17c6035dc2d6252c1a456' -and (& git -C $Repo rev-parse "${failedStatusQualification}^1").Trim() -ceq $failedNativeRun -and (& git -C $Repo rev-parse "${failedStatusQualification}^2").Trim() -ceq $statusProduct) 'Wrong preserved status qualification ancestry.'
 Need ((& git -C $Repo rev-parse "${statusProduct}^{tree}").Trim() -ceq '44091ed5add8b1cb5eb7f44ee98b59389712e7de') 'Wrong preserved status source tree.'
@@ -139,7 +143,7 @@ $actualQualificationPaths=@(& git -C $Repo diff --no-renames --name-only $source
 Need ($LASTEXITCODE -eq 0 -and $actualQualificationPaths.Count -eq $expectedQualificationPaths.Count -and @($actualQualificationPaths | Where-Object {$_ -cnotin $expectedQualificationPaths}).Count -eq 0 -and @($expectedQualificationPaths | Where-Object {$_ -cnotin $actualQualificationPaths}).Count -eq 0) 'Qualification delta is not the exact reviewed path set.'
 # Pinned Git blobs for every other harness file; the guard itself is reviewed at the exact workflow commit.
 $harnessPins=@{
-    '.github/workflows/trenvoq-1602-native-qualification.yml'='48972fca90d29e605e8ae9409393d16b8f2803ef'
+    '.github/workflows/trenvoq-1602-native-qualification.yml'='fa0899e883b313029842cadef7ba3aace674983c'
     'build/hosted-1601-full-m3750/acquire.py'='83b003262a1155823226fc4fd480f0795393bd7e'
     'build/hosted-1601-full-m3750/firewall_verify.py'='f7b9cd078888fded0729c09bf4a3358fdf19db12'
     'build/hosted-1601-full-m3750/install.ps1'='0318ae301e4e2f3c02b46e5a2c9c1b398ef588e7'
