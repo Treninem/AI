@@ -17,7 +17,7 @@ func check(ok: bool, label: String) -> void:
  print(("PASS " if ok else "FAIL ") + label)
  if not ok: failures += 1
 func run() -> void:
- if OS.get_environment("TQ_STATUS_FIXTURE") != "SYNTHETIC_ISOLATED":
+ if DisplayServer.get_name() != "headless" or OS.get_environment("TQ_STATUS_FIXTURE") != "SYNTHETIC_ISOLATED":
   push_error("Synthetic isolated fixture required")
   quit(90)
   return
@@ -42,26 +42,33 @@ func run() -> void:
  check(not overlay.status_label.text.contains("Компьютерный режим не отвечает"),"OFF no misleading mode failure")
  check(overlay.status_label.get_theme_color("font_color") == Color("b9c7dc"),"OFF neutral status")
  check(not ComputerClient.computer_control_enabled(),"OFF remains denied")
+ check(overlay.status_label.accessibility_name == overlay.status_label.text and not overlay.status_label.accessibility_name.is_empty(),"accessible status: OFF remains denied")
  overlay.popup.show()
  overlay.enabled_toggle.button_pressed=true
  check(ComputerClient.computer_control_enabled(),"explicit enable still works")
  check(not overlay.status_label.text.begins_with("Компьютерный режим выключен."),"enable refreshes permission caption immediately")
  check(overlay.status_label.text.contains("не отвечает"),"enable exposes service failure")
  check(overlay.status_label.get_theme_color("font_color") == Color("ffbd75"),"enable failure amber")
+ check(overlay.status_label.accessibility_name == overlay.status_label.text and not overlay.status_label.accessibility_name.is_empty(),"accessible status: enable failure amber")
  overlay._refresh_health()
  check(overlay.status_label.text.contains("Проверяю службу"),"pending health shown")
+ check(overlay.status_label.accessibility_name == overlay.status_label.text and not overlay.status_label.accessibility_name.is_empty(),"accessible status: pending health shown")
  overlay.enabled_toggle.button_pressed=false
  check(overlay.status_label.text.begins_with("Компьютерный режим выключен."),"disable during pending health is immediate")
+ check(overlay.status_label.accessibility_name == overlay.status_label.text and not overlay.status_label.accessibility_name.is_empty(),"accessible status: disable during pending health is immediate")
  fake.deliver.emit(good)
  await process_frame
  check(overlay.status_label.text.begins_with("Компьютерный режим выключен.") and overlay.status_label.text.contains("Служба отвечает"),"late healthy receipt retains off state")
  check(not ComputerClient.computer_control_enabled(),"late healthy receipt never grants access")
+ check(overlay.status_label.accessibility_name == overlay.status_label.text and not overlay.status_label.accessibility_name.is_empty(),"accessible status: late healthy receipt never grants access")
  overlay.enabled_toggle.button_pressed=true
  check(overlay.status_label.text.contains("Служба отвечает") and overlay.status_label.text.contains("не проверено") and not overlay.status_label.text.begins_with("Компьютерный режим выключен."),"enabled healthy receipt truthful")
+ check(overlay.status_label.accessibility_name == overlay.status_label.text and not overlay.status_label.accessibility_name.is_empty(),"accessible status: enabled healthy receipt truthful")
  overlay._refresh_health()
  fake.deliver.emit({"ok":true,"computer_supported":false,"platform":"linux"})
  await process_frame
  check(overlay.status_label.text.contains("недоступен на этой платформе"),"unsupported platform unchanged")
+ check(overlay.status_label.accessibility_name == overlay.status_label.text and not overlay.status_label.accessibility_name.is_empty(),"accessible status: unsupported platform unchanged")
  overlay._refresh_health()
  overlay.setup_busy=true
  overlay.status_label.text="Подготовка выполняется"

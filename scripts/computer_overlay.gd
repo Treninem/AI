@@ -285,12 +285,18 @@ func _refresh_control_state() -> void:
 
 # Permission and the service's independently verified health are different states.
 # Do not present an unavailable service as a failure of a deliberately disabled mode.
+func _set_status_caption(message: String) -> void:
+	if status_label == null:
+		return
+	status_label.text = message
+	status_label.accessibility_name = message
+
 func _render_health_status() -> void:
 	if status_label == null:
 		return
 	var prefix := "" if enabled else "Компьютерный режим выключен. "
 	_last_health_rendered = prefix + _health_status_text
-	status_label.text = _last_health_rendered
+	_set_status_caption(_last_health_rendered)
 	status_label.add_theme_color_override("font_color", _health_status_color if enabled else Color("b9c7dc"))
 
 func _set_health_status(message: String, color: Color) -> void:
@@ -354,14 +360,14 @@ func _setup_runtime() -> void:
 	if _setup_pid > 0:
 		_health_revision += 1
 		if _installer_running(_setup_pid):
-			status_label.text = "Предыдущая установка ещё выполняется. Новый запуск заблокирован."
+			_set_status_caption("Предыдущая установка ещё выполняется. Новый запуск заблокирован.")
 			return
 		await _finish_setup()
 		return
 	var installer := computer.installer_path()
 	if installer.is_empty():
 		if status_label != null:
-			status_label.text = "Установщик компьютерного режима не найден в текущей сборке."
+			_set_status_caption("Установщик компьютерного режима не найден в текущей сборке.")
 		return
 	_health_revision += 1
 	setup_busy = true
@@ -376,7 +382,7 @@ func _setup_runtime() -> void:
 		setup_busy = false
 		setup_button.disabled = false
 		_set_setup_action("Повторить подготовку")
-		status_label.text = "Не удалось запустить подготовку компьютерного режима."
+		_set_status_caption("Не удалось запустить подготовку компьютерного режима.")
 		return
 
 	# Do not restart the sidecar or offer a second installer while the owned
@@ -389,7 +395,7 @@ func _setup_runtime() -> void:
 			setup_busy = false
 			setup_button.disabled = false
 			_set_setup_action("Проверить установку")
-			status_label.text = "Установка ещё не завершена. Повторный запуск заблокирован."
+			_set_status_caption("Установка ещё не завершена. Повторный запуск заблокирован.")
 			return
 	await _finish_setup()
 
@@ -400,7 +406,7 @@ func _finish_setup() -> void:
 	setup_busy = true
 	setup_button.disabled = true
 	_set_setup_action("Проверяем службу…")
-	status_label.text = "Подготовка завершилась. Проверяем службу…"
+	_set_status_caption("Подготовка завершилась. Проверяем службу…")
 	_setup_pid = 0
 	if computer.runtime_is_installed():
 		computer.restart_backend()
@@ -410,7 +416,7 @@ func _finish_setup() -> void:
 	setup_button.disabled = false
 	_set_setup_action("Повторить подготовку")
 	if refreshed and setup_button.visible:
-		status_label.text = "Процесс установки завершился; работоспособность службы не подтверждена."
+		_set_status_caption("Процесс установки завершился; работоспособность службы не подтверждена.")
 
 func _agent_core() -> AgentCore:
 	if main == null:
@@ -432,7 +438,7 @@ func execute_goal(goal: String, max_steps: int = 30) -> Dictionary:
 		return {"ok": false, "error": "empty_goal"}
 	if not _computer_primitives_ready():
 		if status_label != null:
-			status_label.text = "Выполнение заблокировано: защищённые Computer-примитивы AuroraFox Core ещё не доступны."
+			_set_status_caption("Выполнение заблокировано: защищённые Computer-примитивы AuroraFox Core ещё не доступны.")
 		return {
 			"ok": false,
 			"error": "protected_computer_primitives_unavailable",
@@ -444,7 +450,7 @@ func execute_goal(goal: String, max_steps: int = 30) -> Dictionary:
 		return {"ok": false, "error": "aurorafox_core_unavailable"}
 	_sync_computer_permission()
 	if status_label != null:
-		status_label.text = "AuroraFox Core планирует и выполняет компьютерную задачу…"
+		_set_status_caption("AuroraFox Core планирует и выполняет компьютерную задачу…")
 	var bounded_steps := clampi(max_steps, 1, 100)
 	var confirmation_rule := (
 		"Продолжай безопасную цепочку без отдельного подтверждения каждого шага, но соблюдай все permission/master-stop ограничения."
@@ -456,7 +462,7 @@ func execute_goal(goal: String, max_steps: int = 30) -> Dictionary:
 	var response := await core.run_task(task, [])
 	var ok := not response.begins_with("Ошибка модели:") and not response.begins_with("__AURORA_WORK_CONTROL__:")
 	if status_label != null:
-		status_label.text = "AuroraFox Core ответил; итог действий не подтверждён." if ok else "AuroraFox Core остановил компьютерную задачу."
+		_set_status_caption("AuroraFox Core ответил; итог действий не подтверждён." if ok else "AuroraFox Core остановил компьютерную задачу.")
 	return {
 		"ok": false,
 		"error": "action_outcome_unverified" if ok else "core_task_failed",
