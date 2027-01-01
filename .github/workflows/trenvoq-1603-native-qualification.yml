@@ -13,6 +13,14 @@ jobs:
   qualify:
     if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1603-release-draft'
     runs-on: windows-2025
+    # Block Windows Git's autocrlf defaults for every exact pinned byte,
+    # including the signed manifests, helper source and map itself.
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.eol
+      GIT_CONFIG_VALUE_1: lf
     timeout-minutes: 240
     steps:
       - name: Checkout exact isolated candidate
@@ -39,8 +47,16 @@ jobs:
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior1600'
           $native=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600'
           $pins=Get-Content -LiteralPath (Join-Path $native 'qualification-pins.json') -Raw | ConvertFrom-Json
-          if((Get-FileHash -LiteralPath (Join-Path $native 'qualification-pins.json')).Hash.ToLowerInvariant() -cne 'f1904e681a783094be27d3e443548ab100e71d729a573cdce4bedba301fbdba4'){throw 'Exact reviewed pin map mismatch.'}
+          if((Get-FileHash -LiteralPath (Join-Path $native 'qualification-pins.json')).Hash.ToLowerInvariant() -cne 'eb41e42d916f64b87c932183a79bfc11d970297ec3df2549b67c39ececc02cdb'){throw 'Exact reviewed pin map mismatch.'}
           if($pins.product -cne 'dec443db76b971a637fd38e5ebd50c351237796b' -or $pins.tree -cne '3f48589096e77c87c717131f87d722d96dba66b8'){throw 'Exact product pin mismatch.'}
+          if((& git config --get core.autocrlf).Trim() -cne 'false' -or (& git config --get core.eol).Trim() -cne 'lf'){throw 'Exact-byte Git configuration missing.'}
+          $mapAttr=(& git check-attr eol -- 'build/hosted-1601-m3600/qualification-pins.json')
+          if($mapAttr -cnotmatch ': eol: lf$'){throw 'Qualification map LF attribute missing.'}
+          foreach($entry in $pins.blobs.PSObject.Properties){
+            $actual=(& git hash-object --no-filters (Join-Path $env:GITHUB_WORKSPACE $entry.Name)).Trim()
+            if($LASTEXITCODE -ne 0 -or $actual -cne [string]$entry.Value){throw ('Exact checked-out harness bytes changed: '+$entry.Name)}
+          }
+          Write-Host 'TQ1603_EXACT_CHECKOUT_ALL_HARNESS_BLOBS_LF_BINARY_OK'
           foreach($file in @(Get-ChildItem -LiteralPath $native,$h -Filter '*.ps1' -File)+@(Get-Item ./update/windows_component_apply_job.ps1,./update/windows_component_replace.ps1,./tests/windows_component_apply_job_smoke.ps1,./tests/windows_installed_component_handoff_smoke.ps1)){
             $tokens=$null;$errors=$null
             $null=[System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)

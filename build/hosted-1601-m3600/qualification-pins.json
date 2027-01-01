@@ -8,7 +8,7 @@
     "build/hosted-1601-full-m3750/pilot.ps1": "2621cd6373cef117a5a497ae3d1bfdb5772edeb9",
     "build/hosted-1601-full-m3750/test_acquire.py": "93d4b71df154dc29e8cdfd3916d93f48b382637a",
     "build/hosted-1601-full-m3750/test_firewall_verify.py": "0509dd051f1375eb4dbd43ae10e0bfff83e60195",
-    "build/hosted-1601-m3600/.gitattributes": "f94cf4af44e9f8ff3bd6243f7fc67d48b0795d57",
+    "build/hosted-1601-m3600/.gitattributes": "78cd3276d6eb9009ad5af1e65ba78cccb08af1dd",
     "build/hosted-1601-m3600/baseline/verify_pe_icon.py": "c253ddc8d6bd74c7e16ce2bcf17be56446de3014",
     "build/hosted-1601-m3600/bridge_preflight.py": "67a7ee28b12a3891d82f87853d6df13058af05ff",
     "build/hosted-1601-m3600/build_windows_hosted_unsigned_candidate.ps1": "534315b6e99602290fa57ceb157f0a9d330c6a6b",
@@ -30,7 +30,7 @@
     "build/hosted-1601-m3600/prior1602/release_public.pub": "51978f08964455a8a973e2942a4642cf879ad5c4",
     "build/hosted-1601-m3600/prior1602/update.json": "05372e0dfdc796563f5e1f79570cd448d14f2647",
     "build/hosted-1601-m3600/prior1602/update.sig": "498e2bc269773f9edb8346efbfe85f6794c1fe8c",
-    "build/hosted-1601-m3600/provision-and-build.ps1": "939a0162e0bfce9a14b49e3974c6da82ede8c82e",
+    "build/hosted-1601-m3600/provision-and-build.ps1": "567ce21b2621dec7d4588423b6e8c6a3ee5fa3ab",
     "build/hosted-1601-m3600/test_prepare.py": "8226f09baaa80a66fab770e73b08bfcbb2fb5a72",
     "build/hosted-1601-m3600/verify_fixed_version_1601.py": "641bb53f3df7a94be9059904a8ad18ad02b0781b",
     "build/hosted-1601-m3600/verify_pe_icon.py": "c253ddc8d6bd74c7e16ce2bcf17be56446de3014"

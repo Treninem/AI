@@ -14,3 +14,4 @@ file_setup_label_premium.gd text eol=lf
 settings_api_inline_premium.gd text eol=lf
 settings_knowledge_inline_premium.gd text eol=lf
 settings_nested_heading_premium.gd text eol=lf
+qualification-pins.json text eol=lf

@@ -18,7 +18,13 @@ $sourceCommit='dec443db76b971a637fd38e5ebd50c351237796b'
 $sourceTree='3f48589096e77c87c717131f87d722d96dba66b8'
 $baseCommit='4c66f4471d90efe9abd04a5051af5b8d4b24a39b'
 Need ($sourceCommit -cmatch '^[a-f0-9]{40}$' -and $sourceTree -cmatch '^[a-f0-9]{40}$') 'Unfinalized product pins.'
-Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $sourceCommit -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Exact single technical qualification child required.'
+$failedQualification='fd0a70f28b5f0111407c1cc420a44fa1645a83e5'
+$failedTree='6c6a033d973600a00d451453cc9b2b4a1158433f'
+Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $failedQualification -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Exact single technical retry child required.'
+Need ((& git -C $Repo rev-parse "${failedQualification}^1").Trim() -ceq $sourceCommit -and (& git -C $Repo rev-parse "${failedQualification}^{tree}").Trim() -ceq $failedTree) 'Wrong failed qualification parent or exact tree.'
+$retryPaths=@(& git -C $Repo diff-tree --no-commit-id --name-only -r $failedQualification HEAD)
+$expectedRetryPaths=@('.github/workflows/trenvoq-1603-native-qualification.yml','build/hosted-1601-m3600/.gitattributes','build/hosted-1601-m3600/provision-and-build.ps1','build/hosted-1601-m3600/qualification-pins.json')
+Need ((@($retryPaths | Sort-Object -CaseSensitive) -join "`n") -ceq (@($expectedRetryPaths | Sort-Object -CaseSensitive) -join "`n")) 'Unexpected retry changes; product remains immutable.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree -and (& git -C $Repo rev-parse "${sourceCommit}^1").Trim() -ceq $baseCommit -and (& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '3f3cbb176c9a215212070b5877e6427071d05cd8') 'Exact product lineage/tree mismatch.'
 Need (@(& git -C $Repo ls-tree -r $sourceCommit).Count -eq [int]"7940") 'Product entry count mismatch.'
 $pinPath=Join-Path $PSScriptRoot 'qualification-pins.json'
@@ -29,6 +35,7 @@ $allowed=@($pinMap.blobs.Keys)+@('.github/workflows/trenvoq-1603-native-qualific
 Need ((@($paths | Sort-Object -CaseSensitive) -join "`n") -ceq (@($allowed | Sort-Object -CaseSensitive) -join "`n")) 'Unexpected qualification-only changes.'
 foreach($path in $pinMap.blobs.Keys) {
     Need ((& git -C $Repo rev-parse "HEAD:$path").Trim() -ceq $pinMap.blobs[$path]) ('Qualification source pin mismatch: '+$path)
+    Need ((& git -C $Repo hash-object --no-filters (Join-Path $Repo $path)).Trim() -ceq $pinMap.blobs[$path]) ('Qualification exact checkout bytes changed: '+$path)
 }
 Write-Host 'TQ1603_EXACT_PRODUCT_PARENT_TREE_AND_HARNESS_BLOBS_OK'
 $dirty=@(& git -C $Repo status --porcelain --untracked-files=all)
