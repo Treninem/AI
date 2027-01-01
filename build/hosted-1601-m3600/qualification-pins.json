@@ -18,7 +18,7 @@
     "build/hosted-1601-m3600/direct-startup.ps1": "650595144ccb990b78c99ec7aa58ee28d68df9da",
     "build/hosted-1601-m3600/installed-handoff.ps1": "2d0e6fd3e86e9559c2472c37929d1dc1afefbe6b",
     "build/hosted-1601-m3600/manifest_preflight.py": "b7696b60116e6ce83d19f69c795a407ce9670c17",
-    "build/hosted-1601-m3600/native-ui-review.ps1": "f608a586eee2ac976ad8acac214b8ca0fcfc721a",
+    "build/hosted-1601-m3600/native-ui-review.ps1": "b49107fb100eeaa628614e61bae27b27d98500e6",
     "build/hosted-1601-m3600/ordinary_brand_icon.cs": "320a76b32118dc41d0dade95dbdeae5fea95d890",
     "build/hosted-1601-m3600/ordinary_bridge_resource.cs": "2e75b5a18c3baa0ffbcf02864099e732b43c4222",
     "build/hosted-1601-m3600/packages.win-x64.sha256": "3c3060642b6119efe48f55ee85b7482d6b2ff8fb",
@@ -30,7 +30,7 @@
     "build/hosted-1601-m3600/prior1602/release_public.pub": "51978f08964455a8a973e2942a4642cf879ad5c4",
     "build/hosted-1601-m3600/prior1602/update.json": "05372e0dfdc796563f5e1f79570cd448d14f2647",
     "build/hosted-1601-m3600/prior1602/update.sig": "498e2bc269773f9edb8346efbfe85f6794c1fe8c",
-    "build/hosted-1601-m3600/provision-and-build.ps1": "af82554f7d3adb08017f3caa9001b887622c9930",
+    "build/hosted-1601-m3600/provision-and-build.ps1": "e25b9071c19cf4c7bb676a66afbb84506022ee33",
     "build/hosted-1601-m3600/test_prepare.py": "ed5d11e07710a312426c19edfc0c8b0443f5b2ad",
     "build/hosted-1601-m3600/verify_fixed_version_1601.py": "641bb53f3df7a94be9059904a8ad18ad02b0781b",
     "build/hosted-1601-m3600/verify_pe_icon.py": "c253ddc8d6bd74c7e16ce2bcf17be56446de3014"

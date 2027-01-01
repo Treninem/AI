@@ -47,7 +47,7 @@ jobs:
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior1600'
           $native=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600'
           $pins=Get-Content -LiteralPath (Join-Path $native 'qualification-pins.json') -Raw | ConvertFrom-Json
-          if((Get-FileHash -LiteralPath (Join-Path $native 'qualification-pins.json')).Hash.ToLowerInvariant() -cne '158fadbab3f4ca32e11448602bbf67a94b36de8c1d2e35f807b25dbc259b9819'){throw 'Exact reviewed pin map mismatch.'}
+          if((Get-FileHash -LiteralPath (Join-Path $native 'qualification-pins.json')).Hash.ToLowerInvariant() -cne 'c91b44c0131775cd27e736e507df2ea171330e3fa150d069cd3e0deb060f6581'){throw 'Exact reviewed pin map mismatch.'}
           if($pins.product -cne '5b0aefae4ec635cca6d7c5542046199c1a3d4387' -or $pins.tree -cne '4440e9ea6bae3b70c8b28c3bd7d180980ba55656'){throw 'Exact product pin mismatch.'}
           if((& git config --get core.autocrlf).Trim() -cne 'false' -or (& git config --get core.eol).Trim() -cne 'lf'){throw 'Exact-byte Git configuration missing.'}
           $mapAttr=(& git check-attr eol -- 'build/hosted-1601-m3600/qualification-pins.json')

@@ -19,7 +19,12 @@ $sourceTree='4440e9ea6bae3b70c8b28c3bd7d180980ba55656'
 $baseCommit='4c66f4471d90efe9abd04a5051af5b8d4b24a39b'
 Need ($sourceCommit -cmatch '^[a-f0-9]{40}$' -and $sourceTree -cmatch '^[a-f0-9]{40}$') 'Unfinalized product pins.'
 $compactBase='dec443db76b971a637fd38e5ebd50c351237796b'
-Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $sourceCommit -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Exact single technical child required.'
+$failedQualification='a7f0a831543e5510030d47c289f484b95f2bb527'
+Need ((& git -C $Repo rev-parse HEAD^1).Trim() -ceq $failedQualification -and @((& git -C $Repo rev-list --parents -n 1 HEAD).Trim().Split(' ')).Count -eq 2) 'Exact single technical retry child required.'
+Need ((& git -C $Repo rev-parse "${failedQualification}^1").Trim() -ceq $sourceCommit -and (& git -C $Repo rev-parse "${failedQualification}^{tree}").Trim() -ceq '79ce200c699fd87ce11dd525f8f5cc4ee8aeee8e') 'Wrong exact failed qualification predecessor.'
+$retryPaths=@(& git -C $Repo diff-tree --no-commit-id --name-only -r $failedQualification HEAD)
+$expectedRetryPaths=@('.github/workflows/trenvoq-1603-native-qualification.yml','build/hosted-1601-m3600/native-ui-review.ps1','build/hosted-1601-m3600/provision-and-build.ps1','build/hosted-1601-m3600/qualification-pins.json')
+Need ((@($retryPaths | Sort-Object -CaseSensitive) -join "`n") -ceq (@($expectedRetryPaths | Sort-Object -CaseSensitive) -join "`n")) 'Unexpected retry changes; product remains immutable.'
 Need ((& git -C $Repo rev-parse "${sourceCommit}^1").Trim() -ceq $compactBase -and (& git -C $Repo rev-parse "${compactBase}^1").Trim() -ceq $baseCommit -and (& git -C $Repo rev-parse "${compactBase}^{tree}").Trim() -ceq '3f48589096e77c87c717131f87d722d96dba66b8' -and (& git -C $Repo rev-parse "${sourceCommit}^{tree}").Trim() -ceq $sourceTree -and (& git -C $Repo rev-parse "${baseCommit}^{tree}").Trim() -ceq '3f3cbb176c9a215212070b5877e6427071d05cd8') 'Exact compact product lineage/tree mismatch.'
 $compactPaths=@(& git -C $Repo diff-tree --no-commit-id --name-only -r $compactBase $sourceCommit)
 $compactExpected=@('scripts/self_improvement_overlay.gd','scripts/settings_overlay.gd','tests/desktop_ui_smoke.gd')

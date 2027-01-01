@@ -27,6 +27,30 @@ public static class Tq1602ReviewNative {
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
+ // Measure the exact visible solid-fill component, excluding its one-pixel border.
+ public static RECT[] FindCompactFillBoxes(int[] pixels,int width,int height,int expectedLeft) {
+  if(pixels==null || width<35 || height<30 || pixels.Length!=width*height) throw new ArgumentException("Invalid owned key region");
+  int[] queue=new int[pixels.Length]; bool[] visited=new bool[pixels.Length];
+  var results=new System.Collections.Generic.List<RECT>();
+  for(int i=0;i<pixels.Length;i++) {
+   if(visited[i] || !CompactFill(pixels[i])) continue;
+   int head=0,tail=0; queue[tail++]=i; visited[i]=true;
+   int left=width,top=height,right=-1,bottom=-1;
+   while(head<tail) {
+    int v=queue[head++],x=v%width,y=v/width;
+    left=Math.Min(left,x);right=Math.Max(right,x);top=Math.Min(top,y);bottom=Math.Max(bottom,y);
+    if(x>0) Visit(v-1,pixels,visited,queue,ref tail); if(x+1<width) Visit(v+1,pixels,visited,queue,ref tail);
+    if(y>0) Visit(v-width,pixels,visited,queue,ref tail); if(y+1<height) Visit(v+width,pixels,visited,queue,ref tail);
+   }
+   int w=right-left+1,h=bottom-top+1;
+   // Only whole left-aligned square action frames. Never accept clipped fragments or incidental pixels.
+   if(left>0 && top>0 && right<width-1 && bottom<height-1 && Math.Abs(left-expectedLeft)<=2 && w>=18 && w<=32 && h>=18 && h<=32 && Math.Abs(w-h)<=2 && tail>=w*h/3)
+    results.Add(new RECT{Left=left-1,Top=top-1,Right=right+2,Bottom=bottom+2});
+  }
+  return results.ToArray();
+ }
+ private static bool CompactFill(int argb){int rgb=argb&0xffffff;return rgb==0x281a3a || rgb==0x1c1725 || rgb==0x3d2656 || rgb==0x50306e || rgb==0x58367a;}
+ private static void Visit(int idx,int[] pixels,bool[] visited,int[] queue,ref int tail){if(!visited[idx] && CompactFill(pixels[idx])){visited[idx]=true;queue[tail++]=idx;}}
  public static void ScrollOwned(IntPtr h,int detents) {
   RECT r;
   if(GetForegroundWindow()!=h || !GetClientRect(h,out r)) throw new InvalidOperationException("Wrong foreground for scroll");
@@ -263,6 +287,32 @@ function CheckCompactGeometry($element,[string]$name,[int]$width,[int]$height){
  Need (!$b.IsEmpty -and $fits) ("Compact geometry differs: "+$name+" "+$b.Width+"x"+$b.Height+" dpi="+$dpi)
  $geometry.Add([ordered]@{name=$name;expected=@($width,$height);actual=@($b.Width,$b.Height);dpi=$dpi})
 }
+# Independently measure the actual captured visual control frames. AccessKit's
+# AutomationId need not equal a Godot node name, especially for icon-only buttons.
+# Each ROI is owned by this exact app capture and anchored to the actual labeled
+# player row's left edge. Only the expected number of complete square frames
+# are allowed; no successful fallback if the old 28px frame is still rendered.
+function CheckCompactPixels([string]$capture,[int]$left,[int]$y0,[int]$y1,[string[]]$names){
+ $file=Join-Path $Evidence ($capture+'.png')
+ Need (Test-Path -LiteralPath $file -PathType Leaf) 'Missing exact owned PNG for compact proof.'
+ $bitmap=[Drawing.Bitmap]::new($file)
+ try{
+  $x0=$left-5;$x1=$left+40
+  Need ($x0 -ge 0 -and $x1 -lt $bitmap.Width -and $y0 -ge 0 -and $y1 -lt $bitmap.Height -and $y1-$y0 -ge 30) 'Owned pixel region outside actual screenshot.'
+  $width=$x1-$x0;$height=$y1-$y0
+  $pixels=[int[]]::new($width*$height)
+  for($y=0;$y -lt $height;$y++){for($x=0;$x -lt $width;$x++){$pixels[$y*$width+$x]=$bitmap.GetPixel($x0+$x,$y0+$y).ToArgb()}}
+  $boxes=@([Tq1602ReviewNative]::FindCompactFillBoxes($pixels,$width,$height,6) | Sort-Object Top,Left)
+  Need ($boxes.Count -eq $names.Count) ('Expected exact owned compact visual frame count in '+$capture+': observed '+$boxes.Count+' expected '+$names.Count)
+  for($i=0;$i -lt $boxes.Count;$i++){
+   $box=$boxes[$i];$w=$box.Right-$box.Left;$h=$box.Bottom-$box.Top
+   Need ([math]::Abs($w-24) -le 1 -and [math]::Abs($h-24) -le 1) ('Actual compact pixel dimensions differ: '+$names[$i]+' '+$w+'x'+$h)
+   $geometry.Add([ordered]@{name=$names[$i];method='owned screenshot exact solid-fill extent + 1px border';capture=$capture;expected=@(24,24);actual=@($w,$h);rect=@(($x0+$box.Left),($y0+$box.Top),$w,$h)})
+  }
+  WriteManifest 'partial'
+  Write-Host ('TQ1603_NATIVE_COMPACT_PIXEL_GEOMETRY_OK '+$capture+' boxes='+$boxes.Count)
+ }finally{$bitmap.Dispose()}
+}
 function WriteManifest([string]$state){
  $manifest=[ordered]@{schema='trenvoq.windows.native-ui-review.v2';source_commit='5b0aefae4ec635cca6d7c5542046199c1a3d4387';executable_sha256=$ExpectedSha256;native_ui_automation='InvokePattern and guarded foreground mouse';capture_method='PrintWindow client';captures=@($rows.ToArray());geometry=@($geometry.ToArray());visual_review='pending-human-inspection';capture_state=$state;limitations='No mutation execution, native edge-drag or minimum constraint, physical audio, or full visual verdict is proved by captures.'}
  $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Evidence 'manifest.json') -Encoding utf8
@@ -320,13 +370,16 @@ $widthSpread=($rects.Width | Measure-Object -Maximum).Maximum-($rects.Width | Me
 $heightSpread=($rects.Height | Measure-Object -Maximum).Maximum-($rects.Height | Measure-Object -Minimum).Minimum
 Need ($widthSpread -le 3 -and $heightSpread -le 3 -and $rects[0].Width -gt 20 -and $rects[0].Height -gt 15) 'Real mutation controls have mismatched dimensions.'
 Need ($rects[0].Right -le $rects[1].Left+2 -and $rects[1].Right -le $rects[2].Left+2) 'Real mutation controls overlap.'
-for($i=0;$i -lt 3;$i++){CheckCompactGeometry $controls[$i] @('Пуск','Пауза','Стоп')[$i] 64 30}
-$auto=Visible 'SettingsAutonomyRunNow' '' $true $true $true
-Need ($null -ne $auto) 'Automatic start icon missing.'
-CheckCompactGeometry $auto 'Автоматическое развитие' 24 24
-Write-Host 'TQ1603_COMPACT_NATIVE_MUTATION_GEOMETRY_OK' 
-
 Capture '04-autonomy-idle-mutation-controls'
+for($i=0;$i -lt 3;$i++){CheckCompactGeometry $controls[$i] @('Пуск','Пауза','Стоп')[$i] 64 30}
+$origin=New-Object 'Tq1602ReviewNative+POINT'
+Need ([Tq1602ReviewNative]::ClientToScreen($Process.MainWindowHandle,[ref]$origin)) 'Owned client origin unavailable.'
+$actionLeft=[int][math]::Round($rects[0].Left-$origin.X)
+$manualTop=[int][math]::Round($rects[0].Top-$origin.Y)
+$auto=Visible 'SettingsAutonomyRunNow' 'Запустить автоматическую проверку' $true $false $true
+if($null -ne $auto){try{CheckCompactGeometry $auto 'Автоматическое развитие (UIA)' 24 24}catch{Write-Host 'TQ1603_AUTO_ICON_UIA_RECT_DISAGREES_PIXEL_PROOF_REQUIRED'}}else{Write-Host 'TQ1603_AUTO_ICON_UIA_ID_OR_CAPTION_UNEXPOSED_PIXEL_PROOF_REQUIRED'}
+CheckCompactPixels '04-autonomy-idle-mutation-controls' $actionLeft 110 ($manualTop-10) @('Автоматическое развитие')
+Write-Host 'TQ1603_COMPACT_NATIVE_MUTATION_GEOMETRY_OK'
 Activate 'SettingsDoneButton' 'Вернуться в приложение'
 $null=WaitVisible 'DesktopSidebarToggle' $oldName $true
 Capture '05-chat-return'
@@ -344,12 +397,12 @@ Need (($rect.Right-$rect.Left) -ge 560 -and ($rect.Right-$rect.Left) -le 820 -an
 Capture '06-chat-compact'
 # Use the same shipped desktop shortcut at compact size.
 OpenSettings
-$refresh=Visible '' 'Обновить состояние ИИ и голоса' $true $true $true
-$shortcut=Visible 'SettingsRepairDesktopShortcut' 'Добавить ярлык' $true $true $true
-Need ($null -ne $refresh -and $null -ne $shortcut) 'Compact general actions missing.'
-CheckCompactGeometry $refresh 'Локальные модули' 24 24
-CheckCompactGeometry $shortcut 'Ярлык' 24 24
-Capture '07-settings-compact' 
+Capture '07-settings-compact'
+$refresh=Visible '' 'Обновить состояние ИИ и голоса' $true $false $true
+$shortcut=Visible 'SettingsRepairDesktopShortcut' 'Добавить ярлык' $true $false $true
+if($null -ne $refresh){try{CheckCompactGeometry $refresh 'Локальные модули (UIA)' 24 24}catch{Write-Host 'TQ1603_REFRESH_ICON_UIA_RECT_DISAGREES_PIXEL_PROOF_REQUIRED'}}else{Write-Host 'TQ1603_REFRESH_ICON_UIA_CAPTION_UNEXPOSED_PIXEL_PROOF_REQUIRED'}
+if($null -ne $shortcut){try{CheckCompactGeometry $shortcut 'Ярлык (UIA)' 24 24}catch{Write-Host 'TQ1603_SHORTCUT_ICON_UIA_RECT_DISAGREES_PIXEL_PROOF_REQUIRED'}}else{Write-Host 'TQ1603_SHORTCUT_ICON_UIA_ID_OR_CAPTION_UNEXPOSED_PIXEL_PROOF_REQUIRED'}
+CheckCompactPixels '07-settings-compact' $actionLeft 110 550 @('Локальные модули','Ярлык') 
 Activate 'SettingsDoneButton' 'Вернуться в приложение'
 $toggle=Visible 'DesktopSidebarToggle' 'Развернуть боковую панель' $true
 if(!$toggle){$null=WaitVisible 'DesktopSidebarToggle' 'Свернуть боковую панель' $true}
