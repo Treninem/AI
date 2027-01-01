@@ -139,7 +139,7 @@ function WaitVisible([string]$Id,[string]$Name,[bool]$Button,[bool]$AllowPageScr
 # The displayed inline heading owns the full-width content area, unlike the
 # cards behind it. Demand a unique owned Text in that region and a separate
 # full-width, page-specific control below the heading. Never click the latter.
-function InlinePageHeading([string]$Id,[string]$Name,[string]$Anchor,[bool]$RequireDisabledStatus=$false){
+function InlinePageHeading([string]$Id,[string]$Name,[string]$AnchorName,[bool]$RequireDisabledStatus=$false){
  $sw=[Diagnostics.Stopwatch]::StartNew()
  while($sw.Elapsed.TotalSeconds -lt 12){
   $r=Root
@@ -161,17 +161,17 @@ function InlinePageHeading([string]$Id,[string]$Name,[string]$Anchor,[bool]$Requ
     # the left margin, not after the underlying 212-pixel navigation column.
     if($left -lt 0 -or $left -gt $w*0.15 -or $b.Right -gt $origin.X+$w+2 -or $top -lt 0 -or $b.Bottom -gt $origin.Y+$height+2){continue}
     if($b.Width -ge $w*0.80 -and $c.Name -ceq $Name -and $c.ControlType -eq [Windows.Automation.ControlType]::Text -and $top -ge $height*0.10 -and $top -le $height*0.30){$headings.Add($e)}
-    if($b.Width -ge $w*0.80 -and $c.Name -ceq $Anchor -and ($c.ControlType -eq [Windows.Automation.ControlType]::Button -or $c.ControlType -eq [Windows.Automation.ControlType]::CheckBox)){$anchors.Add($e)}
+    if($b.Width -ge $w*0.80 -and $c.Name -ceq $AnchorName -and ($c.ControlType -eq [Windows.Automation.ControlType]::Button -or $c.ControlType -eq [Windows.Automation.ControlType]::CheckBox)){$anchors.Add($e)}
     if($RequireDisabledStatus -and $b.Width -ge 120 -and $c.ControlType -eq [Windows.Automation.ControlType]::Text -and $c.Name.StartsWith('Компьютерный режим выключен.',[StringComparison]::Ordinal)){$status.Add($e)}
    }catch [Windows.Automation.ElementNotAvailableException]{continue}
   }
   $back=Visible 'SettingsDoneButton' 'Назад к настройкам' $true
   $lastCounts=[ordered]@{headings=$headings.Count;anchors=$anchors.Count;status=$status.Count;back=[bool]$back}
   if($headings.Count -eq 1 -and $anchors.Count -eq 1 -and $back -and $back.Current.Name -ceq 'Назад к настройкам'){
-   $heading=$headings[0];$anchor=$anchors[0]
-   if($anchor.Current.BoundingRectangle.Y -ge $heading.Current.BoundingRectangle.Bottom -and (!$RequireDisabledStatus -or ($status.Count -eq 1 -and $status[0].Current.BoundingRectangle.Y -gt $anchor.Current.BoundingRectangle.Y))){
+   $headingElement=$headings[0];$anchorElement=$anchors[0]
+   if($anchorElement.Current.BoundingRectangle.Y -ge $headingElement.Current.BoundingRectangle.Bottom -and (!$RequireDisabledStatus -or ($status.Count -eq 1 -and $status[0].Current.BoundingRectangle.Y -gt $anchorElement.Current.BoundingRectangle.Y))){
     Write-Host ('WINDOWS_OWNED_INLINE_PAGE_PASS '+$Id+' '+($lastCounts|ConvertTo-Json -Compress))
-    return $heading
+    return $headingElement
    }
   }
   Start-Sleep -Milliseconds 250

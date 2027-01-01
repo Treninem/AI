@@ -1,3 +1,4 @@
+# Retry: preserve exact product and repair case-insensitive PowerShell typed anchor collision; native AST guard before build.
 # Retry: verify live accessible computer status and log each inline admission predicate before signing.
 # Retry: separate disabled permission from service health; verify the actual inline page and unique owned anchor.
 # Draft revised icon/settings qualification. Requires exact reviewed remote product binding.
@@ -122,6 +123,34 @@ jobs:
           if([M4280Identity]::CheckLayout() -ne 40){throw 'Unexpected native x64 INPUT layout.'}
           Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes
           if(!$source.Contains('M4350_EXACT_COPY_OK') -or !$source.Contains('ClipboardOwnerPid()') -or !$source.Contains('Confirm-ExactBuffer $composer') -or !$source.Contains('Persisted typed prompt does not match frozen input')){throw 'Native literal admission missing.'}
+          # Prevent Windows PowerShell variable-name collision: the old typed
+          # $Anchor parameter and $anchor UIA element were the same variable.
+          $reviewPath=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/native-ui-review.ps1'
+          $reviewTokens=$null; $reviewErrors=$null
+          $reviewAst=[Management.Automation.Language.Parser]::ParseFile($reviewPath,[ref]$reviewTokens,[ref]$reviewErrors)
+          if(@($reviewErrors).Count){throw 'Native review AST failed.'}
+          $inline=@($reviewAst.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'InlinePageHeading'},$true))
+          if($inline.Count -ne 1){throw 'Inline page function not unique.'}
+          $parameterNames=@($inline[0].Parameters | ForEach-Object {$_.Name.VariablePath.UserPath})
+          if($parameterNames.Count -ne 4 -or 'AnchorName' -cnotin $parameterNames){throw 'Inline anchor parameter not admitted.'}
+          $assignmentNames=@($inline[0].Body.FindAll({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [Management.Automation.Language.VariableExpressionAst]},$true) | ForEach-Object {$_.Left.VariablePath.UserPath})
+          if(@($assignmentNames | Where-Object {$_ -in $parameterNames}).Count){throw 'Typed inline parameter is overwritten by a local variable.'}
+          if('anchorElement' -cnotin $assignmentNames -or 'headingElement' -cnotin $assignmentNames){throw 'Distinct inline UI elements missing.'}
+          # Reproduce the prior type corruption in native PowerShell, without
+          # accessing a window; test the distinct typed caption and element.
+          function Test-InlineAnchorBinding([string]$AnchorName){
+            $anchorElement=[pscustomobject]@{Current=[pscustomobject]@{Name=$AnchorName;BoundingRectangle=[Windows.Rect]::new(34,186,956,25)}}
+            $headingElement=[pscustomobject]@{Current=[pscustomobject]@{BoundingRectangle=[Windows.Rect]::new(34,112,956,30)}}
+            $statusElement=[pscustomobject]@{Current=[pscustomobject]@{BoundingRectangle=[Windows.Rect]::new(34,287,956,20)}}
+            $collidedCaption=$AnchorName
+            [string]$oldAnchor=$AnchorName
+            $OLDANCHOR=$anchorElement
+            if($oldAnchor -ceq $collidedCaption -or $oldAnchor -isnot [string]){throw 'Expected typed caption collision was not reproduced.'}
+            if($AnchorName -cne $anchorElement.Current.Name -or $anchorElement.Current.BoundingRectangle.Y -lt $headingElement.Current.BoundingRectangle.Bottom -or $statusElement.Current.BoundingRectangle.Y -le $anchorElement.Current.BoundingRectangle.Y){throw 'Distinct anchor binding regression.'}
+          }
+          Test-InlineAnchorBinding 'Разрешить экран, мышь и клавиатуру'
+          Test-InlineAnchorBinding 'Запускать локальный API вместе с TRENVOQ AI'
+          Write-Host 'TQ1602_NATIVE_INLINE_BINDING_PREFLIGHT_OK NO_INPUT_SENT'
           Write-Host 'M3810_NATIVE_GUI_AST_ABI_OK NO_INPUT_SENT'
           Push-Location (Split-Path $p)
           try { python -m unittest -v test_firewall_verify; if($LASTEXITCODE -ne 0){throw 'Firewall range fixtures failed.'} } finally { Pop-Location }
