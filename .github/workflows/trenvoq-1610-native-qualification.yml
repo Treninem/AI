@@ -47,7 +47,7 @@ jobs:
           $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior1600'
           $native=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600'
           $pins=Get-Content -LiteralPath (Join-Path $native 'qualification-pins.json') -Raw | ConvertFrom-Json
-          if((Get-FileHash -LiteralPath (Join-Path $native 'qualification-pins.json')).Hash.ToLowerInvariant() -cne '59b13be938a7c9a457191c82921b3f96101a4afd07759b265dad1d7bac30e579'){throw 'Exact reviewed pin map mismatch.'}
+          if((Get-FileHash -LiteralPath (Join-Path $native 'qualification-pins.json')).Hash.ToLowerInvariant() -cne '0b5434e7eab7c9625bf1b72e7d7fc3a40455d34999a966c97de6d5d8729902f4'){throw 'Exact reviewed pin map mismatch.'}
           if($pins.product -cne '5ff099fb3b5ea63c7770356d2a4016ede254f489' -or $pins.tree -cne '0ded3052e21c4dcd8e1b186fc62183edd6df05a2'){throw 'Exact product pin mismatch.'}
           if((& git config --get core.autocrlf).Trim() -cne 'false' -or (& git config --get core.eol).Trim() -cne 'lf'){throw 'Exact-byte Git configuration missing.'}
           $mapAttr=(& git check-attr eol -- 'build/hosted-1601-m3600/qualification-pins.json')
@@ -148,6 +148,7 @@ jobs:
           Test-InlineAnchorBinding 'Запускать локальный API вместе с TRENVOQ AI'
           Write-Host 'TQ1610_NATIVE_INLINE_BINDING_PREFLIGHT_OK NO_INPUT_SENT'
           Write-Host 'M3810_NATIVE_GUI_AST_ABI_OK NO_INPUT_SENT'
+          & (Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/test-composer-visible-slot.ps1')
           Push-Location (Split-Path $p)
           try { python -m unittest -v test_firewall_verify; if($LASTEXITCODE -ne 0){throw 'Firewall range fixtures failed.'} } finally { Pop-Location }
       - name: Build current EXE and independently bind exact private package

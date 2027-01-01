@@ -268,13 +268,7 @@ function Wait-IdleComposer([int]$seconds){
   while($watch.Elapsed.TotalSeconds -lt $seconds){
     $rootUi=Get-UIRoot
     if($rootUi){
-      $hasStop=$false
-      foreach($e in $rootUi.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
-        try {
-          $c=$e.Current
-          if($c.ProcessId -eq $p.Id -and !$c.IsOffscreen -and $c.ControlType -eq [Windows.Automation.ControlType]::Button -and ($c.Name -ceq 'Остановить ответ' -or $c.AutomationId -ceq 'DesktopComposerStop')){$hasStop=$true}
-        }catch [Windows.Automation.ElementNotAvailableException]{continue}
-      }
+      $hasStop=!(Pilot-ActionRects 'voice')
       $composer=Find-Control $rootUi 'input'
       if(!$hasStop -and $composer -and (Read-ExactText $composer) -ceq ''){
         $id=$composer.GetRuntimeId() -join ','
@@ -384,25 +378,14 @@ function Write-PilotEvidence([string]$state){
   $ordered=[ordered]@{schema='trenvoq.windows.installed-factual-pilot.v1';capture_state=$state;source_commit='5ff099fb3b5ea63c7770356d2a4016ede254f489';executable_sha256=$d.files[0].sha256;captures=@($pilotCaptures.ToArray());grades=@($pilotGrades.ToArray());limitations='Owned native installed window, synthetic prompts only. No physical microphone, 4GB, owner PC, or comparative Windows speed claim.'}
   $ordered|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $evidence 'manifest.json') -Encoding utf8
 }
+ . (Join-Path $PSScriptRoot '../hosted-1601-m3600/composer-visible-slot.ps1')
 function Pilot-ActionRects([string]$expected){
   $rootUi=Get-UIRoot
   if(!$rootUi){return $null}
-  $list=@{mic=[Collections.Generic.List[object]]::new();voice=[Collections.Generic.List[object]]::new();send=[Collections.Generic.List[object]]::new();stop=[Collections.Generic.List[object]]::new()}
-  foreach($e in $rootUi.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
-    try{
-      $c=$e.Current
-      if($c.ProcessId -ne $p.Id -or $c.IsOffscreen -or $c.ControlType -ne [Windows.Automation.ControlType]::Button){continue}
-      $k=$null
-      if($c.AutomationId -ceq 'VoiceMicButton' -or $c.Name -ceq 'Начать диктовку' -or $c.HelpText -ceq 'Начать диктовку'){$k='mic'}
-      elseif($c.AutomationId -ceq 'DesktopLiveVoiceButton' -or $c.Name -cin @('Голосовой чат','Начать голосовой чат') -or $c.HelpText -ceq 'Начать голосовой чат'){$k='voice'}
-      elseif($c.AutomationId -ceq 'SendButton' -or $c.Name -ceq 'Отправить' -or $c.HelpText -ceq 'Отправить'){$k='send'}
-      elseif($c.AutomationId -ceq 'DesktopComposerStop' -or $c.Name -cin @('Остановить ответ','Запрос выполняется; остановка недоступна') -or $c.HelpText -ceq 'Остановить ответ'){$k='stop'}
-      if($k -and !$c.BoundingRectangle.IsEmpty){$list[$k].Add($c.BoundingRectangle)}
-    }catch [Windows.Automation.ElementNotAvailableException]{continue}
-  }
-  if($list.mic.Count -ne 1 -or $list[$expected].Count -ne 1){return $null}
-  foreach($k in @('voice','send','stop')){if($k -cne $expected -and $list[$k].Count -ne 0){return $null}}
-  $mr=$list.mic[0];$ar=$list[$expected][0]
+  $records=@(Read-ComposerSlotRecords $rootUi $p.Id)
+  $slot=Select-ComposerSlot $records $expected
+  if(!$slot){return $null}
+  $mr=$slot.mic.element.Current.BoundingRectangle;$ar=$slot.action.element.Current.BoundingRectangle
   # Prior actual Windows compact proof regular 96dpi; admit scaled physical coordinates too.
   $dpi=[M4280Identity]::GetDpiForWindow($p.MainWindowHandle)
   Need ($dpi -ge 96 -and $dpi -le 240) 'Unexpected pilot window DPI.'
@@ -421,6 +404,7 @@ function Capture-Pilot([string]$name,[string]$expected,[int]$seconds=8){
     if($rects){break}
     Start-Sleep -Milliseconds 100
   }
+  Write-ComposerSlotRecords @(Read-ComposerSlotRecords (Get-UIRoot) $p.Id) $expected
   Need ([bool]$rects) ('Exactly one owned native composer action not established: '+$expected)
   Assert-Process;$window=$p.MainWindowHandle
   Need ($window -ne 0 -and [M4280Identity]::GetForegroundWindow() -eq $window) 'Owned native pilot window not foreground.'
@@ -435,7 +419,10 @@ function Capture-Pilot([string]$name,[string]$expected,[int]$seconds=8){
     for($y=4;$y -lt $h;$y+=8){for($x=4;$x -lt $w;$x+=8){[void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb())}}
     Need ($colors.Count -ge 16) 'Blank pilot screenshot refused.'
     $out=Join-Path $evidence ($name+'.png');$bitmap.Save($out,[Drawing.Imaging.ImageFormat]::Png)
-    $pilotCaptures.Add([ordered]@{name=$name;capture_state=$expected;width=$w;height=$h;sha256=(Sha $out);mic=$rects.mic;action=$rects.action;dpi=$rects.dpi})
+    $point=New-Object 'M4280Identity+DRAWPOINT';Need ([M4280Identity]::ClientToScreen($window,[ref]$point)) 'Native pilot glyph origin unavailable.'
+    $glyph=Measure-ComposerGlyph $bitmap $rects.action $point.X $point.Y $expected
+    Need ([bool]$glyph) ('Actual installed composer glyph disagrees with expected '+$expected)
+    $pilotCaptures.Add([ordered]@{name=$name;capture_state=$expected;width=$w;height=$h;sha256=(Sha $out);mic=$rects.mic;action=$rects.action;dpi=$rects.dpi;glyph=$glyph})
     Write-PilotEvidence 'partial'
   }finally{$bitmap.Dispose()}
   Write-Host ('TQ1610_INSTALLED_NATIVE_CAPTURE '+$name+' '+$expected)
@@ -512,6 +499,7 @@ try {
       $typedRects=Capture-Pilot '02-installed-typed' 'send'
       Need ((ConvertTo-Json -Compress @($typedRects.mic)) -ceq (ConvertTo-Json -Compress @($emptyRects.mic)) -and (ConvertTo-Json -Compress @($typedRects.action)) -ceq (ConvertTo-Json -Compress @($emptyRects.action))) 'Empty-to-typed native microphone/right action geometry changed.'
     }
+    Need ([bool](Pilot-ActionRects 'send')) 'Unique current safe Send action not established before submission.'
     $elapsed=[Diagnostics.Stopwatch]::StartNew(); Invoke-Exact $send
     if($row.id -ceq 'M3890-M001'){$answerRects=Capture-Pilot '03-installed-answering' 'stop' 12}
     $s=Wait-State {param($s) $c=Get-Active $s; $c -and $c.id -ceq $cid -and @($c.messages).Count -ge 1} 20

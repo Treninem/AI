@@ -347,24 +347,19 @@ function ChangeDraft([string]$before,[string]$after){
  Start-Sleep -Milliseconds 350
  Need ((ReadComposer (ComposerElement)) -ceq $after) 'Exact composer draft readback mismatch; no submission.'
 }
+ . (Join-Path $PSScriptRoot 'composer-visible-slot.ps1')
 function ComposerActions([string]$expected){
- $r=Root
- $actions=[Collections.Generic.List[Windows.Automation.AutomationElement]]::new()
- $mics=[Collections.Generic.List[Windows.Automation.AutomationElement]]::new()
- foreach($e in $r.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
-  try{$c=$e.Current;if($c.ProcessId -ne $Process.Id -or $c.IsOffscreen -or $c.BoundingRectangle.IsEmpty -or $c.ControlType -ne [Windows.Automation.ControlType]::Button){continue}
-   if($c.AutomationId -cin @('SendButton','DesktopLiveVoiceButton','DesktopComposerStop') -or $c.Name -cin @('Отправить','Голосовой чат','Начать голосовой чат','Остановить ответ','Запрос выполняется; остановка недоступна','Завершить голосовой чат') -or $c.HelpText -cin @('Отправить','Голосовой чат','Начать голосовой чат','Остановить ответ','Запрос выполняется; остановка недоступна','Завершить голосовой чат')){$actions.Add($e)}
-   if($c.AutomationId -ceq 'VoiceMicButton' -or $c.Name -cin @('Начать диктовку','Нажмите, чтобы разрешить одну голосовую отправку') -or $c.HelpText -cin @('Начать диктовку','Нажмите, чтобы разрешить одну голосовую отправку')){$mics.Add($e)}
-  }catch [Windows.Automation.ElementNotAvailableException]{continue}
+ $watch=[Diagnostics.Stopwatch]::StartNew();$records=@();$slot=$null;$stable=0;$last=''
+ while($watch.Elapsed.TotalSeconds -lt 8){
+  $records=@(Read-ComposerSlotRecords (Root) $Process.Id);$slot=Select-ComposerSlot $records $expected
+  if($slot){$key=$slot.action.id+':'+$slot.mic.id;if($key -ceq $last){$stable++}else{$stable=1;$last=$key};if($stable -ge 3){break}}else{$stable=0;$last=''}
+  Start-Sleep -Milliseconds 200
  }
- Need ($actions.Count -eq 1 -and $mics.Count -eq 1) ('Exactly one visible composer action and separate microphone required: '+$actions.Count+'/'+$mics.Count)
- $c=$actions[0].Current
- if($expected -ceq 'voice'){Need ($c.AutomationId -ceq 'DesktopLiveVoiceButton' -or $c.Name -cin @('Голосовой чат','Начать голосовой чат') -or $c.HelpText -cin @('Голосовой чат','Начать голосовой чат')) 'Expected idle voice action.'}
- elseif($expected -ceq 'send'){Need ($c.AutomationId -ceq 'SendButton' -or $c.Name -ceq 'Отправить' -or $c.HelpText -ceq 'Отправить') 'Expected typed send action.'}
- else{throw 'Unsupported composer review action.'}
- CheckCompactGeometry $actions[0] ('composer '+$expected) 32 30
- CheckCompactGeometry $mics[0] ('composer mic '+$expected) 37 30
- $a=$c.BoundingRectangle;$m=$mics[0].Current.BoundingRectangle
+ Write-ComposerSlotRecords $records $expected
+ Need ($slot -and $stable -ge 3) 'Single stable current composer action not established; raw UIA evidence above.'
+ CheckCompactGeometry $slot.action.element ('composer '+$expected) 32 30
+ CheckCompactGeometry $slot.mic.element ('composer mic '+$expected) 37 30
+ $a=$slot.action.element.Current.BoundingRectangle;$m=$slot.mic.element.Current.BoundingRectangle
  Need ([math]::Abs($a.Left-$m.Right-1) -le 2 -and [math]::Abs($a.Top-$m.Top) -le 1) 'Microphone not immediately left of single action.'
  return [ordered]@{action=@($a.Left,$a.Top,$a.Width,$a.Height);mic=@($m.Left,$m.Top,$m.Width,$m.Height)}
 }
@@ -380,6 +375,7 @@ function MeasureBright([string]$capture,[double[]]$bounds,[string]$kind){
   Need ($pts.Count -ge 12) 'Actual bright composer glyph not visible.'
   $left=($pts.x|Measure-Object -Minimum).Minimum;$right=($pts.x|Measure-Object -Maximum).Maximum;$top=($pts.y|Measure-Object -Minimum).Minimum;$bottom=($pts.y|Measure-Object -Maximum).Maximum
   $bw=$right-$left+1;$bh=$bottom-$top+1
+  if($kind -cin @('send','voice')){Need ([bool](Test-ComposerGlyph $pts.ToArray() $w $h $kind)) ('Current actual screenshot glyph disagrees with active action '+$kind)}
   if($kind -ceq 'send'){
    $tip=@($pts|Where-Object {$_.x -eq $right});$tipY=($tip.y|Measure-Object -Average).Average
    Need ($bw -ge 10 -and $bw -le 18 -and $bh -ge 10 -and $bh -le 18 -and [math]::Abs($tipY-($h-1)/2) -le 3) 'Actual send glyph too large, missing, or not rightward centered.'
@@ -472,6 +468,8 @@ ChangeDraft 'TQ 1610' ''
 Capture '03-chat-cleared'
 $cleared=ComposerActions 'voice'
 Need (($idle.mic -join ',') -ceq ($cleared.mic -join ',') -and ($idle.action -join ',') -ceq ($cleared.action -join ',')) 'Actual empty slot not restored after clear.'
+MeasureBright '03-chat-cleared' $cleared.action 'voice'
+MeasureBright '03-chat-cleared' $cleared.mic 'mic-cleared'
 WriteManifest 'partial'
 Write-Host 'TQ1610_NATIVE_COMPOSER_EMPTY_TYPED_CLEARED_ONE_SLOT_BRIGHT_GLYPH_OK NO_SUBMISSION' 
 $toggle=Visible 'DesktopSidebarToggle' 'Свернуть боковую панель' $true
