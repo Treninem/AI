@@ -1,0 +1,30 @@
+# Independent finish of exact already reviewed signed 1.6.0.2 component draft.
+name: TRENVOQ 1.6.0.2 publish independently verified draft
+on:
+  push:
+    branches: [work/trenvoq-v1602-finish-draft]
+    paths: [.github/workflows/trenvoq-1602-finish-draft.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: trenvoq-1602-finish-draft
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1602-finish-draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact review-only branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 32
+          persist-credentials: false
+      - name: Independently verify signed draft, publish exactly once, read back public bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B build/hosted-1601-m3600/finish_release.py build/hosted-1601-m3600/release-pins.json
