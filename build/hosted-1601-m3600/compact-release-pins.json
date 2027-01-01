@@ -1,0 +1,28 @@
+{
+  "id": 506930670,
+  "alias": "untagged-caa63e4ee33da55baff8",
+  "source": "5b0aefae4ec635cca6d7c5542046199c1a3d4387",
+  "tree": "4440e9ea6bae3b70c8b28c3bd7d180980ba55656",
+  "exe_size": 116145352,
+  "exe_sha": "82815763b7ad887de1893bda8866e6f01dd18824b7d5a4d9177d52581918f39f",
+  "assets": {
+    "TRENVOQ-AI-Windows-components.zip": [986019597,51526679,"4200dcc33553969e4ed480a4b04b73881f014f88b9cbdc8474f4d5f529d8fff4"],
+    "TRENVOQ-AI-Windows-components.zip.chunk-000": [986020679,51526679,"4200dcc33553969e4ed480a4b04b73881f014f88b9cbdc8474f4d5f529d8fff4"],
+    "update.json": [986019457,15852,"b98a69f0e36e88cbed4d0bbd87558ddccb607abb703de69153495d447380f7f8"],
+    "update.sig": [986019540,512,"8f0395de2a3325d0229830f6eb1c67fcbf5201a9c6a4cad44894ba547470dc2e"]
+  },
+  "qualification_head": "5ed6f2cbe524233aff16b25f06e8ac19cfee80b4",
+  "qualification_tree": "9c9bb268d990f00229d98c47bd233fa923c63f32",
+  "draft_run": 53198007872,
+  "draft_job": 164738404975,
+  "older_draft_id": 506828376,
+  "older_source": "dec443db76b971a637fd38e5ebd50c351237796b",
+  "older_alias": "untagged-2427e2fd353090c4249a",
+  "older_assets": {
+    "TRENVOQ-AI-Windows-components.zip": [985510946,51525532,"8a067c66ca4329ee0984f823bd23c46e37f7b4192a94cc95a91fe8674b58567a"],
+    "TRENVOQ-AI-Windows-components.zip.chunk-000": [985512072,51525532,"8a067c66ca4329ee0984f823bd23c46e37f7b4192a94cc95a91fe8674b58567a"],
+    "update.json": [985510766,15852,"e6663fad18600ceb40f0818fffbe56cd72e674adaad13dced30cfa1047b72290"],
+    "update.sig": [985510854,512,"b5c4057406a9cde00f7f7708477567764bd1e0a4c8a22f021b3c858f0ce5d5de"]
+  },
+  "older_archive_tag": "v1.6.0.3-precompact-private-506828376"
+}
