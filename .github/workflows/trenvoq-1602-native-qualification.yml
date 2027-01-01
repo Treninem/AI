@@ -1,3 +1,4 @@
+# Preflight correction: synthetic captured bounds are plain PowerShell objects, not unavailable Windows.Rect.
 # Retry: preserve exact product and repair case-insensitive PowerShell typed anchor collision; native AST guard before build.
 # Retry: verify live accessible computer status and log each inline admission predicate before signing.
 # Retry: separate disabled permission from service health; verify the actual inline page and unique owned anchor.
@@ -139,9 +140,9 @@ jobs:
           # Reproduce the prior type corruption in native PowerShell, without
           # accessing a window; test the distinct typed caption and element.
           function Test-InlineAnchorBinding([string]$AnchorName){
-            $anchorElement=[pscustomobject]@{Current=[pscustomobject]@{Name=$AnchorName;BoundingRectangle=[Windows.Rect]::new(34,186,956,25)}}
-            $headingElement=[pscustomobject]@{Current=[pscustomobject]@{BoundingRectangle=[Windows.Rect]::new(34,112,956,30)}}
-            $statusElement=[pscustomobject]@{Current=[pscustomobject]@{BoundingRectangle=[Windows.Rect]::new(34,287,956,20)}}
+            $anchorElement=[pscustomobject]@{Current=[pscustomobject]@{Name=$AnchorName;BoundingRectangle=[pscustomobject]@{Y=186;Bottom=211}}}
+            $headingElement=[pscustomobject]@{Current=[pscustomobject]@{BoundingRectangle=[pscustomobject]@{Y=112;Bottom=142}}}
+            $statusElement=[pscustomobject]@{Current=[pscustomobject]@{BoundingRectangle=[pscustomobject]@{Y=287;Bottom=307}}}
             $collidedCaption=$AnchorName
             [string]$oldAnchor=$AnchorName
             $OLDANCHOR=$anchorElement
