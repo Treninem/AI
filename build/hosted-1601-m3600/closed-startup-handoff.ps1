@@ -1,0 +1,243 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Offer,[Parameter(Mandatory)][string]$Source)
+$ErrorActionPreference='Stop'
+function Need([bool]$ok,[string]$why) { if (!$ok) { throw $why } }
+function Sha([string]$file) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
+Need ($IsWindows -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:GITHUB_REPOSITORY -ceq 'Treninem/AI' -and $env:GITHUB_REF -ceq 'refs/heads/work/trenvoq-v1610-native-qualification') 'Exact disposable runner required.'
+Need ([string]::IsNullOrEmpty($env:UPDATE_KEY_B64)) 'Signing key must not reach runtime.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '5ff099fb3b5ea63c7770356d2a4016ede254f489') 'Wrong exact candidate source.'
+$manifest=Join-Path $Offer 'update.json'; $sig=Join-Path $Offer 'update.sig'; $public=Join-Path $Source 'update/release_public.pub'
+& openssl dgst -sha256 -verify $public -signature $sig $manifest
+Need ($LASTEXITCODE -eq 0 -and (Sha $manifest) -ceq $env:TQ_UNSIGNED_MANIFEST_SHA) 'Manifest signature/identity mismatch.'
+$m=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+$r=$m.windows_components; $d=$r.descriptor
+Need ($m.version -ceq '1.6.1.0' -and $d.base_version -ceq '1.6.0.3' -and $d.target_version -ceq '1.6.1.0' -and $d.target_commit -ceq '5ff099fb3b5ea63c7770356d2a4016ede254f489') 'Unexpected exact transition.'
+$old=@($r.base_files | Where-Object path -CEQ 'AuroraFox.exe'); $new=@($d.files | Where-Object path -CEQ 'AuroraFox.exe')
+Need ($old.Count -eq 1 -and $new.Count -eq 1) 'Executable-only scope.'
+$prior=Join-Path $Offer 'prior.exe'; $zip=Join-Path $Offer 'TRENVOQ-AI-Windows-components.zip'
+Need ((Sha $prior) -ceq $old[0].sha256 -and (Get-Item -LiteralPath $prior).Length -eq $old[0].size -and (Sha $zip) -ceq $d.overlay.sha256 -and (Get-Item -LiteralPath $zip).Length -eq $d.overlay.size) 'Signed input bytes mismatch.'
+. (Join-Path $Source 'update/windows_component_replace.ps1')
+Initialize-TrenvoqComponentReplaceIO
+$knownLocal=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+$knownRoaming=[Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
+# Metadata only outside the synthetic root; never read the runner's default profile log.
+$knownDefaultLog=if($knownRoaming){Join-Path $knownRoaming 'Godot/app_userdata/AuroraFox/logs/aurora_update.log'}else{''}
+$defaultLogBefore=if($knownDefaultLog -and [IO.File]::Exists($knownDefaultLog)){(Get-Item -LiteralPath $knownDefaultLog).LastWriteTimeUtc.Ticks}else{0}
+
+Need (![string]::IsNullOrWhiteSpace($knownLocal) -and !(Test-Path -LiteralPath (Join-Path $knownLocal 'TRENVOQ.ManagedUpdate'))) 'Existing managed workspace; refuse.'
+$key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C21F024-53DE-4FA3-A150-78C80829B6BF}_is1'
+Need (!(Test-Path -LiteralPath $key)) 'Existing product registration; refuse.'
+$root=Join-Path $env:RUNNER_TEMP ('tq-start-'+[Guid]::NewGuid().ToString('N'))
+Need (!(Test-Path -LiteralPath $root)) 'Fixture collision.'
+[TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($root)
+$install=Join-Path $root 'install'; [TrenvoqComponentReplaceIO]::EnsurePrivateDirectory($install)
+$live=Join-Path $install 'AuroraFox.exe'
+$roaming=Join-Path $root 'Roaming'; $local=Join-Path $root 'Local'; $temp=Join-Path $root 'Temp'
+$profile=Join-Path $roaming 'Godot/app_userdata/AuroraFox'
+$job=Join-Path $root 'job'; foreach($dir in @($profile,$local,$temp,$job)) {$null=[IO.Directory]::CreateDirectory($dir)}
+$rule='TRENVOQ-M3590-'+[Guid]::NewGuid().ToString('N')
+$createdKey=$false; $createdRule=$false; $owner=$null; $helper=$null; $candidate=$null; $candidateOwned=$false
+$environment=@{}
+foreach($name in @('APPDATA','LOCALAPPDATA','TEMP','TMP','AURORAFOX_INSTALLED_SMOKE_MODE','AURORAFOX_KNOWLEDGE_SMOKE_RESULT')) { $environment[$name]=[Environment]::GetEnvironmentVariable($name,'Process') }
+function WaitForFile([string]$p,[Diagnostics.Process]$proc,[int]$seconds) {
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    while($timer.Elapsed.TotalSeconds -lt $seconds -and !$proc.HasExited) { if([IO.File]::Exists($p)) { try { $null=[IO.File]::ReadAllText($p) | ConvertFrom-Json; return $true } catch {} }; Start-Sleep -Milliseconds 100 }
+    return $false
+}
+# Emit only bounded, predefined markers, not arbitrary app contents or paths.
+function WriteStartupEvidence {
+    $log=Join-Path $profile 'logs/aurora_update.log'
+    $exists=[IO.File]::Exists($log)
+    $knownTick=if($knownDefaultLog -and [IO.File]::Exists($knownDefaultLog)){(Get-Item -LiteralPath $knownDefaultLog).LastWriteTimeUtc.Ticks}else{0}
+    Write-Host "M3590_PROFILE_LOG fixture_present=$exists default_log_changed=$($knownTick -ne $defaultLogBefore)"
+    if($exists){
+        $entry=Get-Item -LiteralPath $log
+        if($entry.Length -le 1048576 -and !($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            $allowed=@('bound component startup claim accepted','bound component startup claim rejected; no readiness proof emitted',
+            'post-update health marker written after main and autonomy startup','post-update startup proof already exists; refusing overwrite',
+            'post-update startup proof could not be written atomically')
+            $blockers=@('main_scene_not_current','main_scene_not_ready','normal_composer_not_ready','window_controls_not_ready',
+            'autonomy_guard_not_present','startup_preferences_not_applied','autonomy_services_not_bound','autonomy_guard_not_bound',
+            'autonomy_timer_not_running','autonomy_recovery_blocked')
+            $logText=[IO.File]::ReadAllText($log)
+            foreach($marker in $allowed){ if($logText.Contains($marker)){Write-Host ('M3590_APP_LOG '+$marker)} }
+            foreach($prefix in @('post-update startup waiting: ','post-update startup proof not published: ')){
+                foreach($blocker in $blockers){ if($logText.Contains($prefix+$blocker)){Write-Host ('M3590_APP_LOG '+$prefix+$blocker)} }
+            }
+            if($logText.Contains('post-update startup proof output unavailable: ')){Write-Host 'M3590_APP_LOG post-update startup proof output unavailable'}
+            Write-Host "M3590_PROFILE_LOG_BYTES $($entry.Length)"
+        }else{Write-Host 'M3590_PROFILE_LOG refused large or linked file'}
+    }
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {$identity=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($install.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
+    $tx=Join-Path $root ('.tq-upd-'+$identity.Substring(0,32))
+    $preparedPath=Join-Path $tx 'prepared.json'
+    $preparedPresent=[IO.File]::Exists($preparedPath)
+    $claimMatch=$false
+    if($preparedPresent -and (Get-Item -LiteralPath $preparedPath).Length -le 8192){
+        $pr=Get-Content -LiteralPath $preparedPath -Raw | ConvertFrom-Json
+        $claimMatch=(@($pr.PSObject.Properties).Count -eq 8 -and $pr.target -ceq '1.6.1.0' -and $pr.nonce -ceq $nonce -and $pr.live -ieq $live -and $pr.manifest -ceq (Sha $manifest))
+    }
+    $restored=[IO.File]::Exists((Join-Path $tx 'restored.json'))
+    $actualOld=([IO.File]::Exists($live) -and (Sha $live) -ceq $old[0].sha256)
+    Write-Host "M3590_TRANSACTION prepared_present=$preparedPresent claim_matches=$claimMatch restored=$restored live_old_hash=$actualOld"
+}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class M3730ProcessIdentity {
+ [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true, EntryPoint="QueryFullProcessImageNameW")]
+ [return: MarshalAs(UnmanagedType.Bool)]
+ private static extern bool Query(IntPtr process, int flags, StringBuilder path, ref int length);
+ public static string Path(IntPtr process) {
+  var text=new StringBuilder(32768); int n=text.Capacity;
+  if(!Query(process,0,text,ref n)) return null;
+  return text.ToString();
+ }
+}
+'@
+function StopOwned([Diagnostics.Process]$p) {
+    if($p -and !$p.HasExited) { $p.Kill($true); Need ($p.WaitForExit(10000)) 'Owned process did not stop.' }
+}
+try {
+    Copy-Item -LiteralPath $prior -Destination $live
+    $history=Join-Path $profile 'aurorafox_chats.json'
+    $settings=Join-Path $profile 'aurora_update_settings.json'
+    $sentinel=Join-Path $install 'model-sentinel.txt'; $uninstaller=Join-Path $install 'unins000.dat'
+    [IO.File]::WriteAllText($history,'{"active_chat_id":"fixture-chat","chats":[{"id":"fixture-chat","title":"Fixture history","created_at":"2026-12-28T00:00:00","updated_at":"2026-12-28T00:00:00","messages":[{"id":"fixture-msg","role":"user","content":"synthetic persisted message","attachments":[],"time":"2026-12-28T00:00:00","metadata":{},"feedback":{}}],"attachments":[]}]}')
+    [IO.File]::WriteAllText($settings,'{"auto_check":false,"auto_download":false,"auto_apply":false,"channel":"stable"}')
+    [IO.File]::WriteAllText($sentinel,'synthetic model preservation sentinel, not model bytes')
+    [IO.File]::WriteAllText($uninstaller,'synthetic installer registration data')
+    $pins=@((Sha $history),(Sha $settings),(Sha $sentinel),(Sha $uninstaller))
+    foreach($name in @('APPDATA','LOCALAPPDATA','TEMP','TMP')) {
+        $value=if($name -eq 'APPDATA'){$roaming} elseif($name -eq 'LOCALAPPDATA'){$local} else {$temp}
+        [Environment]::SetEnvironmentVariable($name,$value,'Process')
+    }
+    foreach($name in @('AURORAFOX_INSTALLED_SMOKE_MODE','AURORAFOX_KNOWLEDGE_SMOKE_RESULT')) {[Environment]::SetEnvironmentVariable($name,$null,'Process')}
+    $reg=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $entry=$reg.CreateSubKey($key.Substring('HKCU:\'.Length))
+        Need ($null -ne $entry) 'Fixture registration failed.'
+        $createdKey=$true
+        try {$entry.SetValue('InstallLocation',$install,[Microsoft.Win32.RegistryValueKind]::String)} finally {$entry.Dispose()}
+    } finally {$reg.Dispose()}
+    Need ((Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation) -ceq $install) 'Registration path mismatch.'
+    Need (@(Get-NetFirewallProfile | Where-Object Enabled -NE $true).Count -eq 0) 'Firewall profiles must be enabled.'
+    New-NetFirewallRule -DisplayName $rule -Direction Outbound -Program $live -Action Block -Profile Any | Out-Null
+    $createdRule=$true
+    $fr=Get-NetFirewallRule -DisplayName $rule; $af=$fr | Get-NetFirewallApplicationFilter
+    Need ($fr.Enabled -eq 'True' -and $fr.Action -eq 'Block' -and $fr.Direction -eq 'Outbound' -and $af.Program -ieq $live) 'Fixture firewall readback failed.'
+    # Normal, visible predecessor process; no headless/smoke overrides.
+    $owner=Start-Process -FilePath $live -WorkingDirectory $install -PassThru
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    while(!$owner.HasExited -and $timer.Elapsed.TotalSeconds -lt 45) {
+        $owner.Refresh()
+        if($owner.MainWindowHandle -ne [IntPtr]::Zero) {break}
+        Start-Sleep -Milliseconds 200
+    }
+    Need (!$owner.HasExited -and $owner.MainWindowHandle -ne [IntPtr]::Zero -and [M3730ProcessIdentity]::Path($owner.Handle) -ieq $live) 'Prior application did not reach owned window.'
+    $nonce=[Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N')
+    $spec=[ordered]@{manifest_sha256=(Sha $manifest);base_version='1.6.0.3';target_version='1.6.1.0';old_bytes=[long]$old[0].size;old_sha256=$old[0].sha256;new_bytes=[long]$new[0].size;new_sha256=$new[0].sha256;nonce=$nonce}
+    $request=[ordered]@{job_nonce=$nonce;package_sha256=$d.overlay.sha256;package_bytes=[long]$d.overlay.size;spec=$spec}
+    [IO.File]::WriteAllText((Join-Path $job 'activate.json'),(ConvertTo-Json -Compress -Depth 6 $request))
+    foreach($n in @('windows_component_apply_job.ps1','windows_component_replace.ps1','windows_component_stage.ps1','windows_component_inventory.ps1')) {Copy-Item -LiteralPath (Join-Path $Source "update/$n") -Destination $job}
+    Copy-Item -LiteralPath $zip -Destination (Join-Path $job 'overlay.zip')
+    $body=[IO.File]::ReadAllBytes($manifest); $signature=[IO.File]::ReadAllBytes($sig)
+    $stream=[IO.File]::Open((Join-Path $job 'signed-input.bin'),'CreateNew','Write','None')
+    try {$w=[IO.BinaryWriter]::new($stream);$w.Write([uint32]$body.Length);$w.Write([uint32]$signature.Length);$w.Write($body);$w.Write($signature);$w.Flush();$stream.Flush($true)} finally {$stream.Dispose()}
+    $shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $psi=[Diagnostics.ProcessStartInfo]::new(); $psi.FileName=$shell; $psi.WorkingDirectory=$job; $psi.UseShellExecute=$false
+    $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true
+    $nativeModules=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/Modules'
+    Need ([IO.Directory]::Exists($nativeModules)) 'Native module directory missing.'
+    $psi.Environment['PSModulePath']=$nativeModules
+    foreach($arg in @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Join-Path $job 'windows_component_apply_job.ps1'),'-InstallRoot',$install,'-ParentPid',[string]$owner.Id,'-JobNonce',$nonce)) {$psi.ArgumentList.Add($arg)}
+    $helper=[Diagnostics.Process]::Start($psi)
+    $stdOut=$helper.StandardOutput.ReadToEndAsync(); $stdErr=$helper.StandardError.ReadToEndAsync()
+    $ready=Join-Path $job 'ready-to-quit.json'
+    if (!(WaitForFile $ready $helper 100)) {
+        if (!$helper.HasExited) { StopOwned $helper }
+        $statusPath=Join-Path $job 'status.json'
+        foreach ($kind in @('STDOUT','STDERR','STATUS')) {
+            $diagnostic=if($kind -ceq 'STDOUT') {$stdOut.GetAwaiter().GetResult()} elseif($kind -ceq 'STDERR') {$stdErr.GetAwaiter().GetResult()} elseif(Test-Path -LiteralPath $statusPath) {Get-Content -LiteralPath $statusPath -Raw} else {''}
+            if($diagnostic.Length -gt 3000){$diagnostic=$diagnostic.Substring(0,3000)}
+            Write-Host ('M3590_HELPER_'+$kind+' '+$diagnostic)
+        }
+        throw 'Actual helper did not issue readiness to close.'
+    }
+    $receipt=Get-Content -LiteralPath $ready -Raw | ConvertFrom-Json
+    Need ($receipt.nonce -ceq $nonce -and $receipt.pid -eq $helper.Id -and (Sha $live) -ceq $old[0].sha256) 'Helper readiness not bound to prior image.'
+    $quit=Join-Path $job 'owner-quit.json';$tmp=$quit+'.tmp';$ack=Join-Path $job 'owner-ack.json'
+    Need (!(Test-Path -LiteralPath $quit) -and !(Test-Path -LiteralPath $tmp) -and !(Test-Path -LiteralPath $ack)) 'Unexpected owner signal exists.'
+    [IO.File]::WriteAllText($tmp,(ConvertTo-Json -Compress -InputObject @{nonce=$nonce;pid=$helper.Id}),[Text.UTF8Encoding]::new($false));[IO.File]::Move($tmp,$quit)
+    Need (WaitForFile $ack $helper 15) 'Bound owner consent acknowledgement missing.'
+    $acknowledgement=Get-Content -LiteralPath $ack -Raw | ConvertFrom-Json
+    Need ($acknowledgement.nonce -ceq $nonce -and $acknowledgement.pid -eq $helper.Id -and !$owner.HasExited -and (Sha $live) -ceq $old[0].sha256) 'Exact cooperative acknowledgement mismatch.'
+    Need ($owner.CloseMainWindow() -and $owner.WaitForExit(15000)) 'Owned predecessor failed graceful close.'
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    $lastObserved=''
+    $nextObservation=0.0
+    while(!$helper.HasExited -and $watch.Elapsed.TotalSeconds -lt 120){
+        if($watch.Elapsed.TotalSeconds -ge $nextObservation){
+            $nextObservation=$watch.Elapsed.TotalSeconds+5.0
+            try{
+                $observed=@(Get-CimInstance Win32_Process -Filter "Name='AuroraFox.exe'" | Where-Object ExecutablePath -IEQ $live | ForEach-Object{
+                    $ownedProcess=[Diagnostics.Process]::GetProcessById([int]$_.ProcessId)
+                    try{$ownedProcess.Refresh(); "pid=$($ownedProcess.Id);window=$($ownedProcess.MainWindowHandle -ne [IntPtr]::Zero);alive=$(!$ownedProcess.HasExited)"}finally{$ownedProcess.Dispose()}
+                }) -join ','
+                if($observed -cne $lastObserved){Write-Host "M3590_OWNED_IMAGE_STATE t=$([int]$watch.Elapsed.TotalSeconds) $observed";$lastObserved=$observed}
+            }catch{Write-Host 'M3590_OWNED_IMAGE_STATE observation unavailable'}
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Need ($helper.HasExited) 'Actual component helper timed out.'
+
+    if($helper.ExitCode -ne 0) {
+        $statusPath=Join-Path $job 'status.json'
+        if(Test-Path -LiteralPath $statusPath){Write-Host (Get-Content -LiteralPath $statusPath -Raw)}
+        try{WriteStartupEvidence}catch{Write-Host 'M3590_STARTUP_EVIDENCE unavailable'}
+        # The helper's stdout/stderr are synthetic-run data. Do not output arbitrary lines.
+        foreach($task in @($stdOut,$stdErr)){
+            if($task.IsCompleted){
+                $outText=$task.GetAwaiter().GetResult()
+                Write-Host "M3590_HELPER_OUTPUT_CHARS $($outText.Length)"
+                if($outText.Contains('Bound startup proof not verified')){Write-Host 'M3590_HELPER_OUTPUT bound startup proof not verified'}
+            }
+        }
+        throw "Actual component helper exit=$($helper.ExitCode)"
+    }
+    $status=Get-Content -LiteralPath (Join-Path $job 'status.json') -Raw | ConvertFrom-Json
+    Need ($status.nonce -ceq $nonce -and $status.state -ceq 'updated' -and $status.process_id -gt 0) 'No exact successful helper receipt.'
+    $candidate=[Diagnostics.Process]::GetProcessById([int]$status.process_id)
+    $candidateOwned=(!$candidate.HasExited -and [M3730ProcessIdentity]::Path($candidate.Handle) -ieq $live)
+    Need ($candidateOwned -and (Sha $live) -ceq $new[0].sha256) 'Live candidate identity mismatch.'
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {$identity=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($install.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
+    $tx=Join-Path $root ('.tq-upd-'+$identity.Substring(0,32))
+    $prepared=Join-Path $tx 'prepared.json'; $committed=Join-Path $tx 'committed.json'
+    Need ([IO.File]::Exists($prepared) -and [IO.File]::Exists($committed) -and (Sha $prepared) -ceq (Sha $committed)) 'Durable matching prepared and committed claims missing.'
+    $bound=[IO.File]::ReadAllText((Join-Path $tx ('r-'+$nonce.Substring(0,32)+'.ok')))
+    Need ($bound -ceq "ok|1.6.1.0|$nonce|$($candidate.Id)" -and (Sha (Join-Path $tx 'previous.exe')) -ceq $old[0].sha256) 'Candidate-owned bound startup receipt or backup mismatch.'
+    $log=Join-Path $profile 'logs/aurora_update.log'
+    Need ((Get-Content -LiteralPath $log -Raw).Contains('post-update health marker written after main and autonomy startup')) 'Normal startup coordinator marker missing.'
+    Need ((Sha $history) -ceq $pins[0] -and (Sha $settings) -ceq $pins[1] -and (Sha $sentinel) -ceq $pins[2] -and (Sha $uninstaller) -ceq $pins[3]) 'Synthetic profile/installation changed.'
+    Need (!$candidate.HasExited) 'Candidate exited after committed claim.'
+    $candidate.Refresh()
+    Need ($candidate.MainWindowHandle -ne [IntPtr]::Zero) 'Candidate has no visible main window handle.'
+    Write-Host 'TRENVOQ_M3590_ACTUAL_HELPER_REAL_EXE_VISIBLE_MAIN_COMMIT_OK SYNTHETIC_PROFILE MISSING_REAL_MODEL NO_BUTTON_NO_FULL_INSTALL'
+} finally {
+    # Never stop by process name. Only processes with exact owned path.
+    if($helper){StopOwned $helper; $helper.Dispose()}
+    if($owner){StopOwned $owner; $owner.Dispose()}
+    if($candidate){if($candidateOwned){StopOwned $candidate}; $candidate.Dispose()}
+    foreach($p in @(Get-CimInstance Win32_Process | Where-Object ExecutablePath -IEQ $live)) {
+        $owned=[Diagnostics.Process]::GetProcessById([int]$p.ProcessId)
+        try {if(!$owned.HasExited -and [M3730ProcessIdentity]::Path($owned.Handle) -ieq $live) {StopOwned $owned}} finally {$owned.Dispose()}
+    }
+    foreach($name in $environment.Keys) {[Environment]::SetEnvironmentVariable($name,$environment[$name],'Process')}
+    if($createdKey){Need ((Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation) -ceq $install) 'Fixture registration changed; refuse cleanup.'; Remove-Item -LiteralPath $key -Force -ErrorAction Stop}
+    if($createdRule){Remove-NetFirewallRule -DisplayName $rule -ErrorAction Stop}
+    # Signed offer and test profile are never uploaded, even on failure.
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+}
