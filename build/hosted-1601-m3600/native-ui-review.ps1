@@ -12,7 +12,7 @@ $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
 $Evidence=[IO.Path]::GetFullPath($Evidence)
 Need ($Evidence.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($Evidence) -ceq 'tq-1602-ui-evidence' -and !(Test-Path -LiteralPath $Evidence)) 'Unsafe or existing evidence directory.'
 Need ([IO.Path]::GetFullPath($Live).StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and (Get-FileHash -LiteralPath $Live -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $ExpectedSha256) 'Wrong live candidate.'
-Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '8de1870ce35346014d478cf8fd864b8f60a09f49') 'Wrong reviewed product.'
+Need ((& git -C $Source rev-parse HEAD).Trim() -ceq '4c66f4471d90efe9abd04a5051af5b8d4b24a39b') 'Wrong reviewed product.'
 Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
 if(-not ('Tq1602ReviewNative' -as [type])){Add-Type -TypeDefinition @'
 using System;
@@ -103,12 +103,13 @@ function WriteOwnedDiagnostic([string]$Id,[string]$Name,[bool]$Button){
    if($c.ProcessId -ne $Process.Id){continue}
    $counts.owned++
    if($c.IsOffscreen){$counts.offscreen++}
-   if($c.Name -notin $knownNames -and $c.AutomationId -notin $knownIds){continue}
+   $knownStatus=($c.Name -ceq 'Компьютерный режим выключен. Проверяю службу…' -or $c.Name -ceq 'Компьютерный режим выключен. Служба не отвечает. Чат доступен отдельно.' -or $c.Name -ceq 'Компьютерный режим выключен. Служба отвечает. Управление компьютером ещё не проверено.' -or $c.Name -ceq 'Компьютерный режим выключен. Служба отвечает; безопасное управление пока недоступно.' -or $c.Name -ceq 'Компьютерный режим выключен. Ответ службы не подтверждён. Чат доступен отдельно.' -or $c.Name -ceq 'Компьютерный режим выключен. Компьютерный режим недоступен на этой платформе.')
+   if(!$knownStatus -and $c.Name -notin $knownNames -and $c.AutomationId -notin $knownIds){continue}
    $counts.matched++
    if($nodes.Count -ge 60){continue}
    $b=$c.BoundingRectangle
    $rect=if($b.IsEmpty){@()}else{@([math]::Round($b.X),[math]::Round($b.Y),[math]::Round($b.Width),[math]::Round($b.Height))}
-   $nodes.Add([ordered]@{name=$(if($c.Name -in $knownNames){$c.Name}else{'other'});id=$(if($c.AutomationId -in $knownIds){$c.AutomationId}else{'other'});type=$c.ControlType.ProgrammaticName;offscreen=$c.IsOffscreen;enabled=$c.IsEnabled;rect=@($rect)})
+   $nodes.Add([ordered]@{name=$(if($knownStatus -or $c.Name -in $knownNames){$c.Name}else{'other'});id=$(if($c.AutomationId -in $knownIds){$c.AutomationId}else{'other'});type=$c.ControlType.ProgrammaticName;offscreen=$c.IsOffscreen;enabled=$c.IsEnabled;rect=@($rect)})
    $counts.reported++
   }catch [Windows.Automation.ElementNotAvailableException]{$counts.unavailable++}
  }
@@ -158,22 +159,25 @@ function InlinePageHeading([string]$Id,[string]$Name,[string]$Anchor,[bool]$Requ
     $left=$b.X-$origin.X; $top=$b.Y-$origin.Y
     # The settings shell occupies the full client. Inline content starts at
     # the left margin, not after the underlying 212-pixel navigation column.
-    if($left -lt 0 -or $left -gt $w*0.15 -or $b.Width -lt $w*0.80 -or $b.Right -gt $origin.X+$w+2 -or $top -lt 0 -or $b.Bottom -gt $origin.Y+$height+2){continue}
-    if($c.Name -ceq $Name -and $c.ControlType -eq [Windows.Automation.ControlType]::Text -and $top -ge $height*0.10 -and $top -le $height*0.30){$headings.Add($e)}
-    if($c.Name -ceq $Anchor -and ($c.ControlType -eq [Windows.Automation.ControlType]::Button -or $c.ControlType -eq [Windows.Automation.ControlType]::CheckBox)){$anchors.Add($e)}
-    if($RequireDisabledStatus -and $c.ControlType -eq [Windows.Automation.ControlType]::Text -and $c.Name.StartsWith('Компьютерный режим выключен.',[StringComparison]::Ordinal)){$status.Add($e)}
+    if($left -lt 0 -or $left -gt $w*0.15 -or $b.Right -gt $origin.X+$w+2 -or $top -lt 0 -or $b.Bottom -gt $origin.Y+$height+2){continue}
+    if($b.Width -ge $w*0.80 -and $c.Name -ceq $Name -and $c.ControlType -eq [Windows.Automation.ControlType]::Text -and $top -ge $height*0.10 -and $top -le $height*0.30){$headings.Add($e)}
+    if($b.Width -ge $w*0.80 -and $c.Name -ceq $Anchor -and ($c.ControlType -eq [Windows.Automation.ControlType]::Button -or $c.ControlType -eq [Windows.Automation.ControlType]::CheckBox)){$anchors.Add($e)}
+    if($RequireDisabledStatus -and $b.Width -ge 120 -and $c.ControlType -eq [Windows.Automation.ControlType]::Text -and $c.Name.StartsWith('Компьютерный режим выключен.',[StringComparison]::Ordinal)){$status.Add($e)}
    }catch [Windows.Automation.ElementNotAvailableException]{continue}
   }
   $back=Visible 'SettingsDoneButton' 'Назад к настройкам' $true
+  $lastCounts=[ordered]@{headings=$headings.Count;anchors=$anchors.Count;status=$status.Count;back=[bool]$back}
   if($headings.Count -eq 1 -and $anchors.Count -eq 1 -and $back -and $back.Current.Name -ceq 'Назад к настройкам'){
    $heading=$headings[0];$anchor=$anchors[0]
    if($anchor.Current.BoundingRectangle.Y -ge $heading.Current.BoundingRectangle.Bottom -and (!$RequireDisabledStatus -or ($status.Count -eq 1 -and $status[0].Current.BoundingRectangle.Y -gt $anchor.Current.BoundingRectangle.Y))){
+    Write-Host ('WINDOWS_OWNED_INLINE_PAGE_PASS '+$Id+' '+($lastCounts|ConvertTo-Json -Compress))
     return $heading
    }
   }
   Start-Sleep -Milliseconds 250
  }
  try {WriteOwnedDiagnostic $Id $Name $false; Capture 'diagnostic-navigation-failure'} catch {Write-Host 'WINDOWS_OWNED_UI_DIAGNOSTIC_CAPTURE_UNAVAILABLE'}
+ Write-Host ('WINDOWS_OWNED_INLINE_PAGE_COUNTS '+$Id+' '+($lastCounts|ConvertTo-Json -Compress))
  throw ('Expected unique inline page heading, anchor and back/status absent or ambiguous: '+$Id+'/'+$Name)
 }
 function Activate([string]$Id,[string]$Name,[bool]$AllowPageScroll=$false){
@@ -248,7 +252,7 @@ function OpenSettings {
 }
 $rows=[Collections.Generic.List[object]]::new()
 function WriteManifest([string]$state){
- $manifest=[ordered]@{schema='trenvoq.windows.native-ui-review.v2';source_commit='8de1870ce35346014d478cf8fd864b8f60a09f49';executable_sha256=$ExpectedSha256;native_ui_automation='InvokePattern and guarded foreground mouse';capture_method='PrintWindow client';captures=@($rows.ToArray());visual_review='pending-human-inspection';capture_state=$state;limitations='No mutation execution, native edge-drag or minimum constraint, physical audio, or full visual verdict is proved by captures.'}
+ $manifest=[ordered]@{schema='trenvoq.windows.native-ui-review.v2';source_commit='4c66f4471d90efe9abd04a5051af5b8d4b24a39b';executable_sha256=$ExpectedSha256;native_ui_automation='InvokePattern and guarded foreground mouse';capture_method='PrintWindow client';captures=@($rows.ToArray());visual_review='pending-human-inspection';capture_state=$state;limitations='No mutation execution, native edge-drag or minimum constraint, physical audio, or full visual verdict is proved by captures.'}
  $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Evidence 'manifest.json') -Encoding utf8
 }
 function Capture([string]$name){

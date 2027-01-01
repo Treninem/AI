@@ -253,6 +253,7 @@ foreach($test in $gates.Keys) {
 # 1.6.0.2 regression gates on the real Windows editor, isolated synthetic profiles.
 # Headless results are not rendered GUI evidence, actual mutation work or native update evidence.
 $uiFixtures=@(
+  @{test='qa_1602_computer_permission_status';marker='CHECKS=23 FAIL=0';env=@{TQ_STATUS_FIXTURE='SYNTHETIC_ISOLATED'}},
   @{test='update_interval_minutes_smoke';marker='update interval checks: 21/21';env=@{TRENVOQ_INTERVAL_ISOLATED='1'}},
   @{test='mutation_control_smoke';marker='MUTATION_CONTROL_SMOKE_OK';env=@{}},
   @{test='mutation_progress_ui_smoke';marker='MUTATION_PROGRESS_RESULT';env=@{TQ_STATUS_FIXTURE='SYNTHETIC_ISOLATED';TQ_MUTATION_SIZE='0'}},
@@ -277,6 +278,7 @@ foreach($fixture in $uiFixtures){
     $name='1602-ui-{0:d2}-{1}' -f $fixtureNumber,$fixture.test
     $script='tests/'+$fixture.test+'.gd'
     Need (Test-Path -LiteralPath (Join-Path $app $script) -PathType Leaf) ('Missing exact fixture: '+$script)
+    if($fixture.test -ceq 'qa_1602_computer_permission_status') {Need ((Sha (Join-Path $app $script)) -ceq '7da05d655d29d7edc20a691ac6ab31432255e29385ca86165ea3f8985bbf6b0a') 'Unexpected exact accessible status fixture.'}
     if($fixture.test -ceq 'settings_voice_slider_smoke') {
         Need ((Sha (Join-Path $app $script)) -ceq 'e277c302011d664ac19fd8ebe86d16ae5525484ad8bc0005233107729ac06fd5') 'Unexpected original settings_voice_slider_smoke fixture.'
         $script=Join-Path $PSScriptRoot 'settings_voice_slider_platform_reconciled.gd'

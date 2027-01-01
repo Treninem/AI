@@ -1,6 +1,6 @@
 """Read-only qualification manifest construction/preflight; no signing or network."""
 import argparse, copy, hashlib, json, pathlib, re, subprocess
-SOURCE='8de1870ce35346014d478cf8fd864b8f60a09f49'
+SOURCE='4c66f4471d90efe9abd04a5051af5b8d4b24a39b'
 PRIOR='22ea3b90dbffb808548764eadeb3d4f37248c54b'
 OLD_SHA='02f8df4385494aa4ceb6ee7cb1232b04d1eca8b14ba789d29b7123a4639c9703'
 SIG_SHA='2b3da4866060973cd2cbb40f5cac055f537c37390d0453beca87eddcc1d4b0e2'
