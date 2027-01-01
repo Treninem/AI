@@ -1,3 +1,4 @@
+# Retry: verify exact intervening qualification-only parents instead of assuming HEAD is a product merge.
 # Preflight correction: synthetic captured bounds are plain PowerShell objects, not unavailable Windows.Rect.
 # Retry: preserve exact product and repair case-insensitive PowerShell typed anchor collision; native AST guard before build.
 # Retry: verify live accessible computer status and log each inline admission predicate before signing.
