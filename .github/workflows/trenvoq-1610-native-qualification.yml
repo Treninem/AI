@@ -1,0 +1,349 @@
+name: TRENVOQ 1.6.1.0 native qualification and signed draft
+on:
+  push:
+    branches: [work/trenvoq-v1610-welcome-transition-qualification]
+    paths: [.github/workflows/trenvoq-1610-native-qualification.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: trenvoq-1610-native-qualification
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1610-welcome-transition-qualification'
+    runs-on: windows-2025
+    # Block Windows Git's autocrlf defaults for every exact pinned byte,
+    # including the signed manifests, helper source and map itself.
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.eol
+      GIT_CONFIG_VALUE_1: lf
+    timeout-minutes: 240
+    steps:
+      - name: Checkout exact isolated candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 32
+          persist-credentials: false
+      - name: Verify native PowerShell module resolution before build
+        shell: pwsh
+        run: |
+          $native=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+          $modules=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/Modules'
+          $prior=$env:PSModulePath
+          try {
+            $env:PSModulePath=$modules
+            & $native -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; $null=Get-Acl -LiteralPath $env:RUNNER_TEMP; if((Get-Command Get-Acl).ModuleName -cne "Microsoft.PowerShell.Security"){throw "Wrong ACL module"}; Write-Output "M3590_NATIVE_ACL_PREFLIGHT_OK"'
+            if($LASTEXITCODE -ne 0){throw 'Native ACL module preflight failed.'}
+          } finally {$env:PSModulePath=$prior}
+      - name: Native syntax and immutable signed metadata preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $h=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750'
+          $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior1600'
+          $native=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600'
+          $pins=Get-Content -LiteralPath (Join-Path $native 'qualification-pins.json') -Raw | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath (Join-Path $native 'qualification-pins.json')).Hash.ToLowerInvariant() -cne '848525cec67ffa836804a49d09f95ceaf1ecd02a20f6226d663e93382695bab8'){throw 'Exact reviewed pin map mismatch.'}
+          if($pins.product -cne '918842fc6cd1aff191f3bd169b7036d11715e3eb' -or $pins.tree -cne '9d88f611aebd729d95efe3fd6b73911a003a732e'){throw 'Exact product pin mismatch.'}
+          if((& git config --get core.autocrlf).Trim() -cne 'false' -or (& git config --get core.eol).Trim() -cne 'lf'){throw 'Exact-byte Git configuration missing.'}
+          $mapAttr=(& git check-attr eol -- 'build/hosted-1601-m3600/qualification-pins.json')
+          if($mapAttr -cnotmatch ': eol: lf$'){throw 'Qualification map LF attribute missing.'}
+          foreach($entry in $pins.blobs.PSObject.Properties){
+            $actual=(& git hash-object --no-filters (Join-Path $env:GITHUB_WORKSPACE $entry.Name)).Trim()
+            if($LASTEXITCODE -ne 0 -or $actual -cne [string]$entry.Value){throw ('Exact checked-out harness bytes changed: '+$entry.Name)}
+          }
+          Write-Host 'TQ1610_EXACT_CHECKOUT_ALL_HARNESS_BLOBS_LF_BINARY_OK'
+          foreach($file in @(Get-ChildItem -LiteralPath $native,$h -Filter '*.ps1' -File)+@(Get-Item ./update/windows_component_apply_job.ps1,./update/windows_component_replace.ps1,./tests/windows_component_apply_job_smoke.ps1,./tests/windows_installed_component_handoff_smoke.ps1)){
+            $tokens=$null;$errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$errors)
+            if(@($errors).Count){throw "Native parse failure: $($file.Name)"}
+          }
+          Write-Host 'TQ1610_NATIVE_AST_ALL_SCOPED_SCRIPTS_OK'
+          $versionSource=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/ordinary_bridge_resource.cs'
+          Add-Type -Path $versionSource
+          if([Trenvoq.Packaging.OrdinaryBridgeResource]::ExpectedVersion -ne [Version]'1.6.1.0'){throw 'PE verification guard does not expect target version.'}
+          $actualVersionBytes=[Convert]::ToHexString([Trenvoq.Packaging.OrdinaryBridgeResource]::FixedVersion1610()).ToLowerInvariant()
+          if($actualVersionBytes -cne '5c0034000000560053005f00560045005200530049004f004e005f0049004e0046004f0000000000bd04effe00000100060001000000010006000100000001003f000000000000000400040001000000000000000000000000000000'){throw 'PE resource emitter differs from exact independent expected 1.6.1.0 bytes.'}
+          Write-Host 'TQ1610_NATIVE_FIXED_VERSION_PRODUCER_AND_READER_PREFLIGHT_OK'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $h 'install.ps1'),[ref]$tokens,[ref]$errors)
+          if(@($errors).Count -ne 0){throw 'Native installer harness AST refused.'}
+          $source=Get-Content -LiteralPath (Join-Path $h 'install.ps1') -Raw
+          $launch=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -ceq 'RunOwned' -and $n.Extent.Text.StartsWith('RunOwned $setup ')},$true))
+          if($launch.Count -ne 1 -or $launch[0].Extent.Text -cne 'RunOwned $setup @(''/VERYSILENT'',''/SUPPRESSMSGBOXES'',''/NORESTART'',''/NOICONS'',(''/LOG=''+$log)) 1800'){throw 'Wrong native default installer invocation.'}
+          if(!$source.Contains("'Programs/AuroraFox'") -or !$source.Contains("'Programs/TRENVOQ AI'") -or !$source.Contains('M3760_FRESH_NATIVE_DEFAULT_ROOT_ADMITTED')){throw 'Default root preflight refused.'}
+          Write-Host 'M3760_NATIVE_DEFAULT_ARGUMENTS_AST_OK'
+          $nameAst=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'RegisteredName'},$true)
+          if(!$nameAst){throw 'Registration predicate missing.'}
+          $nameCheck=$nameAst.Body.GetScriptBlock()
+          foreach($valid in @('TRENVOQ AI','TRENVOQ AI 1.6.0.0','TRENVOQ AI version 1.6.0.0','TRENVOQ AI, версия 1.6.0.0')){if(!(& $nameCheck $valid)){throw 'Exact known display name refused.'}}
+          foreach($invalid in @('','TRENVOQ AI 1.6.0.1','Other TRENVOQ AI','TRENVOQ AI extra','trenvoq ai','TRENVOQ AI ','TRENVOQ AI version 1.6.0.1','TRENVOQ AI, версия 1.6.0.1','TRENVOQ AI version 1.6.0.0 extra','TRENVOQ AI, версия 1.6.0.0 ')){if(& $nameCheck $invalid){throw 'Unknown display name admitted.'}}
+          Write-Host 'M3780_LOCALIZED_REGISTRATION_NAME_FIXTURE_OK'
+          $report=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'ReportOwnedSetupLog'},$true)
+          if(!$report){throw 'Diagnostic report function missing.'}
+          $Root=Join-Path $env:RUNNER_TEMP ('m3750-log-fixture-'+[guid]::NewGuid().ToString('N'))
+          $null=New-Item -ItemType Directory -Path $Root
+          try{
+            $log=Join-Path $Root 'fixture.log'
+            $knownLocal='C:\SyntheticLocal'; $knownRoaming='C:\SyntheticRoaming'
+            function PlainFile([string]$p){[IO.File]::Exists($p) -and !((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)}
+            Set-Content -LiteralPath $log -Value ("Error path="+$Root+" password=fixture-sensitive ::test::")
+            $helper=$report.Body.GetScriptBlock()
+            $output=@(& $helper 6>&1 | ForEach-Object {[string]$_})
+            $joined=$output -join [Environment]::NewLine
+            if($joined -notmatch 'M3750_SETUP_LOG Error path=<OWNED_ROOT> password=<REDACTED>' -or $joined.Contains($Root) -or $joined.Contains('fixture-sensitive')){throw 'Diagnostic redaction failure.'}
+            Write-Host 'M3750_DIAGNOSTIC_REPORT_NATIVE_FIXTURE_OK'
+          }finally{Remove-Item -LiteralPath $Root -Recurse -Force}
+          $pins=@{
+            'update.json'='a0f705da786d10f62c82695b7236dc97355b61bbcf00a350035d97c6dda27250'
+            'update.sig'='f7398efe54810c60c0d51e8f890f89939d3ab8b5797faf1c782da79f99d43678'
+            'release_public.pub'='32f09632cf36ee6b8991a0c6fbbc7801402d9a2a0315d71234961b437cea2a36'
+          }
+          foreach($name in $pins.Keys){if((Get-FileHash -LiteralPath (Join-Path $p $name)).Hash.ToLowerInvariant() -cne $pins[$name]){throw 'Wrong prior signed input.'}}
+          & openssl dgst -sha256 -verify (Join-Path $p 'release_public.pub') -signature (Join-Path $p 'update.sig') (Join-Path $p 'update.json')
+          if($LASTEXITCODE -ne 0){throw 'Prior signature refused.'}
+          $acq=Get-Content -LiteralPath (Join-Path $h 'acquire.py') -Raw
+          if(!$acq.Contains("'refs/heads/work/trenvoq-v1610-welcome-transition-qualification'") -or !$acq.Contains("'tq-full-prior-m3750'") -or $acq.Contains('m3740')){throw 'Acquisition guard identity mismatch.'}
+          Push-Location $h
+          try { python -m unittest -v test_acquire; if($LASTEXITCODE -ne 0){throw 'Acquisition guard tests failed.'} } finally { Pop-Location }
+          Write-Host 'M3750_NATIVE_AST_SIGNED_INPUT_AND_GUARD_PREFLIGHT_OK'
+      - name: Native compact screenshot and draft preflight before build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $p=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-full-m3750/pilot.ps1'
+          $tokens=$null; $err=$null
+          python -B ./build/hosted-1601-m3600/prepare_release_draft.py --selftest
+          if($LASTEXITCODE -ne 0){throw 'Draft alias and identity preflight failed.'}
+          # Prevent Windows PowerShell variable-name collision: the old typed
+          # $Anchor parameter and $anchor UIA element were the same variable.
+          $reviewPath=Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/native-ui-review.ps1'
+          $reviewTokens=$null; $reviewErrors=$null
+          $reviewAst=[Management.Automation.Language.Parser]::ParseFile($reviewPath,[ref]$reviewTokens,[ref]$reviewErrors)
+          if(@($reviewErrors).Count){throw 'Native review AST failed.'}
+          $inline=@($reviewAst.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'InlinePageHeading'},$true))
+          if($inline.Count -ne 1){throw 'Inline page function not unique.'}
+          $parameterNames=@($inline[0].Parameters | ForEach-Object {$_.Name.VariablePath.UserPath})
+          if($parameterNames.Count -ne 4 -or 'AnchorName' -cnotin $parameterNames){throw 'Inline anchor parameter not admitted.'}
+          $assignmentNames=@($inline[0].Body.FindAll({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [Management.Automation.Language.VariableExpressionAst]},$true) | ForEach-Object {$_.Left.VariablePath.UserPath})
+          if(@($assignmentNames | Where-Object {$_ -in $parameterNames}).Count){throw 'Typed inline parameter is overwritten by a local variable.'}
+          if('anchorElement' -cnotin $assignmentNames -or 'headingElement' -cnotin $assignmentNames){throw 'Distinct inline UI elements missing.'}
+          # Reproduce the prior type corruption in native PowerShell, without
+          # accessing a window; test the distinct typed caption and element.
+          function Test-InlineAnchorBinding([string]$AnchorName){
+            $anchorElement=[pscustomobject]@{Current=[pscustomobject]@{Name=$AnchorName;BoundingRectangle=[pscustomobject]@{Y=186;Bottom=211}}}
+            $headingElement=[pscustomobject]@{Current=[pscustomobject]@{BoundingRectangle=[pscustomobject]@{Y=112;Bottom=142}}}
+            $statusElement=[pscustomobject]@{Current=[pscustomobject]@{BoundingRectangle=[pscustomobject]@{Y=287;Bottom=307}}}
+            $collidedCaption=$AnchorName
+            [string]$oldAnchor=$AnchorName
+            $OLDANCHOR=$anchorElement
+            if($oldAnchor -ceq $collidedCaption -or $oldAnchor -isnot [string]){throw 'Expected typed caption collision was not reproduced.'}
+            if($AnchorName -cne $anchorElement.Current.Name -or $anchorElement.Current.BoundingRectangle.Y -lt $headingElement.Current.BoundingRectangle.Bottom -or $statusElement.Current.BoundingRectangle.Y -le $anchorElement.Current.BoundingRectangle.Y){throw 'Distinct anchor binding regression.'}
+          }
+          Test-InlineAnchorBinding 'Разрешить экран, мышь и клавиатуру'
+          Test-InlineAnchorBinding 'Запускать локальный API вместе с TRENVOQ AI'
+          Write-Host 'TQ1610_NATIVE_INLINE_BINDING_PREFLIGHT_OK NO_INPUT_SENT'
+          Write-Host 'M3810_NATIVE_GUI_AST_ABI_OK NO_INPUT_SENT'
+          & (Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/test-composer-visible-slot.ps1')
+          # Refuse the exact prior 1440x900 client / 1024x768 monitor clipping
+          # before the expensive build; verify pure validity helpers, no input.
+          $pilotAst=[Management.Automation.Language.Parser]::ParseFile($p,[ref]$tokens,[ref]$err)
+          if(@($err).Count){throw 'Native installed pilot AST failed.'}
+          $geometryFns=@($pilotAst.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Test-PilotCaptureGeometry'},$true))
+          $coverageFns=@($pilotAst.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Test-PilotCaptureCoverage'},$true))
+          if($geometryFns.Count -ne 1 -or $coverageFns.Count -ne 1){throw 'Installed capture validity predicates not unique.'}
+          $geometryFn=$geometryFns[0].Body.GetScriptBlock();$coverageFn=$coverageFns[0].Body.GetScriptBlock()
+          $monitor=@(0,0,1024,768);$work=@(0,0,1024,720)
+          if(!(& $geometryFn @(0,0,1024,720) $monitor $work @(925,666,32,30) @(887,666,37,30))){throw 'Full fitted client refused.'}
+          if(& $geometryFn @(0,0,1440,900) $monitor $work @(1114,448,32,30) @(1076,448,37,30)){throw 'Prior clipped client admitted.'}
+          if(& $geometryFn @(0,0,1024,768) $monitor $work @(925,666,32,30) @(887,666,37,30)){throw 'Client outside work area admitted.'}
+          if(& $geometryFn @(0,0,1024,720) $monitor $work @(1001,666,32,30) @(887,666,37,30)){throw 'Clipped action rectangle admitted.'}
+          if(!(& $geometryFn @(-1024,-100,1024,720) @(-1024,-100,1024,768) @(-1024,-100,1024,720) @(-99,566,32,30) @(-137,566,37,30))){throw 'Negative monitor origin refused.'}
+          if((& $coverageFn 1200 0 0) -or (& $coverageFn 1200 0 80) -or (& $coverageFn 1200 80 0) -or (& $coverageFn 1 80 80) -or !(& $coverageFn 1200 80 100)){throw 'Clipped or blank client pixel coverage classification incorrect.'}
+          Write-Host 'TQ1610_INSTALLED_CAPTURE_GEOMETRY_AND_COVERAGE_PREFLIGHT_OK cases=10 NO_INPUT_SENT'
+          $names=@('Test-PilotCaptureGeometry','Test-PilotCaptureCoverage','Test-PilotPair','Test-PilotStablePair','Test-PilotWelcomeTransition','Test-PilotPrompt','Get-Active')
+          foreach($n in $names){
+           $fn=@($pilotAst.FindAll({param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -ceq $n},$true))
+           if($fn.Count -ne 1){throw "Missing or duplicate ${n}"}
+           . ([scriptblock]::Create($fn[0].Extent.Text))
+          }
+          $m=ConvertFrom-Json '{"captures":[{"name":"01-installed-empty","capture_state":"voice","width":1024,"height":720,"sha256":"f35d29c91b821fe2fd415e0eea065309b52726bd8a160c8f78fd7c5e53ae53f4","mic":[829.0,358.0,37.0,30.0],"action":[867.0,358.0,32.0,30.0],"dpi":96,"glyph":{"bounds":[8.0,7.0,16.0,16.0],"tipY":14.5,"centralRows":16,"density":0.359375,"centerSpan":16.0},"action_id":"42,1245206,4,72175,134,0,0","mic_id":"42,1245206,4,72174,135,0,0"},{"name":"02-installed-typed","capture_state":"send","width":1024,"height":720,"sha256":"f64f921910b1352eb1b7ca9ee1205958a43a711a35dadc5cbd23710e215a152c","mic":[829.0,358.0,37.0,30.0],"action":[867.0,358.0,32.0,30.0],"dpi":96,"glyph":{"bounds":[9.0,8.0,14.0,14.0],"tipY":14.5,"centralRows":2,"density":0.25,"centerSpan":13.0},"action_id":"42,1245206,4,72175,134,0,0","mic_id":"42,1245206,4,72174,135,0,0"},{"name":"03-installed-answering","capture_state":"stop","width":1024,"height":720,"sha256":"29ed315fafa69b7efe2d5403ad6b6cfcf581b6fc35f75d26a02f575f17bffb1f","mic":[887.0,666.0,37.0,30.0],"action":[925.0,666.0,32.0,30.0],"dpi":96,"glyph":{"bounds":[11.0,10.0,9.0,9.0],"tipY":14.0,"centralRows":9,"density":0.8518518518518519,"centerSpan":9.0},"action_id":"42,1245206,4,72682,273,0,0","mic_id":"42,1245206,4,72681,272,0,0"}],"capture_diagnostics":[{"name":"01-installed-empty","expected":"voice","sha256":"f35d29c91b821fe2fd415e0eea065309b52726bd8a160c8f78fd7c5e53ae53f4","client":[0,0,1024,720],"monitor":[0,0,1024,768],"work_area":[0,0,1024,720],"mic":[829.0,358.0,37.0,30.0],"action":[867.0,358.0,32.0,30.0],"stable_window":true,"full_window":true,"full_pixels":true,"capture_valid":true,"sample_colors":1373,"right_edge_nonblack":88,"bottom_edge_nonblack":126},{"name":"02-installed-typed","expected":"send","sha256":"f64f921910b1352eb1b7ca9ee1205958a43a711a35dadc5cbd23710e215a152c","client":[0,0,1024,720],"monitor":[0,0,1024,768],"work_area":[0,0,1024,720],"mic":[829.0,358.0,37.0,30.0],"action":[867.0,358.0,32.0,30.0],"stable_window":true,"full_window":true,"full_pixels":true,"capture_valid":true,"sample_colors":1366,"right_edge_nonblack":88,"bottom_edge_nonblack":126},{"name":"03-installed-answering","expected":"stop","sha256":"29ed315fafa69b7efe2d5403ad6b6cfcf581b6fc35f75d26a02f575f17bffb1f","client":[0,0,1024,720],"monitor":[0,0,1024,768],"work_area":[0,0,1024,720],"mic":[887.0,666.0,37.0,30.0],"action":[925.0,666.0,32.0,30.0],"stable_window":true,"full_window":true,"full_pixels":true,"capture_valid":true,"sample_colors":1242,"right_edge_nonblack":88,"bottom_edge_nonblack":126}]}'
+          function Rec([int]$i){
+           $c=$m.captures[$i];$d=$m.capture_diagnostics[$i]
+           return [pscustomobject]@{count=2;mic=$c.mic;action=$c.action;mic_id=$c.mic_id;action_id=$c.action_id;dpi=$c.dpi;state=$c.capture_state;client=$d.client;monitor=$d.monitor;work=$d.work_area}
+          }
+          function Clone($v){return ($v|ConvertTo-Json -Depth 10|ConvertFrom-Json)}
+          $e=Rec 0;$t=Rec 1;$b=Rec 2
+          $script:cases=0
+          function Check([bool]$value,[string]$label){if(!$value){throw ('FAIL '+$label)};$script:cases++;Write-Host ('PASS '+$label)}
+          Check (Test-PilotStablePair $e $t) 'actual empty to typed strict identity'
+          Check (Test-PilotWelcomeTransition $t $b) 'actual stop paired transition'
+          Check (!(Test-PilotStablePair $t $b)) 'actual transition not stable-layout identity'
+          $c=Clone $b;$c.state='voice'
+          Check (Test-PilotStablePair $b $c) 'same conversation stop to voice'
+          Check (Test-PilotWelcomeTransition $t $c) 'completed instant answer geometry only'
+          $c=Clone $b;$c.count=3
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'duplicate third control'
+          Check (!(Test-PilotStablePair $b $c)) 'duplicate during conversation'
+          $c=Clone $b;$c.action_id=$t.action_id
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'half transition action stale'
+          $c=Clone $b;$c.mic_id=$t.mic_id
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'half transition mic stale'
+          $c=Clone $b;$c.action_id=$c.mic_id
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'duplicate runtime identity'
+          $c=Clone $b;$c.action_id='replacement'
+          Check (!(Test-PilotStablePair $b $c)) 'second action replacement after transition'
+          $c=Clone $b;$c.mic_id='replacement'
+          Check (!(Test-PilotStablePair $b $c)) 'second mic replacement after transition'
+          $c=Clone $b;$c.mic[0]+=2
+          Check (!(Test-PilotStablePair $b $c)) 'stable layout move rejected'
+          $c=Clone $b;$c.mic[1]+=8
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'half geometry movement'
+          $c=Clone $b;$c.action[0]-=4
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'overlap'
+          $c=Clone $b;$c.action[2]=33
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'action size change'
+          $c=Clone $b;$c.client=@(0,0,1440,900)
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'clipped window'
+          $c=Clone $b;$c.state='send'
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'wrong post-send action mode'
+          $c=Clone $b;$c.mic=$t.mic;$c.action=$t.action
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'new IDs without layout move'
+          $c=Clone $b;$c.dpi=120
+          Check (!(Test-PilotWelcomeTransition $t $c)) 'DPI drift'
+          $chat=[pscustomobject]@{active_chat_id='q';chats=@([pscustomobject]@{id='q';messages=@([pscustomobject]@{role='user';content='exact';metadata=[pscustomobject]@{input_origin='typed'}})})}
+          Check (Test-PilotPrompt $chat 'q' 'exact') 'exact first prompt'
+          Check (!(Test-PilotPrompt $chat 'q' 'wrong')) 'wrong prompt'
+          Check (!(Test-PilotPrompt $chat 'another' 'exact')) 'wrong chat'
+          $chat.chats[0].messages[0].metadata.input_origin='voice'
+          Check (!(Test-PilotPrompt $chat 'q' 'exact')) 'wrong origin'
+          Write-Host ('TQ1610_PILOT_TRANSITION_PREFLIGHT_PASS cases='+$script:cases)
+          Push-Location (Split-Path $p)
+          try { python -m unittest -v test_firewall_verify; if($LASTEXITCODE -ne 0){throw 'Firewall range fixtures failed.'} } finally { Pop-Location }
+      - name: Build current EXE and independently bind exact private package
+        shell: pwsh
+        run: ./build/hosted-1601-m3600/provision-and-build.ps1 -Repo "$env:GITHUB_WORKSPACE"
+      - name: Retain isolated synthetic native UI evidence only
+        if: always() && env.TQ_UI_REVIEW_ROOT != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-1610-native-ui-review
+          path: |
+            ${{ env.TQ_UI_REVIEW_ROOT }}/*.png
+            ${{ env.TQ_UI_REVIEW_ROOT }}/manifest.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retain acknowledged inert native voice geometry evidence
+        if: always() && env.TQ1610_VOICE_EVIDENCE_ROOT != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-1610-native-voice-fixture
+          path: |
+            ${{ env.TQ1610_VOICE_EVIDENCE_ROOT }}/*.png
+            ${{ env.TQ1610_VOICE_EVIDENCE_ROOT }}/voice-fixture-manifest.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Sign only reviewed same-job manifest
+        shell: pwsh
+        env:
+          UPDATE_KEY_B64: ${{ secrets.AURORA_UPDATE_SIGNING_PRIVATE_KEY_BASE64 }}
+        run: ./build/hosted-1601-m3600/closed-sign.ps1 -Offer "$env:TQ_CLOSED_OFFER" -PublicKey "$env:TQ_EXACT_SOURCE/update/release_public.pub"
+      - name: Independently verify signed bytes and real EXE replacement with rollback
+        shell: pwsh
+        run: ./build/hosted-1601-m3600/closed-rollback.ps1 -Offer "$env:TQ_CLOSED_OFFER" -Source "$env:TQ_EXACT_SOURCE"
+      - name: Free only the verified build scratch after signing
+        shell: pwsh
+        run: |
+          $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+          $p=[IO.Path]::GetFullPath($env:TQ_M3720_FULL_BUILD_ROOT)
+          if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-release-local-[a-f0-9]{32}$') {throw 'Refusing invalid build cleanup.'}
+          foreach($keep in @($env:TQ_CLOSED_OFFER,$env:TQ_EXACT_SOURCE)){
+            if(!$keep -or [IO.Path]::GetFullPath($keep).StartsWith($p+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Build cleanup intersects required signed inputs.'}
+          }
+          if((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked build root refused.'}
+          Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
+          Write-Host 'M3790_OWNED_BUILD_SCRATCH_RELEASED'
+      - name: Stream and independently hash both public installer parts
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'
+          if(Test-Path -LiteralPath $root){throw 'Owned directory collision.'}
+          $null=New-Item -ItemType Directory -Path $root
+          ('TQ_M3750_OWNED_ROOT='+$root) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          python ./build/hosted-1601-full-m3750/acquire.py $root
+          if($LASTEXITCODE -ne 0){throw 'Pinned acquisition failed.'}
+      - name: Genuine prior install, signed update, actual factual chat and native uninstall
+        shell: pwsh
+        run: |
+          ./build/hosted-1601-full-m3750/install.ps1 -Root (Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750') -Prior (Join-Path $env:GITHUB_WORKSPACE 'build/hosted-1601-m3600/prior1600') -Offer "$env:TQ_CLOSED_OFFER" -Source "$env:TQ_EXACT_SOURCE"
+      - name: Retain isolated installed-composer UI evidence only
+        if: always() && env.TQ_INSTALLED_PILOT_EVIDENCE_ROOT != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trenvoq-1610-installed-composer-ui
+          path: |
+            ${{ env.TQ_INSTALLED_PILOT_EVIDENCE_ROOT }}/*.png
+            ${{ env.TQ_INSTALLED_PILOT_EVIDENCE_ROOT }}/manifest.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Independently verify signed bytes and upload private draft only
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -B ./build/hosted-1601-m3600/prepare_release_draft.py "$env:TQ_CLOSED_OFFER" "$env:TQ_EXACT_SOURCE" "$env:GITHUB_WORKSPACE/build/hosted-1601-m3600/prior1603"
+          if($LASTEXITCODE -ne 0){throw 'Draft preparation or authenticated readback failed; inspect draft state before retrying.'}
+      - name: Discard closed offer on any outcome
+        if: always()
+        shell: pwsh
+        run: |
+          $p=$env:TQ_CLOSED_OFFER
+          if ($p -and (Test-Path -LiteralPath $p)) {
+            $r=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+            $f=[IO.Path]::GetFullPath($p)
+            if (!$f.StartsWith($r,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($f) -cne 'closed-offer') { throw 'Refusing cleanup outside disposable offer.' }
+            Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction Stop
+            if (Test-Path -LiteralPath $f) { throw 'Closed offer cleanup did not complete.' }
+          }
+          Write-Host 'TQ1610_OWNED_OFFER_DISCARDED_NO_PUBLICATION'
+
+      - name: Discard exact disposable candidate and input tree
+        if: always()
+        shell: pwsh
+        run: |
+          $prefix=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+          $candidate=$env:TQ_M3620_BUILD_ROOT
+          if ($candidate) {
+            $p=[IO.Path]::GetFullPath($candidate)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cne 'unsigned-review') {throw 'Refusing invalid candidate cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          $ownedBuild=$env:TQ_M3720_FULL_BUILD_ROOT
+          if ($ownedBuild) {
+            $p=[IO.Path]::GetFullPath($ownedBuild)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-release-local-[a-f0-9]{32}$') {throw 'Refusing invalid full build cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          $inputTree=$env:TQ_M3620_INPUT_ROOT
+          if ($inputTree) {
+            $p=[IO.Path]::GetFullPath($inputTree)
+            if (!$p.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($p) -cnotmatch '^tq-hosted-inputs-[a-f0-9]{32}$') {throw 'Refusing invalid input cleanup.'}
+            if (Test-Path -LiteralPath $p) {Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop}
+          }
+          Write-Host 'TQ1610_OWNED_BUILD_DISCARDED_NO_PUBLICATION'
+      - name: Discard only owned directory on every outcome
+        if: always()
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tq-full-prior-m3750'
+          if($env:TQ_M3750_OWNED_ROOT -and $env:TQ_M3750_OWNED_ROOT -cne $root){throw 'Unexpected owned directory marker.'}
+          if($env:TQ_M3750_OWNED_ROOT -and (Test-Path -LiteralPath $root)){
+            if((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing linked cleanup.'}
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+            if(Test-Path -LiteralPath $root){throw 'Owned cleanup incomplete.'}
+          }
+          Write-Host 'TQ1610_OWNED_PRIOR_DISCARDED_NO_PUBLICATION'
