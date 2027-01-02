@@ -1,0 +1,34 @@
+{
+  "id": 507960286,
+  "alias": "untagged-3bc94f5fe6a0164c8e71",
+  "source": "918842fc6cd1aff191f3bd169b7036d11715e3eb",
+  "tree": "9d88f611aebd729d95efe3fd6b73911a003a732e",
+  "exe_size": 116153800,
+  "exe_sha": "7480900c93ceaff691955556797b5572c565f2b6b8c97d941c172b330145d78e",
+  "assets": {
+    "update.json": [
+      991413349,
+      17603,
+      "695741f761906497aa31d9a457c1310f9d526dd55800727eb2a66293075bd54d"
+    ],
+    "update.sig": [
+      991413407,
+      512,
+      "aeddd11ae80ae3e33bfd42bc44a05f77dd372a37242c4b2c9a114feb2f24342b"
+    ],
+    "TRENVOQ-AI-Windows-components.zip": [
+      991413454,
+      51536110,
+      "77e5e05cc27bc59d044dac17b522bf37d38f89d051917b78eac6fbc3d677a36d"
+    ],
+    "TRENVOQ-AI-Windows-components.zip.chunk-000": [
+      991414715,
+      51536110,
+      "77e5e05cc27bc59d044dac17b522bf37d38f89d051917b78eac6fbc3d677a36d"
+    ]
+  },
+  "draft_head": "f7d5665bf81392035664c31941e51c4b9e4f1903",
+  "draft_run": 53335213065,
+  "draft_job": 165174770451,
+  "qualification_head": "f7d5665bf81392035664c31941e51c4b9e4f1903"
+}

@@ -1,0 +1,36 @@
+# Publish only the already-qualified component draft. No rebuild or signing key.
+name: TRENVOQ 1.6.1.0 publish exact signed draft
+on:
+  push:
+    branches: [work/trenvoq-v1610-finish-exact-draft]
+    paths: [.github/workflows/trenvoq-1610-finish-exact-draft.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: trenvoq-1610-finish-exact-draft
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Treninem/AI' && github.ref == 'refs/heads/work/trenvoq-v1610-finish-exact-draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.eol
+      GIT_CONFIG_VALUE_1: lf
+    steps:
+      - name: Checkout exact review-only branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 32
+          persist-credentials: false
+      - name: Verify exact signed draft, preserve older releases, publish once, verify public bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B build/hosted-1601-m3600/finish_v1610_release.py build/hosted-1601-m3600/v1610-release-pins.json
