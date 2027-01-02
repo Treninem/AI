@@ -127,11 +127,10 @@ func _run() -> void:
 	var editor_field := main.get("input") as TextEdit
 	var docked := field.get_global_rect()
 	var microphone := main.find_child("VoiceMicButton", true, false) as Button
-	var voice_button := main.find_child("DesktopLiveVoiceButton", true, false) as Button
-	var send_button := main.find_child("SendButton", true, false) as Button
+	var voice_button := main.find_child("ComposerActionButton", true, false) as Button
 	var mic_gap := voice_button.get_global_rect().position.x - microphone.get_global_rect().end.x
 	if not _check(docked.size.y <= 33.0 and editor_field.get_theme_font_size(&"font_size") == 13 and mic_gap >= 0.0 and mic_gap <= 2.0
-		and voice_button.get_global_rect() == send_button.get_global_rect(),
+		and voice_button.get_meta(&"composer_action_mode", "") == "voice" and main.find_children("ComposerActionButton", "Button", true, false).size() == 1,
 		"One-line field must stay slim, with the microphone directly beside the shared Voice/Send slot"):
 		return
 	editor_field.text = "Строка один\nСтрока два\nСтрока три"
@@ -269,7 +268,7 @@ func _run() -> void:
 			return
 		plus.get_popup().hide()
 		await process_frame
-	var work_send := main.find_child("SendButton", true, false) as Button
+	var work_send := main.find_child("ComposerActionButton", true, false) as Button
 	work_send.pressed.emit()
 	await process_frame
 	if not _check(draft.text == "Черновик не отправляется" and stub.received.is_empty(),
@@ -450,7 +449,7 @@ func _run() -> void:
 	if not _check(not settings.popup.visible and not fade.visible and is_equal_approx(file_button.get_global_rect().position.x, menu_x), "Menu did not return to its chat position"):
 		return
 	var editor := main.get("input") as TextEdit
-	var send := main.find_child("SendButton", true, false) as Button
+	var send := main.find_child("ComposerActionButton", true, false) as Button
 	if not _check(editor != null and send != null, "The centered composer must use the live editor and send action"):
 		return
 	editor.text = "привет"

@@ -58,8 +58,8 @@ func _run() -> void:
 	input.text = "Проверка компактного ввода"
 	for i in range(4):
 		await process_frame
-	var send := main.find_child("SendButton", true, false) as Button
-	if not _require(send.is_visible_in_tree() and inner.encloses(send.get_global_rect()), "Send must remain within the small window when a draft exists"):
+	var send := main.find_child("ComposerActionButton", true, false) as Button
+	if not _require(send.is_visible_in_tree() and send.get_meta(&"composer_action_mode", "") == "send" and inner.encloses(send.get_global_rect()), "Send must remain within the small window when a draft exists"):
 		return
 	Layout.toggle_sidebar(main, sidebar)
 	if not _require(sidebar.visible and Layout.message_bubble_budget(main, Vector2(Layout.MIN_DESKTOP_WINDOW)) > 250, "Temporary sidebar should float rather than squeeze compact chat"):

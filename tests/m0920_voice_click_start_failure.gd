@@ -36,10 +36,10 @@ func _run()->void:
 	root.add_child(main)
 	await create_timer(0.5).timeout
 	var overlay=main.get_node("VoiceOverlay")
-	var live:=main.find_child("DesktopLiveVoiceButton",true,false) as Button
+	var live:=main.find_child("ComposerActionButton",true,false) as Button
 	var mic:=main.find_child("VoiceMicButton",true,false) as Button
 	var status:=main.find_child("MainStatus",true,false) as Label
-	ck("actual_buttons",live!=null and mic!=null and not live.pressed.get_connections().is_empty() and not mic.pressed.get_connections().is_empty())
+	ck("actual_buttons",live!=null and mic!=null and live!=mic and main.find_children("ComposerActionButton","Button",true,false).size()==1 and live.get_meta(&"composer_action_mode","")=="voice" and not live.pressed.get_connections().is_empty() and not mic.pressed.get_connections().is_empty())
 	live.pressed.emit()
 	await frames()
 	ck("unsupported_live_terminal_notice",status.text.contains("Не удалось начать голосовой чат") and not overlay.is_live_voice_active() and overlay.live_response_token().is_empty())
@@ -57,14 +57,14 @@ func _run()->void:
 	fake.ack_last(true)
 	await frames()
 	ck("ready_after_ack",overlay.is_live_voice_active() and not overlay.live_response_token().is_empty() and status.text.contains("Голосовой чат включён"))
-	ck("stop_control_visible",live.visible and live.tooltip_text=="Завершить голосовой чат")
+	ck("stop_control_visible",live.is_visible_in_tree() and live.get_meta(&"composer_action_mode", "") == "stop" and live.tooltip_text=="Завершить голосовой чат")
 	live.pressed.emit()
 	await frames()
 	ck("stop_command_and_retire",fake.commands.size()==2 and fake.commands[1].mode=="off" and not overlay.is_live_voice_active() and overlay.live_response_token().is_empty())
 	fake.ack_last(true)
 	await frames()
 	ck("confirmed_stop_notice",status.text.contains("Голосовой чат завершён") and fake.capture_available_for_new_session())
-	ck("start_control_restored",live.visible and live.tooltip_text=="Начать голосовой чат")
+	ck("start_control_restored",live.is_visible_in_tree() and live.get_meta(&"composer_action_mode", "") == "voice" and live.tooltip_text=="Начать голосовой чат")
 	live.pressed.emit()
 	await frames()
 	ck("second_start_new_session",fake.commands.size()==3 and fake.commands[2].session_id!=fake.commands[0].session_id)
@@ -82,7 +82,7 @@ func _run()->void:
 	fake.ack_last(false)
 	await frames()
 	ck("failed_start_cleanup_uncertain",not overlay.is_live_voice_active() and overlay.live_response_token().is_empty() and not fake.capture_available_for_new_session())
-	ck("failed_start_retry_visible",live.tooltip_text=="Повторить остановку микрофона" and status.text.contains("Повторите остановку"))
+	ck("failed_start_retry_visible",live.is_visible_in_tree() and live.get_meta(&"composer_action_mode", "") == "stop" and live.tooltip_text=="Повторить остановку микрофона" and status.text.contains("Повторите остановку"))
 	var before: int=fake.commands.size()
 	live.pressed.emit()
 	await frames()
@@ -91,7 +91,7 @@ func _run()->void:
 	if retry_sent:
 		fake.ack_last(true)
 		await frames()
-	ck("failed_start_retry_restored",fake.capture_available_for_new_session() and live.tooltip_text=="Начать голосовой чат")
+	ck("failed_start_retry_restored",fake.capture_available_for_new_session() and live.get_meta(&"composer_action_mode","")=="voice" and live.tooltip_text=="Начать голосовой чат")
 	manager.bridge=original
 	main.queue_free()
 	fake.android_runtime.free()

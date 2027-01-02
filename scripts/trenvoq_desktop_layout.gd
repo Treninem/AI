@@ -1116,7 +1116,7 @@ static func _fit_composer(main: Control) -> void:
 	send_glyph.atlas = KIT_SEND
 	send_glyph.region = Rect2(13, 13, 38, 38)
 	send.icon = send_glyph
-	send.add_theme_constant_override(&"icon_max_width", 28)
+	send.add_theme_constant_override(&"icon_max_width", 20) # Match adjacent visible glyph footprint, not the action hitbox.
 	send.size_flags_vertical = Control.SIZE_SHRINK_END
 	row.add_theme_constant_override(&"separation", 7)
 	var field_frame := PanelContainer.new()
@@ -1310,63 +1310,100 @@ static func _install_composer_action(main: Control, actions: HBoxContainer, entr
 	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	slot.custom_minimum_size = send.custom_minimum_size
 	actions.add_child(slot)
+	# Keep one physical Button / one accessibility identity throughout the state
+	# transitions. Hiding sibling Buttons leaves stale actionable UIA nodes on Windows.
 	send.reparent(slot, false)
+	send.name = "ComposerActionButton"
 	send.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var voice := Button.new()
-	voice.name = "DesktopLiveVoiceButton"
-	voice.accessibility_name = "Голосовой чат"
-	voice.tooltip_text = "Начать голосовой чат"
-	apply_frameless_icon(voice, KIT_LIVE_VOICE, Vector2(32, 30))
-	# Keep ending a live conversation accessible when Send/Stop changes.
-	actions.add_child(voice)
-	var overlay := main.get_node_or_null("VoiceOverlay")
-	if overlay != null:
-		voice.pressed.connect(func(): overlay.call("toggle_live_voice"))
-	var stop := Button.new()
-	stop.name = "DesktopComposerStop"
-	stop.accessibility_name = "Остановить ответ"
-	stop.tooltip_text = "Остановить ответ"
-	apply_frameless_icon(stop, preload("res://assets/ui/trenvoq_kit/icon_composer_stop.png"), Vector2(32, 30))
-	stop.add_theme_constant_override(&"icon_max_width", 25)
-	slot.add_child(stop)
-	stop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stop.hide()
-	stop.pressed.connect(func(): main.call("cancel_composer_request"))
-	var refresh := func(): refresh_composer_action(main, entry, send, voice)
+	send.set_meta(&"composer_send_icon", send.icon)
+	var submit := Callable(main, "_submit_current")
+	if send.pressed.is_connected(submit):
+		send.pressed.disconnect(submit)
+	send.pressed.connect(func(): _dispatch_composer_action(main, entry, send))
+	var refresh := func(): refresh_composer_action(main, entry, send)
 	main.connect(&"composer_request_state", refresh)
 	entry.text_changed.connect(refresh)
 	entry.text_set.connect(refresh)
 	refresh.call()
 
 
-static func refresh_composer_action(main: Control, entry: TextEdit = null, send: Button = null, voice: Button = null) -> void:
-	if voice == null:
-		voice = main.find_child("DesktopLiveVoiceButton", true, false) as Button
-		if voice == null:
+static func _composer_live_stop_state(main: Control) -> String:
+	var overlay := main.get_node_or_null("VoiceOverlay")
+	return str(overlay.call("desktop_live_stop_state")) if overlay != null and overlay.has_method("desktop_live_stop_state") else ""
+
+
+static func _dispatch_composer_action(main: Control, entry: TextEdit, action: Button) -> void:
+	# A single signal routes the current mode only. Refresh against live state
+	# rather than retaining any dormant Send, Voice or Stop callbacks.
+	var previous_mode := str(action.get_meta(&"composer_action_mode", ""))
+	refresh_composer_action(main, entry, action)
+	var mode := str(action.get_meta(&"composer_action_mode", ""))
+	if action.disabled or mode != previous_mode:
+		return
+	var overlay := main.get_node_or_null("VoiceOverlay")
+	match mode:
+		"send":
+			main.call("_submit_current")
+		"voice":
+			if overlay != null: overlay.call("toggle_live_voice")
+		"stop":
+			var state := _composer_live_stop_state(main)
+			if not state.is_empty():
+				if state != "pending" and overlay != null: overlay.call("toggle_live_voice")
+			else:
+				main.call("cancel_composer_request")
+
+
+static func refresh_composer_action(main: Control, entry: TextEdit = null, action: Button = null) -> void:
+	if action == null:
+		action = main.find_child("ComposerActionButton", true, false) as Button
+		if action == null:
 			return
 		entry = main.find_child("MessageInput", true, false) as TextEdit
-		send = main.find_child("SendButton", true, false) as Button
 	var files: Array = main.get("pending_attachments")
 	var has_outgoing := not entry.text.is_empty() or not files.is_empty()
-	var stop := send.get_parent().get_node_or_null("DesktopComposerStop") as Button
-	var pending := bool(main.call("composer_stop_pending"))
-	var show_stop := stop != null and (pending or bool(main.call("can_cancel_composer_request")))
-	var next: Button = stop if show_stop else (send if has_outgoing else voice)
-	var held_focus := (send.has_focus() or (stop != null and stop.has_focus())) and not next.has_focus()
-	if stop != null:
-		stop.disabled = pending
-		stop.tooltip_text = "Останавливаю…" if pending else "Остановить ответ"
-		stop.visible = next == stop
 	if has_outgoing:
 		var overlay := main.get_node_or_null("VoiceOverlay")
 		if overlay != null and overlay.has_method("is_live_voice_active") and bool(overlay.call("is_live_voice_active")):
 			overlay.call("stop_live_voice")
-	send.visible = next == send
-	var send_slot := send.get_parent() as Control
-	if send_slot != null: send_slot.visible = show_stop or has_outgoing
-	voice.visible = true
-	if held_focus and not next.disabled:
-		next.grab_focus()
+	# Voice termination owns the same Stop slot until capture shutdown is confirmed.
+	# It does not implicitly cancel an answer; after acknowledgement a still-active
+	# answer exposes its own Stop. Autonomous/background work is not a composer request.
+	var live_state := _composer_live_stop_state(main)
+	var pending := bool(main.call("composer_stop_pending"))
+	var can_cancel := bool(main.call("can_cancel_composer_request"))
+	var busy := bool(main.get("request_busy"))
+	var show_stop := not live_state.is_empty() or busy or pending or can_cancel
+	var mode := "stop" if show_stop else ("send" if has_outgoing else "voice")
+	var caption := "Отправить" if mode == "send" else "Начать голосовой чат"
+	var disabled := false
+	if show_stop:
+		if not live_state.is_empty():
+			disabled = live_state == "pending"
+			caption = "Останавливаю микрофон…" if live_state == "pending" else ("Повторить остановку микрофона" if live_state == "retry" else "Завершить голосовой чат")
+		else:
+			disabled = pending or not can_cancel
+			caption = "Останавливаю…" if pending else ("Остановить ответ" if can_cancel else "Запрос выполняется; остановка недоступна")
+	# Existing frameless style, exact slot and the already approved compact icons.
+	if str(action.get_meta(&"composer_action_mode", "")) != mode:
+		action.set_meta(&"composer_action_mode", mode)
+		match mode:
+			"send":
+				action.icon = action.get_meta(&"composer_send_icon") as Texture2D
+				action.add_theme_constant_override(&"icon_max_width", 20)
+				action.add_theme_color_override(&"icon_normal_color", Color("#e6bcff"))
+			"voice":
+				action.icon = KIT_LIVE_VOICE
+				action.add_theme_constant_override(&"icon_max_width", 32)
+				action.add_theme_color_override(&"icon_normal_color", Color.WHITE)
+			"stop":
+				action.icon = preload("res://assets/ui/trenvoq_kit/icon_composer_stop.png")
+				action.add_theme_constant_override(&"icon_max_width", 25)
+				action.add_theme_color_override(&"icon_normal_color", Color.WHITE)
+		action.modulate = Color.WHITE
+	action.tooltip_text = caption
+	action.accessibility_name = caption
+	action.disabled = disabled
 
 
 static func sync_composer_hint_mode(entry: TextEdit, is_work: bool) -> void:

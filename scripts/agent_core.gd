@@ -376,6 +376,8 @@ func _is_direct_conversation(task: String) -> bool:
 		if q.contains(str(tool_name).to_lower()):
 			return false
 	var local_math := _is_bounded_local_math(q) if q.contains("найди") or q.contains("исправ") else false
+	var version_question := (q.contains("исправ") or q.contains("измени")) and ai != null and not ai.knowledge.explicit_version_identifier(task).is_empty()
+	var educational_change_question := q.contains("измени") and _is_bounded_educational_change_question(q)
 	for marker in [
 		"[вложение", "прикреп", "файл", "документ", "изображен", "архив",
 		"найди", "поищи", "интернет", "сайт", "сегодня", "сейчас", "актуальн",
@@ -393,8 +395,22 @@ func _is_direct_conversation(task: String) -> bool:
 			# action markers and named tools retain their original precedence.
 			if local_math and marker in ["найди", "исправ"]:
 				continue
+			if version_question and marker in ["исправ", "измени"]:
+				continue
+			if educational_change_question and marker == "измени":
+				continue
 			return false
 	return true
+
+# Exact bounded data-only educational question, never a command.
+func _is_bounded_educational_change_question(q: String) -> bool:
+	if q.length() > 300:
+		return false
+	var quantity := r"(?:давление(?: газа| жидкости)?|сопротивление(?: металлического проводника)?|скорость испарения(?: воды)?|высота звука|плотность воздуха|объ[её]м газа|сила тока(?: в цепи)?|период колебаний(?: маятника)?|яркость лампы|масса тела|частота колебаний)"
+	var change := r"(?:нагревании|охлаждении|(?:увеличении|уменьшении|повышении|понижении) (?:температуры|давления|частоты колебаний|сопротивления|его длины|длины|глубины|напряжения|периода)|усилении ветра|ослаблении ветра)"
+	var constraint := r"(?: в закрытом сосуде| при постоянном давлении| при постоянном напряжении| при постоянной температуре)?"
+	var expression := RegEx.new()
+	return expression.compile(r"\A(?:как|почему) изменится " + quantity + " при " + change + constraint + r"\?\z") == OK and expression.search(q.strip_edges()) != null
 
 func _is_bounded_local_math(q: String) -> bool:
 	# Deliberately narrow admission: no general intent prediction, no

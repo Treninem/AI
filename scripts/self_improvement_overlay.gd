@@ -376,9 +376,12 @@ func _mutation_button(host: Container, stable_name: String, caption: String, hin
 	var button := Button.new()
 	button.name = stable_name
 	_apply_main_button(button)
-	style_player_control(button, texture, caption, hint)
+	# The three mutation actions are icon-only; preserve the former caption in
+	# Settings search and the exact operation description for hover/accessibility.
+	style_player_control(button, texture, "", hint)
+	button.set_meta(&"settings_search_caption", caption + " " + hint)
 	if OS.get_name() == "Android" or bool(ProjectSettings.get_setting("aurorafox/testing/mobile_preview", false)):
-		button.custom_minimum_size = Vector2(90, 44)
+		button.custom_minimum_size = Vector2(44, 44) # Keep the existing safe mobile target height.
 	button.pressed.connect(action)
 	host.add_child(button)
 	return button
@@ -453,7 +456,7 @@ func _refresh_mutation_controls(_state: Dictionary) -> void:
 	_mutation_play.disabled = any_stopping or (any_active and not any_paused) or (busy and not any_active)
 	_mutation_pause.disabled = not any_running_active
 	_mutation_stop.disabled = not any_unstopped
-	_mutation_status_label.text = "Мутаций нет" if lines.is_empty() else "\n".join(lines)
+	_mutation_status_label.text = "Мутации • В разработке\n" + ("Мутаций нет" if lines.is_empty() else "\n".join(lines))
 
 func _on_mutation_play() -> void:
 	var improver := _improver()

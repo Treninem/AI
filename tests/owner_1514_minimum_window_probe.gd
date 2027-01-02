@@ -39,7 +39,7 @@ func _run() -> void:
 		main.call("_on_viewport_resized")
 		await _frames(12)
 		var bounds:=Rect2(Vector2.ZERO,Vector2(dims))
-		var send:=main.find_child("SendButton",true,false) as Control
+		var send:=main.find_child("ComposerActionButton",true,false) as Control
 		var voice:=main.find_child("VoiceDock",true,false) as Control
 		var menu:=main.find_child("TrenvoqTitleRow",true,false) as Control
 		var scroll:ScrollContainer=main.message_scroll

@@ -7,6 +7,10 @@ var pending_attachments: Array = []
 var requested_stop := false
 var stopping := false
 var sent := 0
+var request_busy := false
+
+func _submit_current() -> void:
+	sent += 1
 
 func composer_stop_pending() -> bool:
 	return stopping
@@ -64,20 +68,19 @@ func _ready() -> void:
 	var entry := make(TextEdit.new(), "MessageInput", row) as TextEdit
 	entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var send := make(Button.new(), "SendButton", row) as Button
-	send.pressed.connect(func(): sent += 1)
+	send.pressed.connect(_submit_current)
 	make(Control.new(), "VoiceDock", row)
 	Layout._fit_composer(self)
 	Layout.fit_composer_margins(self, get_viewport_rect().size)
 
-	var voice := find_child("DesktopLiveVoiceButton", true, false) as Button
-	var stop := find_child("DesktopComposerStop", true, false) as Button
+	var action := find_child("ComposerActionButton", true, false) as Button
 	var field := find_child("TrenvoqComposerField", true, false) as PanelContainer
-	if not require(voice != null and stop != null and field != null and voice.visible and not send.visible, "Missing shared production controls or wrong initial composer action"):
+	if not require(action == send and field != null and action.visible and action.get_meta(&"composer_action_mode", "") == "voice" and action.pressed.get_connections().size() == 1, "Missing shared production controls or wrong initial composer action"):
 		return
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var bounds := get_viewport_rect()
-	for control in [new_chat, search, entry, voice, field]:
+	for control in [new_chat, search, entry, action, field]:
 		if not require(control.is_visible_in_tree() and control.get_global_rect().has_area() and bounds.encloses(control.get_global_rect()), "Not visible or clipped: " + str(control.name)):
 			return
 	var display := DisplayServer.get_name()
@@ -96,15 +99,15 @@ func _ready() -> void:
 			if not require(colors.size() > 5, "Renderer did not paint control: " + str(control.name)):
 				return
 	entry.text = "Тест"
-	if not require(send.visible and not voice.visible and not stop.visible, "Typing did not present Send"):
+	if not require(action.visible and action.get_meta(&"composer_action_mode", "") == "send" and action.accessibility_name == "Отправить", "Typing did not present Send"):
 		return
 	send.pressed.emit()
 	requested_stop = true
 	composer_request_state.emit()
-	if not require(sent == 1 and stop.visible and not send.visible and not stop.disabled, "Composer action contracts changed"):
+	if not require(sent == 1 and action.visible and action.get_meta(&"composer_action_mode", "") == "stop" and not action.disabled, "Composer action contracts changed"):
 		return
-	stop.pressed.emit()
-	if not require(stopping and stop.disabled, "Stop waiting state was not reflected"):
+	action.pressed.emit()
+	if not require(stopping and action.disabled, "Stop waiting state was not reflected"):
 		return
 	print("TRENVOQ_DIAGNOSTIC_UI_SUBSET_OK display=%s renderer_observed=%s service_autoloads=0 activation=false" % [display, str(display != "headless").to_lower()])
 	get_tree().quit()
