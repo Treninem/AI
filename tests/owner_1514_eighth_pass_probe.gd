@@ -71,7 +71,7 @@ func _run() -> void:
 			break
 	await _frames()
 	var viewport: Rect2=main.get_viewport_rect()
-	var send := main.find_child("SendButton",true,false) as Control
+	var send := main.find_child("ComposerActionButton",true,false) as Control
 	check(viewport.encloses(main.input.get_global_rect()) and viewport.encloses(send.get_global_rect()),"Zoom hid composer or send")
 	var capture := OS.get_environment("TRENVOQ_1514_EIGHTH_PASS_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name()!="headless":

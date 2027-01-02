@@ -27,30 +27,30 @@ func _run()->void:
 		check(not b.clip_text and not b.tooltip_text.is_empty(),"readable access "+b.text)
 	settings.popup.hide()
 	await process_frame
-	var voice := main.find_child("DesktopLiveVoiceButton",true,false) as Button
-	var send := main.find_child("SendButton",true,false) as Button
+	var action := main.find_child("ComposerActionButton",true,false) as Button
 	var mic := main.find_child("VoiceMicButton",true,false) as Button
 	var field := main.find_child("MessageInput",true,false) as TextEdit
-	check(voice!=null and send!=null and mic!=null and voice!=mic,"distinct three controls")
-	check(voice.visible and not send.visible and mic.visible,"empty draft")
-	check(voice.get_parent()!=send.get_parent(),"no shared voice/send slot")
-	check(voice.tooltip_text=="Начать голосовой чат" and voice.accessibility_name=="Голосовой чат","voice name")
+	check(action!=null and main.find_children("ComposerActionButton","Button",true,false).size()==1 and action.pressed.get_connections().size()==1 and action.get_parent().find_children("*","Button",true,false).size()==1 and mic!=null and action!=mic,"one action and separate microphone")
+	check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "voice" and mic.visible,"empty draft")
+	var action_rect := action.get_global_rect()
+	var mic_rect := mic.get_global_rect()
+	check(action.tooltip_text=="Начать голосовой чат" and action.accessibility_name=="Начать голосовой чат","voice name")
 	field.text="проверка"
 	await process_frame
-	check(voice.visible and send.visible and mic.visible,"typed draft controls")
-	check(not voice.get_global_rect().intersects(send.get_global_rect()),"no overlap voice/send")
+	check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "send" and mic.visible and action.accessibility_name=="Отправить" and action.tooltip_text=="Отправить" and action.pressed.get_connections().size()==1,"typed draft controls")
+	check(action.get_global_rect()==action_rect and mic.get_global_rect()==mic_rect,"same voice/send rectangle")
 	field.clear()
 	await process_frame
-	check(voice.visible and not send.visible,"clear returns idle")
+	check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "voice" and action.accessibility_name=="Начать голосовой чат","clear returns idle")
 	main.pending_attachments.append({"name":"Проверка.txt","path":"","kind":"text"})
 	main.call("_refresh_attachment_bar")
 	await process_frame
-	check(voice.visible and send.visible,"file-only draft still sendable")
-	check(not mic.get_global_rect().intersects(voice.get_global_rect()),"dictation separate")
+	check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "send","file-only draft still sendable")
+	check(not mic.get_global_rect().intersects(action.get_global_rect()),"dictation separate")
 	main.pending_attachments.clear()
 	main.call("_refresh_attachment_bar")
 	await process_frame
-	check(voice.visible and not send.visible,"file removed returns idle")
+	check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "voice","file removed returns idle")
 	main.queue_free()
 	await process_frame
 	print("RESULT ",passes,"/",passes+failures)

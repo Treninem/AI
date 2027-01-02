@@ -69,7 +69,7 @@ func _run() -> void:
 	var background := main.find_child("OwnerBackground", true, false) as TextureRect
 	var composer := main.find_child("ComposerPanel", true, false) as PanelContainer
 	var field := main.find_child("MessageInput", true, false) as TextEdit
-	var send := main.find_child("SendButton", true, false) as Button
+	var send := main.find_child("ComposerActionButton", true, false) as Button
 	var gear := main.find_child("SettingsButton", true, false) as Button
 	var passed := _require(canvas != null and canvas.color.is_equal_approx(THEME.get_color(&"canvas", SURFACE)),
 		"Desktop canvas must use the editable near-black palette")
@@ -89,10 +89,8 @@ func _run() -> void:
 	passed = _require(composer != null and transparent_composer
 		and field != null and field.get_theme_stylebox(&"focus") is StyleBoxEmpty,
 		"Approved welcome composer must remain transparent and preserve focus styling") and passed
-	passed = _require(send != null and send.icon is AtlasTexture
-		and (send.icon as AtlasTexture).atlas.resource_path.ends_with("trenvoq_kit/icon_send.svg")
-		and not send.pressed.get_connections().is_empty(),
-		"Send action must be branded and remain connected") and passed
+	passed = _require(send != null and main.find_children("ComposerActionButton", "Button", true, false).size() == 1
+		and not send.pressed.get_connections().is_empty(), "A single actual composer action must remain connected") and passed
 	passed = _require(gear != null and gear.text.is_empty() and gear.icon != null
 		and gear.accessibility_name == "Настройки" and not gear.pressed.get_connections().is_empty(),
 		"Icon-only Settings must retain accessibility and the real handler") and passed
@@ -116,8 +114,10 @@ func _run() -> void:
 		and mic.icon.resource_path.ends_with("trenvoq_kit/icon_microphone.svg")
 		and mic.get_theme_stylebox(&"focus") is StyleBoxEmpty and not field.placeholder_text.is_empty(),
 		"Composer must use the transparent background and independent owner icons") and passed
-	var wave := main.find_child("DesktopLiveVoiceButton", true, false) as Button
-	passed = _require(wave != null and wave.visible and not send.visible
+	var wave := send
+	var idle_action_rect := wave.get_global_rect()
+	var idle_mic_rect := mic.get_global_rect()
+	passed = _require(wave != null and wave.is_visible_in_tree() and wave.get_meta(&"composer_action_mode", "") == "voice"
 		and wave.icon.resource_path.ends_with("/voice_assistant.png")
 		and field_frame.get_global_rect().grow(1).encloses(wave.get_global_rect())
 		and not wave.get_global_rect().intersects(mic.get_global_rect()),
@@ -126,27 +126,31 @@ func _run() -> void:
 		field.insert_text_at_caret("А")
 		await process_frame
 		await process_frame
-		passed = _require(wave.visible and send.visible
+		passed = _require(send.is_visible_in_tree() and send.get_meta(&"composer_action_mode", "") == "send"
 			and field_frame.get_global_rect().grow(1).encloses(send.get_global_rect())
-			and not wave.get_global_rect().intersects(send.get_global_rect())
+			and send.get_global_rect()==idle_action_rect and mic.get_global_rect()==idle_mic_rect
 			and not mic.get_global_rect().intersects(send.get_global_rect()),
-			"Text draft must show Send without covering either independent voice control") and passed
-		wave.pressed.emit()
+			"Text draft must show only Send beside the independent microphone") and passed
+		passed = _require(send != null and send.icon is AtlasTexture
+			and (send.icon as AtlasTexture).atlas.resource_path.ends_with("trenvoq_kit/icon_send.svg")
+			and not send.pressed.get_connections().is_empty(),
+			"Send action must be branded and remain connected") and passed
+		overlay.toggle_live_voice()
 		passed = _require(overlay.fake.starts == 0 and not overlay.is_live_voice_active(),
 			"Text draft must not authorize capture") and passed
 		field.clear()
 		await process_frame
-		passed = _require(wave.visible and not send.visible,
+		passed = _require(wave.is_visible_in_tree() and wave.get_meta(&"composer_action_mode", "") == "voice",
 			"Clearing the draft must restore the idle composer") and passed
 		var draft_file := {"name": "Проверка.txt", "path": "", "kind": "text"}
 		main.get("pending_attachments").append(draft_file)
 		main.call("_refresh_attachment_bar")
 		await process_frame
 		await process_frame
-		passed = _require(send.visible and wave.visible
-			and not wave.get_global_rect().intersects(send.get_global_rect()),
-			"File-only drafts must remain sendable with an independent live control") and passed
-		wave.pressed.emit()
+		passed = _require(send.is_visible_in_tree() and send.get_meta(&"composer_action_mode", "") == "send"
+			and not mic.get_global_rect().intersects(send.get_global_rect()) and absf(send.get_global_rect().position.x - mic.get_global_rect().end.x) <= 2.0,
+			"File-only drafts must remain sendable in the shared action slot") and passed
+		overlay.toggle_live_voice()
 		passed = _require(overlay.fake.starts == 0 and overlay.live_response_token().is_empty(),
 			"File-only draft must not authorize capture") and passed
 		main.get("pending_attachments").clear()
@@ -174,13 +178,13 @@ func _run() -> void:
 		await process_frame
 		await process_frame
 		passed = _require(not overlay.is_live_voice_active() and overlay.live_response_token().is_empty()
-			and send.visible and wave.visible and wave.disabled and overlay.fake.stops == 1,
-			"Typing must revoke readiness and keep stop visible pending backend confirmation") and passed
+			and send.is_visible_in_tree() and send.get_meta(&"composer_action_mode", "") == "stop" and send.disabled and overlay.fake.stops == 1,
+			"Typing must revoke readiness and keep the shared Stop visible pending backend confirmation") and passed
 		overlay.fake.stop_ack.emit(true)
 		await process_frame
-		passed = _require(send.visible and wave.visible and not wave.disabled
-			and not wave.get_global_rect().intersects(send.get_global_rect()),
-			"Confirmed stop must leave independent controls accessible") and passed
+		passed = _require(send.is_visible_in_tree() and send.get_meta(&"composer_action_mode", "") == "send" and not wave.disabled
+			and send.get_global_rect()==idle_action_rect and mic.get_global_rect()==idle_mic_rect,
+			"Confirmed stop must restore only Send in the shared action slot") and passed
 		field.clear()
 		await process_frame
 	if field != null:

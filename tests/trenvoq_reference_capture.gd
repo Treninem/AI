@@ -53,7 +53,7 @@ func _capture() -> void:
 		var pane := main.find_child("MessageScroll", true, false) as Control
 		var entry := main.find_child("MessageInput", true, false) as Control
 		var attach := main.find_child("AttachButton", true, false) as Control
-		var send := main.find_child("SendButton", true, false) as Control
+		var send := main.find_child("ComposerActionButton", true, false) as Control
 		var settings := main.find_child("SettingsButton", true, false) as Control
 		if title == null or sidebar == null or pane == null or entry == null or attach == null or send == null or settings == null:
 			push_error("Reference fixture is missing functional controls")

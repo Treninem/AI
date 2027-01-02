@@ -43,29 +43,28 @@ func _run() -> void:
 		if not _check(preload("res://scripts/trenvoq_window_chrome_preview.gd").install(main), "could not open desktop chrome preview"): return
 		await process_frame
 		await process_frame
-	var send := main.find_child("SendButton", true, false) as Button
-	var stop := main.find_child("DesktopComposerStop", true, false) as Button
-	var voice := main.find_child("DesktopLiveVoiceButton", true, false) as Button
+	var action := main.find_child("ComposerActionButton", true, false) as Button
+	if not _check(action != null and main.find_children("ComposerActionButton", "Button", true, false).size() == 1, "one actual action button"): return
 	var input := main.find_child("MessageInput", true, false) as TextEdit
 	var new_chat := main.find_child("NewChatButton", true, false) as Button
 	var chats := main.get("chats") as ChatStore
 	new_chat.pressed.emit()
 	main.find_child("WelcomeChatButton", true, false).pressed.emit()
-	if not _check(voice.visible and not stop.visible, "idle must show voice only"): return
+	if not _check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "voice", "idle must show voice only"): return
 	input.text = "Проверка отмены обычного запроса"
 	input.text_changed.emit()
-	if not _check(send.visible, "draft must show send"): return
-	send.pressed.emit()
-	if not _check(stop.visible and not send.visible and voice.visible, "request must show Stop and retain live voice control"): return
+	if not _check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "send", "draft must show send"): return
+	action.pressed.emit()
+	if not _check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "stop", "request must show only Stop in the shared slot"): return
 	var capture := OS.get_environment("TRENVOQ_TITLEBAR_CAPTURE_DIR")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		if not _check(root.get_texture().get_image().save_png(capture.path_join("TRENVOQ-остановка-ответа.png")) == OK, "Could not capture visible Stop"): return
-	stop.pressed.emit()
-	if not _check(stop.visible and stop.disabled, "pending cancellation must be visible without repeated presses"): return
+	action.pressed.emit()
+	if not _check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "stop" and action.disabled, "pending cancellation must be visible without repeated presses"): return
 	for frame in 8:
 		await process_frame
-	if not _check(voice.visible and not stop.visible and chats.get_active_chat().get("messages", []).size() == 1,
+	if not _check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "voice" and chats.get_active_chat().get("messages", []).size() == 1,
 		"ordinary cancel must restore voice and discard late answer"): return
 	new_chat.pressed.emit()
 	main.find_child("WelcomeWorkButton", true, false).pressed.emit()
@@ -75,9 +74,9 @@ func _run() -> void:
 	main.get_node("AutonomySettings").set_master_enabled(true)
 	input.text = "Не сохраняй результат после отмены"
 	input.text_changed.emit()
-	send.pressed.emit()
-	if not _check(stop.visible and not send.visible and voice.visible, "Work must show same Stop and retain voice control"): return
-	stop.pressed.emit()
+	action.pressed.emit()
+	if not _check(action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "stop", "Work must show only the same Stop"): return
+	action.pressed.emit()
 	for frame in 8:
 		await process_frame
 	var rows: Array = chats.get_active_chat().get("messages", [])
@@ -85,7 +84,7 @@ func _run() -> void:
 	var task := project.get("tasks", [])[0] as Dictionary
 	if not _check(not work.running and rows.size() == 2 and rows[1].get("content") == "Задача отменена"
 		and task.get("status") == AuroraWorkStore.STATE_CANCELLED and str(task.get("artifact_path", "")).is_empty()
-		and DirAccess.get_files_at(folder).is_empty() and not stop.visible and voice.visible,
+		and DirAccess.get_files_at(folder).is_empty() and action.is_visible_in_tree() and action.get_meta(&"composer_action_mode", "") == "voice",
 		"Work must be cancelled, not paused or exported; normal slot must return"): return
 	print("TRENVOQ_DESKTOP_COMPOSER_STOP_PASS")
 	quit()

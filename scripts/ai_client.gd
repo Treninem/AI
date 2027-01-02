@@ -149,7 +149,7 @@ func supported_learning_files() -> PackedStringArray:
 	return knowledge.supported_import_extensions()
 
 func search_knowledge(query: String, limit: int = -1) -> Array:
-	var filtered_query := _knowledge_query(query)
+	var filtered_query := _knowledge_query(query) if knowledge.explicit_version_identifier(query).is_empty() else query
 	if filtered_query.is_empty():
 		return []
 	return knowledge.search(filtered_query, limit)
@@ -205,10 +205,41 @@ func _is_simple_calculation_query(query: String) -> bool:
 		inside_number = digit
 	if number_groups < 2:
 		return false
+	if _is_factual_numeric_reference(q):
+		return false
 	for marker in ["умнож", "прибав", "слож", "выч", "раздел", "дели", "плюс", "минус", "multiply", "divide", "plus", "minus", "+", "*", "/", "="]:
 		if q.contains(marker):
 			return true
 	return false
+
+# Only narrow factual date/technical identifiers can bypass the arithmetic shortcut.
+func _is_factual_numeric_reference(q: String) -> bool:
+	if q.length() > 350 or q.contains("\n") or q.contains("\r"):
+		return false
+	for marker in ["вычисл", "посчит", "рассчит", "реши", "значение выражения", "формул", "уравнен", "переменн", "больше", "меньше", "сколько", "сократи", "solve", "expression", "equation", "равно", "равен", "умнож", "прибав", "слож", "выч", "раздел", "дели", "делен", "плюс", "минус", "multiply", "divide", "calculate", "compute", "plus", "minus"]:
+		if q.contains(marker):
+			return false
+	var factual := RegEx.new()
+	if factual.compile(r"\A(?:что|кто|когда|где|какой|какая|какие|чем|почему|как|what|who|when|where|which|why|how)\s+") != OK or factual.search(q.strip_edges()) == null:
+		return false
+	var reference := RegEx.new()
+	if reference.compile(r"(?:[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}(?![0-9])|[0-9]+(?:\.[0-9]+)+\s*/\s*[0-9]+(?:\.[0-9]+)+)") != OK:
+		return false
+	if reference.search(q) != null:
+		return true
+	# Named identifiers can also be algebraic variables. Require explicit
+	# technical context before skipping the arithmetic shortcut.
+	var technical := false
+	for marker in ["протокол", "формат", "верси", "релиз", "выпуск", "режим", "protocol", "format", "version", "release", "mode"]:
+		if q.contains(marker):
+			technical = true
+			break
+	if not technical:
+		return false
+	var identifier := RegEx.new()
+	if identifier.compile(r"[a-zа-яё][a-zа-яё0-9_-]{1,31}/[0-9]+") != OK:
+		return false
+	return identifier.search(q) != null
 
 # Only explicit definition requests with a single quoted expression are
 # narrowed. Ordinary research questions and unmatched quotes keep normal search.
@@ -244,9 +275,10 @@ func _with_knowledge(messages: Array) -> Array:
 		if copied[i] is Dictionary and str(copied[i].get("role", "")) == "user":
 			query = str(copied[i].get("content", ""))
 			break
-	if query.is_empty() or _is_simple_calculation_query(query):
+	var exact_version := knowledge.explicit_version_identifier(query)
+	if query.is_empty() or (exact_version.is_empty() and _is_simple_calculation_query(query)):
 		return copied
-	var filtered_query := _knowledge_query(query)
+	var filtered_query := _knowledge_query(query) if exact_version.is_empty() else query
 	if filtered_query.is_empty():
 		return copied
 	var context := knowledge.context_for(filtered_query, -1, _quoted_definition_phrase(query))

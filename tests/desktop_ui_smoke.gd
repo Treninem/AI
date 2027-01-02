@@ -145,7 +145,7 @@ func _assert_core_layout(main: Control, mobile := false) -> bool:
 	var required := [
 		"RootLayout", "Sidebar", "SidebarMobileNavSlot", "NewChatButton", "ChatSearch", "ChatHistoryScroll", "ChatList",
 		"MainPanel", "HeaderPanel", "HeaderMargin", "MobileNavSlot", "MainHeaderActions", "AvatarSlot", "MessageScroll", "MessageList", "MessagesMargin", "ComposerMargin",
-		"MessageInput", "AttachmentBar", "AttachButton", "VoiceDock", "SendButton", "ComposerHint", "SettingsButton",
+		"MessageInput", "AttachmentBar", "AttachButton", "VoiceDock", ("SendButton" if mobile else "ComposerActionButton"), "ComposerHint", "SettingsButton",
 		"VoiceMicButton", "ComputerAgentToggle", "ComputerAgentAuto", "ComputerAgentPopup",
 		"SettingsPopup", "SettingsPages", "SettingsPage_account", "KnowledgeBasePopup", "SelfImprovementPopup"
 	]
