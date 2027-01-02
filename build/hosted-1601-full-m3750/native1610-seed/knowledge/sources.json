@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "aliases": [],
+      "chunks": 1,
+      "fingerprint_sha256": "c7bc10525497537f6c68a907681abaed6d22d2f21cb93ba8728a821ce859d085",
+      "format": "txt",
+      "imported_at": "2027-01-01T22:13:22",
+      "kinds": {
+        "algorithm": 0,
+        "example": 0,
+        "fact": 0,
+        "instruction": 0,
+        "knowledge": 1,
+        "skill": 0,
+        "template": 0
+      },
+      "last_seen_at": "2027-01-01T22:13:22",
+      "parser": "knowledge_store",
+      "parser_version": "1",
+      "revision": 1,
+      "size_bytes": 117,
+      "source": "user://native1610-P01.txt",
+      "source_id": "src_c7bc10525497537f6c68a907",
+      "status": "ready",
+      "structured_records": 0,
+      "updated_at": "2027-01-01T22:13:22"
+    },
+    {
+      "aliases": [],
+      "chunks": 1,
+      "fingerprint_sha256": "8da0be8a894fd7da877b533e978644b95af79101d410952b2e6c11766408bc6e",
+      "format": "txt",
+      "imported_at": "2027-01-01T22:13:22",
+      "kinds": {
+        "algorithm": 0,
+        "example": 0,
+        "fact": 0,
+        "instruction": 0,
+        "knowledge": 1,
+        "skill": 0,
+        "template": 0
+      },
+      "last_seen_at": "2027-01-01T22:13:22",
+      "parser": "knowledge_store",
+      "parser_version": "1",
+      "revision": 1,
+      "size_bytes": 130,
+      "source": "user://native1610-P02.txt",
+      "source_id": "src_8da0be8a894fd7da877b533e",
+      "status": "ready",
+      "structured_records": 0,
+      "updated_at": "2027-01-01T22:13:22"
+    },
+    {
+      "aliases": [],
+      "chunks": 1,
+      "fingerprint_sha256": "6ca156eadc9985ea053f2cd715c259ec617f83d1cb082f9a296b5cffea897121",
+      "format": "txt",
+      "imported_at": "2027-01-01T22:13:22",
+      "kinds": {
+        "algorithm": 0,
+        "example": 0,
+        "fact": 0,
+        "instruction": 0,
+        "knowledge": 1,
+        "skill": 0,
+        "template": 0
+      },
+      "last_seen_at": "2027-01-01T22:13:22",
+      "parser": "knowledge_store",
+      "parser_version": "1",
+      "revision": 1,
+      "size_bytes": 118,
+      "source": "user://native1610-P03.txt",
+      "source_id": "src_6ca156eadc9985ea053f2cd7",
+      "status": "ready",
+      "structured_records": 0,
+      "updated_at": "2027-01-01T22:13:22"
+    }
+  ],
+  "updated_at": "2027-01-01T22:13:22"
+}
